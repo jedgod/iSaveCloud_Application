@@ -148,7 +148,7 @@ function App(): React.JSX.Element {
 
       setToken(session.token);
       setAuthUser(payload.user);
-      setActiveView('subscription');
+      setActiveView('dashboard');
       await persistSessionToStorage({
         token: session.token,
         user: payload.user,
@@ -322,7 +322,7 @@ function App(): React.JSX.Element {
 
       setToken(payload.token);
       setAuthUser(payload.user);
-      setActiveView('subscription');
+      setActiveView('dashboard');
       setAuthPassword('');
       await persistSessionToStorage({
         token: payload.token,

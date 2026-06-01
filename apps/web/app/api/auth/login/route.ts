@@ -5,7 +5,7 @@ const DEMO_EMAIL = 'jwonder@isavecloud.com';
 const BACKEND_BASE =
   process.env.INTERNAL_API_BASE_URL ||
   process.env.NEXT_PRIVATE_API_BASE_URL ||
-  'http://localhost:4000/api';
+  'http://localhost:3801/api';
 
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -23,11 +23,11 @@ function buildSession(email: string) {
       name: email === DEMO_EMAIL ? 'Jerry Wonder' : localPart,
       email,
       role: 'user',
-      planId: 'basic_trial',
-      tier: 'BASIC',
-      planName: 'Basic Trial',
+      planId: 'trial',
+      tier: 'TRIAL',
+      planName: 'Free Trial',
       trialEnd: new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString(),
-      subscriptionStatus: 'trialing',
+      subscriptionStatus: 'trial',
     },
   };
 }
@@ -53,7 +53,12 @@ export async function POST(req: Request) {
       cache: 'no-store',
     });
     const data = await response.json().catch(() => ({}));
-    if (response.ok || email !== DEMO_EMAIL) {
+    if (response.ok) {
+      return setSessionCookies(NextResponse.json(data, { status: response.status }), data, rememberMe);
+    }
+
+    // Keep credential errors explicit, but treat upstream outages as local-demo fallback.
+    if (response.status < 500 && email !== DEMO_EMAIL) {
       return setSessionCookies(NextResponse.json(data, { status: response.status }), data, rememberMe);
     }
   } catch {

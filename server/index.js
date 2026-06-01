@@ -251,20 +251,25 @@ app.post('/api/auth/register', registerLimiter, async (req, res) => {
 
   try {
     const passwordHash = hashPassword(validation.value.password);
+    const trialStartedAt = new Date();
+    const trialExpiresAt = new Date(trialStartedAt.getTime() + 30 * 24 * 60 * 60 * 1000);
     const created = await pool.query(
       `
-      INSERT INTO users (name, email, password_hash, role)
-      VALUES ($1, $2, $3, 'user')
-      RETURNING id, name, email, role, created_at
+      INSERT INTO users (name, email, password_hash, role, plan, trial_started_at, trial_expires_at)
+      VALUES ($1, $2, $3, 'user', 'trial', $4, $5)
+      RETURNING id, name, email, role, plan, trial_started_at, trial_expires_at, created_at
       `,
-      [validation.value.name, validation.value.email, passwordHash],
+      [validation.value.name, validation.value.email, passwordHash, trialStartedAt, trialExpiresAt],
     );
 
     const user = created.rows[0];
     const {token, expiresAt} = await issueToken(user.id);
 
     return res.status(201).json({
-      user,
+      user: {
+        ...user,
+        subscription_status: 'trial',
+      },
       token,
       expiresAt,
     });
@@ -286,7 +291,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
   try {
     const result = await pool.query(
       `
-      SELECT id, name, email, role, password_hash, created_at
+      SELECT id, name, email, role, password_hash, plan, trial_started_at, trial_expires_at, created_at
       FROM users
       WHERE email = $1
       `,
@@ -303,6 +308,14 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
       return res.status(401).json({error: 'Invalid credentials'});
     }
 
+    if (
+      user.plan === 'trial' &&
+      user.trial_expires_at &&
+      new Date(user.trial_expires_at) < new Date()
+    ) {
+      return res.status(402).json({error: 'Trial expired. Please upgrade.'});
+    }
+
     const {token, expiresAt} = await issueToken(user.id);
 
     return res.json({
@@ -311,6 +324,10 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
         name: user.name,
         email: user.email,
         role: user.role,
+        plan: user.plan || 'trial',
+        trial_started_at: user.trial_started_at || null,
+        trial_expires_at: user.trial_expires_at || null,
+        subscription_status: 'trial',
         created_at: user.created_at,
       },
       token,

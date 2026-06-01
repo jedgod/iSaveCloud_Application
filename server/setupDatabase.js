@@ -52,6 +52,9 @@ async function setupDatabase() {
       email TEXT UNIQUE NOT NULL,
       password_hash TEXT,
       role TEXT NOT NULL DEFAULT 'user',
+      plan TEXT NOT NULL DEFAULT 'trial',
+      trial_started_at TIMESTAMP WITH TIME ZONE,
+      trial_expires_at TIMESTAMP WITH TIME ZONE,
       created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
       updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
     )
@@ -61,6 +64,9 @@ async function setupDatabase() {
     ALTER TABLE users
     ADD COLUMN IF NOT EXISTS password_hash TEXT,
     ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user',
+    ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'trial',
+    ADD COLUMN IF NOT EXISTS trial_started_at TIMESTAMP WITH TIME ZONE,
+    ADD COLUMN IF NOT EXISTS trial_expires_at TIMESTAMP WITH TIME ZONE,
     ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
   `);
 

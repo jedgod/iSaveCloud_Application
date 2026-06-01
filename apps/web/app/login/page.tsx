@@ -35,6 +35,28 @@ const languageOptions: Array<{ code: LocaleCode; label: string }> = [
   { code: "de", label: "Deutsch" },
 ];
 
+function getDashboardRouteForPlan(plan: string | undefined): string {
+  const normalized = String(plan || '').toLowerCase();
+
+  if (normalized === 'trial') {
+    return '/dashboard/basic';
+  }
+
+  if (normalized === 'basic') {
+    return '/dashboard/personal';
+  }
+
+  if (normalized === 'pro') {
+    return '/dashboard/pro';
+  }
+
+  if (normalized === 'enterprise') {
+    return '/dashboard/enterprise';
+  }
+
+  return '/dashboard/basic';
+}
+
 const localeText = {
   en: {
     welcomeBack: "Welcome Back",
@@ -119,7 +141,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [authStatus, setAuthStatus] = useState("");
   const t = useMemo(() => localeText[language], [language]);
-  const redirectTo = searchParams.get("redirectTo") || "/dashboard";
+  const redirectTo = searchParams.get("redirectTo");
 
   const handleEmailPasswordSignIn = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -134,7 +156,7 @@ export default function LoginPage() {
       const session = await loginWithPreference(email.trim(), password, rememberMe);
       sessionStore.save(session, rememberMe ? "local" : "session");
       setAuthStatus("Sign in successful. Redirecting to dashboard...");
-      router.push(redirectTo);
+      router.push(redirectTo || getDashboardRouteForPlan(session.user?.plan || session.user?.planId));
     } catch (error) {
       setAuthStatus(error instanceof Error ? error.message : "Sign in failed.");
     }
@@ -149,7 +171,7 @@ export default function LoginPage() {
       const session = await loginWithPreference(DEMO_EMAIL, DEMO_PASSWORD, true);
       sessionStore.save(session, "local");
       setAuthStatus("Demo sign in successful. Redirecting to dashboard...");
-      router.push(redirectTo);
+      router.push(redirectTo || getDashboardRouteForPlan(session.user?.plan || session.user?.planId));
     } catch (error) {
       setAuthStatus(error instanceof Error ? error.message : "Demo sign in failed.");
     }

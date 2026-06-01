@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
-import { setSessionCookies } from '@/lib/auth-cookies';
 
 const BACKEND_BASE =
   process.env.INTERNAL_API_BASE_URL ||
   process.env.NEXT_PRIVATE_API_BASE_URL ||
-  "http://localhost:4000/api";
+  "http://localhost:3801/api";
 
 export async function POST(req: Request) {
   const body = await req.json();
@@ -31,7 +30,10 @@ export async function POST(req: Request) {
     });
 
     const data = await response.json().catch(() => ({}));
-    return setSessionCookies(NextResponse.json(data, { status: response.status }), data, true);
+    if (response.status >= 500) {
+      throw new Error("Upstream auth unavailable");
+    }
+    return NextResponse.json(data, { status: response.status });
   } catch {
     // Local fallback keeps the web demo usable if the API process is stopped.
   }
@@ -45,7 +47,7 @@ export async function POST(req: Request) {
 
   return NextResponse.json({
     ok: true,
-    message: "Account created. Please verify your email to activate your 30-day Basic Trial.",
+    message: "Account created. Verify your email, then login to activate your 30-day free trial.",
     verificationUrl: `/verify-email?token=local-verification-${now}`,
     user: {
       id: `usr_${now}`,
@@ -56,10 +58,11 @@ export async function POST(req: Request) {
       phone: body.phone,
       country: body.country,
       role: "user",
-      planId: "basic_trial",
-      tier: "BASIC",
-      trialEnd: new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString(),
-      subscriptionStatus: "trialing",
+      emailVerified: false,
+      planId: null,
+      tier: null,
+      trialEnd: null,
+      subscriptionStatus: "pending_verification",
       twoFactorEnabled: body.enable2FA,
     },
   });

@@ -60,6 +60,22 @@ function getCanonicalPlanRecord(planId) {
   return DEFAULT_BILLING_PLANS.find((plan) => plan.id === normalizedPlanId) || null;
 }
 
+function getPlanLimits(planId) {
+  if (planId === 'basic') {
+    return { storageLimitGb: 10, maxDevices: 5 };
+  }
+
+  if (planId === 'pro') {
+    return { storageLimitGb: 20, maxDevices: 25 };
+  }
+
+  if (planId === 'enterprise') {
+    return { storageLimitGb: 110, maxDevices: null };
+  }
+
+  return { storageLimitGb: 3, maxDevices: 1 };
+}
+
 function normalizeBillingPlanRow(plan) {
   const canonical = getCanonicalPlanRecord(plan?.id);
   if (!canonical) {
@@ -241,15 +257,27 @@ router.post('/billing/revenuecat/webhook', async (req, res, next) => {
 
     if (appUserId && planId) {
       const canonicalPlan = getCanonicalPlanRecord(planId);
+      const limits = getPlanLimits(planId);
       await tryQuery(
         `
           UPDATE users
-          SET plan_id = $1,
-              subscription_status = $2,
+          SET plan = $1,
+              plan_id = $1,
+              storage_limit_gb = $2,
+              max_devices = $3,
+              revenuecat_customer_id = $4,
+                subscription_status = $5,
               updated_at = now()
-          WHERE id::text = $3
+              WHERE id::text = $6
         `,
-        [status === 'active' ? planId : 'basic_trial', status, String(appUserId)],
+        [
+          status === 'active' ? planId : 'trial',
+          limits.storageLimitGb,
+          limits.maxDevices,
+          String(appUserId),
+          status,
+          String(appUserId),
+        ],
       );
 
       await tryQuery(
