@@ -1,0 +1,4 @@
+import Sidebar from '../../components/sidebar';
+import UploadDropzone from '../../components/upload-dropzone';
+import StorageUsage from '../../components/storage-usage';
+export default function Page(){return <div className="shell"><Sidebar/><main className="main"><h1>Dashboard</h1><p className="muted">Your storage, vault, backup, sharing, and device security overview.</p><div className="grid"><div className="card"><b>Storage Used: 78.4GB</b><p className="muted">Action-ready module</p></div><div className="card"><b>Vault Items: 34</b><p className="muted">Action-ready module</p></div><div className="card"><b>Trusted Devices: 4</b><p className="muted">Action-ready module</p></div><div className="card"><b>Shared Links: 12</b><p className="muted">Action-ready module</p></div></div><br/><><StorageUsage/><UploadDropzone/></></main></div>}

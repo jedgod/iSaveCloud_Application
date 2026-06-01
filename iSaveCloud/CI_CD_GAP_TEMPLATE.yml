@@ -1,0 +1,10 @@
+# Example GitHub Actions/GitLab CI shape
+stages:
+  - install
+  - lint
+  - test
+  - build
+  - migrate
+  - deploy
+
+# Convert this template to your chosen CI provider.

@@ -1,0 +1,11 @@
+{
+  "name": "isavecloud-billing-industrial-v2-pack",
+  "version": "2.0.0",
+  "stack": ["Next.js", "shadcn/ui", "Tailwind", "Express", "PostgreSQL", "RevenueCat"],
+  "plans": {
+    "free": { "storageGb": 3, "monthlyUsd": 0 },
+    "basic": { "storageGb": 10, "monthlyUsd": 9.99 },
+    "pro": { "storageGb": 20, "monthlyUsd": 29.99 },
+    "enterprise": { "storageGb": 110, "monthlyUsd": 99.99 }
+  }
+}

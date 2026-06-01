@@ -1,0 +1,1 @@
+export default function Home(){return <main className="main"><div className="card"><h1>iSaveCloud</h1><p>Secure cloud drive, encrypted vault, backup, sharing, device trust, and billing platform.</p><a className="btn" href="/dashboard">Open Dashboard</a></div></main>}

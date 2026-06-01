@@ -1,0 +1,1 @@
+export default function Page(){return <><h1>Trash / Recovery</h1><div className="card"><p>Deleted files are retained for configured retention period before secure purge.</p></div></>}

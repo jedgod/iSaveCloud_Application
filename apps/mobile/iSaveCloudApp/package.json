@@ -1,0 +1,15 @@
+﻿{
+  "name": "@isavecloud/mobile",
+  "private": true,
+  "version": "0.1.0",
+  "main": "index.js",
+  "dependencies": {
+    "@isavecloud/shared": "0.1.0",
+    "@isavecloud/ui": "0.1.0"
+  },
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios"
+  }
+}

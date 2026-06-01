@@ -1,0 +1,1 @@
+{"name":"isavecloud","private":true,"scripts":{"dev:web":"pnpm --filter @isavecloud/web dev","dev:admin":"pnpm --filter @isavecloud/admin dev","dev:api":"pnpm --filter @isavecloud/api dev","dev:mobile":"pnpm --filter @isavecloud/mobile start"},"workspaces":["apps/*","apps/mobile/iSaveCloudApp","packages/*"]}

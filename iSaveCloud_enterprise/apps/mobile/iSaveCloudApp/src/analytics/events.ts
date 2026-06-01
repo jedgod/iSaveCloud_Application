@@ -1,0 +1,1 @@
+export const events={fileUpload:'file_upload',vaultUnlock:'vault_unlock',shareCreated:'share_created'};

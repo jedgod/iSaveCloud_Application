@@ -1,0 +1,11 @@
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata: { name: isavecloud-api-canary }
+spec:
+  hosts: ["api.isavecloud.com"]
+  http:
+    - route:
+        - destination: { host: isavecloud-api, subset: stable }
+          weight: 90
+        - destination: { host: isavecloud-api, subset: canary }
+          weight: 10

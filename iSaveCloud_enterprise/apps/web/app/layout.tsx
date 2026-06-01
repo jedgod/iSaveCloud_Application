@@ -1,0 +1,1 @@
+import './globals.css';import { Sidebar } from '../components/sidebar';export const metadata={title:'iSaveCloud'};export default function Layout({children}:{children:React.ReactNode}){return <html><body><div className="shell"><Sidebar/><main className="main">{children}</main></div></body></html>}

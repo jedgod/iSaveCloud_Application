@@ -1,0 +1,1 @@
+export default function Page(){return <><h1>Auto Backup</h1><div className="card"><h3>Camera Roll Backup</h3><p className="muted">Queued, resumable, background-safe backup job pipeline.</p><button className="btn">Schedule Backup</button></div></>}

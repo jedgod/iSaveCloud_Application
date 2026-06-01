@@ -1,0 +1,6 @@
+import { create } from "zustand";
+import { router } from "expo-router";
+import { api, clearTokens, setTokens } from "../../../services/api/http";
+import type { AuthResponse, User } from "../../../services/api/types";
+type State={user:User|null; loading:boolean; login:(email:string,password:string)=>Promise<void>; register:(name:string,email:string,password:string)=>Promise<void>; restore:()=>Promise<void>; logout:()=>Promise<void>};
+export const useAuthStore=create<State>((set)=>({user:null,loading:false,async login(email,password){set({loading:true}); const d=await api.post<AuthResponse>("/auth/login",{email,password}); await setTokens(d.accessToken,d.refreshToken); set({user:d.user,loading:false}); router.replace("/(tabs)/dashboard");},async register(name,email,password){set({loading:true}); const d=await api.post<AuthResponse>("/auth/register",{name,email,password}); await setTokens(d.accessToken,d.refreshToken); set({user:d.user,loading:false}); router.replace("/(tabs)/dashboard");},async restore(){try{const user=await api.get<User>("/auth/me"); set({user});}catch{set({user:null});}},async logout(){await api.post("/auth/logout",{}).catch(()=>{}); await clearTokens(); set({user:null}); router.replace("/(auth)/login");}}));

@@ -1,0 +1,3 @@
+import Sidebar from '../../components/sidebar';
+
+export default function Page(){return <div className="shell"><Sidebar/><main className="main"><h1>Secure Vault</h1><p className="muted">Encrypted area for sensitive files and identity documents.</p><div className="grid"><div className="card"><b>AES-256 encryption</b><p className="muted">Action-ready module</p></div><div className="card"><b>Biometric unlock</b><p className="muted">Action-ready module</p></div><div className="card"><b>Protected preview</b><p className="muted">Action-ready module</p></div><div className="card"><b>Zero local plaintext</b><p className="muted">Action-ready module</p></div></div><br/></main></div>}

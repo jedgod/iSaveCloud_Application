@@ -1,0 +1,1 @@
+export default function Page(){return <><h1>Admin Overview</h1><div className="grid"><div className="card"><h3>Operational</h3><p>Admin controls, reports, and review queues.</p></div><div className="card"><h3>Compliance</h3><p>Audit-ready events and storage governance.</p></div></div></>}

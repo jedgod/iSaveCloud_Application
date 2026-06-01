@@ -1,0 +1,584 @@
+
+
+===== PAGE 1 =====
+8/1/2019 
+ 
+  
+ iSAVE CLOUD APP. DEV. SERIES  | JERRY GODWIN 
+i-Series 
+Dev. iSave Cloud Application Development 
+ 
+
+===== PAGE 2 =====
+Develop business proposal for iSave Cloud App 
+iSave Cloud Application Development 
+The iSave Cloud App is a revolutionary mobile application designed to enhance the security 
+and recovery process of lost or stolen smartphones. By leveraging cloud technology, the app 
+securely stores vital phone information such as IMEI/ ESN/Serial Numbers, allowing users to 
+safeguard their personal data and track their devices remotely. The app's features include real-
+time location tracking, auto -lock capabilities, and data protection mechanisms to prevent 
+unauthorized wiping of data. This proposal outlines the development, features, benefits, and 
+market potential of the iSave Cloud App. 
+ 
+Introduction 
+Smartphones have become an integral part of our daily lives, containing sensitive personal 
+and professional information. The loss or theft of a smartphone can lead to significant data 
+breaches and personal security risks. The iSave Cloud App aims to address these concerns by 
+providing a robust solution for phone security and recovery. 
+ 
+Objectives 
+a. To develop a secure cloud -based application for storing and retrieving phone 
+IMEI/ESN/Serial Numbers. 
+b. To enable users to track the real-time location of their lost or stolen devices. 
+c. To provide a remote auto-lock feature to prevent unauthorized access to the phone. 
+d. To safeguard personal data by preventing the phone from being formatted or wiped. 
+ 
+Features 
+a. Secure Data Storage: The app will securely store the phone's IMEI/Serial Number and 
+other vital details in the cloud. 
+b. Real-Time Tracking: Users can track the current location of their device on a map 
+interface. 
+c. Remote Auto-Lock: The app allows users to lock their phone remotely, rendering it 
+inaccessible to unauthorized users. 
+d. Data Protection: The app prevents the phone from being factory reset or data wiped 
+without the user's permission. 
+e. User-Friendly Interface: The app will have an intuitive design for ease of use. 
+f. Cross-Platform Compatibility: The app will be compatible with both Android and iOS 
+devices. 
+ 
+Market Analysis 
+The global smartphone user base is vast, with billions of active devices. The increasing rate 
+of phone thefts and losses creates a significant market for security solutions like the iSave 
+Cloud App. The app targets smartphone users who are concerned about the security of their 
+devices and data. 
+ 
+Competitive Advantage 
+While there are existing solutions in the market, the iSave Cloud App differentiates itself by 
+offering a comprehensive suite of security features tailored to the needs of modern 
+smartphone users. The app's unique selling proposition lies in its ability to prevent data 
+wiping, a feature not commonly found in competitors' offerings. 
+ 
+  
+
+===== PAGE 3 =====
+Development Plan 
+a. Research and Development: Conduct market research and finalize the app's feature 
+set. 
+b. Design: Create wireframes and design the user interface. 
+c. Development: Develop the app for both Android and iOS platforms. 
+d. Testing: Conduct rigorous testing to ensure security and functionality. 
+e. Launch: Release the app on Google Play Store and Apple App Store. 
+f. Marketing: Implement a marketing strategy to promote the app to the target audience. 
+ 
+Budget 
+The budget will cover costs associated with development, design, testing, marketing, and 
+ongoing maintenance. A detailed financial plan will be provided upon request. 
+ 
+The iSave Cloud App represents a significant opportunity to address the growing concern of 
+smartphone security and data protection. With its innovative features and strong market 
+potential, the app is poised to become a leading solution in the mobile security space. We 
+invite investors and partners to join us in bringing this vision to life and making a tangible 
+impact on the safety and security of smartphone users worldwide. 
+ 
+Note: 
+-Double check for IMEI # during registration 
+-new SIM recognition & to auto send sim #/information 
+-Unique code for authentication/recognition 
+-automatic copy contact #s 
+-One-time code (#) unlock/secret access to unlock access to the functionality of the system 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+
+===== PAGE 4 =====
+ 
+ 
+iSave Cloud App plans to address the issue of smartphone theft and data security 
+The iSave Cloud App addresses the issue of smartphone theft and data security through 
+several key features and strategies: 
+a. Secure Data Storage: The app securely stores the phone's IMEI/Serial Number and 
+other vital details in the cloud. This ensures that even if the physical device is stolen, 
+the owner can still access the phone's unique identifiers, which are crucial for tracking 
+and recovery. 
+b. Real-Time Tracking: Users can track the current location of their device on a map 
+interface. This feature allows the owner to pinpoint the location of the stolen phone, 
+which can be invaluable for law enforcement in recovering the device. 
+c. Remote Auto-Lock: The app allows users to lock their phone remotely, rendering it 
+inaccessible to unauthorized users. This feature is activated once the user confirms 
+that their phone has been lost or stolen, preventing the thief from accessing personal 
+data or using the device. 
+d. Data Protection: The app prevents the phone from being factory reset or data wiped 
+without the user's permission. This is a critical feature as it ensures that even if the 
+thief attempts to erase the device to bypass security measures, the data remains 
+protected. 
+e. User-Friendly Interface: The app is designed with an intuitive user interface to make 
+it easy for users to access its security features quickly and efficiently. 
+f. Cross-Platform Compatibility: The app will be compatible with both Android and iOS 
+devices, covering a wide range of smartphone users and ensuring that the security 
+solution is accessible to the majority of the market. 
+ 
+By combining these features, the iSave Cloud App provides a comprehensive solution that 
+not only helps in the recovery of lost or stolen smartphones but also ensures the security of 
+the user's personal data. This approach aims to give users peace of mind and a higher chance 
+of recovering their devices without compromising their sensitive information. 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+
+===== PAGE 5 =====
+ 
+ 
+iSave Cloud App Technical Development (High Level) 
+Developing a technical specification for the iSave Cloud App involves outlining the 
+architecture, technology stack, features, security measures, and development milestones. 
+Below is a detailed technical development plan for the iSave Cloud App: 
+ 
+1. Requirements Analysis 
+Functional Requirements: 
+  - User account management 
+  - Device registration and IMEI/ESN/Serial Number storage 
+  - Real-time location tracking 
+  - Remote auto-lock feature 
+  - Data protection against unauthorized wiping 
+  - Push notifications for device status 
+  - Cross-platform compatibility (iOS, Android) 
+ 
+Non-Functional Requirements: 
+  - High availability and reliability 
+  - Scalability to support a growing user base 
+  - Data encryption for secure storage and transmission 
+  - Compliance with data protection regulations (e.g., GDPR, CCPA) 
+  - User-friendly interface design 
+ 
+2. Architecture 
+Client-Side: 
+  - Native mobile applications for iOS and Android using Swift and Kotlin, respectively. 
+  - Responsive design for different screen sizes and resolutions. 
+ 
+Server-Side: 
+  - Cloud-based backend using AWS, Azure, or Google Cloud Platform. 
+  - RESTful API services for communication between the client and server. 
+  - Database for storing user and device information (e.g., PostgreSQL, MongoDB). 
+ 
+Data Storage: 
+  - Encrypted storage for sensitive information. 
+  - Regular backups and disaster recovery plan. 
+ 
+3. Technology Stack 
+Frontend: 
+  - Swift for iOS app development 
+  - Kotlin for Android app development 
+  - React Native (optional for cross-platform development) 
+ 
+Backend: 
+  - Node.js/Express.js or Python/Django for server-side logic 
+  - AWS Lambda or Google Cloud Functions for serverless architecture 
+  - Database technology (e.g., PostgreSQL, MongoDB) 
+
+===== PAGE 6 =====
+ 
+Cloud Services: 
+  - AWS, Azure, or Google Cloud for hosting and serverless infrastructure 
+  - Cloud storage services for data backup 
+ 
+APIs: 
+  - Google Maps API for real-time location tracking 
+  - Push notification services (e.g., Firebase Cloud Messaging) 
+4. Security Measures 
+Data Encryption: 
+  - SSL/TLS for data in transit 
+  - AES encryption for data at rest 
+ 
+Authentication: 
+  - OAuth 2.0 and OpenID Connect for secure authentication 
+  - Two-factor authentication (2FA) for enhanced security 
+ 
+Authorization: 
+  - Role-based access control (RBAC) to restrict access to certain features 
+ 
+Compliance: 
+  - Adherence to data protection regulations 
+  - Regular security audits and penetration testing 
+ 
+5. Development Milestones 
+a. Project Setup: 
+   - Establish development environment 
+   - Set up version control (e.g., Git) 
+   - Initialize cloud infrastructure 
+b. Backend Development: 
+   - Develop server-side logic 
+   - Implement API endpoints 
+   - Set up database schema 
+c. Frontend Development: 
+   - Design and develop user interface 
+   - Integrate with backend APIs 
+   - Implement platform-specific features 
+d. Testing: 
+   - Unit testing for individual components 
+   - Integration testing for API endpoints 
+   - User Acceptance Testing (UAT) for overall functionality 
+e. Deployment: 
+   - Configure CI/CD pipelines 
+   - Deploy backend services and databases 
+   - Release mobile applications to respective app stores 
+f. Post-Launch: 
+   - Monitor application performance 
+   - Gather user feedback for improvements 
+   - Plan and execute regular updates and maintenance 
+ 
+
+===== PAGE 7 =====
+6. Maintenance and Support 
+- Bug Fixing: 
+  - Regular updates to address any issues 
+ 
+- Feature Updates: 
+  - Continuous development of new features based on user feedback 
+ 
+- Technical Support: 
+  - Provide user support through various channels (e.g., email, chat) 
+ 
+- Documentation: 
+  - Maintain comprehensive documentation for users and developers 
+ 
+Mobile Phone Serial Codes/Numbers  
+Mobile phone motherboards typically have several types of serial codes or numbers 
+embedded in them for identification, tracking, and warranty purposes. These include: 
+ 
+1. IMEI (International Mobile Equipment Identity): 
+   - The IMEI is a unique number to identify 3GPP (i.e., GSM) and iDEN mobile phones, as 
+well as some satellite phones. 
+   - It is usually a 15-digit number and can be found printed on the phone's packaging, battery, 
+or by dialing *#06# on the phone. 
+   - The IMEI is used to identify the device in a mobile network and can be used to stop a 
+stolen phone from accessing the network. 
+ 
+2. MEID (Mobile Equipment Identifier): 
+   - The MEID is a globally unique number for identifying 3GPP2 (i.e., CDMA) mobile 
+phones. 
+   - It is a hexadecimal number 56 bits long, usually represented as 14 digits or 10 
+hexadecimal digits. 
+   - The MEID can be converted to an ESN (Electronic Serial Number) for backward 
+compatibility with older CDMA networks. 
+ 
+3. Serial Number: 
+   - This is a unique identifier assigned by the manufacturer. 
+   - It is different from the IMEI or MEID and is used by the manufacturer for warranty 
+claims, repairs, and tracking. 
+   - The serial number can often be found in the phone's settings menu under "About phone" 
+or similar. 
+ 
+4. ESN (Electronic Serial Number): 
+   - The ESN was used in older CDMA networks to identify mobile phones. 
+   - It has largely been replaced by the MEID but may still be found on older devices. 
+   - The ESN is a 32-bit number expressed as an 8-digit hexadecimal number. 
+ 
+5. ICCID (Integrated Circuit Card Identifier): 
+   - This is not a number embedded on the motherboard but rather on the SIM card. 
+   - It is a unique identifier for the SIM card and can be used to identify the mobile 
+subscription. 
+
+===== PAGE 8 =====
+ 
+6. PCBA (Printed Circuit Board Assembly) Number: 
+   - This number identifies the specific version of the motherboard and is used internally by 
+manufacturers for quality control and manufacturing purposes. 
+ 
+Note: 
+These numbers are critical for various reasons, including preventing the use of stolen phones 
+on mobile networks, providing customer support, and ensuring that the correct parts are used 
+during repairs. They are often etched, printed, or laser -marked onto the motherboard or other 
+components of the phone. 
+ 
+Example Codes 
+// Android example in Kotlin 
+import android.app.admin.DeviceAdminReceiver 
+import android.app.admin.DevicePolicyManager 
+import android.content.ComponentName 
+import android.content.Context 
+import android.os.Build 
+import android.widget.Toast 
+ 
+class DeviceAdminSample : DeviceAdminReceiver() { 
+ 
+    companion object { 
+        fun lockDevice(context: Context) { 
+            val devicePolicyManager = 
+context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager 
+            val componentName = ComponentName(context, DeviceAdminSample::class.java) 
+ 
+            if (devicePolicyManager.isAdminActive(componentName)) { 
+                // Only lock if the admin is active 
+                devicePolicyManager.lockNow() 
+                Toast.makeText(context, "Device locked!", Toast.LENGTH_SHORT).show() 
+            } else { 
+                Toast.makeText(context, "Not an admin", Toast.LENGTH_SHORT).show() 
+            } 
+        } 
+ 
+        fun registerDevice(context: Context) { 
+            val devicePolicyManager = 
+context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager 
+            val componentName = ComponentName(context, DeviceAdminSample::class.java) 
+ 
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && 
+!devicePolicyManager.isAdminActive(componentName)) { 
+                val intent = 
+DevicePolicyManager.createAdminAccessRequestIntent(componentName) 
+                context.startActivity(intent) 
+            } 
+
+===== PAGE 9 =====
+        } 
+    } 
+} 
+ 
+// Usage 
+// Register the device with the DeviceAdminSample as the admin 
+DeviceAdminSample.registerDevice(this) 
+ 
+// Lock the device if the DeviceAdminSample is active 
+DeviceAdminSample.lockDevice(this) 
+ 
+Example iOS 
+For iOS devices, Apple provides a framework called Mobile Device Management (MDM) 
+that allows third-party applications to manage devices and enforce security policies. 
+However, MDM is typically used in an enterprise setting and requires the device to be 
+enrolled in an MDM solution. As an individual developer or a small organization, you may 
+not have access to MDM unless you are part of an enterprise or education program with 
+Apple. 
+high-level using MDM to lock an iOS device and prevent data wiping: 
+a. MDM Solution : First, you need an MDM solution. This could be a service you 
+subscribe to or a custom solution you develop that adheres to the MDM protocol. 
+b. Device Enrollment: The iOS device must be enrolled in your MDM solution. This 
+often requires the user to initiate the enrollment process through a profile downloaded 
+from a secure website or by using the Apple Device Enrollment Program (DEP) for 
+automatic enrollment of devices. 
+c. Push Notifications: MDM uses push notifications to communicate with enrolled 
+devices. You will need to set up an Apple Push Notification service (APNs) certificate 
+to enable this communication. 
+d. MDM Commands: Once enrolled, you can send MDM commands to the device. To 
+lock the device, you would send a Lock Command with a passcode that you set. This 
+command can also include a message that is displayed on the lock screen. 
+e. Data Protection: To prevent data wiping, you can set MDM policies that restrict the 
+user from performing a factory reset or erasing data without the passcode. 
+f. Server-Side Logic : Your server- side logic would manage the device records, track 
+their status, and send appropriate MDM commands based on triggers such as a reported 
+theft or a request to lock the device. 
+ 
+// Assume we have an MDM server set up and the device is enrolled 
+// also need to have the necessary APNs certificate and device tokens for push notifications 
+ 
+// Send a lock command to the device 
+func sendLockCommand(deviceToken: String, message: String, passcode: String) { 
+    // Create the MDM lock command payload 
+    let commandPayload: [String: Any] = [ 
+        "command": "Lock", 
+        "message": message, 
+        "passcode": passcode 
+
+===== PAGE 10 =====
+    ] 
+     
+    // Send the command to the device via APNs 
+    sendAPNsNotification(deviceToken: deviceToken, payload: commandPayload) 
+} 
+ 
+// Send an APNs notification to the device 
+func sendAPNsNotification(deviceToken: String, payload: [String: Any]) { 
+    // Use the APNs certificate to authenticate and send the notification 
+    // This involves creating an APNs connection, creating the notification with the payload, 
+and sending it 
+} 
+ 
+Outline/Approach implementing (Android and iOS) application,  
+This could vary based on the specific requirements and APIs available for each platform . 
+Some high-level implementation for Android and iOS: 
+ 
+Android Implementation: 
+1. Device Locking: (java) 
+// Lock the device using DevicePolicyManager 
+DevicePolicyManager devicePolicyManager = (DevicePolicyManager) 
+getSystemService(Context.DEVICE_POLICY_SERVICE); 
+ComponentName componentName = new ComponentName(context, 
+DeviceAdminReceiver.class); 
+if (devicePolicyManager.isAdminActive(componentName)) { 
+    devicePolicyManager.lockNow(); 
+} else { 
+    // Request device admin permission from the user 
+    Intent intent = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN); 
+    intent.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, componentName); 
+    startActivityForResult(intent, REQUEST_CODE_ENABLE_ADMIN); 
+} 
+2. Find My Phone Feature: (java) 
+// Use LocationManager to get device location 
+LocationManager locationManager = (LocationManager) 
+getSystemService(Context.LOCATION_SERVICE); 
+
+===== PAGE 11 =====
+Location lastKnownLocation = 
+locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER); 
+ 
+if (lastKnownLocation != null) { 
+    double latitude = lastKnownLocation.getLatitude(); 
+    double longitude = lastKnownLocation.getLongitude(); 
+    // Display the location on a map or send it to a server 
+} 
+iOS Implementation: (swift) 
+1. Device Locking: 
+// Lock the device using MDM (Mobile Device Management) command 
+// Requires MDM profile installed on the device 
+let lockCommand = MDMCommandLockDevice() 
+MDMService.shared.sendCommand(lockCommand) { result in 
+    switch result { 
+    case .success: 
+        // Device locked successfully 
+    case .failure(let error): 
+        // Handle error 
+    } 
+} 
+2. Find My Phone Feature: (swift) 
+// Use CoreLocation framework to get the device location 
+let locationManager = CLLocationManager() 
+locationManager.delegate = self 
+locationManager.requestWhenInUseAuthorization() 
+locationManager.startUpdatingLocation() 
+func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: 
+[CLLocation]) { 
+    if let location = locations.last { 
+        let latitude = location.coordinate.latitude 
+
+===== PAGE 12 =====
+        let longitude = location.coordinate.longitude 
+        // Display the location on a map or send it to a server 
+    } 
+}  
+ 
+ 
+
+
+===== PAGE 13 =====
+ 
+
+
+===== PAGE 14 =====
+ 
+ 
+ Software Development & Implementation Manual 
+Developing the iSave Cloud App involves using various software and tools at different stages 
+of the development process. Below is a list of tools and steps to use at each level: 
+ 
+1. Idea and Conceptualization 
+- Mind Mapping Tools: XMind, MindMeister 
+- Project Management: Trello, Asa- Use mind mapping tools to brainstorm and outline the 
+app's features and requirements. 
+Steps: 
+- Set up project management software to track tasks and milestones. 
+ 
+2. Planning 
+- Wireframing: Balsamiq, Moqups 
+- Prototyping: InVision, Marvel 
+ 
+Steps: 
+- Create wireframes to visualize the app's layout and user flow. 
+- Develop interactive prototypes to demonstrate the app's functionality and gather feedback. 
+ 
+3. Design 
+- UI/UX Design: Sketch, Adobe XD, Figma 
+- Graphics and Icons: Adobe Illustrator, Photoshop 
+ 
+Steps: 
+- Design the app's user interface and user experience using UI/UX design tools. 
+- Create graphics, icons, and other visual elements to enhance the app's design. 
+ 
+4. Development 
+- Frontend Development: 
+
+
+===== PAGE 15 =====
+  - iOS: Xcode with Swift or Objective-C 
+  - Android: Android Studio with Kotlin or Java 
+  - Cross-Platform: React Native, Flutter, Xamarin 
+- Backend Development: 
+  - Languages: Node.js, Ruby, Python 
+  - Frameworks: Express.js, Ruby on Rails, Django 
+  - Database: MongoDB, PostgreSQL, MySQL 
+  - Cloud Services: AWS, Google Cloud, Azure 
+- APIs: 
+  - API Development: Postman, Swagger 
+  - Third-Party APIs: Google Maps API, Twilio API 
+ 
+Steps: 
+- Set up the development environment with the necessary IDEs and SDKs. 
+- Develop the frontend interface for both iOS and Android or use cross-platform tools. 
+- Build the backend services, including server-side logic, APIs, and database integration. 
+- Use API development tools to test and document the APIs. 
+- Integrate third-party APIs for additional functionality. 
+ 
+5. Testing 
+- Unit Testing: Jest, Mocha 
+- Integration Testing: TestComplete, SoapUI 
+- UI/UX Testing: UsabilityTools, UserTesting, Figma Mirror 
+- Performance Testing: LoadRunner, JMeter 
+- Security Testing: OWASP ZAP, Burp Suite 
+ 
+Steps: 
+- Write and run unit tests to validate individual components. 
+- Perform integration testing to ensure different parts of the app work together. 
+- Conduct UI/UX testing to evaluate the app's design and user experience. 
+- Execute performance testing to assess the app's speed and stability. 
+- Carry out security testing to identify and fix vulnerabilities. 
+ 
+6. Deployment 
+- App Distribution: 
+  - iOS: Apple Developer Account, TestFlight 
+  - Android: Google Developer Console 
+- Continuous Integration/Continuous Deployment (CI/CD): Jenkins, Travis CI, CircleCI 
+ 
+Steps: 
+- Prepare the app for submission to the App Store and Google Play. 
+- Set up CI/CD pipelines for automated testing and deployment. 
+ 
+7. Post-Launch 
+- Monitoring and Analytics: Google Analytics, Firebase 
+- Feedback Collection: Apptentive, SurveyMonkey 
+- App Store Optimization (ASO): Sensor Tower, Mobile Action 
+Steps: 
+- Implement analytics tools to track user engagement and app performance. 
+- Collect user feedback to identify areas for improvement. 
+
+===== PAGE 16 =====
+- Optimize the app's listing on app stores to improve visibility and downloads. 
+ 
+8. Iterate 
+- Version Control: Git, GitHub, Bitbucket 
+- Agile Project Management: JIRA, Pivotal Tracker 
+ 
+Steps: 
+ - Use version control systems to manage code changes and collaborate with team members. 
+- Employ agile project management tools to plan and track new features and updates. 
+ 
+Note: 
+This list provides a comprehensive overview of the tools and steps involved in developing the 
+iSave Cloud App. The specific choice of tools may vary based on the development team's 
+preferences, the app's requirements, and the target platforms. 
+ 
+ 

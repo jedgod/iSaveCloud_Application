@@ -1,0 +1,3 @@
+import Sidebar from '../../components/sidebar';
+
+export default function Page(){return <div className="shell"><Sidebar/><main className="main"><h1>Shared Links</h1><p className="muted">Create expiring secure links with view/download permissions.</p><div className="grid"><div className="card"><b>Tax folder expires 7 days</b><p className="muted">Action-ready module</p></div><div className="card"><b>Project files read-only</b><p className="muted">Action-ready module</p></div><div className="card"><b>Client docs password protected</b><p className="muted">Action-ready module</p></div><div className="card"><b>Photo album public link</b><p className="muted">Action-ready module</p></div></div><br/></main></div>}

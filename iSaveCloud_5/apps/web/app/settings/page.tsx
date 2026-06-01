@@ -1,0 +1,2 @@
+import { Shell, PageTitle, Card } from "@/components/shell";
+export default function Settings(){return <Shell><PageTitle title="Account Settings" subtitle="Profile, preferences and account controls."/><Card><div className="grid gap-3 max-w-xl"><input placeholder="Display name" className="rounded-xl border p-3"/><input placeholder="Email" className="rounded-xl border p-3"/><button className="rounded-xl bg-blue-600 px-4 py-3 text-white">Save Changes</button></div></Card></Shell>}

@@ -1,0 +1,1 @@
+import { api } from '../../../services/api/http';export const authService={login:(email:string,password:string)=>api('/auth/login',{method:'POST',body:JSON.stringify({email,password})}),register:(name:string,email:string,password:string)=>api('/auth/register',{method:'POST',body:JSON.stringify({name,email,password})})};

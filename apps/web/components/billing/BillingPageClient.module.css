@@ -1,0 +1,69 @@
+.noFade {
+  opacity: 1 !important;
+  filter: none !important;
+}
+
+.readableOutlineButton {
+  color: #0b1f4f !important;
+  border-color: #5d78a8 !important;
+  background: #ffffff !important;
+}
+
+.readableOutlineButton:hover,
+.readableOutlineButton:focus-visible {
+  color: #0b1f4f !important;
+  background: #e8f0ff !important;
+}
+
+.currentPlanButton {
+  color: #0a3b8a !important;
+  border-color: #1f4ea3 !important;
+  background: #f8fbff !important;
+}
+
+.currentPlanButton:hover,
+.currentPlanButton:focus-visible {
+  color: #0a3b8a !important;
+  background: #eef4ff !important;
+}
+
+.contactSalesSecondary {
+  color: #0a3b8a !important;
+  border-color: #1f4ea3 !important;
+  background: #f8fbff !important;
+}
+
+.contactSalesSecondary:hover,
+.contactSalesSecondary:focus-visible {
+  color: #0a3b8a !important;
+  background: #eef4ff !important;
+}
+
+.contactSalesPrimary {
+  color: #ffffff !important;
+}
+
+.contactSalesPrimary:hover,
+.contactSalesPrimary:focus-visible {
+  color: #ffffff !important;
+}
+
+.planHeading {
+  color: #0b1f4f !important;
+}
+
+.planPrice {
+  color: #0b1f4f !important;
+}
+
+.planPriceSub {
+  color: #29477a !important;
+}
+
+.sectionHeading {
+  color: #0b1f4f !important;
+}
+
+.sectionItemTitle {
+  color: #0b1f4f !important;
+}

@@ -1,0 +1,1 @@
+{"name":"@isavecloud/api","scripts":{"dev":"node src/main.js"},"dependencies":{"express":"latest","cors":"latest","jsonwebtoken":"latest","bcryptjs":"latest"},"devDependencies":{}}

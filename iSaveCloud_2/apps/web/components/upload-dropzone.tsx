@@ -1,0 +1,1 @@
+export default function UploadDropzone(){return <div className="card" style={{borderStyle:'dashed',textAlign:'center'}}><h3>Upload Center</h3><p className="muted">Drag files here or choose documents from your device.</p><button className="btn">Choose Files</button></div>}

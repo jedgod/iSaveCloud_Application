@@ -1,0 +1,17 @@
+{
+  "title": "iSaveCloud Platform",
+  "panels": [
+    {
+      "title": "API Health",
+      "type": "stat"
+    },
+    {
+      "title": "Request Rate",
+      "type": "timeseries"
+    },
+    {
+      "title": "Storage Used",
+      "type": "gauge"
+    }
+  ]
+}

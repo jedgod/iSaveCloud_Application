@@ -1,0 +1,39 @@
+{
+  "index_patterns": [
+    "isavecloud-files-*"
+  ],
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 1
+    },
+    "mappings": {
+      "properties": {
+        "fileId": {
+          "type": "keyword"
+        },
+        "ownerId": {
+          "type": "keyword"
+        },
+        "organizationId": {
+          "type": "keyword"
+        },
+        "name": {
+          "type": "text"
+        },
+        "summary": {
+          "type": "text"
+        },
+        "ocrText": {
+          "type": "text"
+        },
+        "tags": {
+          "type": "keyword"
+        },
+        "createdAt": {
+          "type": "date"
+        }
+      }
+    }
+  }
+}

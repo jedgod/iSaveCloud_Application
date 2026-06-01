@@ -1,0 +1,1 @@
+{"name":"@isavecloud/validation","version":"1.0.0","private":true,"dependencies":{"zod":"^3.24.1"},"main":"src/index.ts"}

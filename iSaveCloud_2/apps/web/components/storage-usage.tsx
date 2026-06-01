@@ -1,0 +1,1 @@
+export default function StorageUsage(){return <div className="card"><b>Storage Usage</b><p className="muted">78.4 GB of 250 GB used</p><div style={{height:10,background:'#e2e8f0',borderRadius:999}}><div style={{height:10,width:'31%',background:'#2563eb',borderRadius:999}} /></div></div>}

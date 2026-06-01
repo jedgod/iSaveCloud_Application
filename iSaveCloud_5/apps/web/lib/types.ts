@@ -1,0 +1,10 @@
+export type User = { id: string; name: string; email: string; role?: string; storageUsed?: number; storageLimit?: number };
+export type AuthResponse = { accessToken: string; refreshToken: string; user: User };
+export type FileItem = { id: string; name: string; type: "FILE" | "FOLDER"; size?: number; mimeType?: string; updatedAt?: string; starred?: boolean };
+export type VaultItem = { id: string; title: string; type: string; maskedValue?: string; updatedAt?: string };
+export type Device = { id: string; name: string; platform: string; trusted: boolean; lastSeenAt?: string };
+export type SharedLink = { id: string; fileName: string; url: string; expiresAt?: string; downloads?: number };
+export type Plan = { id: string; name: string; price: number; storageGb: number; features: string[] };
+export type Subscription = { plan: string; status: string; renewsAt?: string; storageLimitGb: number };
+export type BackupJob = { id: string; source: string; status: string; schedule: string; lastRunAt?: string };
+export type SecuritySettings = { mfaEnabled: boolean; loginAlerts: boolean; trustedDeviceOnly: boolean };

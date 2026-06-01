@@ -1,0 +1,76 @@
+Merged iSaveCloud Variant Page Diagnosis
+Generated: 2026-05-25
+
+Scope
+- Audited iSaveCloud* variant folders only.
+- Excluded the root apps/web app.
+- Classified page files under apps/web/app by these exact patterns:
+  - empty
+  - re-export-only
+  - placeholder-only / no-real-page-logic
+
+Summary
+- empty pages: none found
+- re-export-only pages: none found
+- placeholder-only / no-real-page-logic pages: found in 4 variants
+
+Variants With Placeholder-Only Pages
+
+iSaveCloud
+- iSaveCloud/apps/web/app/backup/page.tsx
+- iSaveCloud/apps/web/app/billing/page.tsx
+- iSaveCloud/apps/web/app/devices/page.tsx
+- iSaveCloud/apps/web/app/files/page.tsx
+- iSaveCloud/apps/web/app/location/page.tsx
+- iSaveCloud/apps/web/app/login/page.tsx
+- iSaveCloud/apps/web/app/recovery-report/page.tsx
+- iSaveCloud/apps/web/app/register/page.tsx
+- iSaveCloud/apps/web/app/settings/page.tsx
+- iSaveCloud/apps/web/app/sharing/page.tsx
+- iSaveCloud/apps/web/app/theft-mode/page.tsx
+- iSaveCloud/apps/web/app/vault/page.tsx
+
+iSaveCloud-n
+- iSaveCloud-n/apps/web/app/backup/page.tsx
+- iSaveCloud-n/apps/web/app/billing/page.tsx
+- iSaveCloud-n/apps/web/app/devices/page.tsx
+- iSaveCloud-n/apps/web/app/files/page.tsx
+- iSaveCloud-n/apps/web/app/location/page.tsx
+- iSaveCloud-n/apps/web/app/login/page.tsx
+- iSaveCloud-n/apps/web/app/recovery-report/page.tsx
+- iSaveCloud-n/apps/web/app/register/page.tsx
+- iSaveCloud-n/apps/web/app/settings/page.tsx
+- iSaveCloud-n/apps/web/app/sharing/page.tsx
+- iSaveCloud-n/apps/web/app/theft-mode/page.tsx
+- iSaveCloud-n/apps/web/app/vault/page.tsx
+
+iSaveCloud-n1
+- iSaveCloud-n1/apps/web/app/backup/page.tsx
+- iSaveCloud-n1/apps/web/app/billing/page.tsx
+- iSaveCloud-n1/apps/web/app/files/page.tsx
+- iSaveCloud-n1/apps/web/app/location/page.tsx
+- iSaveCloud-n1/apps/web/app/settings/page.tsx
+- iSaveCloud-n1/apps/web/app/sharing/page.tsx
+- iSaveCloud-n1/apps/web/app/vault/page.tsx
+
+iSaveCloud_gap_identified_pack-n2
+- iSaveCloud_gap_identified_pack-n2/apps/web/app/backup/page.tsx
+- iSaveCloud_gap_identified_pack-n2/apps/web/app/billing/page.tsx
+- iSaveCloud_gap_identified_pack-n2/apps/web/app/files/page.tsx
+- iSaveCloud_gap_identified_pack-n2/apps/web/app/location/page.tsx
+- iSaveCloud_gap_identified_pack-n2/apps/web/app/settings/page.tsx
+- iSaveCloud_gap_identified_pack-n2/apps/web/app/sharing/page.tsx
+- iSaveCloud_gap_identified_pack-n2/apps/web/app/vault/page.tsx
+
+Variants With No Matches Under This Diagnosis
+- iSaveCloud_2
+- iSaveCloud_5
+- iSaveCloud_backend_server_wire_pack
+- iSaveCloud_enterprise
+- iSaveCloud_enterprise_4
+- iSaveCloud_final_left_pack
+- iSaveCloud_final_platform_extension_pack
+- iSaveCloud_next_code_phase_pack
+
+Important Caveat
+- Some of the variants listed as having no matches still contain very thin or minimal pages, but not the exact empty, re-export, or placeholder-only patterns used in this diagnosis.

@@ -1,0 +1,1 @@
+export default function Register(){return <main className="main"><div className="card" style={{maxWidth:460,margin:'60px auto'}}><h1>Create Account</h1><input placeholder="Full name"/><input placeholder="Email"/><input placeholder="Password" type="password"/><button className="btn">Create secure account</button></div></main>}

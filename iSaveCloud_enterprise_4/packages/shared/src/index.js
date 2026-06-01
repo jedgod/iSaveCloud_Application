@@ -1,0 +1,11 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.shareLinkSchema = exports.createFolderSchema = exports.registerSchema = exports.loginSchema = exports.fileVisibility = exports.plans = exports.roles = void 0;
+const zod_1 = require("zod");
+exports.roles = ['OWNER', 'ADMIN', 'MEMBER', 'VIEWER', 'SUPPORT'];
+exports.plans = ['FREE', 'PLUS', 'FAMILY', 'BUSINESS', 'ENTERPRISE'];
+exports.fileVisibility = ['PRIVATE', 'SHARED', 'PUBLIC_LINK'];
+exports.loginSchema = zod_1.z.object({ email: zod_1.z.string().email(), password: zod_1.z.string().min(8) });
+exports.registerSchema = exports.loginSchema.extend({ name: zod_1.z.string().min(2) });
+exports.createFolderSchema = zod_1.z.object({ name: zod_1.z.string().min(1), parentId: zod_1.z.string().optional() });
+exports.shareLinkSchema = zod_1.z.object({ fileId: zod_1.z.string(), expiresAt: zod_1.z.string().optional(), password: zod_1.z.string().optional(), allowDownload: zod_1.z.boolean().default(true) });

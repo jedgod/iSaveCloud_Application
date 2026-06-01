@@ -1,0 +1,4 @@
+import * as FileSystem from "expo-file-system";
+import { api } from "../../services/api/http";
+import type { FileItem } from "../../services/api/types";
+export const cloudService={ list:()=>api.get<FileItem[]>("/files"), createFolder:(name:string)=>api.post<FileItem>("/files/folders",{name}), remove:(id:string)=>api.delete(`/files/${id}`), async uploadLocal(uri:string,name:string,mimeType="application/octet-stream"){ const info=await FileSystem.getInfoAsync(uri,{size:true}); const presign=await api.post<{uploadUrl:string;fileId:string;storageKey:string}>("/uploads/presign",{name,mimeType,size:info.exists && 'size' in info ? info.size : 0}); await FileSystem.uploadAsync(presign.uploadUrl,uri,{httpMethod:"PUT",uploadType:FileSystem.FileSystemUploadType.BINARY_CONTENT,headers:{"Content-Type":mimeType}}); return api.post<FileItem>("/uploads/complete",{fileId:presign.fileId,storageKey:presign.storageKey}); } };

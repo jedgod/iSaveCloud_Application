@@ -1,0 +1,36 @@
+
+> @isavecloud/admin@1.0.0 build C:\Users\cj_wo\OneDrive\Desktop\iSaveCloudApp_FS_NATIVE\iSaveCloud_enterprise_4\apps\admin
+> next build
+
+   ▲ Next.js 15.5.18
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully in 16.0s
+   Skipping linting
+   Checking validity of types ...
+   Collecting page data ...
+   Generating static pages (0/10) ...
+   Generating static pages (2/10) 
+   Generating static pages (4/10) 
+   Generating static pages (7/10) 
+ ✓ Generating static pages (10/10)
+   Finalizing page optimization ...
+   Collecting build traces ...
+
+Route (app)                                 Size  First Load JS
+┌ ○ /                                      140 B         102 kB
+├ ○ /_not-found                            995 B         103 kB
+├ ○ /audit                                 140 B         102 kB
+├ ○ /billing                               140 B         102 kB
+├ ○ /files                                 140 B         102 kB
+├ ○ /security                              140 B         102 kB
+├ ○ /support                               140 B         102 kB
+└ ○ /users                                 140 B         102 kB
++ First Load JS shared by all             102 kB
+  ├ chunks/1403cfaa-6db8521358bcd91a.js  54.2 kB
+  ├ chunks/159-2398f495578bc26c.js       45.7 kB
+  └ other shared chunks (total)          1.96 kB
+
+
+○  (Static)  prerendered as static content
+

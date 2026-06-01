@@ -1,0 +1,53 @@
+generator client { provider = "prisma-client-js" }
+datasource db { provider = "postgresql" url = env("DATABASE_URL") }
+
+enum DeviceRegistrationStatus { DRAFT READY REGISTERED REJECTED }
+enum IdType { GOVERNMENT_ID SCHOOL_ID PASSPORT BIRTH_CERTIFICATE }
+
+model DeviceRegistration {
+  id                String   @id @default(cuid())
+  deviceId          String   @unique
+  secretCodeHash    String
+  fullName          String
+  email             String
+  phone             String?
+  passportPhotoUrl  String?
+  address           String
+  city              String?
+  state             String?
+  country           String
+  deviceNickname    String
+  brandModel        String
+  osTypeVersion     String
+  imei              String?
+  esn               String?
+  serial            String?
+  yearProduced      Int?
+  receiptUrl        String?
+  storeName         String?
+  datePurchased     DateTime?
+  warrantyExpiry    DateTime?
+  trackingEnabled   Boolean  @default(false)
+  lockWipeEnabled   Boolean  @default(false)
+  encryptionEnabled Boolean  @default(true)
+  cloudQuotaGb      Int      @default(5)
+  healthScan        Json?
+  status            DeviceRegistrationStatus @default(READY)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  identifications   Identification[]
+}
+
+model Identification {
+  id              String @id @default(cuid())
+  registrationId  String
+  type            IdType
+  documentNumber  String
+  yearIssued      Int
+  expiryDate      DateTime?
+  frontUrl        String?
+  backUrl         String?
+  validated       Boolean @default(false)
+  registration    DeviceRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  @@unique([registrationId, type])
+}

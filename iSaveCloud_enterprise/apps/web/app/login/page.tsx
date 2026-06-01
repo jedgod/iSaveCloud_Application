@@ -1,0 +1,1 @@
+export default function Page(){return <><h1>Login</h1><div className="card"><input placeholder="Email"/><br/><br/><input placeholder="Password" type="password"/><br/><br/><button className="btn">Sign In</button></div></>}

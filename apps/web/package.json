@@ -1,0 +1,34 @@
+{
+  "name": "@isavecloud/web",
+  "private": true,
+  "version": "0.1.0",
+  "dependencies": {
+    "@hookform/resolvers": "^5.4.0",
+    "@isavecloud/shared": "file:../../packages/shared",
+    "@isavecloud/ui": "file:../../packages/ui",
+    "@types/leaflet": "^1.9.21",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^0.468.0",
+    "next": "^15.0.3",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-hook-form": "^7.76.1",
+    "react-leaflet": "^4.2.1",
+    "sonner": "^2.0.7",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.0",
+    "@types/node": "^22.9.0",
+    "@types/react": "^18.3.12",
+    "autoprefixer": "^10.5.0",
+    "postcss": "^8.5.15",
+    "tailwindcss": "^4.3.0",
+    "typescript": "^5.6.3"
+  },
+  "scripts": {
+    "dev": "node scripts/predev-port-guard.cjs && node scripts/pre-next-fs-guard.cjs && next dev -p 3800",
+    "build": "node scripts/pre-next-fs-guard.cjs && next build",
+    "start": "node scripts/pre-next-fs-guard.cjs && next start"
+  }
+}

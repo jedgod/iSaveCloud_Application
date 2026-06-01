@@ -1,0 +1,11 @@
+model Organization { id String @id @default(cuid()) name String slug String @unique plan String @default("FREE") createdAt DateTime @default(now()) updatedAt DateTime @updatedAt }
+model Team { id String @id @default(cuid()) organizationId String name String createdAt DateTime @default(now()) }
+model OrganizationMember { id String @id @default(cuid()) organizationId String userId String role OrgRole department String? createdAt DateTime @default(now()) @@unique([organizationId, userId]) }
+model SharedSpace { id String @id @default(cuid()) organizationId String name String createdAt DateTime @default(now()) }
+model DataRoom { id String @id @default(cuid()) organizationId String name String watermark Boolean @default(true) viewOnly Boolean @default(true) expiresAt DateTime? createdAt DateTime @default(now()) }
+model CollaborationComment { id String @id @default(cuid()) fileId String userId String body String createdAt DateTime @default(now()) }
+model IntegrationConnection { id String @id @default(cuid()) organizationId String? userId String provider IntegrationProvider accessTokenEnc String refreshTokenEnc String? status String @default("ACTIVE") createdAt DateTime @default(now()) }
+model UsageMeter { id String @id @default(cuid()) organizationId String? userId String? metric String quantity Int period String createdAt DateTime @default(now()) }
+model ZeroKnowledgeKeyRecord { id String @id @default(cuid()) userId String keyVersion String wrappedKey String algorithm String createdAt DateTime @default(now()) }
+enum OrgRole { OWNER ADMIN MANAGER MEMBER VIEWER }
+enum IntegrationProvider { GOOGLE_DRIVE DROPBOX ICLOUD ONEDRIVE BOX SLACK NOTION GITHUB ZOOM }

@@ -1,0 +1,5 @@
+"use client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Shell, PageTitle, Card } from "@/components/shell";
+import { settingsApi } from "@/lib/services";
+export default function Security(){const qc=useQueryClient(); const q=useQuery({queryKey:["security"],queryFn:settingsApi.security}); const m=useMutation({mutationFn:settingsApi.updateSecurity,onSuccess:()=>qc.invalidateQueries({queryKey:["security"]})}); const s=q.data; return <Shell><PageTitle title="Security Settings" subtitle="MFA, login alerts and trusted-device policy."/><Card><label className="flex justify-between py-3"><span>MFA Enabled</span><input type="checkbox" checked={!!s?.mfaEnabled} onChange={e=>m.mutate({mfaEnabled:e.target.checked})}/></label><label className="flex justify-between py-3"><span>Login alerts</span><input type="checkbox" checked={!!s?.loginAlerts} onChange={e=>m.mutate({loginAlerts:e.target.checked})}/></label><label className="flex justify-between py-3"><span>Trusted device only</span><input type="checkbox" checked={!!s?.trustedDeviceOnly} onChange={e=>m.mutate({trustedDeviceOnly:e.target.checked})}/></label></Card></Shell>}

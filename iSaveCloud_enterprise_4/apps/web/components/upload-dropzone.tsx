@@ -1,0 +1,1 @@
+export function UploadDropzone(){return <div className="card" style={{borderStyle:'dashed',textAlign:'center'}}><h3>Upload Center</h3><p className="muted">Drag files here or select files to upload with resumable storage intent.</p><button className="btn">Choose Files</button></div>}

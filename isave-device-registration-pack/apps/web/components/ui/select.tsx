@@ -1,0 +1,1 @@
+export function SimpleSelect({value,onChange,options}:{value:string;onChange:(v:string)=>void;options:string[]}){return <select value={value} onChange={e=>onChange(e.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-blue-500">{options.map(o=><option key={o} value={o}>{o}</option>)}</select>}

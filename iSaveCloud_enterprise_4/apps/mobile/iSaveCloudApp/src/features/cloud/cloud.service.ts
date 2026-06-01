@@ -1,0 +1,1 @@
+import { api } from '../../services/api/http';export const cloudService={list:()=>api('/files'),uploadIntent:(name:string,contentType:string)=>api('/files/upload-url',{method:'POST',body:JSON.stringify({name,contentType})})};

@@ -1,0 +1,80 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                String         @id @default(uuid())
+  name              String
+  email             String         @unique
+  passwordHash      String
+  avatar            String?
+  createdAt         DateTime       @default(now())
+  devices           Device[]
+  notifications     Notification[]
+  ownedFamilyGroups FamilyGroup[]  @relation("FamilyOwner")
+  familyGroups      FamilyGroup[]  @relation("FamilyMembers")
+}
+
+model Device {
+  id           String         @id @default(uuid())
+  deviceId     String         @unique // ISC-D-xxxxxx-yy
+  userId       String
+  name         String
+  brand        String?
+  model        String?
+  os           String?
+  imei         String?
+  serial       String?
+  health       Int            @default(100)
+  storageUsed  Int            @default(0)
+  storageTotal Int            @default(128)
+  locked       Boolean        @default(false)
+  lastSeen     DateTime       @default(now())
+  location     String?
+  latitude     Float?
+  longitude    Float?
+  status       String         @default("Healthy")
+  createdAt    DateTime       @default(now())
+
+  user         User           @relation(fields: [userId], references: [id])
+  activityLogs ActivityLog[]
+  familyGroups FamilyGroup[]  @relation("FamilyDevices")
+}
+
+model ActivityLog {
+  id        String   @id @default(uuid())
+  deviceId  String
+  event     String
+  type      String   // success, warning, info, location
+  timestamp DateTime @default(now())
+
+  device    Device   @relation(fields: [deviceId], references: [id])
+}
+
+model FamilyGroup {
+  id        String   @id @default(uuid())
+  name      String
+  ownerId   String
+  createdAt DateTime @default(now())
+
+  owner     User     @relation("FamilyOwner", fields: [ownerId], references: [id])
+  members   User[]   @relation("FamilyMembers")
+  devices   Device[] @relation("FamilyDevices")
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  title     String
+  message   String
+  type      String   // alert, info, success, warning
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id])
+}

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "iSaveCloud Desktop",
+  "version": "1.0.0",
+  "identifier": "com.isavecloud.desktop",
+  "build": {
+    "beforeDevCommand": "vite --host 127.0.0.1",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeBuildCommand": "vite build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{"title": "iSaveCloud Desktop", "width": 1100, "height": 760}],
+    "security": {"csp": "default-src 'self'; img-src 'self' asset: https: data:; connect-src 'self' https: http://localhost:* ws://localhost:*"}
+  }
+}

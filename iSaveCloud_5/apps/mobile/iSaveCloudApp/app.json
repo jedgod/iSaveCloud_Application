@@ -1,0 +1,1 @@
+{ "expo": { "name": "iSaveCloud", "slug": "isavecloud", "scheme": "isavecloud", "plugins": ["expo-router", "expo-secure-store"], "experiments": { "typedRoutes": true } } }

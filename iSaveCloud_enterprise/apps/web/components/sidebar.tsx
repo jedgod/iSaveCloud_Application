@@ -1,0 +1,1 @@
+import Link from 'next/link';const links=['dashboard','files','upload','vault','sharing','devices','backup','trash','billing','security','settings'];export function Sidebar(){return <aside className="side"><h2>☁️ iSaveCloud</h2><p className="muted">Secure cloud workspace</p>{links.map(l=><Link key={l} href={`/${l}`}>{l[0].toUpperCase()+l.slice(1)}</Link>)}</aside>}

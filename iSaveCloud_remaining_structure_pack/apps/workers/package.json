@@ -1,0 +1,8 @@
+{
+  "name": "@isavecloud/workers",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "tsx src/index.ts", "start": "node dist/index.js", "build": "tsc -p tsconfig.json", "typecheck": "tsc --noEmit -p tsconfig.json" },
+  "dependencies": { "bullmq": "latest", "ioredis": "latest", "tsx": "latest", "zod": "latest" },
+  "devDependencies": { "typescript": "latest", "@types/node": "latest" }
+}

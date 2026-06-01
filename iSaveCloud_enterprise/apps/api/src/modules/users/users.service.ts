@@ -1,0 +1,1 @@
+import { Injectable } from '@nestjs/common';import { PrismaService } from '../../common/prisma/prisma.service';@Injectable()export class UsersService{constructor(private db:PrismaService){}me(id:string){return this.db.user.findUnique({where:{id},select:{id:true,email:true,name:true,role:true,plan:true,createdAt:true}})}}

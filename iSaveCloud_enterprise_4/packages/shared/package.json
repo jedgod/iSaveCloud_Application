@@ -1,0 +1,1 @@
+{"name":"@isavecloud/shared","version":"1.0.0","main":"src/index.ts","types":"src/index.ts","scripts":{"build":"tsc -p tsconfig.json"},"dependencies":{"zod":"^3.24.1"},"devDependencies":{"typescript":"^5.6.3"}}

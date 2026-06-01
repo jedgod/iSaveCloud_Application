@@ -1,0 +1,3 @@
+import Sidebar from '../../components/sidebar';
+
+export default function Page(){return <div className="shell"><Sidebar/><main className="main"><h1>Devices</h1><p className="muted">Manage trusted phones, tablets, browsers, and backup agents.</p><div className="grid"><div className="card"><b>Windows Laptop trusted</b><p className="muted">Action-ready module</p></div><div className="card"><b>iPhone trusted</b><p className="muted">Action-ready module</p></div><div className="card"><b>Chrome Browser pending</b><p className="muted">Action-ready module</p></div><div className="card"><b>Android Tablet blocked</b><p className="muted">Action-ready module</p></div></div><br/></main></div>}

@@ -1,0 +1,1 @@
+export default function Page(){return <><div className="hero"><h1>iSaveCloud</h1><p>Private cloud drive, secure vault, device backup, sharing, billing, and enterprise-grade security.</p><a className="btn" href="/dashboard">Open Dashboard</a></div></>}

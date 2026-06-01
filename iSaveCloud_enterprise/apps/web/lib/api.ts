@@ -1,0 +1,3 @@
+const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+export async function api(path:string, init:RequestInit={}){ const token = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null; const res = await fetch(`${API}${path}`,{...init,headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{}) ,...(init.headers||{})}}); if(!res.ok) throw new Error(await res.text()); return res.json(); }
+export const authApi={ login:(email:string,password:string)=>api('/auth/login',{method:'POST',body:JSON.stringify({email,password})}), register:(email:string,name:string,password:string)=>api('/auth/register',{method:'POST',body:JSON.stringify({email,name,password})}) };

@@ -1,0 +1,1 @@
+export default function Login(){return <main className="main"><div className="card" style={{maxWidth:420,margin:'60px auto'}}><h1>Login</h1><input placeholder="Email"/><input placeholder="Password" type="password"/><button className="btn">Sign in</button><p className="muted">Protected by device trust and session guard.</p></div></main>}

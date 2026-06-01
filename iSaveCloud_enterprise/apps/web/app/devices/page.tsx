@@ -1,0 +1,1 @@
+export default function Page(){return <><h1>Devices</h1><div className="grid"><div className="card"><h3>Windows Laptop</h3><p>Trusted • Active now</p></div><div className="card"><h3>iPhone</h3><p>Trusted • 1 hour ago</p></div></div></>}

@@ -1,0 +1,42 @@
+openapi: 3.1.0
+info:
+  title: iSaveCloud API
+  version: 1.0.0
+servers:
+  - url: http://localhost:4000
+paths:
+  /auth/login:
+    post:
+      summary: Login user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        '200': { description: Auth tokens }
+  /files:
+    get:
+      summary: List files
+      responses:
+        '200': { description: File list }
+  /files/upload-url:
+    post:
+      summary: Create signed upload URL
+      responses:
+        '201': { description: Signed URL }
+  /vault/items:
+    get:
+      summary: List encrypted vault items
+      responses:
+        '200': { description: Vault items }
+  /billing/checkout:
+    post:
+      summary: Create billing checkout session
+      responses:
+        '201': { description: Checkout URL }

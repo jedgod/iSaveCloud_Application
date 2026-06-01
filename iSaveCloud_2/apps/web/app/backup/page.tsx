@@ -1,0 +1,3 @@
+import Sidebar from '../../components/sidebar';
+
+export default function Page(){return <div className="shell"><Sidebar/><main className="main"><h1>Auto Backup</h1><p className="muted">Configure folder sync, camera roll backup, and offline queue recovery.</p><div className="grid"><div className="card"><b>Camera backup enabled</b><p className="muted">Action-ready module</p></div><div className="card"><b>Desktop sync hourly</b><p className="muted">Action-ready module</p></div><div className="card"><b>Conflict resolver active</b><p className="muted">Action-ready module</p></div><div className="card"><b>Queue healthy</b><p className="muted">Action-ready module</p></div></div><br/></main></div>}

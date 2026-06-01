@@ -1,0 +1,1 @@
+{"expo":{"name":"iSaveCloud","slug":"isavecloud","scheme":"isavecloud","plugins":["expo-secure-store"],"ios":{"bundleIdentifier":"com.isavecloud.app"},"android":{"package":"com.isavecloud.app"}}}

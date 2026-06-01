@@ -1,0 +1,16 @@
+stages: [security, test, build, deploy]
+security_scan:
+  image: node:20
+  stage: security
+  script:
+    - npm ci
+    - npm audit --audit-level=high
+    - npx @cyclonedx/cyclonedx-npm --output-file sbom.json
+  artifacts:
+    paths: [sbom.json]
+e2e_security:
+  image: mcr.microsoft.com/playwright:v1.44.0-jammy
+  stage: test
+  script:
+    - npm ci
+    - npx playwright test

@@ -1,0 +1,24 @@
+generator client { provider = "prisma-client-js" }
+datasource db { provider = "postgresql" url = env("DATABASE_URL") }
+
+enum Role { OWNER ADMIN MEMBER VIEWER SUPPORT }
+enum Plan { FREE PLUS FAMILY BUSINESS ENTERPRISE }
+enum FileKind { FILE FOLDER }
+enum StorageDriver { MINIO S3 R2 AZURE GCS }
+enum SharePermission { VIEW DOWNLOAD EDIT }
+enum JobStatus { QUEUED RUNNING SUCCEEDED FAILED }
+enum AuditAction { LOGIN LOGOUT UPLOAD DOWNLOAD SHARE DELETE RESTORE BILLING DEVICE_REVOKE VAULT_UNLOCK ADMIN_ACTION }
+
+model User { id String @id @default(cuid()) email String @unique name String passwordHash String role Role @default(MEMBER) plan Plan @default(FREE) emailVerified Boolean @default(false) mfaEnabled Boolean @default(false) createdAt DateTime @default(now()) updatedAt DateTime @updatedAt sessions Session[] devices Device[] files FileAsset[] vaultItems VaultItem[] shareLinks SharedLink[] auditLogs AuditLog[] subscription Subscription? notifications Notification[] backups BackupJob[] }
+model Session { id String @id @default(cuid()) userId String refreshTokenHash String ip String? userAgent String? revokedAt DateTime? expiresAt DateTime createdAt DateTime @default(now()) user User @relation(fields:[userId], references:[id], onDelete:Cascade) }
+model Device { id String @id @default(cuid()) userId String name String platform String fingerprint String trusted Boolean @default(false) lastIp String? lastSeenAt DateTime? revokedAt DateTime? createdAt DateTime @default(now()) user User @relation(fields:[userId], references:[id], onDelete:Cascade) }
+model FileAsset { id String @id @default(cuid()) ownerId String parentId String? kind FileKind @default(FILE) name String mimeType String? sizeBytes BigInt @default(0) checksum String? storageKey String? encrypted Boolean @default(true) version Int @default(1) trashedAt DateTime? createdAt DateTime @default(now()) updatedAt DateTime @updatedAt owner User @relation(fields:[ownerId], references:[id], onDelete:Cascade) parent FileAsset? @relation("Tree", fields:[parentId], references:[id]) children FileAsset[] @relation("Tree") versions FileVersion[] shares SharedLink[] }
+model FileVersion { id String @id @default(cuid()) fileId String version Int storageKey String sizeBytes BigInt checksum String createdAt DateTime @default(now()) file FileAsset @relation(fields:[fileId], references:[id], onDelete:Cascade) }
+model VaultItem { id String @id @default(cuid()) userId String title String category String cipherText String nonce String aad String? createdAt DateTime @default(now()) updatedAt DateTime @updatedAt user User @relation(fields:[userId], references:[id], onDelete:Cascade) }
+model SharedLink { id String @id @default(cuid()) ownerId String fileId String tokenHash String permission SharePermission @default(VIEW) passwordHash String? allowDownload Boolean @default(true) expiresAt DateTime? revokedAt DateTime? createdAt DateTime @default(now()) owner User @relation(fields:[ownerId], references:[id], onDelete:Cascade) file FileAsset @relation(fields:[fileId], references:[id], onDelete:Cascade) }
+model Subscription { id String @id @default(cuid()) userId String @unique stripeCustomerId String? stripeSubscriptionId String? plan Plan @default(FREE) status String @default("active") currentPeriodEnd DateTime? createdAt DateTime @default(now()) updatedAt DateTime @updatedAt user User @relation(fields:[userId], references:[id], onDelete:Cascade) payments Payment[] }
+model Payment { id String @id @default(cuid()) subscriptionId String amountCents Int currency String @default("usd") status String providerRef String? createdAt DateTime @default(now()) subscription Subscription @relation(fields:[subscriptionId], references:[id], onDelete:Cascade) }
+model BackupJob { id String @id @default(cuid()) userId String source String status JobStatus @default(QUEUED) progress Int @default(0) error String? createdAt DateTime @default(now()) updatedAt DateTime @updatedAt user User @relation(fields:[userId], references:[id], onDelete:Cascade) }
+model Notification { id String @id @default(cuid()) userId String title String body String readAt DateTime? createdAt DateTime @default(now()) user User @relation(fields:[userId], references:[id], onDelete:Cascade) }
+model AuditLog { id String @id @default(cuid()) userId String? action AuditAction meta Json? ip String? createdAt DateTime @default(now()) user User? @relation(fields:[userId], references:[id], onDelete:SetNull) }
+model SecurityEvent { id String @id @default(cuid()) userId String? severity String type String message String meta Json? createdAt DateTime @default(now()) }

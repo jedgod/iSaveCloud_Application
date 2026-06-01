@@ -1,0 +1,18 @@
+{
+  "name": "isavecloud-frontend-wiring-pack",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "pnpm -r --parallel --if-present dev",
+    "dev:web": "pnpm --filter @isavecloud/web dev",
+    "dev:mobile": "pnpm --filter isavecloud-mobile dev",
+    "build": "pnpm --filter @isavecloud/web build",
+    "lint": "pnpm --filter @isavecloud/web lint",
+    "typecheck": "pnpm --filter @isavecloud/web exec tsc --noEmit"
+  },
+  "workspaces": [
+    "apps/web",
+    "apps/mobile/iSaveCloudApp"
+  ],
+  "packageManager": "pnpm@9.15.0"
+}

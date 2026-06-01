@@ -1,0 +1,21 @@
+{
+  "name": "isavecloud-monorepo",
+  "private": true,
+  "version": "1.0.0",
+  "description": "iSave Cloud - secure device identity vault, theft recovery platform, encrypted vault, and admin console.",
+  "scripts": {
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "lint": "turbo lint",
+    "db:generate": "pnpm --filter @isavecloud/api prisma:generate",
+    "db:migrate": "pnpm --filter @isavecloud/api prisma:migrate",
+    "db:seed": "pnpm --filter @isavecloud/api prisma:seed",
+    "docker:up": "docker compose -f infrastructure/docker/docker-compose.yml up -d",
+    "docker:down": "docker compose -f infrastructure/docker/docker-compose.yml down"
+  },
+  "devDependencies": {
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2"
+  },
+  "packageManager": "pnpm@9.15.0"
+}

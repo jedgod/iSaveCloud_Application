@@ -1,0 +1,11 @@
+stages: [install, build, test]
+image: node:22-alpine
+before_script:
+  - corepack enable
+  - pnpm install --frozen-lockfile=false
+build:
+  stage: build
+  script: pnpm -r build
+test:
+  stage: test
+  script: pnpm test

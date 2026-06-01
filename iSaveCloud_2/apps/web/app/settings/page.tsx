@@ -1,0 +1,3 @@
+import Sidebar from '../../components/sidebar';
+
+export default function Page(){return <div className="shell"><Sidebar/><main className="main"><h1>Account Settings</h1><p className="muted">Security, profile, notifications, and privacy controls.</p><div className="grid"><div className="card"><b>MFA enabled</b><p className="muted">Action-ready module</p></div><div className="card"><b>Push notifications on</b><p className="muted">Action-ready module</p></div><div className="card"><b>Recovery email set</b><p className="muted">Action-ready module</p></div><div className="card"><b>Session timeout 15 min</b><p className="muted">Action-ready module</p></div></div><br/></main></div>}

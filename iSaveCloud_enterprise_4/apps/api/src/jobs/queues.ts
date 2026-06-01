@@ -1,0 +1,1 @@
+export const queues={uploads:'uploads',notifications:'notifications',backups:'backups',billing:'billing'} as const;

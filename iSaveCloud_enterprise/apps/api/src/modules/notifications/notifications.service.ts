@@ -1,0 +1,1 @@
+import { Injectable } from '@nestjs/common';import { PrismaService } from '../../common/prisma/prisma.service';@Injectable()export class NotificationsService{constructor(private db:PrismaService){}list(userId:string){return this.db.notification.findMany({where:{userId},orderBy:{createdAt:'desc'}})}}

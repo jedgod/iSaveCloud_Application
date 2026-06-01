@@ -1,0 +1,1 @@
+import Link from 'next/link'; export default function Admin(){return <main className='main'><h1>iSaveCloud Admin</h1><p className='muted'>Operational control center.</p>{['dashboard','users','files','storage','devices','billing','audit-logs'].map(x=><Link key={x} href={'/'+x}>{x}</Link>)}</main>}

@@ -1,0 +1,2 @@
+import { FileCard } from '../../components/file-card';
+export default function Page(){return <><h1>Files / Cloud Drive</h1><div className="grid"><FileCard name="Documents" type="folder" size="128 files"/><FileCard name="Research.pdf" type="file" size="14 MB"/><FileCard name="Photos" type="folder" size="2,340 files"/></div></>}

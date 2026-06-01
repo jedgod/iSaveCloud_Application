@@ -1,0 +1,102 @@
+// Merge these models/enums into your main schema.prisma
+
+enum UserRole {
+  USER
+  ADMIN
+  STAFF
+  SUPPORT
+  SECURITY
+}
+
+enum AuditAction {
+  AUTH_LOGIN
+  AUTH_LOGOUT
+  USER_UPDATED
+  ADMIN_USER_DISABLED
+  FILE_UPLOADED
+  FILE_DELETED
+  FILE_SHARED
+  BILLING_CHECKOUT_CREATED
+  BILLING_WEBHOOK_RECEIVED
+  VAULT_UNLOCKED
+  DEVICE_REVOKED
+}
+
+enum UploadStatus {
+  INITIATED
+  PARTIAL
+  COMPLETED
+  ABORTED
+  FAILED
+}
+
+model AuditLog {
+  id          String      @id @default(cuid())
+  actorId     String?
+  actorEmail  String?
+  action      AuditAction
+  entityType  String?
+  entityId    String?
+  ipAddress   String?
+  userAgent   String?
+  metadata    Json?
+  createdAt   DateTime    @default(now())
+
+  @@index([actorId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+model MultipartUpload {
+  id             String       @id @default(cuid())
+  userId         String
+  fileName       String
+  mimeType       String
+  sizeBytes      BigInt
+  storageKey     String       @unique
+  providerUploadId String
+  status         UploadStatus @default(INITIATED)
+  createdAt      DateTime     @default(now())
+  completedAt    DateTime?
+  parts          UploadPart[]
+
+  @@index([userId])
+  @@index([status])
+}
+
+model UploadPart {
+  id                String   @id @default(cuid())
+  multipartUploadId String
+  partNumber        Int
+  etag              String?
+  sizeBytes         BigInt?
+  createdAt         DateTime @default(now())
+
+  upload MultipartUpload @relation(fields: [multipartUploadId], references: [id], onDelete: Cascade)
+
+  @@unique([multipartUploadId, partNumber])
+}
+
+model PreviewJob {
+  id         String   @id @default(cuid())
+  fileId     String
+  status     String   @default("QUEUED")
+  inputKey   String
+  outputKey  String?
+  error      String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([fileId])
+  @@index([status])
+}
+
+model SubscriptionEvent {
+  id              String   @id @default(cuid())
+  stripeEventId   String   @unique
+  type            String
+  customerId      String?
+  subscriptionId  String?
+  raw             Json
+  createdAt       DateTime @default(now())
+}

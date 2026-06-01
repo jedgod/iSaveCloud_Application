@@ -1,0 +1,1 @@
+import { PrismaClient } from '@prisma/client';import * as bcrypt from 'bcryptjs';const db=new PrismaClient();async function main(){await db.user.upsert({where:{email:'admin@isavecloud.local'},update:{},create:{email:'admin@isavecloud.local',name:'iSaveCloud Admin',role:'ADMIN',passwordHash:await bcrypt.hash('Password123!',12)}})}main().finally(()=>db.$disconnect());

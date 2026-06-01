@@ -1,0 +1,2 @@
+import { Body, Controller, Post } from '@nestjs/common';import { AuthService } from './auth.service';
+@Controller('auth')export class AuthController{constructor(private svc:AuthService){}@Post('register')register(@Body() b:any){return this.svc.register(b)}@Post('login')login(@Body() b:any){return this.svc.login(b)}@Post('refresh')refresh(@Body() b:any){return this.svc.refresh(b)}@Post('logout')logout(@Body() b:any){return this.svc.logout(b)}}

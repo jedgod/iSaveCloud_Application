@@ -1,0 +1,25 @@
+{
+  "name": "isavecloud-remaining-structure-pack",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "turbo run dev --parallel --continue",
+    "dev:admin": "pnpm --filter @isavecloud/admin dev",
+    "dev:workers": "pnpm --filter @isavecloud/workers dev",
+    "build": "turbo run build",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "docker:prod": "docker compose -f infrastructure/docker/docker-compose.prod.yml up --build"
+  },
+  "workspaces": [
+    "apps/admin",
+    "apps/workers"
+  ],
+  "devDependencies": {
+    "@playwright/test": "latest",
+    "turbo": "^2.3.3",
+    "typescript": "latest",
+    "vitest": "latest"
+  },
+  "packageManager": "pnpm@9.15.0"
+}

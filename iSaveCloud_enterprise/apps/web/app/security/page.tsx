@@ -1,0 +1,1 @@
+export default function Page(){return <><h1>Security Settings</h1><div className="grid"><div className="card"><h3>MFA</h3><p>Enabled</p></div><div className="card"><h3>Vault Lock</h3><p>5 minute timeout</p></div><div className="card"><h3>Audit Logs</h3><p>Available</p></div></div></>}

@@ -1,0 +1,14 @@
+Next Pack (v2) closes:
+- Passkeys/WebAuthn
+- Zero Trust device attestation
+- Background geofencing engine
+- Fraud/risk scoring
+- SIEM audit export
+- Stripe billing + entitlements
+- Queue workers (BullMQ)
+- WebSocket notifications
+- S3/R2 encrypted storage
+- Terraform deployment
+- SOC2/GDPR docs
+- CI/CD GitHub Actions
+- E2E tests

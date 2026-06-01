@@ -1,0 +1,268 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+  SUPPORT
+  AUDITOR
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING_2FA
+  LOCKED
+}
+
+enum DevicePlatform {
+  ANDROID
+  IOS
+  OTHER
+}
+
+enum DeviceStatus {
+  SAFE
+  WATCHING
+  LOST
+  STOLEN
+  RECOVERED
+}
+
+enum IdentifierType {
+  IMEI
+  MEID
+  ESN
+  SERIAL
+  EID
+  OTHER
+}
+
+enum TheftCaseStatus {
+  OPEN
+  IN_REVIEW
+  REPORTED_TO_CARRIER
+  REPORTED_TO_POLICE
+  INSURANCE_SUBMITTED
+  RECOVERED
+  CLOSED
+}
+
+enum FileVisibility {
+  PRIVATE
+  SHARED_LINK
+}
+
+enum SubscriptionPlan {
+  FREE
+  PLUS
+  FAMILY
+  BUSINESS
+}
+
+model User {
+  id             String          @id @default(cuid())
+  email          String          @unique
+  passwordHash   String
+  fullName       String
+  role           UserRole        @default(USER)
+  status         AccountStatus   @default(ACTIVE)
+  twoFaEnabled   Boolean         @default(false)
+  twoFaSecret    String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  devices        Device[]
+  sessions       Session[]
+  auditLogs      AuditLog[]
+  files          CloudFile[]
+  vaultItems     VaultItem[]
+  notifications  Notification[]
+  subscription   Subscription?
+}
+
+model Session {
+  id            String   @id @default(cuid())
+  userId        String
+  refreshHash   String
+  ipAddress     String?
+  userAgent     String?
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  createdAt     DateTime @default(now())
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Device {
+  id              String          @id @default(cuid())
+  userId          String
+  nickname        String
+  manufacturer    String?
+  model           String?
+  color           String?
+  platform        DevicePlatform
+  osVersion       String?
+  phoneNumberHint String?
+  status          DeviceStatus    @default(SAFE)
+  photoUrl        String?
+  proofUrl        String?
+  purchaseDate    DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  identifiers     EncryptedIdentifier[]
+  locations       LocationLog[]
+  theftCases      TheftCase[]
+  reports         RecoveryReport[]
+}
+
+model EncryptedIdentifier {
+  id            String         @id @default(cuid())
+  deviceId      String
+  type          IdentifierType
+  ciphertext    String
+  iv            String
+  authTag       String
+  keyVersion    Int            @default(1)
+  last4         String?
+  createdAt     DateTime       @default(now())
+  device        Device         @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+}
+
+model LocationLog {
+  id         String   @id @default(cuid())
+  deviceId   String
+  latitude   Float
+  longitude  Float
+  accuracyM  Float?
+  source     String   @default("mobile")
+  createdAt  DateTime @default(now())
+  device     Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+}
+
+model TheftCase {
+  id          String          @id @default(cuid())
+  deviceId    String
+  status      TheftCaseStatus @default(OPEN)
+  summary     String?
+  policeCase  String?
+  carrierCase String?
+  openedAt    DateTime        @default(now())
+  closedAt    DateTime?
+  device      Device          @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  evidence    EvidenceEvent[]
+}
+
+model EvidenceEvent {
+  id          String    @id @default(cuid())
+  theftCaseId String
+  title       String
+  details     String?
+  actor       String?
+  createdAt   DateTime  @default(now())
+  theftCase   TheftCase @relation(fields: [theftCaseId], references: [id], onDelete: Cascade)
+}
+
+model RecoveryReport {
+  id          String   @id @default(cuid())
+  deviceId    String
+  reportType  String
+  title       String
+  body        String
+  pdfUrl      String?
+  createdAt   DateTime @default(now())
+  device      Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+}
+
+model CloudFile {
+  id          String         @id @default(cuid())
+  userId      String
+  name        String
+  mimeType    String
+  sizeBytes   Int
+  storageKey  String
+  visibility  FileVisibility @default(PRIVATE)
+  createdAt   DateTime       @default(now())
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shares      SharedLink[]
+}
+
+model VaultItem {
+  id          String   @id @default(cuid())
+  userId      String
+  title       String
+  itemType    String
+  ciphertext  String
+  iv          String
+  authTag     String
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model SharedLink {
+  id          String    @id @default(cuid())
+  fileId      String
+  tokenHash   String    @unique
+  expiresAt   DateTime?
+  maxViews    Int?
+  viewCount   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  file        CloudFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+}
+
+model BackupJob {
+  id          String   @id @default(cuid())
+  userId      String
+  status      String   @default("QUEUED")
+  source      String
+  metadata    Json?
+  createdAt   DateTime @default(now())
+}
+
+model Notification {
+  id          String   @id @default(cuid())
+  userId      String
+  title       String
+  body        String
+  readAt      DateTime?
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Subscription {
+  id          String           @id @default(cuid())
+  userId      String           @unique
+  plan        SubscriptionPlan @default(FREE)
+  status      String           @default("ACTIVE")
+  renewsAt    DateTime?
+  createdAt   DateTime         @default(now())
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  userId      String?
+  action      String
+  entity      String
+  entityId    String?
+  ipAddress   String?
+  metadata    Json?
+  createdAt   DateTime @default(now())
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+
+model SecureRevealSession {
+  id          String   @id @default(cuid())
+  userId      String
+  deviceId    String?
+  purpose     String
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime @default(now())
+}

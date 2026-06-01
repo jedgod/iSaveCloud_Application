@@ -1,0 +1,9 @@
+{
+  "vectors": {
+    "size": 1536,
+    "distance": "Cosine"
+  },
+  "optimizers_config": {
+    "default_segment_number": 2
+  }
+}

@@ -1,0 +1,3 @@
+import Sidebar from '../../components/sidebar';
+
+export default function Page(){return <div className="shell"><Sidebar/><main className="main"><h1>Billing & Plans</h1><p className="muted">Manage subscriptions, invoices, storage plans, and payment history.</p><div className="grid"><div className="card"><b>Free 5GB</b><p className="muted">Action-ready module</p></div><div className="card"><b>Pro 250GB $7.99/mo</b><p className="muted">Action-ready module</p></div><div className="card"><b>Business 2TB $19.99/mo</b><p className="muted">Action-ready module</p></div><div className="card"><b>Invoices available</b><p className="muted">Action-ready module</p></div></div><br/></main></div>}

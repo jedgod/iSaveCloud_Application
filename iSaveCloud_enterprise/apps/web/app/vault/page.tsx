@@ -1,0 +1,1 @@
+export default function Page(){return <><h1>Secure Vault</h1><div className="grid"><div className="card"><h3>🔐 Passwords</h3><p>18 encrypted items</p></div><div className="card"><h3>🪪 IDs</h3><p>6 encrypted documents</p></div><div className="card"><h3>💳 Cards</h3><p>4 encrypted records</p></div></div></>}

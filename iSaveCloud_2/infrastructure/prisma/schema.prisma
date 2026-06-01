@@ -1,0 +1,7 @@
+generator client { provider = "prisma-client-js" }
+datasource db { provider = "postgresql" url = env("DATABASE_URL") }
+model User { id String @id @default(cuid()) email String @unique name String? role String @default("USER") files File[] devices Device[] createdAt DateTime @default(now()) }
+model File { id String @id @default(cuid()) name String size Int encrypted Boolean @default(false) ownerId String owner User @relation(fields:[ownerId], references:[id]) createdAt DateTime @default(now()) }
+model Device { id String @id @default(cuid()) name String platform String? trusted Boolean @default(false) userId String user User @relation(fields:[userId], references:[id]) lastSeen DateTime? }
+model SharedLink { id String @id @default(cuid()) url String @unique fileId String expiresAt DateTime? createdAt DateTime @default(now()) }
+model AuditLog { id String @id @default(cuid()) actorId String? action String entity String createdAt DateTime @default(now()) }

@@ -1,0 +1,4 @@
+import Link from "next/link";
+import { LayoutDashboard, Users, Smartphone, Siren, ClipboardList, CreditCard, Settings } from "lucide-react";
+const items = [["Dashboard","/dashboard",LayoutDashboard],["Users","/users",Users],["Devices","/devices",Smartphone],["Stolen Reports","/stolen-reports",Siren],["Audit Logs","/audit-logs",ClipboardList],["Subscriptions","/subscriptions",CreditCard],["Settings","/settings",Settings]] as const;
+export function Sidebar(){return <aside className="min-h-screen w-72 border-r bg-white p-5"><div className="mb-8 text-2xl font-bold">iSave Admin</div><nav className="space-y-2">{items.map(([label,href,Icon])=><Link className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm hover:bg-slate-100" href={href} key={href}><Icon size={18}/>{label}</Link>)}</nav></aside>}

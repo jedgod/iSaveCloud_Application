@@ -1,0 +1,1 @@
+export function handleNotification(event:any){return event}

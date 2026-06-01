@@ -1,0 +1,2 @@
+import { UploadDropzone } from '../../components/upload-dropzone';
+export default function Page(){return <><h1>Upload Center</h1><UploadDropzone/><div className="card"><h3>Upload Queue</h3><p className="muted">Chunked uploads, retries, checksum, and background processing are wired through API upload intents.</p></div></>}

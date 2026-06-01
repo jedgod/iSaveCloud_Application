@@ -1,0 +1,1 @@
+export function FileCard({name,type,size}:{name:string;type:string;size:string}){return <div className="card"><h3>{type==='folder'?'📁':'📄'} {name}</h3><p className="muted">{size}</p><button className="btn">Open</button></div>}

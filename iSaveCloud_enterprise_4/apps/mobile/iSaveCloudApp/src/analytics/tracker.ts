@@ -1,0 +1,1 @@
+export function track(event:string,meta?:Record<string,unknown>){console.log('[track]',event,meta)}

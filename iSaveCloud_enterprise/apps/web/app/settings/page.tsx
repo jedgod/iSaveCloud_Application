@@ -1,0 +1,1 @@
+export default function Page(){return <><h1>Account Settings</h1><div className="card"><label>Name</label><input defaultValue="Jerry"/><label>Email</label><input defaultValue="user@example.com"/></div></>}

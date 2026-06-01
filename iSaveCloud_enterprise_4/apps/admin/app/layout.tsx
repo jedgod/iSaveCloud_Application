@@ -1,0 +1,1 @@
+import './style.css';export default function Layout({children}:{children:React.ReactNode}){return <html><body><div className="wrap"><div className="nav"><a href="/">Overview</a><a href="/users">Users</a><a href="/files">Files</a><a href="/billing">Billing</a><a href="/audit">Audit</a><a href="/security">Security</a></div>{children}</div></body></html>}

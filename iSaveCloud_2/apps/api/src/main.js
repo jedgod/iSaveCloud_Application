@@ -1,0 +1,12 @@
+const express = require('express'); const cors=require('cors');
+const app=express(); app.use(cors()); app.use(express.json());
+const db={files:[{id:'f1',name:'Research.pdf',size:2400000,encrypted:false},{id:'f2',name:'Passport.png',size:600000,encrypted:true}],devices:[{id:'d1',name:'Windows Laptop',trusted:true}],shares:[],backups:[{id:'b1',name:'Camera Roll',status:'enabled'}]};
+app.get('/health',(req,res)=>res.json({ok:true,service:'iSaveCloud API'}));
+app.post('/auth/login',(req,res)=>res.json({accessToken:'demo-token',user:{id:'u1',email:req.body.email||'demo@isavecloud.app'}}));
+app.post('/auth/register',(req,res)=>res.json({created:true,user:req.body}));
+app.get('/files',(req,res)=>res.json(db.files)); app.post('/files/upload',(req,res)=>{const f={id:'f'+Date.now(),name:req.body.name||'New File',size:req.body.size||0,encrypted:!!req.body.encrypted}; db.files.push(f); res.json(f)});
+app.get('/vault',(req,res)=>res.json(db.files.filter(f=>f.encrypted))); app.post('/vault/unlock',(req,res)=>res.json({session:'vault-session-'+Date.now(),expiresIn:300}));
+app.get('/devices',(req,res)=>res.json(db.devices)); app.post('/devices/register',(req,res)=>{const d={id:'d'+Date.now(),name:req.body.name||'New Device',trusted:false}; db.devices.push(d); res.json(d)});
+app.get('/sharing',(req,res)=>res.json(db.shares)); app.post('/sharing/link',(req,res)=>{const s={id:'s'+Date.now(),url:'https://share.isavecloud.app/'+Date.now(),expiresIn:req.body.expiresIn||86400}; db.shares.push(s); res.json(s)});
+app.get('/backup',(req,res)=>res.json(db.backups)); app.get('/billing/plans',(req,res)=>res.json([{name:'Free',storageGb:5,price:0},{name:'Pro',storageGb:250,price:7.99}]));
+app.listen(4000,()=>console.log('iSaveCloud API http://localhost:4000'));

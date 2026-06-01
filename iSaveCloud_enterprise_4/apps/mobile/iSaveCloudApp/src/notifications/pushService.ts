@@ -1,0 +1,1 @@
+export async function registerPush(){return {token:'mock-push-token'}}

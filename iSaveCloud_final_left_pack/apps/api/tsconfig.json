@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "declaration": true,
+    "removeComments": true,
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "allowSyntheticDefaultImports": true,
+    "target": "ES2022",
+    "sourceMap": true,
+    "outDir": "./dist",
+    "baseUrl": "./",
+    "strict": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": [
+    "src/ai/**/*",
+    "src/enterprise/**/*",
+    "src/observability/**/*",
+    "src/performance/**/*",
+    "src/reliability/**/*",
+    "src/security/**/*",
+    "src/modules/admin/**/*",
+    "src/modules/email/**/*",
+    "src/modules/preview/**/*",
+    "src/modules/uploads/**/*",
+    "src/modules/billing/billing.service.ts"
+  ]
+}

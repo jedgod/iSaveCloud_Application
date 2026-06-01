@@ -1,0 +1,4 @@
+
+> @isavecloud/shared@1.0.0 build C:\Users\cj_wo\OneDrive\Desktop\iSaveCloudApp_FS_NATIVE\iSaveCloud_enterprise_4\packages\shared
+> tsc -p tsconfig.json
+

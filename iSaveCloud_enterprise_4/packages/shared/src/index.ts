@@ -1,0 +1,13 @@
+import { z } from 'zod';
+export const roles = ['OWNER','ADMIN','MEMBER','VIEWER','SUPPORT'] as const;
+export const plans = ['FREE','PLUS','FAMILY','BUSINESS','ENTERPRISE'] as const;
+export const fileVisibility = ['PRIVATE','SHARED','PUBLIC_LINK'] as const;
+export const loginSchema = z.object({ email: z.string().email(), password: z.string().min(8) });
+export const registerSchema = loginSchema.extend({ name: z.string().min(2) });
+export const createFolderSchema = z.object({ name: z.string().min(1), parentId: z.string().optional() });
+export const shareLinkSchema = z.object({ fileId: z.string(), expiresAt: z.string().optional(), password: z.string().optional(), allowDownload: z.boolean().default(true) });
+export type Role = typeof roles[number];
+export type Plan = typeof plans[number];
+export type FileVisibility = typeof fileVisibility[number];
+export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string };
+export type StorageUsage = { usedBytes:number; quotaBytes:number; fileCount:number; vaultCount:number };

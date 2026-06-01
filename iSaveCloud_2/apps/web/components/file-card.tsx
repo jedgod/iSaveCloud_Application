@@ -1,0 +1,1 @@
+export default function FileCard({name,size,secure}:{name:string;size:string;secure?:boolean}){return <div className="card"><b>{secure?'🔐':'📄'} {name}</b><p className="muted">{size}</p><button className="btn">Open</button></div>}

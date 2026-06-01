@@ -1,0 +1,1 @@
+const express=require('express');const cors=require('cors');const app=express();app.use(cors());app.use(express.json());app.get('/health',(req,res)=>res.json({ok:true,service:'iSaveCloud API'}));app.get('/files',(req,res)=>res.json([{id:'1',name:'Welcome.pdf'}]));app.listen(4000,()=>console.log('API on http://localhost:4000'));

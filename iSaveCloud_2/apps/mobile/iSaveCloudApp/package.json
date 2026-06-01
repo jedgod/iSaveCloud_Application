@@ -1,0 +1,1 @@
+{"name":"@isavecloud/mobile","scripts":{"start":"expo start","android":"expo run:android","ios":"expo run:ios"},"dependencies":{"@expo/vector-icons":"latest","expo":"latest","expo-secure-store":"latest","expo-local-authentication":"latest","react":"latest","react-native":"latest"},"devDependencies":{"typescript":"latest"}}

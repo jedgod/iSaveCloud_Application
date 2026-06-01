@@ -1,0 +1,2 @@
+import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common'; import { JwtAuthGuard } from '../../common/auth/jwt.guard'; import { CurrentUser } from '../../common/auth/current-user.decorator'; import { BillingService } from './billing.service';
+@Controller('billing') export class BillingController{ constructor(private billing:BillingService){} @Get('plans') plans(){return this.billing.plans()} @UseGuards(JwtAuthGuard) @Post('checkout') checkout(@CurrentUser() u:any,@Body('priceId') priceId:string){return this.billing.checkout(u.id,priceId)} }

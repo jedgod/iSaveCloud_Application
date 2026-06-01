@@ -1,0 +1,7 @@
+export async function retry<T>(fn: () => Promise<T>, attempts = 3, baseDelayMs = 250): Promise<T> {
+  let last: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try { return await fn(); } catch (err) { last = err; await new Promise((r) => setTimeout(r, baseDelayMs * 2 ** i)); }
+  }
+  throw last;
+}

@@ -1,0 +1,517 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum DeviceStatus {
+  ONLINE
+  OFFLINE
+  SYNCING
+  LOCKED
+  COMPROMISED
+}
+
+enum DeviceType {
+  PHONE
+  TABLET
+  LAPTOP
+  DESKTOP
+  OTHER
+}
+
+enum DeviceCommandStatus {
+  QUEUED
+  SENT
+  ACKNOWLEDGED
+  RUNNING
+  COMPLETED
+  FAILED
+  EXPIRED
+}
+
+enum BackupStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  EXPIRED
+}
+
+enum BackupType {
+  FULL
+  INCREMENTAL
+  EVIDENCE
+  RECOVERY
+}
+
+enum DeviceCommandType {
+  SYNC_NOW
+  REMOTE_LOCK
+  PREVENT_WIPE
+  ALLOW_WIPE
+  GENERATE_REPORT
+  ENABLE_MONITORING
+  DISABLE_MONITORING
+  LOST_MODE
+  REVOKE_DEVICE
+}
+
+enum RecoveryCaseStatus {
+  OPEN
+  LOST_MODE_ACTIVE
+  INVESTIGATING
+  RECOVERED
+  CLOSED
+}
+
+enum RecoveryCaseType {
+  MISSING
+  STOLEN
+}
+
+enum LostModeStatus {
+  ACTIVE
+  STOPPED
+  FAILED
+}
+
+enum RestoreJobStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+model Device {
+  id                            String   @id @default(cuid())
+  userId                        String
+  name                          String
+  type                          String
+  model                         String?
+  imei                          String?
+  serialNumber                  String?
+  platform                      String?
+  status                        String   @default("OFFLINE")
+  storageUsedGb                 Float    @default(0)
+  storageTotalGb                Float    @default(128)
+  wipeProtectionEnabled         Boolean  @default(true)
+  factoryResetProtectionEnabled Boolean  @default(true)
+  remoteLockEnabled             Boolean  @default(true)
+  monitoringEnabled             Boolean  @default(true)
+  lastSeenAt                    DateTime?
+  lastSyncAt                    DateTime?
+  createdAt                     DateTime @default(now())
+  updatedAt                     DateTime @updatedAt
+
+  user               User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  commands           DeviceCommand[]
+  locations          DeviceLocation[]
+  auditLogs          DeviceAuditLog[]
+  heartbeats         DeviceHeartbeat[]
+  backups            DeviceBackup[]
+  recoveryCases      RecoveryCase[]
+  recoveryEvidence   RecoveryEvidence[]
+  recoveryLocations  RecoveryLocationPoint[]
+  lockPolicy         DeviceLockPolicy?
+
+  @@map("devices")
+}
+
+model DeviceLockPolicy {
+  id                     String   @id @default(cuid())
+  userId                 String
+  deviceId               String   @unique
+  requirePin             Boolean  @default(true)
+  disableBiometricBypass Boolean  @default(false)
+  recoveryMessage        String?
+  callbackNumber         String?
+  enableSirenAfterLock   Boolean  @default(false)
+  evidenceModeEnabled    Boolean  @default(false)
+  disableUsbDebugging    Boolean  @default(true)
+  preventAgentLogout     Boolean  @default(true)
+  autoLockAt             DateTime?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  device                 Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@map("device_lock_policies")
+}
+
+model DeviceLocation {
+  id          String   @id @default(cuid())
+  userId      String
+  deviceId    String
+  lat         Float?
+  lng         Float?
+  address     String?
+  city        String?
+  region      String?
+  country     String?
+  accuracy    Float?
+  battery     Int?
+  networkType String?
+  markerColor String   @default("blue")
+  source      String   @default("DEVICE_AGENT")
+  recordedAt  DateTime @default(now())
+
+  device      Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@map("device_locations")
+}
+
+model DeviceHeartbeat {
+  id        String   @id @default(cuid())
+  battery   Int?
+  gps       Json?
+  rooted    Boolean?
+  charging  Boolean?
+  network   String?
+  deviceId  String
+  createdAt DateTime @default(now())
+  device    Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@map("device_heartbeats")
+}
+
+model DeviceCommand {
+  id             String   @id @default(cuid())
+  userId         String
+  deviceId       String
+  command        String
+  status         String   @default("QUEUED")
+  reason         String?
+  payload        Json?
+  result         Json?
+  issuedAt       DateTime @default(now())
+  sentAt         DateTime?
+  acknowledgedAt DateTime?
+  completedAt    DateTime?
+  failedAt       DateTime?
+  expiresAt      DateTime?
+  failureReason  String?
+
+  device         Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@map("device_commands")
+}
+
+model DeviceAuditLog {
+  id        String   @id @default(cuid())
+  userId    String
+  deviceId  String?
+  commandId String?
+  action    String
+  severity  String   @default("INFO")
+  ipAddress String?
+  userAgent String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+  device    Device?  @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@map("device_audit_logs")
+}
+
+model RecoveryCase {
+  id                String             @id @default(cuid())
+  userId            String
+  deviceId          String
+  type              RecoveryCaseType
+  status            RecoveryCaseStatus @default(OPEN)
+  policeCaseNo      String?
+  description       String?
+  lastKnownLocation Json?
+  openedAt          DateTime           @default(now())
+  closedAt          DateTime?
+
+  user              User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device            Device               @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  lostMode          LostModeSession?
+  evidence          RecoveryEvidence[]
+  locations         RecoveryLocationPoint[]
+
+  @@map("recovery_cases")
+}
+
+model LostModeSession {
+  id                       String         @id @default(cuid())
+  userId                   String
+  deviceId                 String
+  recoveryCaseId           String         @unique
+  status                   LostModeStatus @default(ACTIVE)
+
+  aggressiveHeartbeat      Boolean        @default(true)
+  continuousLocation       Boolean        @default(true)
+  captureNetworkChanges    Boolean        @default(true)
+  simChangeDetection       Boolean        @default(true)
+  tamperDetection          Boolean        @default(true)
+  disableFactoryReset      Boolean        @default(true)
+  lockDevice               Boolean        @default(true)
+  preserveBackup           Boolean        @default(true)
+  evidenceTimelineEnabled  Boolean        @default(true)
+  notifyTrustedContacts    Boolean        @default(true)
+  generatePoliceCase       Boolean        @default(true)
+
+  ownerMessage             String?
+  callbackNumber           String?
+  heartbeatIntervalSeconds Int            @default(30)
+  locationIntervalSeconds  Int            @default(30)
+
+  activatedAt              DateTime       @default(now())
+  stoppedAt                DateTime?
+  stopReason               String?
+  createdAt                DateTime       @default(now())
+  updatedAt                DateTime       @updatedAt
+
+  recoveryCase             RecoveryCase   @relation(fields: [recoveryCaseId], references: [id], onDelete: Cascade)
+
+  @@map("lost_mode_sessions")
+}
+
+model RecoveryLocationPoint {
+  id              String   @id @default(cuid())
+  recoveryCaseId  String
+  deviceId        String
+  lat             Float
+  lng             Float
+  accuracy        Float?
+  source          String   @default("DEVICE_AGENT")
+  createdAt       DateTime @default(now())
+
+  recoveryCase    RecoveryCase @relation(fields: [recoveryCaseId], references: [id], onDelete: Cascade)
+  device          Device       @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@map("recovery_location_points")
+}
+
+model TrustedContact {
+  id               String   @id @default(cuid())
+  userId           String
+  name             String
+  email            String?
+  phone            String?
+  relationship     String?
+  notifyOnRecovery Boolean  @default(true)
+  createdAt        DateTime @default(now())
+
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("trusted_contacts")
+}
+
+model RestoreJob {
+  id              String   @id @default(cuid())
+  userId          String
+  backupId        String
+  sourceDeviceId  String
+  targetDeviceId  String
+  status          String   @default("QUEUED")
+  progress        Int      @default(0)
+  failureReason   String?
+  createdAt       DateTime @default(now())
+  completedAt     DateTime?
+
+  @@map("restore_jobs")
+}
+
+model RecoveryEvidence {
+  id              String   @id @default(cuid())
+  recoveryCaseId  String
+  deviceId        String
+  type            String
+  title           String
+  description     String?
+  metadata        Json?
+  createdAt       DateTime @default(now())
+
+  recoveryCase    RecoveryCase @relation(fields: [recoveryCaseId], references: [id], onDelete: Cascade)
+  device          Device       @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@map("recovery_evidence")
+}
+
+model DeviceBackup {
+  id            String       @id @default(cuid())
+  userId        String
+  deviceId      String
+  backupType    BackupType   @default(INCREMENTAL)
+  status        BackupStatus @default(QUEUED)
+
+  fileKey       String?
+  fileUrl       String?
+  sizeBytes     BigInt       @default(0)
+  encrypted     Boolean      @default(true)
+  checksum      String?
+  encryptionKey String?
+
+  startedAt     DateTime?
+  completedAt   DateTime?
+  failedAt      DateTime?
+  failureReason String?
+
+  metadata      Json?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  device        Device       @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@map("device_backups")
+}
+
+model BackupJob {
+  id            String       @id @default(cuid())
+  userId        String
+  deviceId      String
+  backupId      String?
+  backupType    BackupType
+  status        BackupStatus @default(QUEUED)
+  progress      Int          @default(0)
+  commandId     String?
+  requestedBy   String?
+  failureReason String?
+  createdAt     DateTime     @default(now())
+  startedAt     DateTime?
+  completedAt   DateTime?
+
+  @@map("backup_jobs")
+}
+
+model BackupRestoreJob {
+  id             String       @id @default(cuid())
+  userId         String
+  backupId       String
+  sourceDeviceId String
+  targetDeviceId String
+  status         BackupStatus @default(QUEUED)
+  progress       Int          @default(0)
+  failureReason  String?
+  createdAt      DateTime     @default(now())
+  startedAt      DateTime?
+  completedAt    DateTime?
+
+  @@map("backup_restore_jobs")
+}
+
+model DeviceReportExport {
+  id          String   @id @default(cuid())
+  userId      String
+  deviceId    String
+  fileKey     String?
+  status      String   @default("GENERATED")
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  @@map("device_report_exports")
+}
+
+model OwnershipProof {
+  id          String   @id @default(cuid())
+  userId      String
+  deviceId    String
+  proofCode   String   @unique
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  @@map("ownership_proofs")
+}
+
+model BackupTransfer {
+  id              String   @id @default(cuid())
+  userId          String
+  sourceDeviceId  String
+  targetDeviceId  String
+  backupId        String
+  status          String   @default("QUEUED")
+  createdAt       DateTime @default(now())
+  completedAt     DateTime?
+
+  @@index([userId, sourceDeviceId, targetDeviceId])
+}
+
+model SecureShare {
+  id              String            @id @default(cuid())
+  shareCode       String            @unique
+  resourceName    String
+  resourceType    String
+  recipientEmail  String
+  accessPolicy    String
+  status          String            @default("ACTIVE")
+  expiresAt       DateTime
+  passcodeHash    String?
+  otpRequired     Boolean           @default(false)
+  watermark       Boolean           @default(true)
+  downloadAllowed Boolean           @default(false)
+  accessCount     Int               @default(0)
+  lastOpenedAt    DateTime?
+  createdById     String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  events          SecureShareEvent[]
+}
+
+model SecureShareEvent {
+  id          String      @id @default(cuid())
+  shareId     String
+  action      String
+  ipAddress   String?
+  userAgent   String?
+  result      String
+  metadata    Json?
+  createdAt   DateTime    @default(now())
+
+  share       SecureShare @relation(fields: [shareId], references: [id], onDelete: Cascade)
+}
+
+model SecureFile {
+  id          String            @id @default(cuid())
+  name        String
+  folder      String
+  mimeType    String
+  sizeBytes   Int
+  ownerName   String
+  sensitivity String            @default("PRIVATE")
+  status      String            @default("ACTIVE")
+
+  encrypted   Boolean           @default(true)
+  scanned     Boolean           @default(false)
+  versioned   Boolean           @default(true)
+  shared      Boolean           @default(false)
+
+  checksum    String?
+  storageKey  String?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  activities  FileActivityLog[]
+}
+
+model FileActivityLog {
+  id        String      @id @default(cuid())
+  fileId    String?
+  actorName String
+  action    String
+  result    String      @default("SUCCESS")
+  ipAddress String?
+  device    String?
+  metadata  Json?
+  createdAt DateTime    @default(now())
+
+  file      SecureFile? @relation(fields: [fileId], references: [id], onDelete: SetNull)
+}
+
+model User {
+  id              String           @id @default(cuid())
+  email           String           @unique
+  name            String?
+  devices         Device[]
+  recoveryCases   RecoveryCase[]
+  trustedContacts TrustedContact[]
+  createdAt       DateTime         @default(now())
+
+  @@map("users")
+}

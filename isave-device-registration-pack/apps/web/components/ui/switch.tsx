@@ -1,0 +1,1 @@
+export function Switch({checked,onCheckedChange}:{checked:boolean;onCheckedChange?:(v:boolean)=>void}){return <button onClick={()=>onCheckedChange?.(!checked)} className={`h-7 w-12 rounded-full p-1 transition ${checked?"bg-blue-600":"bg-slate-300"}`}><span className={`block h-5 w-5 rounded-full bg-white transition ${checked?"translate-x-5":"translate-x-0"}`}/></button>}

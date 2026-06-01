@@ -1,0 +1,1 @@
+export default function Page(){return <><h1>Shared Links</h1><div className="card"><table><tbody><tr><th>File</th><th>Permission</th><th>Expires</th></tr><tr><td>Research.pdf</td><td>View + Download</td><td>7 days</td></tr></tbody></table></div></>}

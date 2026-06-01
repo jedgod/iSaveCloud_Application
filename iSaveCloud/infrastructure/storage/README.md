@@ -1,0 +1,1 @@
+Local/S3-compatible object storage wiring goes here.

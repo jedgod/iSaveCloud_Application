@@ -1,0 +1,6 @@
+"use client";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Shell, PageTitle, Card } from "@/components/shell";
+import { backupsApi } from "@/lib/services";
+export default function Backup(){const [source,setSource]=useState("Camera Roll"); const [schedule,setSchedule]=useState("DAILY"); const qc=useQueryClient(); const q=useQuery({queryKey:["backups"],queryFn:backupsApi.list}); const create=useMutation({mutationFn:()=>backupsApi.create({source,schedule}),onSuccess:()=>qc.invalidateQueries({queryKey:["backups"]})}); return <Shell><PageTitle title="Auto Backup" subtitle="Schedule backups from devices and folders."/><Card><div className="flex gap-3"><input value={source} onChange={e=>setSource(e.target.value)} className="rounded-xl border p-3"/><select value={schedule} onChange={e=>setSchedule(e.target.value)} className="rounded-xl border p-3"><option>DAILY</option><option>WEEKLY</option><option>MONTHLY</option></select><button onClick={()=>create.mutate()} className="rounded-xl bg-blue-600 px-4 text-white">Create Job</button></div></Card><Card className="mt-5"><div className="divide-y">{q.data?.map(j=><div key={j.id} className="py-3"><b>{j.source}</b><p className="text-sm text-slate-500">{j.schedule} • {j.status}</p></div>)}</div></Card></Shell>}

@@ -1,0 +1,1 @@
+{"name":"@isavecloud/sync-engine","version":"1.0.0","private":true,"main":"src/index.ts","dependencies":{"p-queue":"^8.0.1"},"devDependencies":{"typescript":"^5.6.3"}}

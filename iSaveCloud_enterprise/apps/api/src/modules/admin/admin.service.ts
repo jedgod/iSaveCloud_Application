@@ -1,0 +1,1 @@
+import { Injectable } from '@nestjs/common';import { PrismaService } from '../../common/prisma/prisma.service';@Injectable()export class AdminService{constructor(private db:PrismaService){}async overview(){const [users,files,shares]=await Promise.all([this.db.user.count(),this.db.fileAsset.count(),this.db.sharedLink.count()]);return {users,files,shares,health:'operational'}}}

@@ -1,0 +1,25 @@
+{
+  "scripts": {
+    "start:prod": "node dist/main.js",
+    "worker:preview": "node dist/workers/preview.worker.js",
+    "test:e2e": "jest --config test/jest-e2e.json",
+    "prisma:migrate:prod": "prisma migrate deploy",
+    "stripe:listen": "stripe listen --forward-to localhost:4000/billing/webhook"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "latest",
+    "@aws-sdk/s3-request-presigner": "latest",
+    "@nestjs/bullmq": "latest",
+    "@nestjs/throttler": "latest",
+    "bullmq": "latest",
+    "ioredis": "latest",
+    "nodemailer": "latest",
+    "sharp": "latest",
+    "stripe": "latest",
+    "uuid": "latest"
+  },
+  "devDependencies": {
+    "@playwright/test": "latest",
+    "supertest": "latest"
+  }
+}

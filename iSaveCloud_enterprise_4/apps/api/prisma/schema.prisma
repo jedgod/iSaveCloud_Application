@@ -1,0 +1,19 @@
+generator client { provider = "prisma-client-js" }
+datasource db { provider = "postgresql" url = env("DATABASE_URL") }
+
+enum UserRole { USER ADMIN STAFF }
+enum PlanCode { FREE PREMIUM FAMILY BUSINESS ENTERPRISE }
+enum FileStatus { ACTIVE TRASHED DELETED }
+enum SharePermission { VIEW DOWNLOAD EDIT }
+enum AuditAction { LOGIN LOGOUT UPLOAD DOWNLOAD SHARE DELETE RESTORE VAULT_UNLOCK BILLING_EVENT ADMIN_ACTION }
+
+model User { id String @id @default(cuid()) email String @unique passwordHash String name String role UserRole @default(USER) emailVerified Boolean @default(false) mfaEnabled Boolean @default(false) createdAt DateTime @default(now()) updatedAt DateTime @updatedAt sessions Session[] devices Device[] files FileObject[] folders Folder[] shares SharedLink[] vaultItems VaultItem[] subscription Subscription? auditLogs AuditLog[] }
+model Session { id String @id @default(cuid()) userId String refreshTokenHash String userAgent String? ip String? revokedAt DateTime? expiresAt DateTime createdAt DateTime @default(now()) user User @relation(fields:[userId], references:[id], onDelete:Cascade) }
+model Device { id String @id @default(cuid()) userId String name String platform String trustScore Int @default(50) trusted Boolean @default(false) lastSeenAt DateTime @default(now()) createdAt DateTime @default(now()) user User @relation(fields:[userId], references:[id], onDelete:Cascade) }
+model Folder { id String @id @default(cuid()) userId String parentId String? name String createdAt DateTime @default(now()) updatedAt DateTime @updatedAt user User @relation(fields:[userId], references:[id], onDelete:Cascade) parent Folder? @relation("FolderTree", fields:[parentId], references:[id]) children Folder[] @relation("FolderTree") files FileObject[] @@unique([userId,parentId,name]) }
+model FileObject { id String @id @default(cuid()) userId String folderId String? name String mimeType String sizeBytes BigInt storageKey String checksum String status FileStatus @default(ACTIVE) encrypted Boolean @default(false) version Int @default(1) createdAt DateTime @default(now()) updatedAt DateTime @updatedAt trashedAt DateTime? user User @relation(fields:[userId], references:[id], onDelete:Cascade) folder Folder? @relation(fields:[folderId], references:[id]) shares SharedLink[] }
+model SharedLink { id String @id @default(cuid()) userId String fileId String tokenHash String permission SharePermission @default(VIEW) passwordHash String? expiresAt DateTime? downloadLimit Int? downloadCount Int @default(0) createdAt DateTime @default(now()) revokedAt DateTime? user User @relation(fields:[userId], references:[id], onDelete:Cascade) file FileObject @relation(fields:[fileId], references:[id], onDelete:Cascade) }
+model VaultItem { id String @id @default(cuid()) userId String title String category String ciphertext String iv String authTag String salt String createdAt DateTime @default(now()) updatedAt DateTime @updatedAt user User @relation(fields:[userId], references:[id], onDelete:Cascade) }
+model Subscription { id String @id @default(cuid()) userId String @unique plan PlanCode @default(FREE) stripeCustomerId String? stripeSubscriptionId String? storageLimitBytes BigInt @default(5368709120) status String @default("active") currentPeriodEnd DateTime? createdAt DateTime @default(now()) updatedAt DateTime @updatedAt user User @relation(fields:[userId], references:[id], onDelete:Cascade) }
+model BackupJob { id String @id @default(cuid()) userId String source String status String @default("queued") attempts Int @default(0) message String? createdAt DateTime @default(now()) updatedAt DateTime @updatedAt }
+model AuditLog { id String @id @default(cuid()) userId String? action AuditAction metadata Json? ip String? userAgent String? createdAt DateTime @default(now()) user User? @relation(fields:[userId], references:[id], onDelete:SetNull) }

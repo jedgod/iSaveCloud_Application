@@ -1,0 +1,1 @@
+export const API_BASE=process.env.EXPO_PUBLIC_API_BASE_URL||'http://localhost:4000';export async function api(path:string,init?:RequestInit){const r=await fetch(`${API_BASE}/api/v1${path}`,{...init,headers:{'Content-Type':'application/json',...(init?.headers||{})}});return r.json()}

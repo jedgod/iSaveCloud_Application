@@ -1,0 +1,8 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+:root { --background: 220 40% 98%; --foreground: 222 47% 11%; --border: 214 32% 91%; }
+body { background: hsl(var(--background)); color: hsl(var(--foreground)); }
+.card { @apply rounded-2xl border bg-white p-6 shadow-sm; }
+.btn { @apply inline-flex items-center justify-center rounded-xl bg-slate-950 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800; }
+.input { @apply w-full rounded-xl border px-3 py-2 outline-none focus:ring-2 focus:ring-slate-900; }

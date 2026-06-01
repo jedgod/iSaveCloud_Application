@@ -1,0 +1,1 @@
+export function StorageUsage(){return <div className="card"><h3>Storage Usage</h3><p className="muted">1.24 TB used of 2 TB</p><div style={{background:'#e2e8f0',borderRadius:999,height:12}}><div style={{width:'62%',height:12,borderRadius:999,background:'#2563eb'}} /></div></div>}

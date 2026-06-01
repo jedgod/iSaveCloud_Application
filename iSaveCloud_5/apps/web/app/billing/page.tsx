@@ -1,0 +1,5 @@
+"use client";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Shell, PageTitle, Card } from "@/components/shell";
+import { billingApi } from "@/lib/services";
+export default function Billing(){const plans=useQuery({queryKey:["plans"],queryFn:billingApi.plans}); const sub=useQuery({queryKey:["subscription"],queryFn:billingApi.subscription}); const checkout=useMutation({mutationFn:billingApi.checkout,onSuccess:d=>{window.location.href=d.url}}); return <Shell><PageTitle title="Billing & Plans" subtitle={`Current plan: ${sub.data?.plan??"FREE"}`}/><div className="grid grid-cols-3 gap-4">{plans.data?.map(p=><Card key={p.id}><h2 className="text-xl font-black">{p.name}</h2><p className="text-3xl font-black">${p.price}<span className="text-sm text-slate-500">/mo</span></p><p>{p.storageGb} GB storage</p><ul className="my-4 text-sm text-slate-600">{p.features.map(f=><li key={f}>• {f}</li>)}</ul><button onClick={()=>checkout.mutate(p.id)} className="rounded-xl bg-blue-600 px-4 py-2 text-white">Choose Plan</button></Card>)}</div></Shell>}

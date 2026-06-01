@@ -1,0 +1,40 @@
+{
+  "name": "@isavecloud/api",
+  "version": "0.1.0",
+  "private": true,
+  "main": "src/index.js",
+  "scripts": {
+    "dev": "node --watch src/index.js",
+    "start": "node src/index.js",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate:dev": "prisma migrate dev",
+    "prisma:studio": "prisma studio",
+    "seed:recovery-demo": "node scripts/seed-recovery-demo.js",
+    "inject:recovery-live": "node scripts/inject-recovery-live-demo.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1054.0",
+    "@aws-sdk/s3-request-presigner": "^3.1054.0",
+    "@prisma/client": "^5.22.0",
+    "archiver": "^8.0.0",
+    "cors": "^2.8.6",
+    "dotenv": "^16.6.1",
+    "exceljs": "^3.4.0",
+    "express": "^4.22.2",
+    "json2csv": "^6.0.0-alpha.2",
+    "mammoth": "^1.12.0",
+    "mime-types": "^3.0.2",
+    "next": "9.3.3",
+    "pdf-lib": "^1.17.1",
+    "pdfkit": "^0.15.2",
+    "pg": "^8.21.0",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/archiver": "^7.0.0",
+    "@types/cors": "^2.8.19",
+    "@types/pdfkit": "^0.17.6",
+    "@types/pg": "^8.20.0",
+    "prisma": "^5.22.0"
+  }
+}

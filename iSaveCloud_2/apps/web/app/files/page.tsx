@@ -1,0 +1,4 @@
+import Sidebar from '../../components/sidebar';
+import UploadDropzone from '../../components/upload-dropzone';
+import StorageUsage from '../../components/storage-usage';
+export default function Page(){return <div className="shell"><Sidebar/><main className="main"><h1>Files / Cloud Drive</h1><p className="muted">Browse, preview, upload, download, organize, and recover cloud files.</p><div className="grid"><div className="card"><b>Research.pdf</b><p className="muted">Action-ready module</p></div><div className="card"><b>Passport Scan.png</b><p className="muted">Action-ready module</p></div><div className="card"><b>Backup.zip</b><p className="muted">Action-ready module</p></div><div className="card"><b>Presentation.pptx</b><p className="muted">Action-ready module</p></div></div><br/><UploadDropzone/></main></div>}

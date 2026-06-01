@@ -1,0 +1,1 @@
+export default function Page(){return <><h1>Billing & Plans</h1><div className="grid"><div className="card"><h3>Free</h3><p>5GB</p></div><div className="card"><h3>Plus</h3><p>2TB</p><button className="btn">Upgrade</button></div><div className="card"><h3>Business</h3><p>10TB+</p></div></div></>}

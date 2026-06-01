@@ -1,0 +1,2 @@
+import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common'; import { JwtAuthGuard } from '../../common/auth/jwt.guard'; import { CurrentUser } from '../../common/auth/current-user.decorator'; import { SharingService } from './sharing.service';
+@UseGuards(JwtAuthGuard) @Controller('sharing') export class SharingController{ constructor(private sharing:SharingService){} @Get() list(@CurrentUser() u:any){return this.sharing.list(u.id)} @Post() create(@CurrentUser() u:any,@Body() b:any){return this.sharing.create(u.id,b.fileId,b)} }

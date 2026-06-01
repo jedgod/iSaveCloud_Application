@@ -1,0 +1,18 @@
+{
+  "name": "isavecloud-backend-server-wire-pack",
+  "private": true,
+  "scripts": {
+    "dev:api": "pnpm --filter @isavecloud/api dev",
+    "dev:web": "pnpm --filter @isavecloud/web dev",
+    "dev:admin": "pnpm --filter @isavecloud/admin dev",
+    "db:up": "docker compose up -d postgres redis minio",
+    "db:down": "docker compose down",
+    "prisma:generate": "pnpm --filter @isavecloud/api prisma:generate",
+    "prisma:migrate": "pnpm --filter @isavecloud/api prisma:migrate"
+  },
+  "workspaces": [
+    "apps/*",
+    "apps/mobile/iSaveCloudApp",
+    "packages/*"
+  ]
+}

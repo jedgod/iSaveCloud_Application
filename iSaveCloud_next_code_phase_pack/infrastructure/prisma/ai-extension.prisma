@@ -1,0 +1,40 @@
+// Merge these models into your main schema.prisma
+
+model FileIndex {
+  id          String   @id @default(cuid())
+  fileId      String   @unique
+  text        String?
+  summary     String?
+  tags        String[] @default([])
+  contentHash String?
+  vectorId    String?
+  language    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model AiJob {
+  id        String   @id @default(cuid())
+  fileId    String
+  type      AiJobType
+  status    JobStatus @default(QUEUED)
+  error     String?
+  result    Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+enum AiJobType {
+  OCR
+  SUMMARY
+  TAGGING
+  DUPLICATE_SCAN
+  SEMANTIC_INDEX
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+}

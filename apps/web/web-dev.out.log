@@ -1,0 +1,85 @@
+
+> @isavecloud/web@0.1.0 dev
+> node scripts/predev-port-guard.cjs && node scripts/pre-next-fs-guard.cjs && next dev -p 3800
+
+No listeners on 3800
+Next FS guard ready: C:\Users\cj_wo\OneDrive\Desktop\iSaveCloudApp_FS_NATIVE\apps\web\node_modules\.cache\next-runtime
+   ▲ Next.js 15.0.3
+   - Local:        http://localhost:3800
+   - Environments: .env.local
+
+ ✓ Starting...
+ ✓ Ready in 5.5s
+ ○ Compiling /login ...
+ ✓ Compiled /login in 12.9s (627 modules)
+ GET /login 200 in 15288ms
+ ○ Compiling /middleware ...
+ ✓ Compiled /middleware in 8.7s (719 modules)
+ ○ Compiling /api/auth/login ...
+ ✓ Compiled /api/auth/login in 2.4s (616 modules)
+ POST /api/auth/login 200 in 2625ms
+ GET /api/billing/context 200 in 12968ms
+ ○ Compiling /recovery/[caseId] ...
+ ✓ Compiled /recovery/[caseId] in 2.9s (650 modules)
+ GET /recovery/RC-2024-0001 200 in 4943ms
+ ✓ Compiled /api/[...path] in 350ms (341 modules)
+ GET /api/recovery/cases/RC-2024-0001/audit 200 in 963ms
+ GET /api/recovery/cases/RC-2024-0001/backups 200 in 1025ms
+ GET /api/recovery/cases/RC-2024-0001/locations 200 in 1067ms
+ GET /api/recovery/cases/RC-2024-0001/evidence 200 in 1156ms
+ GET /api/recovery/cases/RC-2024-0001/evidence 200 in 59ms
+ GET /api/recovery/cases/RC-2024-0001/locations 200 in 121ms
+ GET /api/recovery/cases/RC-2024-0001/backups 200 in 115ms
+ GET /api/recovery/cases/RC-2024-0001/audit 200 in 130ms
+ GET /api/recovery/cases/RC-2024-0001/evidence 200 in 53ms
+ GET /api/recovery/cases/RC-2024-0001/locations 200 in 75ms
+ GET /api/recovery/cases/RC-2024-0001/backups 200 in 78ms
+ GET /api/recovery/cases/RC-2024-0001/audit 200 in 83ms
+ GET /api/recovery/cases/RC-2024-0001/evidence 200 in 51ms
+ GET /api/recovery/cases/RC-2024-0001/backups 200 in 70ms
+ GET /api/recovery/cases/RC-2024-0001/locations 200 in 76ms
+ GET /api/recovery/cases/RC-2024-0001/audit 200 in 80ms
+ GET /api/recovery/cases/RC-2024-0001/evidence 200 in 48ms
+ GET /api/recovery/cases/RC-2024-0001/locations 200 in 64ms
+ GET /api/recovery/cases/RC-2024-0001/backups 200 in 69ms
+ GET /api/recovery/cases/RC-2024-0001/audit 200 in 72ms
+ GET /api/recovery/cases/RC-2024-0001/evidence 200 in 77ms
+ GET /api/recovery/cases/RC-2024-0001/locations 200 in 112ms
+ GET /api/recovery/cases/RC-2024-0001/backups 200 in 121ms
+ GET /api/recovery/cases/RC-2024-0001/audit 200 in 129ms
+ GET /api/recovery/cases/RC-2024-0001/evidence 200 in 63ms
+ GET /api/recovery/cases/RC-2024-0001/locations 200 in 90ms
+ GET /api/recovery/cases/RC-2024-0001/backups 200 in 113ms
+ GET /api/recovery/cases/RC-2024-0001/audit 200 in 125ms
+ GET /api/recovery/cases/RC-2024-0001/evidence 200 in 63ms
+ GET /api/recovery/cases/RC-2024-0001/locations 200 in 86ms
+ GET /api/recovery/cases/RC-2024-0001/backups 200 in 98ms
+ GET /api/recovery/cases/RC-2024-0001/audit 200 in 102ms
+ GET /api/recovery/cases/RC-2024-0001/evidence 200 in 85ms
+ GET /api/recovery/cases/RC-2024-0001/locations 200 in 199ms
+ GET /api/recovery/cases/RC-2024-0001/backups 200 in 233ms
+ GET /api/recovery/cases/RC-2024-0001/audit 200 in 246ms
+ GET /api/recovery/cases/RC-2024-0001/live?userId=local-user 200 in 57406ms
+ ○ Compiling /login ...
+ ✓ Compiled /login in 988ms (363 modules)
+ GET /api/recovery/cases/RC-2024-0001/evidence 200 in 1409ms
+ GET /api/recovery/cases/RC-2024-0001/locations 200 in 1902ms
+ GET /api/recovery/cases/RC-2024-0001/backups 200 in 1913ms
+ GET /api/recovery/cases/RC-2024-0001/audit 200 in 1920ms
+ GET /login 200 in 2424ms
+ ✓ Compiled /api/auth/login in 334ms (365 modules)
+ POST /api/auth/login 200 in 428ms
+ ○ Compiling /dashboard ...
+ ✓ Compiled /dashboard in 3.2s (796 modules)
+ GET /dashboard 200 in 3758ms
+ ○ Compiling /vault ...
+ ✓ Compiled /vault in 1208ms (803 modules)
+ GET /vault 200 in 1556ms
+ ○ Compiling /settings ...
+ ✓ Compiled /settings in 1806ms (791 modules)
+ GET /settings 200 in 2241ms
+ ✓ Compiled in 5.7s (805 modules)
+ GET /settings 200 in 225ms
+ ✓ Compiled in 830ms (391 modules)
+ GET /settings 200 in 33ms
+[?25h

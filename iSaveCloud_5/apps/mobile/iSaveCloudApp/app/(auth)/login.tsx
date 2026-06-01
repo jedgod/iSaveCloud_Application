@@ -1,0 +1,6 @@
+import { useState } from "react";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Link } from "expo-router";
+import { useAuthStore } from "../../src/features/auth/store/authStore";
+export default function Login(){const [email,setEmail]=useState(""); const [password,setPassword]=useState(""); const login=useAuthStore(s=>s.login); return <View style={styles.wrap}><Text style={styles.logo}>iSaveCloud</Text><TextInput placeholder="Email" style={styles.input} value={email} onChangeText={setEmail}/><TextInput placeholder="Password" secureTextEntry style={styles.input} value={password} onChangeText={setPassword}/><Pressable style={styles.btn} onPress={()=>login(email,password)}><Text style={styles.btnText}>Sign In</Text></Pressable><Link href="/(auth)/register">Create account</Link></View>}
+const styles=StyleSheet.create({wrap:{flex:1,justifyContent:"center",padding:24,gap:12,backgroundColor:"#f8fafc"},logo:{fontSize:34,fontWeight:"900"},input:{backgroundColor:"white",borderWidth:1,borderColor:"#e2e8f0",borderRadius:14,padding:14},btn:{backgroundColor:"#2563eb",borderRadius:14,padding:15,alignItems:"center"},btnText:{color:"white",fontWeight:"800"}});

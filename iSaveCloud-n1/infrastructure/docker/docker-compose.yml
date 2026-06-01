@@ -1,0 +1,43 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: isavecloud-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: isave
+      POSTGRES_PASSWORD: isave_password
+      POSTGRES_DB: isavecloud
+    ports:
+      - "5432:5432"
+    volumes:
+      - isavecloud_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U isave -d isavecloud"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: isavecloud-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - isavecloud_redis:/data
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: isavecloud-pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@isavecloud.test
+      PGADMIN_DEFAULT_PASSWORD: admin123
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+
+volumes:
+  isavecloud_pg:
+  isavecloud_redis:
