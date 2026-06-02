@@ -43,6 +43,20 @@ yarn-error.log
 .env.*
 !.env.example
 
+# Next.js / web build caches
+.next/
+.next-dev/
+**/.next/
+**/.next-dev/
+**/buildcache*/
+**/cache_run_*/
+**/nextcache*/
+**/nextdevcache/
+**/node_modules/.cache/
+*.tsbuildinfo
+build-step*.log
+/trustedcards.png
+
 # fastlane
 #
 # It is recommended to not store the screenshots in the git repo. Instead, use fastlane to re-generate the
