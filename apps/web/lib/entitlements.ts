@@ -1,3 +1,11 @@
+import {authSessionStore} from './auth-client';
+import {sessionStore} from './auth';
+import {
+  getPlanDefinition,
+  normalizePlanId as normalizePlanIdFromCatalog,
+  type SubscriptionPlanLevel,
+} from './plan-catalog';
+
 export type EntitlementsResponse = {
   user: {
     id: string;
@@ -8,38 +16,76 @@ export type EntitlementsResponse = {
     id: string;
     tier: string;
     subscriptionStatus: string;
-    trialEnd?: string;
+  };
+  trial?: {
+    trialDays: number;
+    trialStartedAt: string | null;
+    trialExpiresAt: string | null;
+    daysRemaining: number | null;
+    expired: boolean;
+    cardOnFile: boolean;
+    paymentActivationUrl: string;
+  };
+  billing?: {
+    cardOnFile: boolean;
+    paymentActivationUrl: string;
+  };
+  limits?: {
+    storageGb?: number;
+    devices?: number | null;
+    recoveryCases?: number | null;
   };
   features: string[];
 };
 
-export type SubscriptionPlanLevel = 'trial' | 'basic' | 'pro' | 'enterprise';
-
 const PLAN_RANK: Record<SubscriptionPlanLevel, number> = {
-  trial: 0,
+  free: 0,
   basic: 1,
   pro: 2,
   enterprise: 3,
 };
 
 function getToken() {
-  if (typeof window === 'undefined') return null;
-  return (
-    localStorage.getItem('isavecloud_token') ||
-    localStorage.getItem('isavecloud.accessToken') ||
-    sessionStorage.getItem('isavecloud.accessToken')
-  );
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  return authSessionStore.read()?.accessToken || sessionStore.getAccessToken();
+}
+
+function getLocalUserPlan(): SubscriptionPlanLevel {
+  if (typeof window === 'undefined') {
+    return 'free';
+  }
+
+  const raw =
+    localStorage.getItem('isavecloud.user') ||
+    sessionStorage.getItem('isavecloud.user');
+  if (!raw) {
+    return 'free';
+  }
+
+  try {
+    const user = JSON.parse(raw) as {
+      plan?: string;
+      planId?: string;
+      tier?: string;
+    };
+    return normalizePlanId(user.plan || user.planId || user.tier || null);
+  } catch {
+    return 'free';
+  }
 }
 
 export async function getEntitlements(): Promise<EntitlementsResponse> {
   const token = getToken();
   const response = await fetch('/api/me/entitlements', {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: token ? {Authorization: `Bearer ${token}`} : {},
     cache: 'no-store',
   });
 
   if (!response.ok) {
     if (process.env.NODE_ENV !== 'production') {
+      const plan = getLocalUserPlan();
       return {
         user: {
           id: 'local-user',
@@ -47,21 +93,29 @@ export async function getEntitlements(): Promise<EntitlementsResponse> {
           fullName: 'Jerry Wonder',
         },
         plan: {
-          id: 'basic_trial',
-          tier: 'BASIC',
+          id: plan,
+          tier: plan.toUpperCase(),
           subscriptionStatus: 'trialing',
-          trialEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
         },
-        features: [
-          'dashboard',
-          'devices:read',
-          'devices:create:1',
-          'recovery-cases:read',
-          'recovery-cases:create:1',
-          'evidence:basic',
-          'reports:basic',
-          'storage:3gb',
-        ],
+        trial: {
+          trialDays: 30,
+          trialStartedAt: null,
+          trialExpiresAt: null,
+          daysRemaining: null,
+          expired: false,
+          cardOnFile: false,
+          paymentActivationUrl: '/billing?activatePayment=1&plan=basic',
+        },
+        billing: {
+          cardOnFile: false,
+          paymentActivationUrl: '/billing?activatePayment=1&plan=basic',
+        },
+        limits: {
+          storageGb: getPlanDefinition(plan).storageGb,
+          devices: getPlanDefinition(plan).devices,
+          recoveryCases: getPlanDefinition(plan).recoveryCases,
+        },
+        features: getPlanDefinition(plan).features,
       };
     }
     throw new Error('Failed to load entitlements');
@@ -75,15 +129,13 @@ export function canAccess(features: string[], feature: string) {
 }
 
 export function normalizePlanId(planId?: string | null): SubscriptionPlanLevel {
-  const normalized = String(planId || '').toLowerCase();
-
-  if (normalized === 'enterprise') return 'enterprise';
-  if (normalized === 'pro' || normalized === 'professional') return 'pro';
-  if (normalized === 'basic' || normalized === 'personal') return 'basic';
-  return 'trial';
+  return normalizePlanIdFromCatalog(planId);
 }
 
-export function hasMinimumPlan(planId: string | undefined, minimumPlan: SubscriptionPlanLevel) {
+export function hasMinimumPlan(
+  planId: string | undefined,
+  minimumPlan: SubscriptionPlanLevel,
+) {
   return PLAN_RANK[normalizePlanId(planId)] >= PLAN_RANK[minimumPlan];
 }
 
@@ -94,7 +146,8 @@ export function getDashboardVariant(planId?: string | null) {
     return {
       eyebrow: 'Agency Dashboard',
       title: 'Enterprise agency workspace enabled',
-      description: 'Your organization can use enterprise-grade agency controls, compliance, and high-volume recovery operations.',
+      description:
+        'Your organization can use enterprise-grade agency controls, compliance, and high-volume recovery operations.',
     };
   }
 
@@ -102,7 +155,8 @@ export function getDashboardVariant(planId?: string | null) {
     return {
       eyebrow: 'Team / Pro Dashboard',
       title: 'Pro collaboration tools enabled',
-      description: 'Team workflows, analytics, secure sharing, and backup controls are available on this account.',
+      description:
+        'Team workflows, analytics, secure sharing, and backup controls are available on this account.',
     };
   }
 
@@ -110,13 +164,15 @@ export function getDashboardVariant(planId?: string | null) {
     return {
       eyebrow: 'Personal Dashboard',
       title: 'Personal recovery workspace enabled',
-      description: 'Your account can manage personal devices, files, vault records, and recovery cases from this dashboard.',
+      description:
+        'Your account can manage personal devices, files, vault records, and recovery cases from this dashboard.',
     };
   }
 
   return {
-    eyebrow: 'Basic Dashboard',
-    title: 'Trial access is limited to the basic dashboard',
-    description: 'Upgrade to Basic or Pro to unlock personal tools, and move to Enterprise for agency controls.',
+    eyebrow: 'Free Dashboard',
+    title: 'Free plan with starter limits',
+    description:
+      'You can use core features with free limits and upgrade anytime for higher capacity and advanced controls.',
   };
 }

@@ -1,5 +1,5 @@
 const Plan = {
-  TRIAL: 'trial',
+  FREE: 'free',
   BASIC: 'basic',
   PRO: 'pro',
   ENTERPRISE: 'enterprise',
@@ -7,11 +7,11 @@ const Plan = {
 
 function normalizePlan(plan) {
   const value = String(plan || '').toLowerCase();
-  return value || Plan.TRIAL;
+  return value || Plan.FREE;
 }
 
 function canAccessTrial(plan) {
-  return [Plan.TRIAL, Plan.BASIC, Plan.PRO, Plan.ENTERPRISE].includes(
+  return [Plan.FREE, Plan.BASIC, Plan.PRO, Plan.ENTERPRISE].includes(
     normalizePlan(plan),
   );
 }

@@ -1,4 +1,4 @@
-import { Card, CardContent } from '@/components/ui/card';
+import {Card, CardContent} from '@/components/ui/card';
 
 export function InfoBox({
   label,
@@ -15,7 +15,7 @@ export function InfoBox({
   );
 }
 
-export function EmptyState({ text }: { text: string }) {
+export function EmptyState({text}: {text: string}) {
   return (
     <Card className="border-slate-600 bg-slate-900/90 text-slate-100">
       <CardContent className="p-4 text-sm">{text}</CardContent>

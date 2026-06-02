@@ -1,10 +1,10 @@
-import { Clock } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Card, CardContent } from '@/components/ui/card';
-import { type EvidenceExportFormat } from '@/lib/evidence-export-api';
-import { EvidenceExportMenu } from '@/components/recovery/evidence-export-menu';
-import { EmptyState } from './shared-helpers';
+import {Clock} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Badge} from '@/components/ui/badge';
+import {Card, CardContent} from '@/components/ui/card';
+import {type EvidenceExportFormat} from '@/lib/evidence-export-api';
+import {EvidenceExportMenu} from '@/components/recovery/evidence-export-menu';
+import {EmptyState} from './shared-helpers';
 
 type EvidenceItem = {
   id: string;
@@ -35,13 +35,17 @@ export function EvidenceTimeline({
             <div>
               <p className="text-lg font-bold text-white">Evidence Timeline</p>
               <p className="text-sm text-slate-100">
-                Consent-based events from unlock attempts, SIM/network changes, backups, and command history.
+                Consent-based events from unlock attempts, SIM/network changes,
+                backups, and command history.
               </p>
             </div>
           </div>
 
           <div className="flex gap-2">
-            <Button variant="outline" className="border-slate-700 bg-slate-950 text-slate-100 hover:bg-slate-900" onClick={onRefresh}>
+            <Button
+              variant="outline"
+              className="border-slate-700 bg-slate-950 text-slate-100 hover:bg-slate-900"
+              onClick={onRefresh}>
               Refresh
             </Button>
             <EvidenceExportMenu caseId={caseId} onExport={onExport} />
@@ -52,17 +56,31 @@ export function EvidenceTimeline({
           <EmptyState text="No evidence entries yet for this case." />
         ) : (
           <div className="space-y-3">
-            {evidence.map((item) => (
-              <div key={item.id} className="rounded-xl border border-slate-600 bg-slate-950 p-4">
+            {evidence.map(item => (
+              <div
+                key={item.id}
+                className="rounded-xl border border-slate-600 bg-slate-950 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-xs uppercase tracking-wide text-cyan-200">{item.type}</p>
-                    <p className="text-sm font-semibold text-white">{item.title}</p>
-                    {item.description ? <p className="mt-1 text-sm text-slate-100">{item.description}</p> : null}
+                    <p className="text-xs uppercase tracking-wide text-cyan-200">
+                      {item.type}
+                    </p>
+                    <p className="text-sm font-semibold text-white">
+                      {item.title}
+                    </p>
+                    {item.description ? (
+                      <p className="mt-1 text-sm text-slate-100">
+                        {item.description}
+                      </p>
+                    ) : null}
                   </div>
-                  <Badge className="border border-cyan-300/40 bg-cyan-500/20 text-cyan-100">{item.severity}</Badge>
+                  <Badge className="border border-cyan-300/40 bg-cyan-500/20 text-cyan-100">
+                    {item.severity}
+                  </Badge>
                 </div>
-                <p className="mt-3 text-xs text-slate-300">{new Date(item.createdAt).toLocaleString()}</p>
+                <p className="mt-3 text-xs text-slate-300">
+                  {new Date(item.createdAt).toLocaleString()}
+                </p>
               </div>
             ))}
           </div>

@@ -1,13 +1,22 @@
-import { authSessionStore } from '@/lib/auth-client';
-import { buildLiveApiUrl, buildLiveEventStreamUrl, getCurrentUserId } from '@/lib/live-api-client';
-import { getCurrentUser } from '@/lib/current-user';
-import { emitModuleSync } from '@/lib/module-sync-bus';
+import {authSessionStore} from '@/lib/auth-client';
+import {
+  buildLiveApiUrl,
+  buildLiveEventStreamUrl,
+  getCurrentUserId,
+  getLiveAccessToken,
+} from '@/lib/live-api-client';
+import {getCurrentUser} from '@/lib/current-user';
+import {emitModuleSync} from '@/lib/module-sync-bus';
 
 function getAccessToken(): string | null {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined') {
+    return null;
+  }
   const sessionToken = authSessionStore.read()?.accessToken;
-  if (sessionToken) return sessionToken;
-  return localStorage.getItem('accessToken');
+  if (sessionToken) {
+    return sessionToken;
+  }
+  return getLiveAccessToken();
 }
 
 function authHeaders(): Record<string, string> {
@@ -20,7 +29,7 @@ function authHeaders(): Record<string, string> {
     'x-user-id': userId,
     'x-user-name': user.fullName,
     'x-user-email': user.email,
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(token ? {Authorization: `Bearer ${token}`} : {}),
   };
 }
 
@@ -48,9 +57,15 @@ export async function getFiles(params?: {
 }) {
   const query = new URLSearchParams();
 
-  if (params?.q) query.set('q', params.q);
-  if (params?.folder) query.set('folder', params.folder);
-  if (params?.sensitivity) query.set('sensitivity', params.sensitivity);
+  if (params?.q) {
+    query.set('q', params.q);
+  }
+  if (params?.folder) {
+    query.set('folder', params.folder);
+  }
+  if (params?.sensitivity) {
+    query.set('sensitivity', params.sensitivity);
+  }
 
   const suffix = query.toString() ? `?${query.toString()}` : '';
   return request<any[]>(`/secure-files${suffix}`);
@@ -70,7 +85,7 @@ export async function uploadSecureFile(payload: any) {
     topic: 'files',
     action: 'uploaded',
     source: 'secure-files-api',
-    payload: { id: created?.id },
+    payload: {id: created?.id},
   });
 
   return created;
@@ -85,7 +100,7 @@ export async function shareFile(id: string) {
     topic: 'files',
     action: 'shared',
     source: 'secure-files-api',
-    payload: { id },
+    payload: {id},
   });
 
   return shared;
@@ -100,7 +115,7 @@ export async function restoreVersion(id: string) {
     topic: 'files',
     action: 'restored',
     source: 'secure-files-api',
-    payload: { id },
+    payload: {id},
   });
 
   return restored;
@@ -115,7 +130,7 @@ export async function deleteFile(id: string) {
     topic: 'files',
     action: 'deleted',
     source: 'secure-files-api',
-    payload: { id },
+    payload: {id},
   });
 
   return deleted;
@@ -140,11 +155,11 @@ export async function fetchFileContent(id: string) {
 
 export function subscribeFileLive(onMessage: (data: any) => void) {
   const userId = getCurrentUserId();
-  const url = buildLiveEventStreamUrl('/secure-files/live', { userId });
+  const url = buildLiveEventStreamUrl('/secure-files/live', {userId});
 
   const source = new EventSource(url);
 
-  source.onmessage = (event) => {
+  source.onmessage = event => {
     try {
       onMessage(JSON.parse(event.data));
     } catch {

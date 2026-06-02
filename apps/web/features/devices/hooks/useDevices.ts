@@ -1,7 +1,7 @@
-"use client";
+'use client';
 
-import { useEffect, useMemo, useState } from "react";
-import { deviceApi } from "../services/device.api";
+import {useEffect, useMemo, useState} from 'react';
+import {deviceApi} from '../services/device.api';
 import type {
   Device,
   RegisterDevicePayload,
@@ -9,7 +9,7 @@ import type {
   DeviceCommand,
   DeviceAuditLog,
   DeviceHeartbeat,
-} from "../types/device.types";
+} from '../types/device.types';
 
 export function useDevices() {
   const [devices, setDevices] = useState<Device[]>([]);
@@ -24,7 +24,7 @@ export function useDevices() {
       setDevices(data);
     } catch (err) {
       setDevices([]);
-      setError(err instanceof Error ? err.message : "Failed to load devices.");
+      setError(err instanceof Error ? err.message : 'Failed to load devices.');
     } finally {
       setLoading(false);
     }
@@ -32,17 +32,17 @@ export function useDevices() {
 
   async function registerDevice(payload: RegisterDevicePayload) {
     const created = await deviceApi.register(payload);
-    setDevices((prev) => [created, ...prev]);
+    setDevices(prev => [created, ...prev]);
   }
 
   async function renameDevice(deviceId: string, name: string) {
     const updated = await deviceApi.rename(deviceId, name);
-    setDevices((prev) => prev.map((d) => (d.id === deviceId ? updated : d)));
+    setDevices(prev => prev.map(d => (d.id === deviceId ? updated : d)));
   }
 
   async function removeDevice(deviceId: string) {
     await deviceApi.remove(deviceId);
-    setDevices((prev) => prev.filter((d) => d.id !== deviceId));
+    setDevices(prev => prev.filter(d => d.id !== deviceId));
   }
 
   async function sendCommand(deviceId: string, payload: DeviceCommandPayload) {
@@ -57,10 +57,10 @@ export function useDevices() {
       factoryResetProtectionEnabled?: boolean;
       remoteLockEnabled?: boolean;
       monitoringEnabled?: boolean;
-    }
+    },
   ) {
     const updated = await deviceApi.updateSettings(deviceId, payload);
-    setDevices((prev) => prev.map((d) => (d.id === deviceId ? updated : d)));
+    setDevices(prev => prev.map(d => (d.id === deviceId ? updated : d)));
   }
 
   async function getCommands(deviceId: string): Promise<DeviceCommand[]> {
@@ -78,9 +78,9 @@ export function useDevices() {
   const stats = useMemo(() => {
     return {
       total: devices.length,
-      online: devices.filter((d) => d.status === "ONLINE").length,
-      locked: devices.filter((d) => d.status === "LOCKED").length,
-      protected: devices.filter((d) => d.wipeProtectionEnabled).length,
+      online: devices.filter(d => d.status === 'ONLINE').length,
+      locked: devices.filter(d => d.status === 'LOCKED').length,
+      protected: devices.filter(d => d.wipeProtectionEnabled).length,
     };
   }, [devices]);
 

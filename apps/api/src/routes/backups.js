@@ -1,6 +1,7 @@
 const { Router } = require('express');
 const crypto = require('crypto');
 const { pool } = require('../db');
+const { resolveUserId } = require('../lib/request-user');
 
 const router = Router();
 
@@ -9,7 +10,7 @@ function createId() {
 }
 
 function getUserId(req) {
-  return String(req.header('x-user-id') || req.query.userId || 'local-user').trim();
+  return resolveUserId(req);
 }
 
 function parseOptionalString(value) {

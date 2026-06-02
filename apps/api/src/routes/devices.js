@@ -2,6 +2,7 @@ const { Router } = require('express');
 const crypto = require('crypto');
 const EventEmitter = require('events');
 const { pool } = require('../db');
+const { resolveUserId } = require('../lib/request-user');
 
 const router = Router();
 let compatibilityEnsured = false;
@@ -25,7 +26,35 @@ const COMMAND_TYPES = new Set([
 const COMMAND_STATUSES = new Set(['QUEUED', 'SENT', 'ACKNOWLEDGED', 'RUNNING', 'COMPLETED', 'FAILED', 'EXPIRED']);
 
 function getUserId(req) {
-  return String(req.header('x-user-id') || req.query.userId || 'local-user').trim();
+  return resolveUserId(req);
+}
+
+function normalizePlanId(planId) {
+  const normalized = String(planId || '').toLowerCase();
+  if (normalized === 'enterprise') return 'enterprise';
+  if (normalized === 'pro' || normalized === 'professional') return 'pro';
+  if (normalized === 'basic' || normalized === 'personal') return 'basic';
+  if (normalized === 'trial' || normalized === 'basic_trial') return 'free';
+  return 'free';
+}
+
+async function loadUserLimits(client, userId) {
+  const userResult = await client.query(
+    'SELECT plan_id, max_devices, storage_limit_gb, subscription_status FROM users WHERE id::text = $1 LIMIT 1',
+    [String(userId)]
+  );
+
+  const user = userResult.rows[0] || {};
+  const planId = normalizePlanId(user.plan_id);
+
+  return {
+    planId,
+    subscriptionStatus: String(user.subscription_status || 'active'),
+    maxDevices:
+      user.max_devices == null
+        ? (planId === 'enterprise' ? null : planId === 'pro' ? 25 : planId === 'basic' ? 5 : 1)
+        : Number(user.max_devices),
+  };
 }
 
 function createId() {
@@ -307,6 +336,24 @@ router.post('/devices', async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const userId = getUserId(req);
+    const userLimits = await loadUserLimits(client, userId);
+    if (userLimits.maxDevices != null) {
+      const currentCountResult = await client.query('SELECT COUNT(*)::int AS count FROM devices WHERE "userId" = $1', [userId]);
+      const currentCount = Number(currentCountResult.rows[0]?.count || 0);
+      if (currentCount >= userLimits.maxDevices) {
+        await client.query('ROLLBACK');
+        res.status(402).json({
+          error: 'Device limit reached',
+          upgradeRequired: true,
+          currentPlan: userLimits.planId,
+          requiredPlan: 'basic',
+          limits: { devices: userLimits.maxDevices },
+        });
+        return;
+      }
+    }
+
     const created = await client.query(
       `
         INSERT INTO devices (
@@ -315,7 +362,7 @@ router.post('/devices', async (req, res) => {
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
         RETURNING *
       `,
-      [createId(), getUserId(req), name, type, model, serialNumber, imei, Number.isFinite(storageTotalGb) ? storageTotalGb : 128]
+      [createId(), userId, name, type, model, serialNumber, imei, Number.isFinite(storageTotalGb) ? storageTotalGb : 128]
     );
 
     await insertAuditLog(client, {

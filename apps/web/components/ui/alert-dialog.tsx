@@ -3,4 +3,4 @@ export {
   DialogContent as AlertDialogContent,
   DialogHeader as AlertDialogHeader,
   DialogTitle as AlertDialogTitle,
-} from "@/components/ui/dialog";
+} from '@/components/ui/dialog';

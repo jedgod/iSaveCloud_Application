@@ -5,6 +5,25 @@ const { createHash, randomBytes } = require('crypto');
 const router = express.Router();
 const prisma = new PrismaClient();
 
+function resolveWebBaseUrl() {
+  const configured =
+    process.env.PUBLIC_WEB_URL ||
+    process.env.WEB_URL ||
+    process.env.NEXT_PUBLIC_WEB_URL ||
+    '';
+
+  const normalized = String(configured || '').trim().replace(/\/$/, '');
+  if (!normalized) {
+    return 'http://localhost:3800';
+  }
+
+  if (/^https?:\/\/localhost:3000(?:$|\/)/i.test(normalized)) {
+    return normalized.replace('localhost:3000', 'localhost:3800');
+  }
+
+  return normalized;
+}
+
 function code() {
   return `SHR-${randomBytes(5).toString('hex').toUpperCase()}`;
 }
@@ -82,7 +101,7 @@ router.post('/secure-sharing', async (req, res) => {
     res.status(201).json({
       ...share,
       oneTimePasscode: passcode,
-      secureUrl: `${process.env.PUBLIC_WEB_URL || 'http://localhost:3000'}/share/${share.shareCode}`,
+      secureUrl: `${resolveWebBaseUrl()}/share/${share.shareCode}`,
     });
   } catch (error) {
     res.status(500).json({ error: error.message || 'Failed to create share' });

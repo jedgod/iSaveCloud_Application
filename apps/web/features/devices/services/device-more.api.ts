@@ -1,4 +1,4 @@
-import { buildDeviceApiUrl, deviceRequest } from './device-api-client';
+import {buildDeviceApiUrl, deviceRequest} from './device-api-client';
 
 export type DeviceMoreTarget = {
   id: string;
@@ -14,10 +14,11 @@ export const deviceMoreApi = {
   rename: (id: string, name: string) =>
     deviceRequest(`/devices/${id}/rename`, {
       method: 'PATCH',
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({name}),
     }),
   diagnostics: (id: string) => deviceRequest(`/devices/${id}/diagnostics`),
-  securityStatus: (id: string) => deviceRequest(`/devices/${id}/security-status`),
+  securityStatus: (id: string) =>
+    deviceRequest(`/devices/${id}/security-status`),
   activityLog: (id: string) => deviceRequest(`/devices/${id}/activity-log`),
   updateSettings: (id: string, payload: any) =>
     deviceRequest(`/devices/${id}/settings`, {
@@ -53,7 +54,8 @@ export const deviceMoreApi = {
     deviceRequest<OwnershipProofResponse>(`/devices/${id}/ownership-proof`, {
       method: 'POST',
     }),
-  exportReportUrl: (id: string) => buildDeviceApiUrl(`/devices/${id}/export-report`),
+  exportReportUrl: (id: string) =>
+    buildDeviceApiUrl(`/devices/${id}/export-report`),
   remove: (id: string) =>
     deviceRequest(`/devices/${id}/remove`, {
       method: 'DELETE',
@@ -61,6 +63,6 @@ export const deviceMoreApi = {
   deletePermanently: (id: string, verificationCode: string) =>
     deviceRequest(`/devices/${id}/delete-permanently`, {
       method: 'DELETE',
-      body: JSON.stringify({ verificationCode }),
+      body: JSON.stringify({verificationCode}),
     }),
 };

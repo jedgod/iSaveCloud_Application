@@ -1,20 +1,29 @@
-import type { Device, DeviceAuditLog, DeviceCommand, DeviceHeartbeat } from "@/features/devices/types/device.types";
+import type {
+  Device,
+  DeviceAuditLog,
+  DeviceCommand,
+  DeviceHeartbeat,
+} from '@/features/devices/types/device.types';
 
-export type RecoveryCaseStatus = "OPEN" | "INVESTIGATING" | "RECOVERED" | "CLOSED";
-export type RecoveryCaseType = "MISSING" | "STOLEN";
+export type RecoveryCaseStatus =
+  | 'OPEN'
+  | 'INVESTIGATING'
+  | 'RECOVERED'
+  | 'CLOSED';
+export type RecoveryCaseType = 'MISSING' | 'STOLEN';
 
 export type RecoveryEvidenceType =
-  | "LAST_KNOWN_LOCATION"
-  | "LIVE_LOCATION"
-  | "IP_NETWORK_CHANGE"
-  | "SIM_CHANGE"
-  | "DEVICE_UNLOCK_ATTEMPT"
-  | "TAMPER_SIGNAL"
-  | "COMMAND_HISTORY"
-  | "OWNER_PROOF"
-  | "CLOUD_BACKUP_SNAPSHOT"
-  | "AUDIT_TRAIL"
-  | "POLICE_PACKAGE";
+  | 'LAST_KNOWN_LOCATION'
+  | 'LIVE_LOCATION'
+  | 'IP_NETWORK_CHANGE'
+  | 'SIM_CHANGE'
+  | 'DEVICE_UNLOCK_ATTEMPT'
+  | 'TAMPER_SIGNAL'
+  | 'COMMAND_HISTORY'
+  | 'OWNER_PROOF'
+  | 'CLOUD_BACKUP_SNAPSHOT'
+  | 'AUDIT_TRAIL'
+  | 'POLICE_PACKAGE';
 
 export type RecoveryCase = {
   id: string;
@@ -122,7 +131,7 @@ export type RecoveryPoliceReport = {
   generatedAt: string;
   sections: Array<{
     title: string;
-    items: Array<{ label: string; value: string }>;
+    items: Array<{label: string; value: string}>;
   }>;
   evidence: RecoveryEvidence[];
   exportName: string;

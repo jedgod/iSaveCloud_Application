@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react';
+import {useRouter} from 'next/navigation';
 import {
   BadgeCheck,
   Bell,
@@ -15,86 +16,153 @@ import {
   Home,
   KeyRound,
   LockKeyhole,
+  LogOut,
   ReceiptText,
+  Settings,
   Shield,
   ShieldCheck,
   Sparkles,
   UserCircle,
+  UserRound,
   XCircle,
   Zap,
 } from 'lucide-react';
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { getBillingContext, packDownloadUrl, startCheckout, type BillingContext, type BillingPlan } from '@/lib/billing-api';
+import {Avatar, AvatarFallback} from '@/components/ui/avatar';
+import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
+import {Card, CardContent} from '@/components/ui/card';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+  getBillingContext,
+  packDownloadUrl,
+  type BillingContext,
+  type BillingPlan,
+} from '@/lib/billing-api';
 import styles from './BillingPageClient.module.css';
 
 const countries = [
-  { code: 'US', label: 'United States' },
-  { code: 'CA', label: 'Canada' },
-  { code: 'GB', label: 'United Kingdom' },
-  { code: 'EU', label: 'European Union' },
-  { code: 'NG', label: 'Nigeria' },
-  { code: 'GH', label: 'Ghana' },
-  { code: 'ZA', label: 'South Africa' },
-  { code: 'IN', label: 'India' },
+  {code: 'US', label: 'United States'},
+  {code: 'CA', label: 'Canada'},
+  {code: 'GB', label: 'United Kingdom'},
+  {code: 'EU', label: 'European Union'},
+  {code: 'NG', label: 'Nigeria'},
+  {code: 'GH', label: 'Ghana'},
+  {code: 'ZA', label: 'South Africa'},
+  {code: 'IN', label: 'India'},
 ];
 
 export default function BillingPageClient() {
+  const router = useRouter();
   const [context, setContext] = useState<BillingContext | null>(null);
   const [country, setCountry] = useState<string>();
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [activationStarted, setActivationStarted] = useState(false);
 
   async function load(nextCountry?: string) {
     setLoadError(null);
-    setContext(await getBillingContext(nextCountry));
+    const billingContext = await getBillingContext(nextCountry);
+    setContext(billingContext);
   }
 
   useEffect(() => {
-    load(country).catch((error) => {
-      setLoadError(error instanceof Error ? error.message : 'Failed to load billing context');
+    load(country).catch(error => {
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : 'Failed to load billing context',
+      );
     });
   }, [country]);
 
-  async function choosePlan(plan: BillingPlan) {
-    setActionNotice(null);
-    if (plan.id === context?.currentPlanId) {
-      setActionNotice(`${plan.name} is already your active plan.`);
+  const choosePlan = useCallback(
+    async (plan: BillingPlan) => {
+      setActionNotice(null);
+      if (plan.id === context?.currentPlanId) {
+        setActionNotice(`${plan.name} is already your active plan.`);
+        return;
+      }
+
+      if (!['basic', 'pro', 'enterprise'].includes(plan.id)) {
+        setActionNotice(
+          'Upgrades are available for Basic, Pro, and Enterprise plans only.',
+        );
+        return;
+      }
+
+      setLoadingPlan(plan.id);
+      try {
+        router.push(`/payment?plan=${encodeURIComponent(plan.id)}`);
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Unable to open payment page.';
+        setActionNotice(
+          `${message} Access only upgrades after payment confirmation.`,
+        );
+      } finally {
+        setLoadingPlan(null);
+      }
+    },
+    [context?.currentPlanId, router],
+  );
+
+  useEffect(() => {
+    if (!context || activationStarted || typeof window === 'undefined') {
       return;
     }
 
-    setLoadingPlan(plan.id);
-    try {
-      const payload = await startCheckout(plan.id);
-      if (payload?.checkoutUrl) {
-        window.location.href = String(payload.checkoutUrl);
-        return;
-      }
-      throw new Error(payload?.message || 'No checkout URL was returned.');
-    } catch (error) {
-      setActionNotice(error instanceof Error ? error.message : 'Unable to start checkout.');
-    } finally {
-      setLoadingPlan(null);
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('activatePayment') !== '1') {
+      return;
     }
-  }
+
+    const requestedPlan = params.get('plan') || 'basic';
+    const plan =
+      context.plans.find(item => item.id === requestedPlan) ||
+      context.plans.find(item => item.id === 'basic');
+
+    if (!plan) {
+      return;
+    }
+
+    setActivationStarted(true);
+    setActionNotice(
+      params.get('trialExpired') === '1'
+        ? 'Your trial has ended. Starting payment activation...'
+        : 'Starting payment activation...',
+    );
+    choosePlan(plan);
+  }, [activationStarted, choosePlan, context]);
 
   async function openBillingHistory() {
     setActionNotice(null);
     try {
-      const response = await fetch('/api/billing/history', { cache: 'no-store' });
-      if (!response.ok) throw new Error('Unable to load billing history.');
+      const response = await fetch('/api/billing/history', {cache: 'no-store'});
+      if (!response.ok) {
+        throw new Error('Unable to load billing history.');
+      }
       const history = await response.json();
       setActionNotice(
         Array.isArray(history) && history.length > 0
-          ? `Billing history loaded: ${history.length} invoice${history.length === 1 ? '' : 's'} available.`
+          ? `Billing history loaded: ${history.length} invoice${
+              history.length === 1 ? '' : 's'
+            } available.`
           : 'No billing history yet for this account.',
       );
     } catch (error) {
-      setActionNotice(error instanceof Error ? error.message : 'Unable to load billing history.');
+      setActionNotice(
+        error instanceof Error
+          ? error.message
+          : 'Unable to load billing history.',
+      );
     }
   }
 
@@ -104,7 +172,9 @@ export default function BillingPageClient() {
       return;
     }
 
-    setActionNotice(`Starting ${context.downloadablePacks.length} pack downloads.`);
+    setActionNotice(
+      `Starting ${context.downloadablePacks.length} pack downloads.`,
+    );
     context.downloadablePacks.forEach((pack, index) => {
       window.setTimeout(() => {
         const anchor = document.createElement('a');
@@ -121,10 +191,12 @@ export default function BillingPageClient() {
 
   if (!context) {
     return (
-    <main className="min-h-screen bg-[#f7fbff] p-10 text-[#000b2f]">
+      <main className="min-h-screen bg-[#f7fbff] p-10 text-[#000b2f]">
         {loadError ? (
           <div className="max-w-xl rounded-lg border border-red-200 bg-red-50 p-5 text-red-800">
-            <h1 className="text-xl font-bold">Billing is temporarily unavailable</h1>
+            <h1 className="text-xl font-bold">
+              Billing is temporarily unavailable
+            </h1>
             <p className="mt-2 text-sm">{loadError}</p>
           </div>
         ) : (
@@ -142,24 +214,30 @@ export default function BillingPageClient() {
         <div className="flex flex-wrap items-start justify-between gap-5">
           <div>
             <div className="flex items-center gap-3">
-              <h1 className="text-[34px] font-black leading-none tracking-normal text-[#000b2f]">Billing & Plans</h1>
+              <h1 className="text-[34px] font-black leading-none tracking-normal text-[#000b2f]">
+                Billing & Plans
+              </h1>
               <span className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-600 text-white">
                 <ShieldCheck className="h-4 w-4" />
               </span>
             </div>
-            <p className="mt-3 text-[17px] font-bold text-[#0b2a66]">Choose the perfect plan for your digital recovery and evidence needs.</p>
+            <p className="mt-3 text-[17px] font-bold text-[#0b2a66]">
+              Choose the perfect plan for your digital recovery and evidence
+              needs.
+            </p>
           </div>
 
           <div className="flex gap-6">
             <Button
               onClick={openBillingHistory}
               variant="outline"
-              className={`h-11 min-w-[185px] rounded-md px-6 text-[15px] font-black shadow-sm ${styles.noFade} ${styles.readableOutlineButton}`}
-            >
+              className={`h-11 min-w-[185px] rounded-md px-6 text-[15px] font-black shadow-sm ${styles.noFade} ${styles.readableOutlineButton}`}>
               <ReceiptText className="h-4 w-4" />
               Billing History
             </Button>
-            <Button onClick={downloadAllPacks} className="h-11 min-w-[210px] rounded-md bg-blue-700 px-6 text-[15px] font-black text-white shadow-md shadow-blue-200 hover:bg-blue-800">
+            <Button
+              onClick={downloadAllPacks}
+              className="h-11 min-w-[210px] rounded-md bg-blue-700 px-6 text-[15px] font-black text-white shadow-md shadow-blue-200 hover:bg-blue-800">
               <Download className="h-4 w-4" />
               Download All Packs
             </Button>
@@ -175,7 +253,7 @@ export default function BillingPageClient() {
         ) : null}
 
         <div className="mt-4 grid gap-4 xl:grid-cols-[repeat(4,minmax(0,1fr))_326px]">
-          {context.plans.map((plan) => (
+          {context.plans.map(plan => (
             <PlanCard
               key={plan.id}
               plan={plan}
@@ -199,29 +277,57 @@ export default function BillingPageClient() {
   );
 }
 
-function TopNav({ user }: { user: BillingContext['user'] }) {
+function TopNav({user}: {user: BillingContext['user']}) {
   const nav = [
-    { label: 'Dashboard', href: '/dashboard', icon: Home },
-    { label: 'Recovery Cases', href: '/recovery', icon: FileText },
-    { label: 'Devices', href: '/devices', icon: KeyRound },
-    { label: 'Evidence', href: '/files', icon: ReceiptText },
-    { label: 'Reports', href: '/recovery', icon: BadgeCheck },
-    { label: 'Billing', href: '/billing', icon: Sparkles },
+    {label: 'Dashboard', href: '/dashboard', icon: Home},
+    {label: 'Recovery Cases', href: '/recovery', icon: FileText},
+    {label: 'Devices', href: '/devices', icon: KeyRound},
+    {label: 'Evidence', href: '/files', icon: ReceiptText},
+    {label: 'Reports', href: '/recovery', icon: BadgeCheck},
+    {label: 'Billing', href: '/billing', icon: Sparkles},
+  ];
+  const notifications = [
+    {
+      title: 'Trial payment setup',
+      detail: 'Add a card to keep access active after trial.',
+      href: '/billing?activatePayment=1&plan=basic',
+    },
+    {
+      title: 'Profile review',
+      detail: 'Confirm your recovery contact and security settings.',
+      href: '/settings',
+    },
+    {
+      title: 'Evidence export ready',
+      detail: 'Download billing and recovery plan documents.',
+      href: '/billing',
+    },
   ];
 
   return (
     <header className="border-b border-blue-100 bg-white shadow-[0_2px_12px_rgba(37,99,235,0.12)]">
       <div className="mx-auto flex h-[74px] max-w-[1520px] items-center justify-between px-6">
         <div className="flex min-w-[265px] items-center">
-          <img src="/isavecloud-logo.png" alt="iSaveCloud" className="h-[58px] w-auto max-w-[270px] object-contain" />
+          <img
+            src="/isavecloud-logo.png"
+            alt="iSaveCloud"
+            className="h-[58px] w-auto max-w-[270px] object-contain"
+          />
         </div>
 
         <nav className="hidden items-center gap-8 xl:flex">
-          {nav.map(({ label, href, icon: Icon }) => (
-            <a key={label} href={href} className={`relative flex h-[74px] items-center gap-2 text-[14px] font-black leading-tight ${label === 'Billing' ? 'text-blue-600' : 'text-[#000b2f]'}`}>
+          {nav.map(({label, href, icon: Icon}) => (
+            <a
+              key={label}
+              href={href}
+              className={`relative flex h-[74px] items-center gap-2 text-[14px] font-black leading-tight ${
+                label === 'Billing' ? 'text-blue-600' : 'text-[#000b2f]'
+              }`}>
               <Icon className="h-4 w-4" />
               {label}
-              {label === 'Billing' ? <span className="absolute bottom-0 left-0 h-1 w-full rounded-t-full bg-blue-600" /> : null}
+              {label === 'Billing' ? (
+                <span className="absolute bottom-0 left-0 h-1 w-full rounded-t-full bg-blue-600" />
+              ) : null}
             </a>
           ))}
         </nav>
@@ -232,25 +338,122 @@ function TopNav({ user }: { user: BillingContext['user'] }) {
             English
             <ChevronDown className="h-4 w-4" />
           </div>
-          <div className="relative border-r border-blue-100 pr-4">
-            <Bell className="h-6 w-6" />
-            <span className="absolute right-1 top-[-7px] rounded-full bg-red-600 px-1.5 text-[10px] font-black text-white">3</span>
-          </div>
-          <Avatar className="h-10 w-10 bg-blue-600">
-            <AvatarFallback className="bg-blue-500 text-white"><UserCircle /></AvatarFallback>
-          </Avatar>
-          <div className="hidden lg:block">
-            <div className="text-[13px] font-black leading-5">{user.name}</div>
-            <div className="text-sm font-semibold text-[#1d356a]">{user.role}</div>
-          </div>
-          <ChevronDown className="h-4 w-4" />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label="Open notifications"
+                className="relative flex h-11 w-11 items-center justify-center border-r border-blue-100 pr-4 text-[#001344] hover:text-blue-700">
+                <Bell className="h-6 w-6" />
+                <span className="absolute right-1 top-0 rounded-full bg-red-600 px-1.5 text-[10px] font-black text-white">
+                  {notifications.length}
+                </span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-80 border-blue-100 bg-white p-2 text-[#071a44] shadow-xl">
+              <div className="px-3 py-2 text-sm font-black text-[#000b2f]">
+                Notifications
+              </div>
+              {notifications.map(item => (
+                <DropdownMenuItem
+                  key={item.title}
+                  className="block cursor-pointer rounded-md px-3 py-2 hover:bg-blue-50"
+                  onClick={() => {
+                    window.location.href = item.href;
+                  }}>
+                  <span className="block text-sm font-black text-[#001344]">
+                    {item.title}
+                  </span>
+                  <span className="mt-1 block text-xs font-semibold leading-5 text-[#1d356a]">
+                    {item.detail}
+                  </span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label="Open user profile menu"
+                className="flex items-center gap-3 rounded-md px-2 py-1 text-left hover:bg-blue-50">
+                <Avatar className="h-10 w-10 bg-blue-600">
+                  <AvatarFallback className="bg-blue-500 text-white">
+                    <UserCircle />
+                  </AvatarFallback>
+                </Avatar>
+                <span className="hidden lg:block">
+                  <span className="block text-[13px] font-black leading-5 text-[#000b2f]">
+                    {user.name}
+                  </span>
+                  <span className="block text-sm font-semibold text-[#1d356a]">
+                    {user.role}
+                  </span>
+                </span>
+                <ChevronDown className="h-4 w-4 text-[#001344]" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-72 border-blue-100 bg-white p-2 text-[#071a44] shadow-xl">
+              <div className="rounded-md bg-blue-50 px-3 py-3">
+                <div className="text-sm font-black text-[#000b2f]">
+                  {user.name}
+                </div>
+                <div className="mt-1 text-xs font-bold text-[#1d356a]">
+                  {user.role}
+                </div>
+              </div>
+              <DropdownMenuItem
+                className="mt-2 cursor-pointer font-bold"
+                onClick={() => {
+                  window.location.href = '/settings';
+                }}>
+                <UserRound className="mr-2 h-4 w-4" />
+                User Profile / Details
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="cursor-pointer font-bold"
+                onClick={() => {
+                  window.location.href = '/settings';
+                }}>
+                <Settings className="mr-2 h-4 w-4" />
+                Notifications & Security
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="cursor-pointer font-bold"
+                onClick={() => {
+                  window.location.href = '/dashboard';
+                }}>
+                <Home className="mr-2 h-4 w-4" />
+                Dashboard
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="cursor-pointer font-bold"
+                onClick={() => {
+                  window.location.href = '/login';
+                }}>
+                <LogOut className="mr-2 h-4 w-4" />
+                Sign out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
     </header>
   );
 }
 
-function RegionBanner({ context, setCountry }: { context: BillingContext; setCountry: (code: string) => void }) {
+function RegionBanner({
+  context,
+  setCountry,
+}: {
+  context: BillingContext;
+  setCountry: (code: string) => void;
+}) {
   return (
     <Card className="mt-5 rounded-lg border-blue-200 bg-white text-[#000b2f] shadow-sm">
       <CardContent className="grid gap-5 p-4 lg:grid-cols-[1.15fr_1fr_auto] lg:items-center">
@@ -260,11 +463,16 @@ function RegionBanner({ context, setCountry }: { context: BillingContext; setCou
           </span>
           <div>
             <div className="flex items-center gap-2 text-[15px] font-black">
-              <span className="text-[#0b2a66]">Your region has been detected automatically</span>
+              <span className="text-[#0b2a66]">
+                Your region has been detected automatically
+              </span>
               <CheckCircle2 className="h-4 w-4 text-green-600" />
             </div>
             <p className="mt-2 text-[13px] font-bold text-[#001344]">
-              Your location: <b>{context.region.countryName} ({context.region.countryCode})</b>
+              Your location:{' '}
+              <b>
+                {context.region.countryName} ({context.region.countryCode})
+              </b>
               <span className="mx-2">-</span>
               IP: <b>{context.region.ip}</b>
             </p>
@@ -279,23 +487,30 @@ function RegionBanner({ context, setCountry }: { context: BillingContext; setCou
               <CheckCircle2 className="ml-2 h-3.5 w-3.5" />
             </Badge>
           </div>
-          <p className="mt-2 font-semibold text-[#0b2a66]">Prices are shown based on your region. Taxes may apply based on local regulations.</p>
+          <p className="mt-2 font-semibold text-[#0b2a66]">
+            Prices are shown based on your region. Taxes may apply based on
+            local regulations.
+          </p>
         </div>
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="outline"
-              className={`h-11 rounded-md px-6 text-[15px] font-black shadow-sm ${styles.noFade} ${styles.readableOutlineButton}`}
-            >
+              className={`h-11 rounded-md px-6 text-[15px] font-black shadow-sm ${styles.noFade} ${styles.readableOutlineButton}`}>
               <Globe2 className="h-4 w-4 text-blue-600" />
               Change Region
               <ChevronDown className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56 bg-white text-[#071a44]">
-            {countries.map((item) => (
-              <DropdownMenuItem key={item.code} className="font-semibold text-[#071a44]" onClick={() => setCountry(item.code)}>
+          <DropdownMenuContent
+            align="end"
+            className="w-56 bg-white text-[#071a44]">
+            {countries.map(item => (
+              <DropdownMenuItem
+                key={item.code}
+                className="font-semibold text-[#071a44]"
+                onClick={() => setCountry(item.code)}>
                 {item.label}
               </DropdownMenuItem>
             ))}
@@ -306,74 +521,123 @@ function RegionBanner({ context, setCountry }: { context: BillingContext; setCou
   );
 }
 
-function PlanCard({ plan, current, loading, onChoose }: { plan: BillingPlan; current: boolean; loading: boolean; onChoose: () => void }) {
+function PlanCard({
+  plan,
+  current,
+  loading,
+  onChoose,
+}: {
+  plan: BillingPlan;
+  current: boolean;
+  loading: boolean;
+  onChoose: () => void;
+}) {
   const storage = plan.storage_gb ?? plan.storageGb ?? 0;
-  const monthly = plan.price?.display ?? '$0';
+  const price = normalizePriceDisplay(plan.price?.display ?? '$0');
   const isPro = plan.id === 'pro';
   const isEnterprise = plan.id === 'enterprise';
-  const Icon = plan.id === 'free' ? Gift : plan.id === 'basic' ? Cloud : plan.id === 'pro' ? Shield : Building2;
+  const Icon =
+    plan.id === 'free'
+      ? Gift
+      : plan.id === 'basic'
+      ? Cloud
+      : plan.id === 'pro'
+      ? Shield
+      : Building2;
   const features = useMemo(() => planFeatures(plan), [plan]);
 
   return (
-    <Card className={`relative overflow-hidden rounded-lg border-blue-200 bg-white text-[#000b2f] shadow-sm ${isPro ? 'border-2 border-blue-600 shadow-blue-100' : ''}`}>
+    <Card
+      className={`relative overflow-hidden rounded-lg border-blue-200 bg-white text-[#000b2f] shadow-sm ${
+        isPro ? 'border-2 border-blue-600 shadow-blue-100' : ''
+      }`}>
       {isPro ? (
-        <div className="absolute left-0 top-0 flex h-7 w-full items-center justify-center gap-2 bg-blue-600 text-[13px] font-black text-white">
+        <div className="absolute left-0 top-0 flex h-6 w-full items-center justify-center gap-2 bg-blue-600 text-[12px] font-black text-white">
           <Sparkles className="h-3.5 w-3.5" />
           MOST POPULAR
         </div>
       ) : null}
-      <CardContent className={`flex min-h-[507px] flex-col p-6 ${isPro ? 'pt-10' : ''}`}>
-        <div className="flex items-center gap-4">
-          <span className={`flex h-14 w-14 items-center justify-center rounded-full ${isEnterprise ? 'bg-violet-600' : 'bg-blue-600'} text-white shadow-lg`}>
-            <Icon className="h-7 w-7" />
+      <CardContent
+        className={`flex min-h-[430px] flex-col p-5 ${isPro ? 'pt-9' : ''}`}>
+        <div className="flex items-start gap-4">
+          <span
+            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${
+              isEnterprise ? 'bg-violet-600' : 'bg-blue-600'
+            } text-white shadow-lg`}>
+            <Icon className="h-6 w-6" />
           </span>
           <div>
-            <h3 className={`text-[22px] font-black leading-7 ${styles.planHeading} ${styles.noFade}`}>{plan.name}</h3>
-            <p className={`mt-1 max-w-36 text-[14px] font-extrabold leading-5 text-[#08265e] ${styles.noFade}`}>{plan.subtitle}</p>
+            <h3
+              className={`text-[21px] font-black leading-6 ${styles.planHeading} ${styles.noFade}`}>
+              {plan.name}
+            </h3>
+            <p
+              className={`mt-1 max-w-40 text-[13px] font-extrabold leading-5 text-[#08265e] ${styles.noFade}`}>
+              {plan.subtitle}
+            </p>
           </div>
         </div>
 
-        <div className="mt-8 flex items-end gap-1.5">
-          <span className={`text-[40px] font-black leading-none tracking-normal ${styles.planPrice} ${styles.noFade}`}>{monthly}</span>
-          <span className={`pb-1 text-sm font-bold ${styles.planPriceSub} ${styles.noFade}`}>/month</span>
+        <div className="mt-5 flex min-w-0 items-end gap-1">
+          <span
+            className={`whitespace-nowrap text-[34px] font-black leading-none tracking-normal ${styles.planPrice} ${styles.noFade}`}>
+            {price.amount}
+          </span>
+          <span
+            className={`pb-1 text-sm font-black ${styles.planPriceSub} ${styles.noFade}`}>
+            {price.period}
+          </span>
         </div>
 
-        <div className={`mt-4 inline-flex h-9 items-center justify-center rounded-full px-6 text-[17px] font-black leading-none ${isPro ? 'bg-green-100 text-green-700' : isEnterprise ? 'bg-violet-100 text-violet-700' : 'bg-blue-100 text-blue-700'}`}>
+        <div
+          className={`mt-4 inline-flex h-8 items-center justify-center rounded-full px-5 text-[15px] font-black leading-none ${
+            isPro
+              ? 'bg-green-100 text-green-700'
+              : isEnterprise
+              ? 'bg-violet-100 text-violet-700'
+              : 'bg-blue-100 text-blue-700'
+          }`}>
           Storage: {storage} GB
           {isPro || isEnterprise ? <Cloud className="ml-2 h-4 w-4" /> : null}
         </div>
 
-        <ul className="mt-5 space-y-2.5 text-[13px] font-bold leading-5 text-[#000b2f]">
-          {features.map((feature) => (
+        <ul className="mt-4 space-y-2 text-[12.5px] font-bold leading-5 text-[#000b2f]">
+          {features.map(feature => (
             <Feature key={feature.text} ok={feature.ok}>
               {feature.text}
             </Feature>
           ))}
         </ul>
 
-        <div className="mt-auto pt-8">
+        <div className="mt-auto pt-5">
           <div className="flex flex-col gap-2">
             <Button
               disabled={loading}
               onClick={onChoose}
               variant={current ? 'outline' : 'default'}
-              className={`h-11 w-full rounded-md text-sm font-black ${styles.noFade} ${
+              className={`h-11 w-full rounded-md text-sm font-black ${
+                styles.noFade
+              } ${
                 isEnterprise
                   ? `bg-violet-700 hover:bg-violet-800 ${styles.contactSalesPrimary}`
                   : current
-                    ? styles.currentPlanButton
-                    : 'bg-blue-700 text-white hover:bg-blue-800'
-              }`}
-            >
-              {loading ? 'Opening...' : current ? 'Current Plan' : `Choose ${plan.name}`}
+                  ? styles.currentPlanButton
+                  : 'bg-blue-700 text-white hover:bg-blue-800'
+              }`}>
+              {loading
+                ? 'Opening...'
+                : current
+                ? 'Current Plan'
+                : `Choose ${plan.name}`}
             </Button>
 
             <Button
               asChild
               variant="outline"
-              className={`h-10 w-full rounded-md text-sm font-black ${styles.noFade} ${styles.readableOutlineButton}`}
-            >
-              <a href={`/billing/plans/${encodeURIComponent(plan.id)}`}>View Plan Page</a>
+              className={`h-10 w-full rounded-md text-sm font-black ${styles.noFade} ${styles.readableOutlineButton}`}>
+              <a href={`/billing/plans/${encodeURIComponent(plan.id)}`}>
+                View Plan Page
+              </a>
             </Button>
           </div>
         </div>
@@ -382,21 +646,47 @@ function PlanCard({ plan, current, loading, onChoose }: { plan: BillingPlan; cur
   );
 }
 
-function Feature({ ok, children }: { ok: boolean; children: ReactNode }) {
+function normalizePriceDisplay(display: string) {
+  const cleaned = display.replace(/\s+/g, '');
+  const monthlySuffixes = ['/mo', '/month'];
+  const matchedSuffix = monthlySuffixes.find(suffix =>
+    cleaned.toLowerCase().endsWith(suffix),
+  );
+
+  if (!matchedSuffix) {
+    return {amount: cleaned || '$0', period: '/month'};
+  }
+
+  return {
+    amount: cleaned.slice(0, -matchedSuffix.length) || '$0',
+    period: '/month',
+  };
+}
+
+function Feature({ok, children}: {ok: boolean; children: ReactNode}) {
   return (
     <li className="flex items-center gap-3">
-      {ok ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 fill-green-600 text-white" /> : <XCircle className="h-3.5 w-3.5 shrink-0 fill-red-600 text-white" />}
+      {ok ? (
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 fill-green-600 text-white" />
+      ) : (
+        <XCircle className="h-3.5 w-3.5 shrink-0 fill-red-600 text-white" />
+      )}
       <span>{children}</span>
     </li>
   );
 }
 
-function IncludedPanel({ benefits }: { benefits: BillingContext['paidPlanBenefits'] }) {
+function IncludedPanel({
+  benefits,
+}: {
+  benefits: BillingContext['paidPlanBenefits'];
+}) {
   const icons = [ShieldCheck, LockKeyhole, FileText, Zap, Globe2];
   return (
     <Card className="rounded-lg border-blue-200 bg-white text-[#000b2f] shadow-sm">
       <CardContent className="p-5">
-        <h3 className={`mb-4 flex items-center gap-2 text-[18px] font-black ${styles.sectionHeading} ${styles.noFade}`}>
+        <h3
+          className={`mb-4 flex items-center gap-2 text-[18px] font-black ${styles.sectionHeading} ${styles.noFade}`}>
           Included in All Paid Plans
           <ShieldCheck className="h-5 w-5 shrink-0 fill-blue-600 text-white" />
         </h3>
@@ -409,8 +699,13 @@ function IncludedPanel({ benefits }: { benefits: BillingContext['paidPlanBenefit
                   <Icon className="h-4 w-4" />
                 </span>
                 <div>
-                  <div className={`text-[14px] font-black ${styles.sectionItemTitle} ${styles.noFade}`}>{benefit.title}</div>
-                  <div className="text-[13px] font-semibold leading-5 text-[#0b2a66]">{benefit.description}</div>
+                  <div
+                    className={`text-[14px] font-black ${styles.sectionItemTitle} ${styles.noFade}`}>
+                    {benefit.title}
+                  </div>
+                  <div className="text-[13px] font-semibold leading-5 text-[#0b2a66]">
+                    {benefit.description}
+                  </div>
                 </div>
               </div>
             );
@@ -421,24 +716,44 @@ function IncludedPanel({ benefits }: { benefits: BillingContext['paidPlanBenefit
   );
 }
 
-function DownloadablePacks({ packs }: { packs: BillingContext['downloadablePacks'] }) {
+function DownloadablePacks({
+  packs,
+}: {
+  packs: BillingContext['downloadablePacks'];
+}) {
   return (
     <Card className="rounded-lg border-blue-200 bg-white text-[#000b2f] shadow-sm">
       <CardContent className="p-5">
-        <h3 className={`mb-4 flex items-center gap-2 text-[18px] font-black ${styles.sectionHeading} ${styles.noFade}`}>
+        <h3
+          className={`mb-4 flex items-center gap-2 text-[18px] font-black ${styles.sectionHeading} ${styles.noFade}`}>
           Downloadable Packs
           <BadgeCheck className="h-5 w-5 shrink-0 fill-green-600 text-white" />
         </h3>
         <div className="space-y-3">
-          {packs.map((pack) => (
-            <div key={pack.id} className="grid grid-cols-[28px_1fr_40px] items-center gap-3">
+          {packs.map(pack => (
+            <div
+              key={pack.id}
+              className="grid grid-cols-[28px_1fr_40px] items-center gap-3">
               <FileText className="h-7 w-7 text-red-600" />
               <div className="min-w-0">
-                <div className={`truncate text-[14px] font-black ${styles.sectionItemTitle} ${styles.noFade}`}>{pack.title}</div>
-                <div className="truncate text-[13px] font-semibold text-[#0b2a66]">{pack.description}</div>
+                <div
+                  className={`truncate text-[14px] font-black ${styles.sectionItemTitle} ${styles.noFade}`}>
+                  {pack.title}
+                </div>
+                <div className="truncate text-[13px] font-semibold text-[#0b2a66]">
+                  {pack.description}
+                </div>
               </div>
-              <Button variant="outline" size="icon" asChild className={`h-9 w-9 rounded-md border-blue-400 bg-[#eef4ff] text-[#0a3b8a]! hover:bg-[#dbeafe] hover:text-[#0a3b8a]! ${styles.noFade}`}>
-                <a href={packDownloadUrl(pack.id)} target="_blank" rel="noreferrer" aria-label={`Download ${pack.title}`}>
+              <Button
+                variant="outline"
+                size="icon"
+                asChild
+                className={`h-9 w-9 rounded-md border-blue-400 bg-[#eef4ff] text-[#0a3b8a]! hover:bg-[#dbeafe] hover:text-[#0a3b8a]! ${styles.noFade}`}>
+                <a
+                  href={packDownloadUrl(pack.id)}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Download ${pack.title}`}>
                   <Download className="h-5 w-5 text-[#0a3b8a] stroke-[2.5]" />
                 </a>
               </Button>
@@ -450,27 +765,34 @@ function DownloadablePacks({ packs }: { packs: BillingContext['downloadablePacks
   );
 }
 
-function TrustStrip({ guarantees }: { guarantees: BillingContext['guarantees'] }) {
+function TrustStrip({guarantees}: {guarantees: BillingContext['guarantees']}) {
   const items = [
     {
       title: 'Need a Custom Plan?',
-      description: 'We offer custom solutions for law enforcement agencies, enterprises, and government organizations.',
+      description:
+        'We offer custom solutions for law enforcement agencies, enterprises, and government organizations.',
       icon: UserCircle,
       action: true,
     },
     {
       title: guarantees[0]?.title ?? '30-Day Money-Back Guarantee',
-      description: guarantees[0]?.description ?? 'Not satisfied? Get a full refund within 30 days.',
+      description:
+        guarantees[0]?.description ??
+        'Not satisfied? Get a full refund within 30 days.',
       icon: ShieldCheck,
     },
     {
       title: guarantees[1]?.title ?? 'Secure Checkout',
-      description: guarantees[1]?.description ?? 'Your payment information is encrypted and secure.',
+      description:
+        guarantees[1]?.description ??
+        'Your payment information is encrypted and secure.',
       icon: LockKeyhole,
     },
     {
       title: guarantees[2]?.title ?? 'No Hidden Fees',
-      description: guarantees[2]?.description ?? 'Transparent pricing with no surprise charges.',
+      description:
+        guarantees[2]?.description ??
+        'Transparent pricing with no surprise charges.',
       icon: Zap,
     },
   ];
@@ -478,29 +800,34 @@ function TrustStrip({ guarantees }: { guarantees: BillingContext['guarantees'] }
   return (
     <Card className="mt-5 rounded-lg border-blue-200 bg-white text-[#000b2f] shadow-sm">
       <CardContent className="grid gap-5 p-4 lg:grid-cols-4">
-        {items.map(({ title, description, icon: Icon, action }, index) => (
+        {items.map(({title, description, icon: Icon, action}, index) => (
           <div
             key={title}
             className={`relative flex h-full items-center gap-4 lg:px-5 ${
               index < items.length - 1
-                ? "lg:after:absolute lg:after:right-0 lg:after:top-1/2 lg:after:h-[72%] lg:after:w-[2px] lg:after:-translate-y-1/2 lg:after:rounded-full lg:after:bg-blue-100"
+                ? 'lg:after:absolute lg:after:right-0 lg:after:top-1/2 lg:after:h-[72%] lg:after:w-[2px] lg:after:-translate-y-1/2 lg:after:rounded-full lg:after:bg-blue-100'
                 : ''
-            }`}
-          >
+            }`}>
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-700">
               <Icon className="h-6 w-6" />
             </span>
             <div className="min-w-0 flex-1">
-              <div className={`text-[14px] font-black text-[#071a44] ${styles.sectionItemTitle} ${styles.noFade}`}>{title}</div>
-              <div className={`mt-1 text-[13px] font-semibold leading-5 text-[#0b2a66] ${styles.noFade}`}>{description}</div>
+              <div
+                className={`text-[14px] font-black text-[#071a44] ${styles.sectionItemTitle} ${styles.noFade}`}>
+                {title}
+              </div>
+              <div
+                className={`mt-1 text-[13px] font-semibold leading-5 text-[#0b2a66] ${styles.noFade}`}>
+                {description}
+              </div>
               {action ? (
                 <Button
                   variant="outline"
                   onClick={() => {
-                    window.location.href = '/contact-sales?source=billing-custom-plan';
+                    window.location.href =
+                      '/contact-sales?source=billing-custom-plan';
                   }}
-                  className={`mt-3 h-8 rounded-md px-5 text-[13px] font-black ${styles.noFade} ${styles.contactSalesSecondary}`}
-                >
+                  className={`mt-3 h-8 rounded-md px-5 text-[13px] font-black ${styles.noFade} ${styles.contactSalesSecondary}`}>
                   Contact Sales Team
                 </Button>
               ) : null}
@@ -517,11 +844,17 @@ function Footer() {
     <footer className="bg-[#002d68] py-6 text-white shadow-[inset_0_8px_28px_rgba(0,0,0,0.25)]">
       <div className="mx-auto grid max-w-[1520px] grid-cols-1 items-center gap-6 px-10 lg:grid-cols-[1fr_1.2fr_1fr]">
         <div className="flex items-center">
-          <img src="/iSaveCloud-logo_translucent.png" alt="iSaveCloud" className="h-[68px] w-auto max-w-[300px] object-contain contrast-125 saturate-150" />
+          <img
+            src="/iSaveCloud-logo_translucent.png"
+            alt="iSaveCloud"
+            className="h-[68px] w-auto max-w-[300px] object-contain contrast-125 saturate-150"
+          />
         </div>
 
         <div className="text-center text-sm">
-          <div className="font-medium">© 2026 iSaveCloud. All rights reserved.</div>
+          <div className="font-medium">
+            © 2026 iSaveCloud. All rights reserved.
+          </div>
           <div className="mt-4 flex justify-center gap-10 text-sm font-semibold">
             <a href="/terms">Terms of Service</a>
             <a href="/privacy">Privacy Policy</a>
@@ -530,9 +863,13 @@ function Footer() {
         </div>
 
         <div className="flex items-center justify-end gap-5">
-          <span className="hidden text-sm font-semibold xl:block">Trusted by Law Enforcement Worldwide</span>
+          <span className="hidden text-sm font-semibold xl:block">
+            Trusted by Law Enforcement Worldwide
+          </span>
           {[ShieldCheck, BadgeCheck, Globe2, LockKeyhole].map((Icon, index) => (
-            <span key={index} className="flex h-11 w-11 items-center justify-center rounded-full border border-white/35 bg-white/10">
+            <span
+              key={index}
+              className="flex h-11 w-11 items-center justify-center rounded-full border border-white/35 bg-white/10">
               <Icon className="h-6 w-6" />
             </span>
           ))}
@@ -544,20 +881,65 @@ function Footer() {
 
 function planFeatures(plan: BillingPlan) {
   const storage = plan.storage_gb ?? plan.storageGb ?? 0;
-  const cases = plan.recovery_cases_limit == null ? 'Unlimited Recovery Cases' : `${plan.recovery_cases_limit} Recovery ${plan.recovery_cases_limit === 1 ? 'Case' : 'Cases'}`;
-  const tracking = plan.device_tracking_limit == null ? 'Unlimited Device Tracking' : `${plan.device_tracking_limit} Device Tracking`;
+  const cases =
+    plan.recovery_cases_limit == null
+      ? 'Unlimited Recovery Cases'
+      : `${plan.recovery_cases_limit} Recovery ${
+          plan.recovery_cases_limit === 1 ? 'Case' : 'Cases'
+        }`;
+  const tracking =
+    plan.device_tracking_limit == null
+      ? 'Unlimited Device Tracking'
+      : `${plan.device_tracking_limit} Device Tracking`;
   const exportTier = plan.evidence_export_tier || 'Basic';
   const cloudBackup = plan.cloud_backup_gb ?? 0;
+  const support = plan.priority_support;
 
   return [
-    { ok: true, text: cases },
-    { ok: true, text: tracking },
-    { ok: true, text: plan.id === 'free' ? 'Basic Evidence Export' : `Evidence Export (${exportTier})` },
-    { ok: true, text: `${storage} GB Cloud Storage` },
-    { ok: cloudBackup > 0, text: cloudBackup > 0 ? `${cloudBackup} GB Cloud Backup` : 'No Cloud Backup' },
-    { ok: Boolean(plan.priority_support), text: plan.priority_support ? (plan.id === 'enterprise' ? '24/7 Priority Support' : 'Priority Support') : plan.id === 'basic' ? 'Email Support' : 'No Priority Support' },
-    ...(plan.analytics ? [{ ok: true, text: plan.id === 'enterprise' ? 'Advanced Reports & Analytics' : 'Advanced Reports' }] : []),
-    ...(plan.api_access ? [{ ok: true, text: 'API Access' }] : []),
-    ...(plan.custom_integrations ? [{ ok: true, text: 'Custom Integrations' }] : []),
+    {ok: true, text: cases},
+    {ok: true, text: tracking},
+    {
+      ok: true,
+      text:
+        plan.id === 'free'
+          ? 'Basic Evidence Export'
+          : `Evidence Export (${exportTier})`,
+    },
+    {ok: true, text: `${storage} GB Cloud Storage`},
+    {
+      ok: cloudBackup > 0,
+      text:
+        cloudBackup > 0 ? `${cloudBackup} GB Cloud Backup` : 'No Cloud Backup',
+    },
+    {
+      ok: Boolean(support),
+      text: support
+        ? support === 'Email'
+          ? 'Email Support'
+          : support === '24/7'
+          ? '24/7 Priority Support'
+          : 'Priority Support'
+        : plan.id === 'basic'
+        ? 'Email Support'
+        : 'No Priority Support',
+    },
+    ...(plan.team_members ? [{ok: true, text: 'Team Members'}] : []),
+    ...(plan.analytics
+      ? [
+          {
+            ok: true,
+            text:
+              plan.id === 'enterprise'
+                ? 'Advanced Reports & Analytics'
+                : 'Advanced Reports',
+          },
+        ]
+      : []),
+    ...(plan.api_access ? [{ok: true, text: 'API Access'}] : []),
+    ...(plan.agency_dashboard ? [{ok: true, text: 'Agency Dashboard'}] : []),
+    ...(plan.compliance_center ? [{ok: true, text: 'Compliance Center'}] : []),
+    ...(plan.custom_integrations
+      ? [{ok: true, text: 'Custom Integrations'}]
+      : []),
   ];
 }

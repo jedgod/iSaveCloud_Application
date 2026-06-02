@@ -1,31 +1,33 @@
-"use client";
+'use client';
 
-import { useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { ShieldCheck } from "lucide-react";
-import { verifyEmail } from "@/lib/auth-api";
+import {Suspense, useEffect, useState} from 'react';
+import {useRouter, useSearchParams} from 'next/navigation';
+import {ShieldCheck} from 'lucide-react';
+import {verifyEmail} from '@/lib/auth-api';
 
-export default function VerifyEmailPage() {
+function VerifyEmailPageContent() {
   const router = useRouter();
   const params = useSearchParams();
-  const token = params.get("token") || "";
-  const [message, setMessage] = useState("Verifying your email...");
+  const token = params.get('token') || '';
+  const [message, setMessage] = useState('Verifying your email...');
   const [ok, setOk] = useState(false);
 
   useEffect(() => {
     if (!token) {
-      setMessage("Verification token is missing.");
+      setMessage('Verification token is missing.');
       return;
     }
 
     verifyEmail(token)
-      .then((result) => {
+      .then(result => {
         setOk(true);
-        setMessage(result.message || "Email verified. You can now log in.");
+        setMessage(result.message || 'Email verified. You can now log in.');
       })
-      .catch((error) => {
+      .catch(error => {
         setOk(false);
-        setMessage(error instanceof Error ? error.message : "Email verification failed.");
+        setMessage(
+          error instanceof Error ? error.message : 'Email verification failed.',
+        );
       });
   }, [token]);
 
@@ -39,12 +41,19 @@ export default function VerifyEmailPage() {
         <p className="mt-3 text-sm font-semibold text-[#001344]">{message}</p>
         <button
           type="button"
-          onClick={() => router.push(ok ? "/login" : "/register")}
-          className="mt-6 rounded-md bg-blue-700 px-5 py-3 text-sm font-black text-white hover:bg-blue-800"
-        >
-          {ok ? "Go to Login" : "Back to Registration"}
+          onClick={() => router.push(ok ? '/login' : '/register')}
+          className="mt-6 rounded-md bg-blue-700 px-5 py-3 text-sm font-black text-white hover:bg-blue-800">
+          {ok ? 'Go to Login' : 'Back to Registration'}
         </button>
       </section>
     </main>
+  );
+}
+
+export default function VerifyEmailPage() {
+  return (
+    <Suspense fallback={null}>
+      <VerifyEmailPageContent />
+    </Suspense>
   );
 }

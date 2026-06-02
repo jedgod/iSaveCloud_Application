@@ -1,5 +1,5 @@
-import { authSessionStore } from "@/lib/auth-client";
-import { sessionStore } from "@/lib/auth";
+import {authSessionStore} from '@/lib/auth-client';
+import {sessionStore} from '@/lib/auth';
 
 export type CurrentUser = {
   fullName: string;
@@ -7,12 +7,12 @@ export type CurrentUser = {
 };
 
 const FALLBACK_USER: CurrentUser = {
-  fullName: "Jane Dela Cruz",
-  email: "jane.delacruz@email.com",
+  fullName: '',
+  email: '',
 };
 
 export function getCurrentUser(): CurrentUser {
-  if (typeof window === "undefined") {
+  if (typeof window === 'undefined') {
     return FALLBACK_USER;
   }
 

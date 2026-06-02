@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Building2, Mail, Phone } from 'lucide-react';
+import {Building2, Mail, Phone} from 'lucide-react';
 
 export default function ContactSalesPage() {
   return (
@@ -13,23 +13,36 @@ export default function ContactSalesPage() {
         </div>
 
         <p className="mt-3 text-sm font-semibold text-[#274577]">
-          Enterprise and agency plans are activated through our sales team. Reach out and we will prepare your custom setup.
+          Enterprise and agency plans are activated through our sales team.
+          Reach out and we will prepare your custom setup.
         </p>
 
         <div className="mt-6 grid gap-3 sm:grid-cols-2">
-          <a href="mailto:sales@isavecloud.com" className="rounded-lg border border-blue-200 bg-[#f8fbff] p-4 text-sm font-black text-[#0b1f4f] hover:bg-blue-50">
-            <span className="flex items-center gap-2"><Mail className="h-4 w-4" /> sales@isavecloud.com</span>
+          <a
+            href="mailto:sales@isavecloud.com"
+            className="rounded-lg border border-blue-200 bg-[#f8fbff] p-4 text-sm font-black text-[#0b1f4f] hover:bg-blue-50">
+            <span className="flex items-center gap-2">
+              <Mail className="h-4 w-4" /> sales@isavecloud.com
+            </span>
           </a>
-          <a href="tel:+18005551212" className="rounded-lg border border-blue-200 bg-[#f8fbff] p-4 text-sm font-black text-[#0b1f4f] hover:bg-blue-50">
-            <span className="flex items-center gap-2"><Phone className="h-4 w-4" /> +1 (800) 555-1212</span>
+          <a
+            href="tel:+18005551212"
+            className="rounded-lg border border-blue-200 bg-[#f8fbff] p-4 text-sm font-black text-[#0b1f4f] hover:bg-blue-50">
+            <span className="flex items-center gap-2">
+              <Phone className="h-4 w-4" /> +1 (800) 555-1212
+            </span>
           </a>
         </div>
 
         <div className="mt-8 flex flex-wrap gap-3">
-          <Link href="/billing" className="rounded-md bg-blue-700 px-5 py-2.5 text-sm font-black text-white hover:bg-blue-800">
+          <Link
+            href="/billing"
+            className="rounded-md bg-blue-700 px-5 py-2.5 text-sm font-black text-white hover:bg-blue-800">
             Back to Billing
           </Link>
-          <Link href="/billing/plans/enterprise" className="rounded-md border border-blue-300 bg-white px-5 py-2.5 text-sm font-black text-[#0b1f4f] hover:bg-blue-50">
+          <Link
+            href="/billing/plans/enterprise"
+            className="rounded-md border border-blue-300 bg-white px-5 py-2.5 text-sm font-black text-[#0b1f4f] hover:bg-blue-50">
             View Enterprise Plan
           </Link>
         </div>

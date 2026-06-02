@@ -1,5 +1,5 @@
-import * as React from "react";
-import { cn } from "@/lib/utils";
+import * as React from 'react';
+import {cn} from '@/lib/utils';
 
 type TabsContextValue = {
   value: string;
@@ -24,7 +24,13 @@ type TabsProps = {
   children: React.ReactNode;
 };
 
-export function Tabs({ defaultValue, value, onValueChange, className, children }: TabsProps) {
+export function Tabs({
+  defaultValue,
+  value,
+  onValueChange,
+  className,
+  children,
+}: TabsProps) {
   const [internalValue, setInternalValue] = React.useState(defaultValue);
   const currentValue = value ?? internalValue;
 
@@ -39,34 +45,40 @@ export function Tabs({ defaultValue, value, onValueChange, className, children }
   );
 
   return (
-    <TabsContext.Provider value={{ value: currentValue, setValue }}>
-      <div className={cn("w-full", className)}>{children}</div>
+    <TabsContext.Provider value={{value: currentValue, setValue}}>
+      <div className={cn('w-full', className)}>{children}</div>
     </TabsContext.Provider>
   );
 }
 
 type TabsListProps = React.HTMLAttributes<HTMLDivElement>;
 
-export function TabsList({ className, ...props }: TabsListProps) {
-  return <div className={cn("inline-flex items-center", className)} {...props} />;
+export function TabsList({className, ...props}: TabsListProps) {
+  return (
+    <div className={cn('inline-flex items-center', className)} {...props} />
+  );
 }
 
 type TabsTriggerProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   value: string;
 };
 
-export function TabsTrigger({ value, className, children, ...props }: TabsTriggerProps) {
-  const { value: activeValue, setValue } = useTabsContext("TabsTrigger");
+export function TabsTrigger({
+  value,
+  className,
+  children,
+  ...props
+}: TabsTriggerProps) {
+  const {value: activeValue, setValue} = useTabsContext('TabsTrigger');
   const active = activeValue === value;
 
   return (
     <button
       type="button"
-      data-state={active ? "active" : "inactive"}
-      className={cn("text-sm text-slate-300", className)}
+      data-state={active ? 'active' : 'inactive'}
+      className={cn('text-sm text-slate-300', className)}
       onClick={() => setValue(value)}
-      {...props}
-    >
+      {...props}>
       {children}
     </button>
   );
@@ -76,8 +88,13 @@ type TabsContentProps = React.HTMLAttributes<HTMLDivElement> & {
   value: string;
 };
 
-export function TabsContent({ value, className, children, ...props }: TabsContentProps) {
-  const { value: activeValue } = useTabsContext("TabsContent");
+export function TabsContent({
+  value,
+  className,
+  children,
+  ...props
+}: TabsContentProps) {
+  const {value: activeValue} = useTabsContext('TabsContent');
   if (activeValue !== value) {
     return null;
   }

@@ -22,6 +22,7 @@ const billingRoutes = require('./routes/billing');
 const { serveSecureFileContent } = secureFilesRoutes;
 const { serveSecureFilePreview } = secureFilesRoutes;
 const { initializeDatabase, pool } = require('./db');
+const { enforceActiveTrialForWrites } = require('./lib/trial-access');
 
 async function start() {
   try {
@@ -38,6 +39,7 @@ async function start() {
 
   app.use('/', healthRoutes);
   app.use('/', dbRoutes);
+  app.use('/api', enforceActiveTrialForWrites());
   app.use('/api', deviceRoutes);
   app.use('/api', authRoutes);
   app.use('/api', meRoutes);
@@ -50,6 +52,7 @@ async function start() {
   app.use('/api', billingRoutes);
   app.get('/secure-files/:id/content', serveSecureFileContent);
   app.get('/secure-files/:id/preview', serveSecureFilePreview);
+  app.use('/api/v1', enforceActiveTrialForWrites());
   app.use('/api/v1', dbRoutes);
   app.use('/api/v1', authRoutes);
   app.use('/api/v1', meRoutes);

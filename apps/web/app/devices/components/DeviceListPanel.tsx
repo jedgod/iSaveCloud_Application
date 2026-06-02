@@ -11,12 +11,12 @@ import {
   Watch,
 } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { LocateDeviceMenu } from '@/features/devices/components/LocateDeviceMenu';
-import { LockDeviceMenu } from '@/features/devices/components/LockDeviceMenu';
-import { DeviceMoreMenu } from '@/features/devices/components/DeviceMoreMenu';
-import { LostModeMenu } from '@/features/recovery/components/LostModeMenu';
+import {Button} from '@/components/ui/button';
+import {Badge} from '@/components/ui/badge';
+import {LocateDeviceMenu} from '@/features/devices/components/LocateDeviceMenu';
+import {LockDeviceMenu} from '@/features/devices/components/LockDeviceMenu';
+import {DeviceMoreMenu} from '@/features/devices/components/DeviceMoreMenu';
+import {LostModeMenu} from '@/features/recovery/components/LostModeMenu';
 
 type DeviceStatus = 'ONLINE' | 'OFFLINE' | 'LOCKED';
 
@@ -70,7 +70,7 @@ export default function DeviceListPanel({
   return (
     <section className="overflow-x-auto overflow-y-visible rounded-2xl border border-slate-800 bg-slate-950/30">
       <div className="w-max min-w-260 space-y-2 p-2">
-        {devices.map((device) => (
+        {devices.map(device => (
           <DeviceRow
             key={device.id}
             device={device}
@@ -85,7 +85,9 @@ export default function DeviceListPanel({
 
       <div className="flex items-center justify-between border-t border-slate-800 px-5 py-3 text-sm text-slate-500">
         <span>
-          {total === 0 ? 'Showing 0 devices' : `Showing ${pageStart} to ${pageEnd} of ${total} devices`}
+          {total === 0
+            ? 'Showing 0 devices'
+            : `Showing ${pageStart} to ${pageEnd} of ${total} devices`}
         </span>
 
         <div className="flex items-center gap-3">
@@ -94,33 +96,32 @@ export default function DeviceListPanel({
             variant="outline"
             className="h-9 w-9 border-slate-800 bg-slate-950/60 text-slate-600"
             onClick={onPrevPage}
-            disabled={currentPage === 1}
-          >
+            disabled={currentPage === 1}>
             <ChevronLeft className="h-4 w-4" />
           </Button>
 
-          {Array.from({ length: totalPages }, (_, index) => index + 1).map((page) => (
-            <Button
-              key={page}
-              variant={page === currentPage ? 'default' : 'ghost'}
-              className={
-                page === currentPage
-                  ? 'h-9 w-9 bg-blue-600 p-0 text-white hover:bg-blue-500'
-                  : 'h-9 w-9 p-0 text-slate-400 hover:bg-slate-900'
-              }
-              onClick={() => onSetPage(page)}
-            >
-              {page}
-            </Button>
-          ))}
+          {Array.from({length: totalPages}, (_, index) => index + 1).map(
+            page => (
+              <Button
+                key={page}
+                variant={page === currentPage ? 'default' : 'ghost'}
+                className={
+                  page === currentPage
+                    ? 'h-9 w-9 bg-blue-600 p-0 text-white hover:bg-blue-500'
+                    : 'h-9 w-9 p-0 text-slate-400 hover:bg-slate-900'
+                }
+                onClick={() => onSetPage(page)}>
+                {page}
+              </Button>
+            ),
+          )}
 
           <Button
             size="icon"
             variant="outline"
             className="h-9 w-9 border-slate-800 bg-slate-950/60 text-slate-600"
             onClick={onNextPage}
-            disabled={currentPage === totalPages || total === 0}
-          >
+            disabled={currentPage === totalPages || total === 0}>
             <ChevronRight className="h-4 w-4" />
           </Button>
         </div>
@@ -132,7 +133,7 @@ export default function DeviceListPanel({
 function DeviceRow({
   device,
   onLocate,
-  onToggleLock,
+  onToggleLock: _onToggleLock,
   onMainAction,
   onRefreshDevices,
   onEnsureRecoveryCase,
@@ -147,9 +148,9 @@ function DeviceRow({
   const [locateOpen, setLocateOpen] = React.useState(false);
   const [lockOpen, setLockOpen] = React.useState(false);
   const [lostModeOpen, setLostModeOpen] = React.useState(false);
-  const [recoveryCaseId, setRecoveryCaseId] = React.useState<string | undefined>(
-    device.activeRecoveryCaseId,
-  );
+  const [recoveryCaseId, setRecoveryCaseId] = React.useState<
+    string | undefined
+  >(device.activeRecoveryCaseId);
 
   React.useEffect(() => {
     setRecoveryCaseId(device.activeRecoveryCaseId);
@@ -169,7 +170,11 @@ function DeviceRow({
       : 'phone-orange';
 
   const statusTone =
-    device.status === 'ONLINE' ? 'green' : device.status === 'LOCKED' ? 'red' : 'orange';
+    device.status === 'ONLINE'
+      ? 'green'
+      : device.status === 'LOCKED'
+      ? 'red'
+      : 'orange';
 
   const identifierLabel = device.type === 'phone' ? 'IMEI' : 'Serial';
   const identifier = device.imei;
@@ -184,18 +189,20 @@ function DeviceRow({
 
       <div className="w-82.5 pr-4">
         <div className="flex items-center gap-2">
-          <h3 className="max-w-52.5 truncate text-xl font-black text-white">{device.name}</h3>
+          <h3 className="max-w-52.5 truncate text-xl font-black text-white">
+            {device.name}
+          </h3>
           {device.primary && (
-            <Badge className="shrink-0 border border-blue-400/50 bg-blue-600/30 text-blue-200">PRIMARY</Badge>
+            <Badge className="shrink-0 border border-blue-400/50 bg-blue-600/30 text-blue-200">
+              PRIMARY
+            </Badge>
           )}
         </div>
 
         <p className="mt-3 truncate text-sm text-slate-300">
           {identifierLabel}: {identifier}
         </p>
-        <p className="mt-2 truncate text-sm text-slate-300">
-          {osLine}
-        </p>
+        <p className="mt-2 truncate text-sm text-slate-300">{osLine}</p>
       </div>
 
       <div className="w-62.5 pr-4">
@@ -236,7 +243,8 @@ function DeviceRow({
           tone="orange"
           onClick={() => {
             const openLostMode = async () => {
-              const existingCaseId = recoveryCaseId ?? device.activeRecoveryCaseId;
+              const existingCaseId =
+                recoveryCaseId ?? device.activeRecoveryCaseId;
               if (existingCaseId) {
                 setLostModeOpen(true);
                 return;
@@ -265,10 +273,7 @@ function DeviceRow({
           onClick={() => onMainAction(device.id, 'Backup')}
         />
 
-        <DeviceMoreMenu
-          device={device}
-          onChanged={onRefreshDevices}
-        />
+        <DeviceMoreMenu device={device} onChanged={onRefreshDevices} />
       </div>
 
       <LocateDeviceMenu
@@ -342,8 +347,8 @@ function DeviceTelemetry({
         {device.status === 'ONLINE'
           ? 'Online'
           : device.status === 'LOCKED'
-            ? 'Locked'
-            : 'Offline'}
+          ? 'Locked'
+          : 'Offline'}
       </p>
 
       <p className="truncate text-slate-300">{device.lastSeen}</p>
@@ -383,10 +388,12 @@ function ActionButton({
   };
 
   return (
-    <button type="button" onClick={onClick} className="flex w-17.5 flex-col items-center gap-2 text-sm font-medium text-slate-200">
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-17.5 flex-col items-center gap-2 text-sm font-medium text-slate-200">
       <span
-        className={`flex h-12 w-12 items-center justify-center rounded-xl border ${tones[tone]}`}
-      >
+        className={`flex h-12 w-12 items-center justify-center rounded-xl border ${tones[tone]}`}>
         <Icon className="h-5 w-5" />
       </span>
       <span className="whitespace-nowrap">{label}</span>
@@ -397,7 +404,13 @@ function ActionButton({
 function DeviceArt({
   type,
 }: {
-  type: 'phone-orange' | 'laptop-blue' | 'watch-black' | 'tablet-purple' | 'phone-purple' | 'airpods';
+  type:
+    | 'phone-orange'
+    | 'laptop-blue'
+    | 'watch-black'
+    | 'tablet-purple'
+    | 'phone-purple'
+    | 'airpods';
 }) {
   if (type === 'laptop-blue') {
     return (

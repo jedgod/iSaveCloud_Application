@@ -1,7 +1,7 @@
 'use client';
 
-import type { ReactNode } from 'react';
-import { ProtectedRoute } from './protected-route';
+import type {ReactNode} from 'react';
+import {ProtectedRoute} from './protected-route';
 import Sidebar from './sidebar';
 
 type AppShellProps = {

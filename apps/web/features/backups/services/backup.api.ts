@@ -1,4 +1,4 @@
-import { liveRequest } from '@/lib/live-api-client';
+import {liveRequest} from '@/lib/live-api-client';
 
 export type BackupType = 'FULL' | 'INCREMENTAL' | 'EVIDENCE' | 'RECOVERY';
 export type BackupStatus =
@@ -26,7 +26,9 @@ export type DeviceBackup = {
 
 export const backupApi = {
   list: (deviceId?: string) =>
-    liveRequest<DeviceBackup[]>(deviceId ? `/backups?deviceId=${deviceId}` : '/backups'),
+    liveRequest<DeviceBackup[]>(
+      deviceId ? `/backups?deviceId=${deviceId}` : '/backups',
+    ),
 
   stats: () =>
     liveRequest<{
@@ -39,7 +41,14 @@ export const backupApi = {
     }>('/backups/stats'),
 
   jobs: () =>
-    liveRequest<Array<{ id: string; backupType: BackupType; status: BackupStatus; progress: number }>>('/backups/jobs'),
+    liveRequest<
+      Array<{
+        id: string;
+        backupType: BackupType;
+        status: BackupStatus;
+        progress: number;
+      }>
+    >('/backups/jobs'),
 
   create: (payload: {
     deviceId: string;
@@ -52,7 +61,7 @@ export const backupApi = {
       body: JSON.stringify(payload),
     }),
 
-  restore: (payload: { backupId: string; targetDeviceId: string }) =>
+  restore: (payload: {backupId: string; targetDeviceId: string}) =>
     liveRequest('/backups/restore', {
       method: 'POST',
       body: JSON.stringify(payload),

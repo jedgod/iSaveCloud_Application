@@ -1,5 +1,5 @@
-import * as React from "react";
-import { cn } from "@/lib/utils";
+import * as React from 'react';
+import {cn} from '@/lib/utils';
 
 type SelectContextValue = {
   value: string;
@@ -24,11 +24,11 @@ type SelectProps = {
   children: React.ReactNode;
 };
 
-export function Select({ value, onValueChange, children }: SelectProps) {
+export function Select({value, onValueChange, children}: SelectProps) {
   const [open, setOpen] = React.useState(false);
 
   return (
-    <SelectContext.Provider value={{ value, onValueChange, open, setOpen }}>
+    <SelectContext.Provider value={{value, onValueChange, open, setOpen}}>
       <div className="relative">{children}</div>
     </SelectContext.Provider>
   );
@@ -36,19 +36,22 @@ export function Select({ value, onValueChange, children }: SelectProps) {
 
 type SelectTriggerProps = React.ButtonHTMLAttributes<HTMLButtonElement>;
 
-export function SelectTrigger({ className, children, ...props }: SelectTriggerProps) {
-  const { open, setOpen } = useSelectContext("SelectTrigger");
+export function SelectTrigger({
+  className,
+  children,
+  ...props
+}: SelectTriggerProps) {
+  const {open, setOpen} = useSelectContext('SelectTrigger');
 
   return (
     <button
       type="button"
       className={cn(
-        "flex h-10 w-full items-center justify-between rounded-md border border-slate-700 bg-slate-900/50 px-3 py-2 text-sm text-slate-100",
+        'flex h-10 w-full items-center justify-between rounded-md border border-slate-700 bg-slate-900/50 px-3 py-2 text-sm text-slate-100',
         className,
       )}
       onClick={() => setOpen(!open)}
-      {...props}
-    >
+      {...props}>
       {children}
     </button>
   );
@@ -56,8 +59,12 @@ export function SelectTrigger({ className, children, ...props }: SelectTriggerPr
 
 type SelectContentProps = React.HTMLAttributes<HTMLDivElement>;
 
-export function SelectContent({ className, children, ...props }: SelectContentProps) {
-  const { open } = useSelectContext("SelectContent");
+export function SelectContent({
+  className,
+  children,
+  ...props
+}: SelectContentProps) {
+  const {open} = useSelectContext('SelectContent');
 
   if (!open) {
     return null;
@@ -66,11 +73,10 @@ export function SelectContent({ className, children, ...props }: SelectContentPr
   return (
     <div
       className={cn(
-        "absolute z-50 mt-2 w-full rounded-md border border-slate-700 bg-slate-950 p-1 shadow-lg",
+        'absolute z-50 mt-2 w-full rounded-md border border-slate-700 bg-slate-950 p-1 shadow-lg',
         className,
       )}
-      {...props}
-    >
+      {...props}>
       {children}
     </div>
   );
@@ -80,34 +86,46 @@ type SelectValueProps = {
   placeholder?: string;
 };
 
-export function SelectValue({ placeholder }: SelectValueProps) {
-  const { value } = useSelectContext("SelectValue");
+export function SelectValue({placeholder}: SelectValueProps) {
+  const {value} = useSelectContext('SelectValue');
 
-  return <span className="truncate text-left">{value || placeholder || "Select"}</span>;
+  return (
+    <span className="truncate text-left">
+      {value || placeholder || 'Select'}
+    </span>
+  );
 }
 
 type SelectItemProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   value: string;
 };
 
-export function SelectItem({ value, className, children, ...props }: SelectItemProps) {
-  const { value: selected, onValueChange, setOpen } = useSelectContext("SelectItem");
+export function SelectItem({
+  value,
+  className,
+  children,
+  ...props
+}: SelectItemProps) {
+  const {
+    value: selected,
+    onValueChange,
+    setOpen,
+  } = useSelectContext('SelectItem');
   const active = selected === value;
 
   return (
     <button
       type="button"
       className={cn(
-        "block w-full rounded px-2 py-2 text-left text-sm text-slate-200 hover:bg-slate-800",
-        active && "bg-slate-800 text-cyan-300",
+        'block w-full rounded px-2 py-2 text-left text-sm text-slate-200 hover:bg-slate-800',
+        active && 'bg-slate-800 text-cyan-300',
         className,
       )}
       onClick={() => {
         onValueChange(value);
         setOpen(false);
       }}
-      {...props}
-    >
+      {...props}>
       {children}
     </button>
   );

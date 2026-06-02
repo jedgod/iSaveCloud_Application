@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, {useState} from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -17,9 +17,9 @@ import {
   X,
 } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { deviceLockApi } from '../services/device-lock.api';
+import {Button} from '@/components/ui/button';
+import {Badge} from '@/components/ui/badge';
+import {deviceLockApi} from '../services/device-lock.api';
 
 export function LockDeviceMenu({
   deviceId,
@@ -49,7 +49,9 @@ export function LockDeviceMenu({
   const [preventAgentLogout, setPreventAgentLogout] = useState(true);
   const [autoLockAt, setAutoLockAt] = useState('');
 
-  if (!open) return null;
+  if (!open) {
+    return null;
+  }
 
   async function lockNow() {
     setLoading(true);
@@ -75,7 +77,9 @@ export function LockDeviceMenu({
   }
 
   async function scheduleAutoLock() {
-    if (!autoLockAt) return;
+    if (!autoLockAt) {
+      return;
+    }
 
     setLoading(true);
 
@@ -118,8 +122,7 @@ export function LockDeviceMenu({
             size="icon"
             variant="outline"
             className="border-slate-700 bg-slate-900"
-            onClick={() => onOpenChange(false)}
-          >
+            onClick={() => onOpenChange(false)}>
             <X className="h-5 w-5" />
           </Button>
         </header>
@@ -130,10 +133,12 @@ export function LockDeviceMenu({
               <div className="flex gap-3">
                 <AlertTriangle className="h-6 w-6 text-red-300" />
                 <div>
-                  <h3 className="font-bold text-red-200">High-security action</h3>
+                  <h3 className="font-bold text-red-200">
+                    High-security action
+                  </h3>
                   <p className="mt-1 text-sm text-red-100/80">
-                    Lock commands are recorded in audit history and require device-agent
-                    or MDM enrollment to enforce on the device.
+                    Lock commands are recorded in audit history and require
+                    device-agent or MDM enrollment to enforce on the device.
                   </p>
                 </div>
               </div>
@@ -207,7 +212,7 @@ export function LockDeviceMenu({
                   title="Recovery message"
                   placeholder="Message shown on the locked device screen"
                   value={recoveryMessage}
-                  onChange={(e) => setRecoveryMessage(e.target.value)}
+                  onChange={e => setRecoveryMessage(e.target.value)}
                   className="min-h-28 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm outline-none placeholder:text-slate-500"
                 />
               </div>
@@ -219,7 +224,7 @@ export function LockDeviceMenu({
                 </label>
                 <input
                   value={callbackNumber}
-                  onChange={(e) => setCallbackNumber(e.target.value)}
+                  onChange={e => setCallbackNumber(e.target.value)}
                   placeholder="+1 555-123-4567"
                   className="h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm outline-none placeholder:text-slate-500"
                 />
@@ -232,7 +237,7 @@ export function LockDeviceMenu({
                   type="datetime-local"
                   title="Schedule auto-lock"
                   value={autoLockAt}
-                  onChange={(e) => setAutoLockAt(e.target.value)}
+                  onChange={e => setAutoLockAt(e.target.value)}
                   className="h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm outline-none"
                 />
               </div>
@@ -244,7 +249,10 @@ export function LockDeviceMenu({
               <h3 className="text-lg font-bold">Lock Summary</h3>
 
               <div className="mt-4 space-y-3 text-sm">
-                <Summary label="PIN required" value={requirePin ? 'Yes' : 'No'} />
+                <Summary
+                  label="PIN required"
+                  value={requirePin ? 'Yes' : 'No'}
+                />
                 <Summary
                   label="Biometric bypass disabled"
                   value={disableBiometricBypass ? 'Yes' : 'No'}
@@ -276,8 +284,7 @@ export function LockDeviceMenu({
               <Button
                 disabled={loading}
                 onClick={lockNow}
-                className="h-12 w-full bg-red-600 hover:bg-red-500"
-              >
+                className="h-12 w-full bg-red-600 hover:bg-red-500">
                 {loading ? (
                   <Loader2 className="mr-2 h-5 w-5 animate-spin" />
                 ) : (
@@ -290,8 +297,7 @@ export function LockDeviceMenu({
                 disabled={loading || !autoLockAt}
                 onClick={scheduleAutoLock}
                 variant="outline"
-                className="h-12 w-full border-slate-700 bg-slate-900"
-              >
+                className="h-12 w-full border-slate-700 bg-slate-900">
                 <CalendarClock className="mr-2 h-5 w-5" />
                 Schedule Auto-Lock
               </Button>
@@ -325,10 +331,13 @@ function ToggleCard({
         checked
           ? 'border-cyan-500/50 bg-cyan-500/10'
           : 'border-slate-800 bg-slate-900/70',
-      ].join(' ')}
-    >
+      ].join(' ')}>
       <div className="flex items-start gap-3">
-        <Icon className={checked ? 'h-5 w-5 text-cyan-300' : 'h-5 w-5 text-slate-400'} />
+        <Icon
+          className={
+            checked ? 'h-5 w-5 text-cyan-300' : 'h-5 w-5 text-slate-400'
+          }
+        />
         <div>
           <p className="font-semibold">{title}</p>
           <p className="mt-1 text-sm text-slate-400">{text}</p>
@@ -338,7 +347,7 @@ function ToggleCard({
   );
 }
 
-function Summary({ label, value }: { label: string; value: string }) {
+function Summary({label, value}: {label: string; value: string}) {
   return (
     <div className="flex justify-between gap-4">
       <span className="text-slate-400">{label}</span>

@@ -8,7 +8,9 @@ type ProtectedRouteProps = {
   children: ReactNode;
 };
 
-export function ProtectedRoute({children}: ProtectedRouteProps): React.JSX.Element | null {
+export function ProtectedRoute({
+  children,
+}: ProtectedRouteProps): React.JSX.Element | null {
   const router = useRouter();
   const pathname = usePathname();
   const [isAuthorized, setIsAuthorized] = useState(false);

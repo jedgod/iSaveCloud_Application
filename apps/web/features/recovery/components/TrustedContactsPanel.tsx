@@ -1,7 +1,7 @@
-import { UserRound } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {UserRound} from 'lucide-react';
+import {Badge} from '@/components/ui/badge';
+import {Button} from '@/components/ui/button';
+import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card';
 
 export function TrustedContactsPanel({
   contacts,
@@ -20,19 +20,26 @@ export function TrustedContactsPanel({
         {contacts.length === 0 ? (
           <p className="text-sm text-slate-400">No trusted contacts yet.</p>
         ) : (
-          contacts.map((contact) => (
+          contacts.map(contact => (
             <div key={contact.id} className="flex items-center gap-3">
               <UserRound className="h-5 w-5 text-slate-300" />
               <div className="flex-1">
                 <p className="text-sm font-medium">{contact.name}</p>
-                <p className="text-xs text-slate-500">{contact.phone ?? contact.email}</p>
+                <p className="text-xs text-slate-500">
+                  {contact.phone ?? contact.email}
+                </p>
               </div>
-              <Badge className="border-emerald-400/30 bg-emerald-950/80 text-emerald-300">Ready</Badge>
+              <Badge className="border-emerald-400/30 bg-emerald-950/80 text-emerald-300">
+                Ready
+              </Badge>
             </div>
           ))
         )}
 
-        <Button onClick={onNotify} variant="outline" className="w-full border-slate-700 bg-slate-950/70 text-slate-100 hover:bg-slate-900">
+        <Button
+          onClick={onNotify}
+          variant="outline"
+          className="w-full border-slate-700 bg-slate-950/70 text-slate-100 hover:bg-slate-900">
           Notify Trusted Contacts
         </Button>
       </CardContent>

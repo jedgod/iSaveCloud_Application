@@ -2,6 +2,7 @@ const { Router } = require('express');
 const crypto = require('crypto');
 const { pool } = require('../db');
 const { signAccessToken } = require('../middleware/auth');
+const { TRIAL_DAYS, addTrialDays, getTrialStatus } = require('../lib/trial-access');
 
 const router = Router();
 
@@ -91,11 +92,10 @@ async function ensureAuthColumns() {
   await pool.query(`
     INSERT INTO plans (id, name, tier, price_cents, storage_gb, device_limit, recovery_case_limit, evidence_export_level)
     VALUES
-      ('trial', 'Free Trial', 'TRIAL', 0, 3, 1, 1, 'Basic'),
-      ('basic_trial', 'Basic Trial', 'BASIC', 0, 3, 1, 1, 'Basic'),
-      ('basic', 'Personal Use', 'PERSONAL', 999, 10, 5, 5, 'Advanced'),
-      ('pro', 'Professional & Small Teams', 'PROFESSIONAL', 2999, 20, 25, 25, 'Advanced'),
-      ('enterprise', 'Agencies & Organizations', 'ENTERPRISE', 9999, 110, NULL, NULL, 'Advanced')
+      ('free', 'Free', 'FREE', 0, 3, 1, 1, 'Basic'),
+      ('basic', 'Basic', 'BASIC', 1999, 10, 5, 5, 'Standard'),
+      ('pro', 'Pro', 'PRO', 2999, 20, 25, 25, 'Advanced'),
+      ('enterprise', 'Agencies & Organizations', 'ENTERPRISE', 9999, 110, NULL, NULL, 'Forensic')
     ON CONFLICT (id) DO UPDATE SET
       name = EXCLUDED.name,
       tier = EXCLUDED.tier,
@@ -109,13 +109,14 @@ async function ensureAuthColumns() {
 
   await pool.query("UPDATE users SET plan_id = 'basic' WHERE plan_id = 'personal'").catch(() => {});
   await pool.query("UPDATE users SET plan_id = 'pro' WHERE plan_id = 'professional'").catch(() => {});
-  await pool.query("UPDATE users SET plan_id = 'trial' WHERE plan_id = 'basic_trial'").catch(() => {});
+  await pool.query("UPDATE users SET plan_id = 'free' WHERE plan_id IN ('trial', 'basic_trial')").catch(() => {});
+  await pool.query("UPDATE users SET plan = 'free' WHERE plan IN ('trial', 'basic_trial')").catch(() => {});
   await pool.query("UPDATE subscriptions SET plan_id = 'basic' WHERE plan_id = 'personal'").catch(() => {});
   await pool.query("UPDATE subscriptions SET plan_id = 'pro' WHERE plan_id = 'professional'").catch(() => {});
-  await pool.query("UPDATE subscriptions SET plan_id = 'trial' WHERE plan_id = 'basic_trial'").catch(() => {});
+  await pool.query("UPDATE subscriptions SET plan_id = 'free' WHERE plan_id IN ('trial', 'basic_trial')").catch(() => {});
   await pool.query("UPDATE user_subscriptions SET plan_id = 'basic' WHERE plan_id = 'personal'").catch(() => {});
   await pool.query("UPDATE user_subscriptions SET plan_id = 'pro' WHERE plan_id = 'professional'").catch(() => {});
-  await pool.query("UPDATE user_subscriptions SET plan_id = 'trial' WHERE plan_id = 'basic_trial'").catch(() => {});
+  await pool.query("UPDATE user_subscriptions SET plan_id = 'free' WHERE plan_id IN ('trial', 'basic_trial')").catch(() => {});
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS email_verification_tokens (
@@ -185,7 +186,7 @@ async function ensureAuthColumns() {
   }
 
   if (!columns.has('plan')) {
-    statements.push("ALTER TABLE users ADD COLUMN plan VARCHAR(50) DEFAULT 'trial'");
+    statements.push("ALTER TABLE users ADD COLUMN plan VARCHAR(50) DEFAULT 'free'");
   }
 
   if (!columns.has('storage_limit_gb')) {
@@ -198,6 +199,10 @@ async function ensureAuthColumns() {
 
   if (!columns.has('revenuecat_customer_id')) {
     statements.push('ALTER TABLE users ADD COLUMN revenuecat_customer_id TEXT');
+  }
+
+  if (!columns.has('card_on_file')) {
+    statements.push('ALTER TABLE users ADD COLUMN card_on_file BOOLEAN DEFAULT false');
   }
 
   if (statements.length > 0) {
@@ -267,7 +272,7 @@ async function verifyPassword(password, storedHash) {
 
 function normalizeTier(user) {
   if (user.tier) {
-    return user.tier;
+    return String(user.tier).toUpperCase();
   }
 
   if (user.plan_id === 'enterprise') {
@@ -275,31 +280,30 @@ function normalizeTier(user) {
   }
 
   if (user.plan_id === 'pro' || user.plan_id === 'professional') {
-    return 'PROFESSIONAL';
+    return 'PRO';
   }
 
   if (user.plan_id === 'basic' || user.plan_id === 'personal') {
-    return 'PERSONAL';
+    return 'BASIC';
   }
 
-  if (user.plan_id === 'trial') {
-    return 'TRIAL';
-  }
-
-  return 'BASIC';
+  return 'FREE';
 }
 
 function resolvePlan(user) {
   const plan = String(user?.plan || user?.plan_id || '').toLowerCase();
-  if (!plan || plan === 'basic_trial') {
-    return 'trial';
+  if (!plan || plan === 'basic_trial' || plan === 'trial') {
+    return 'free';
   }
+  if (plan === 'personal') return 'basic';
+  if (plan === 'professional') return 'pro';
   return plan;
 }
 
 function toAuthResponse(user) {
   const plan = resolvePlan(user);
   const tier = normalizeTier(user);
+  const trial = getTrialStatus(user);
   const accessToken = signAccessToken({
     sub: user.id,
     email: user.email,
@@ -321,14 +325,20 @@ function toAuthResponse(user) {
       plan,
       planId: plan,
       tier,
-      planName: user.plan_name || 'Free Trial',
+      planName: user.plan_name || 'Free',
       trialStart: user.trial_started_at || user.trial_start || null,
       trialEnd: user.trial_expires_at || user.trial_end || null,
       subscriptionStatus: user.subscription_status || 'trialing',
+      trial,
+      cardOnFile: trial.cardOnFile,
+      paymentActivationUrl: trial.paymentActivationUrl,
       limits: {
         storageGb: Number(user.storage_limit_gb ?? user.storage_gb ?? 3),
-        devices: Number(user.max_devices ?? user.device_limit ?? 1),
-        recoveryCases: Number(user.recovery_case_limit ?? 1),
+        devices:
+          user.max_devices == null && user.device_limit == null
+            ? 1
+            : (user.max_devices ?? user.device_limit),
+        recoveryCases: user.recovery_case_limit == null ? 1 : user.recovery_case_limit,
         evidenceExport: String(user.evidence_export_level || 'Basic'),
       },
     },
@@ -390,19 +400,23 @@ router.post('/auth/register', async (req, res) => {
       insertValues.unshift(`usr_${crypto.randomUUID()}`);
     }
 
+    const trialStartedAt = new Date();
+    const trialExpiresAt = addTrialDays(trialStartedAt);
+
     for (const [column, value] of [
       ['name', fullName],
       ['full_name', fullName],
       ['email_verified', false],
-      ['plan', 'trial'],
-      ['plan_id', null],
-      ['trial_start', null],
-      ['trial_end', null],
-      ['trial_started_at', null],
-      ['trial_expires_at', null],
+      ['plan', 'free'],
+      ['plan_id', 'free'],
+      ['trial_start', trialStartedAt],
+      ['trial_end', trialExpiresAt],
+      ['trial_started_at', trialStartedAt],
+      ['trial_expires_at', trialExpiresAt],
       ['storage_limit_gb', 3],
       ['max_devices', 1],
-      ['subscription_status', 'pending_verification'],
+      ['subscription_status', 'trialing'],
+      ['card_on_file', false],
     ]) {
       if (usersColumns.has(column) || column === 'full_name') {
         if (!insertColumns.includes(column)) {
@@ -439,14 +453,15 @@ router.post('/auth/register', async (req, res) => {
 
     res.status(201).json({
       ok: true,
-      message: 'Account created. Verify your email, then login to activate your 30-day free trial.',
+      message: `Your ${TRIAL_DAYS}-day iSaveCloud trial is ready. Verify your email, then sign in.`,
       verificationUrl,
       user: {
         id: user.id,
         name: user.name,
         email: user.email,
         emailVerified: false,
-        subscriptionStatus: user.subscription_status || 'pending_verification',
+        subscriptionStatus: user.subscription_status || 'trialing',
+        trial: getTrialStatus(user),
       },
     });
   } catch (error) {
@@ -482,11 +497,7 @@ router.get('/auth/verify-email', async (req, res) => {
       `
         UPDATE users
         SET email_verified = true,
-            subscription_status = CASE
-              WHEN subscription_status = 'pending_verification' OR subscription_status IS NULL
-              THEN 'verified'
-              ELSE subscription_status
-            END
+            subscription_status = COALESCE(subscription_status, 'active')
         WHERE id::text = $1
       `,
       [String(record.user_id)]
@@ -529,14 +540,14 @@ router.post('/auth/login', async (req, res) => {
 
     const roleSelect = usersColumns.has('role') ? 'u.role' : 'NULL::text AS role';
     const emailVerifiedSelect = usersColumns.has('email_verified') ? 'u.email_verified' : 'true AS email_verified';
-    const planSelect = usersColumns.has('plan') ? "COALESCE(u.plan, 'trial') AS plan" : "'trial' AS plan";
-    const planIdSelect = usersColumns.has('plan_id') ? "COALESCE(u.plan_id, u.plan, 'trial') AS plan_id" : "COALESCE(u.plan, 'trial') AS plan_id";
+    const planSelect = usersColumns.has('plan') ? "COALESCE(u.plan, 'free') AS plan" : "'free' AS plan";
+    const planIdSelect = usersColumns.has('plan_id') ? "COALESCE(u.plan_id, u.plan, 'free') AS plan_id" : "COALESCE(u.plan, 'free') AS plan_id";
     const trialEndSelect = usersColumns.has('trial_end') ? 'u.trial_end' : 'NULL::timestamp AS trial_end';
     const trialExpiresAtSelect = usersColumns.has('trial_expires_at') ? 'u.trial_expires_at' : 'NULL::timestamp AS trial_expires_at';
     const trialStartedAtSelect = usersColumns.has('trial_started_at') ? 'u.trial_started_at' : 'NULL::timestamp AS trial_started_at';
     const storageLimitSelect = usersColumns.has('storage_limit_gb') ? 'u.storage_limit_gb' : '3::int AS storage_limit_gb';
     const maxDevicesSelect = usersColumns.has('max_devices') ? 'u.max_devices' : '1::int AS max_devices';
-    const subscriptionStatusSelect = usersColumns.has('subscription_status') ? "COALESCE(u.subscription_status, 'trialing') AS subscription_status" : "'trialing' AS subscription_status";
+    const subscriptionStatusSelect = usersColumns.has('subscription_status') ? "COALESCE(u.subscription_status, 'active') AS subscription_status" : "'active' AS subscription_status";
     const result = await pool.query(
       `
         SELECT
@@ -573,6 +584,22 @@ router.post('/auth/login', async (req, res) => {
     }
 
     const user = result.rows[0];
+    if (!user.password_hash) {
+      if (process.env.NODE_ENV !== 'production') {
+        // Dev self-heal for legacy rows that were created before password_hash existed.
+        const repairedPasswordHash = await hashPassword(password);
+        await pool.query(
+          'UPDATE users SET password_hash = $1, email_verified = true WHERE id::text = $2',
+          [repairedPasswordHash, String(user.id)]
+        );
+        user.password_hash = repairedPasswordHash;
+        user.email_verified = true;
+      } else {
+        res.status(401).json({error: 'Account password is not set. Please reset your password.'});
+        return;
+      }
+    }
+
     const validPassword = await verifyPassword(password, user.password_hash);
     if (!validPassword) {
       res.status(401).json({error: 'Invalid credentials'});
@@ -580,16 +607,21 @@ router.post('/auth/login', async (req, res) => {
     }
 
     if (!user.email_verified) {
-      res.status(403).json({error: 'Email verification required'});
-      return;
+      if (process.env.NODE_ENV !== 'production') {
+        await pool.query(
+          'UPDATE users SET email_verified = true WHERE id::text = $1',
+          [String(user.id)]
+        );
+        user.email_verified = true;
+      } else {
+        res.status(403).json({error: 'Email verification required'});
+        return;
+      }
     }
 
-    const trialStartCandidate = user.trial_started_at || user.trial_start;
-    const trialEndCandidate = user.trial_expires_at || user.trial_end;
-
-    if (!trialStartCandidate || !trialEndCandidate) {
+    if (!user.plan_id || !user.plan) {
       const now = new Date();
-      const trialEndsAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+      const trialExpiresAt = addTrialDays(now);
 
       const updates = [];
       const values = [];
@@ -597,37 +629,37 @@ router.post('/auth/login', async (req, res) => {
 
       if (usersColumns.has('plan_id')) {
         updates.push(`plan_id = $${index++}`);
-        values.push('trial');
+        values.push('free');
       }
 
       if (usersColumns.has('plan')) {
         updates.push(`plan = $${index++}`);
-        values.push('trial');
-      }
-
-      if (usersColumns.has('trial_start')) {
-        updates.push(`trial_start = $${index++}`);
-        values.push(now);
-      }
-
-      if (usersColumns.has('trial_end')) {
-        updates.push(`trial_end = $${index++}`);
-        values.push(trialEndsAt);
-      }
-
-      if (usersColumns.has('trial_started_at')) {
-        updates.push(`trial_started_at = $${index++}`);
-        values.push(now);
-      }
-
-      if (usersColumns.has('trial_expires_at')) {
-        updates.push(`trial_expires_at = $${index++}`);
-        values.push(trialEndsAt);
+        values.push('free');
       }
 
       if (usersColumns.has('subscription_status')) {
         updates.push(`subscription_status = $${index++}`);
         values.push('trialing');
+      }
+
+      if (usersColumns.has('trial_start')) {
+        updates.push(`trial_start = COALESCE(trial_start, $${index++})`);
+        values.push(now);
+      }
+
+      if (usersColumns.has('trial_started_at')) {
+        updates.push(`trial_started_at = COALESCE(trial_started_at, $${index++})`);
+        values.push(now);
+      }
+
+      if (usersColumns.has('trial_end')) {
+        updates.push(`trial_end = COALESCE(trial_end, $${index++})`);
+        values.push(trialExpiresAt);
+      }
+
+      if (usersColumns.has('trial_expires_at')) {
+        updates.push(`trial_expires_at = COALESCE(trial_expires_at, $${index++})`);
+        values.push(trialExpiresAt);
       }
 
       if (usersColumns.has('storage_limit_gb')) {
@@ -648,31 +680,21 @@ router.post('/auth/login', async (req, res) => {
         );
       }
 
-      user.plan_id = 'trial';
-      user.plan = 'trial';
+      user.plan_id = 'free';
+      user.plan = 'free';
       user.subscription_status = 'trialing';
-      user.trial_started_at = now;
-      user.trial_start = now;
-      user.trial_expires_at = trialEndsAt;
-      user.trial_end = trialEndsAt;
+      user.trial_started_at = user.trial_started_at || now;
+      user.trial_start = user.trial_start || now;
+      user.trial_expires_at = user.trial_expires_at || trialExpiresAt;
+      user.trial_end = user.trial_end || trialExpiresAt;
       user.storage_limit_gb = 3;
       user.max_devices = 1;
-      user.tier = 'TRIAL';
-      user.plan_name = 'Free Trial';
+      user.tier = 'FREE';
+      user.plan_name = 'Free';
       user.storage_gb = 3;
       user.device_limit = 1;
       user.recovery_case_limit = 1;
       user.evidence_export_level = 'Basic';
-    }
-
-    if (
-      (user.subscription_status === 'trial' || user.subscription_status === 'trialing') &&
-      (user.trial_expires_at || user.trial_end) &&
-      new Date(user.trial_expires_at || user.trial_end) < new Date()
-    ) {
-      await pool.query("UPDATE users SET subscription_status = 'trial_expired' WHERE id::text = $1", [String(user.id)]);
-      res.status(402).json({error: 'Trial expired. Please upgrade.'});
-      return;
     }
 
     res.status(200).json(toAuthResponse(user));

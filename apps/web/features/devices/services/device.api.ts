@@ -1,4 +1,4 @@
-import { buildDeviceEventStreamUrl, deviceRequest } from './device-api-client';
+import {buildDeviceEventStreamUrl, deviceRequest} from './device-api-client';
 
 export const deviceApi = {
   list: () => deviceRequest<any[]>('/devices'),
@@ -12,11 +12,11 @@ export const deviceApi = {
   rename: (deviceId: string, name: string) =>
     deviceRequest<any>(`/devices/${deviceId}/rename`, {
       method: 'PATCH',
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({name}),
     }),
 
   remove: (deviceId: string) =>
-    deviceRequest<{ success: boolean }>(`/devices/${deviceId}`, {
+    deviceRequest<{success: boolean}>(`/devices/${deviceId}`, {
       method: 'DELETE',
     }),
 
@@ -32,15 +32,18 @@ export const deviceApi = {
       body: JSON.stringify(payload),
     }),
 
-  commands: (deviceId: string) => deviceRequest<any[]>(`/devices/${deviceId}/commands`),
-  auditLogs: (deviceId: string) => deviceRequest<any[]>(`/devices/${deviceId}/audit-logs`),
-  heartbeats: (deviceId: string) => deviceRequest<any[]>(`/devices/${deviceId}/heartbeats`),
+  commands: (deviceId: string) =>
+    deviceRequest<any[]>(`/devices/${deviceId}/commands`),
+  auditLogs: (deviceId: string) =>
+    deviceRequest<any[]>(`/devices/${deviceId}/audit-logs`),
+  heartbeats: (deviceId: string) =>
+    deviceRequest<any[]>(`/devices/${deviceId}/heartbeats`),
 
   latestLocations: (userId: string) =>
-    deviceRequest<Array<{ deviceId: string; lat: number; lng: number; updatedAt: string }>>(
-      `/devices/location/latest?userId=${encodeURIComponent(userId)}`,
-    ),
+    deviceRequest<
+      Array<{deviceId: string; lat: number; lng: number; updatedAt: string}>
+    >(`/devices/location/latest?userId=${encodeURIComponent(userId)}`),
 
   locationStreamUrl: (userId: string) =>
-    buildDeviceEventStreamUrl('/devices/location/stream', { userId }),
+    buildDeviceEventStreamUrl('/devices/location/stream', {userId}),
 };

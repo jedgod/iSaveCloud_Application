@@ -1,19 +1,21 @@
-import { MapPin } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {MapPin} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Badge} from '@/components/ui/badge';
+import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card';
 
-export function LocationMapPanel({ activeCase }: { activeCase: any }) {
+export function LocationMapPanel({activeCase}: {activeCase: any}) {
   const location = activeCase?.lastKnownLocation;
   const timestamp = activeCase?.openedAt
     ? new Date(activeCase.openedAt).toLocaleString()
-    : "No timestamp yet";
+    : 'No timestamp yet';
 
   return (
     <Card className="border-slate-800 bg-slate-900/80 text-white xl:col-span-4">
       <CardHeader className="flex flex-row items-center justify-between">
         <CardTitle className="text-xl">Last Known Location</CardTitle>
-        <Badge className="border-emerald-400/30 bg-emerald-950/80 text-emerald-300">Live Tracking</Badge>
+        <Badge className="border-emerald-400/30 bg-emerald-950/80 text-emerald-300">
+          Live Tracking
+        </Badge>
       </CardHeader>
 
       <CardContent>
@@ -29,15 +31,19 @@ export function LocationMapPanel({ activeCase }: { activeCase: any }) {
 
         <div className="mt-3 flex items-start justify-between gap-4">
           <div>
-            <p className="text-[13px] font-semibold text-slate-200">{timestamp}</p>
+            <p className="text-[13px] font-semibold text-slate-200">
+              {timestamp}
+            </p>
             <p className="mt-1 text-xs text-slate-300">
               {location?.lat && location?.lng
                 ? `Lat: ${location.lat}, Lng: ${location.lng}`
-                : "No location point reported yet."}
+                : 'No location point reported yet.'}
             </p>
             <p className="mt-1 text-xs text-slate-500">Accuracy: 8m</p>
           </div>
-          <Button variant="outline" className="h-9 border-slate-700 bg-slate-950/70 text-[13px] text-slate-100 hover:bg-slate-900">
+          <Button
+            variant="outline"
+            className="h-9 border-slate-700 bg-slate-950/70 text-[13px] text-slate-100 hover:bg-slate-900">
             View Timeline
           </Button>
         </div>

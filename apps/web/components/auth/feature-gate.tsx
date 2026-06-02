@@ -1,8 +1,8 @@
-"use client";
+'use client';
 
-import { useEffect, useState, type ReactNode } from "react";
-import { Button } from "@/components/ui/button";
-import { canAccess, getEntitlements } from "@/lib/entitlements";
+import {useEffect, useState, type ReactNode} from 'react';
+import {Button} from '@/components/ui/button';
+import {canAccess, getEntitlements} from '@/lib/entitlements';
 
 export function FeatureGate({
   feature,
@@ -15,12 +15,16 @@ export function FeatureGate({
 
   useEffect(() => {
     getEntitlements()
-      .then((data) => setAllowed(canAccess(data.features, feature)))
+      .then(data => setAllowed(canAccess(data.features, feature)))
       .catch(() => setAllowed(false));
   }, [feature]);
 
   if (allowed === null) {
-    return <div className="p-6 text-sm font-semibold text-slate-500">Checking access...</div>;
+    return (
+      <div className="p-6 text-sm font-semibold text-slate-500">
+        Checking access...
+      </div>
+    );
   }
 
   if (!allowed) {
@@ -30,7 +34,9 @@ export function FeatureGate({
         <p className="mt-2 text-sm font-semibold text-[#001344]">
           This feature is not included in your current plan.
         </p>
-        <Button asChild className="mt-6 bg-blue-700 text-white hover:bg-blue-800">
+        <Button
+          asChild
+          className="mt-6 bg-blue-700 text-white hover:bg-blue-800">
           <a href="/billing">Upgrade Plan</a>
         </Button>
       </div>

@@ -14,20 +14,30 @@ type MapDevice = {
   markerColor?: string;
 };
 
-export function DeviceMap({devices}: {devices: MapDevice[]}): React.JSX.Element {
+export function DeviceMap({
+  devices,
+}: {
+  devices: MapDevice[];
+}): React.JSX.Element {
   const mapElementRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<L.LayerGroup | null>(null);
 
   const center = useMemo<[number, number]>(() => {
-    if (!devices.length) return [10.3157, 123.8854];
-    const lat = devices.reduce((sum, device) => sum + device.lat, 0) / devices.length;
-    const lng = devices.reduce((sum, device) => sum + device.lng, 0) / devices.length;
+    if (!devices.length) {
+      return [10.3157, 123.8854];
+    }
+    const lat =
+      devices.reduce((sum, device) => sum + device.lat, 0) / devices.length;
+    const lng =
+      devices.reduce((sum, device) => sum + device.lng, 0) / devices.length;
     return [lat, lng];
   }, [devices]);
 
   useEffect(() => {
-    if (!mapElementRef.current || mapRef.current) return;
+    if (!mapElementRef.current || mapRef.current) {
+      return;
+    }
 
     const map = L.map(mapElementRef.current, {
       zoomControl: true,
@@ -35,7 +45,8 @@ export function DeviceMap({devices}: {devices: MapDevice[]}): React.JSX.Element 
     }).setView(center, 5);
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      attribution:
+        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 19,
     }).addTo(map);
 
@@ -53,12 +64,16 @@ export function DeviceMap({devices}: {devices: MapDevice[]}): React.JSX.Element 
   useEffect(() => {
     const map = mapRef.current;
     const markers = markersRef.current;
-    if (!map || !markers) return;
+    if (!map || !markers) {
+      return;
+    }
 
     markers.clearLayers();
 
     devices.forEach(device => {
-      const markerBase = device.markerColor || (device.status === 'Healthy' ? '#10b981' : '#f59e0b');
+      const markerBase =
+        device.markerColor ||
+        (device.status === 'Healthy' ? '#10b981' : '#f59e0b');
 
       const marker = L.circleMarker([device.lat, device.lng], {
         radius: 8,

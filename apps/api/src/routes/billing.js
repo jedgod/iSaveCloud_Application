@@ -6,6 +6,8 @@ const { pool } = require('../db');
 const { DEFAULT_BILLING_PLANS, PAID_PLAN_BENEFITS } = require('../services/billing-catalog');
 const { formatRegionalPrice, getPricingRegion } = require('../services/geo-pricing.service');
 const { revenueCatService } = require('../services/revenuecat.service');
+const { resolveUserId } = require('../lib/request-user');
+const { buildPaymentActivationUrl } = require('../lib/trial-access');
 
 const router = Router();
 
@@ -15,7 +17,8 @@ const PLAN_ALIAS_TO_CANONICAL = {
   basic: 'basic',
   pro: 'pro',
   enterprise: 'enterprise',
-  basic_trial: 'basic_trial',
+  basic_trial: 'free',
+  trial: 'free',
   free: 'free',
 };
 
@@ -47,8 +50,28 @@ const PACK_FILE_BY_ID = {
   'security-whitepaper': 'isavecloud-security-whitepaper.pdf',
 };
 
+function resolveWebBaseUrl() {
+  const configured =
+    process.env.PUBLIC_WEB_URL ||
+    process.env.WEB_URL ||
+    process.env.NEXT_PUBLIC_WEB_URL ||
+    '';
+
+  const normalized = String(configured || '').trim().replace(/\/$/, '');
+  if (!normalized) {
+    return 'http://localhost:3800';
+  }
+
+  // Keep local defaults aligned with the workspace web port.
+  if (/^https?:\/\/localhost:3000(?:$|\/)/i.test(normalized)) {
+    return normalized.replace('localhost:3000', 'localhost:3800');
+  }
+
+  return normalized;
+}
+
 function getUserId(req) {
-  return String(req.headers['x-user-id'] || req.query.userId || 'local-user');
+  return resolveUserId(req);
 }
 
 function normalizePlanId(planId) {
@@ -88,7 +111,15 @@ function normalizeBillingPlanRow(plan) {
     revenuecat_entitlement: canonical.revenueCatEntitlement,
     revenuecat_product_id: canonical.revenueCatProductId,
     storage_gb: plan?.storage_gb ?? canonical.storageGb,
-    monthly_usd: plan?.monthly_usd ?? canonical.monthlyUsd,
+    monthly_usd: canonical.monthlyUsd,
+    recovery_cases_limit: canonical.recoveryCasesLimit,
+    device_tracking_limit: canonical.deviceTrackingLimit,
+    evidence_export_tier: canonical.evidenceExportTier,
+    priority_support: canonical.prioritySupport,
+    api_access: canonical.apiAccess,
+    team_members: canonical.teamMembers,
+    agency_dashboard: canonical.agencyDashboard,
+    compliance_center: canonical.complianceCenter,
   };
 }
 
@@ -142,38 +173,82 @@ router.get('/billing/context', async (req, res, next) => {
   }
 });
 
+async function createCheckoutForPlan(req, planId, email) {
+  const userId = getUserId(req);
+  const region = getPricingRegion(req);
+  const plans = await loadPlans();
+  const plan = plans.find((item) => item.id === planId);
+
+  if (!plan) {
+    return {status: 404, body: {error: 'Plan not found'}};
+  }
+
+  const checkout = await revenueCatService.createCheckout({
+    userId,
+    planId,
+    productId: plan.revenuecat_product_id || plan.revenueCatProductId,
+    email,
+    returnUrl: `${resolveWebBaseUrl()}/billing`,
+    webhookUrl:
+      process.env.REVENUECAT_WEBHOOK_URL ||
+      `${process.env.PUBLIC_API_URL || 'http://localhost:4000/api'}/billing/revenuecat/webhook`,
+  });
+
+  await logBillingEvent({
+    userId,
+    category: 'billing',
+    action: 'CHECKOUT_STARTED',
+    planId,
+    provider: 'revenuecat',
+    status: 'success',
+    ipAddress: req.ip,
+    countryCode: region.countryCode,
+    metadata: checkout,
+  });
+
+  return {status: 200, body: checkout};
+}
+
 router.post('/billing/checkout', async (req, res, next) => {
   try {
-    const userId = getUserId(req);
     const { planId, email } = req.body || {};
-    const region = getPricingRegion(req);
+    const result = await createCheckoutForPlan(req, planId, email);
+    res.status(result.status).json(result.body);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/billing/revenuecat/checkout', async (req, res, next) => {
+  try {
+    const {planId, productId, email} = req.body || {};
+    const resolvedPlanId = normalizePlanId(planId || PRODUCT_TO_PLAN[productId] || 'pro');
+    const result = await createCheckoutForPlan(req, resolvedPlanId, email);
+
+    if (result.status !== 200) {
+      res.status(result.status).json(result.body);
+      return;
+    }
+
     const plans = await loadPlans();
-    const plan = plans.find((item) => item.id === planId);
+    const matchedPlan = plans.find(item => item.id === resolvedPlanId) || null;
 
-    if (!plan) return res.status(404).json({ error: 'Plan not found' });
-
-    const checkout = await revenueCatService.createCheckout({
-      userId,
-      planId,
-      productId: plan.revenuecat_product_id || plan.revenueCatProductId,
-      email,
-      returnUrl: `${process.env.PUBLIC_WEB_URL || 'http://localhost:3800'}/billing`,
-      webhookUrl: process.env.REVENUECAT_WEBHOOK_URL || `${process.env.PUBLIC_API_URL || 'http://localhost:4000/api'}/billing/revenuecat/webhook`,
+    res.json({
+      checkoutUrl: result.body.checkoutUrl,
+      plan: matchedPlan,
+      provider: result.body.provider,
+      configured: result.body.configured,
     });
+  } catch (error) {
+    next(error);
+  }
+});
 
-    await logBillingEvent({
-      userId,
-      category: 'billing',
-      action: 'CHECKOUT_STARTED',
-      planId,
-      provider: 'revenuecat',
-      status: 'success',
-      ipAddress: req.ip,
-      countryCode: region.countryCode,
-      metadata: checkout,
-    });
-
-    res.json(checkout);
+router.post('/billing/payment-activation', async (req, res, next) => {
+  try {
+    const planId = req.body?.planId || req.query?.planId || 'basic';
+    const result = await createCheckoutForPlan(req, planId, req.body?.email);
+    res.status(result.status).json(result.body);
   } catch (error) {
     next(error);
   }
@@ -258,6 +333,7 @@ router.post('/billing/revenuecat/webhook', async (req, res, next) => {
     if (appUserId && planId) {
       const canonicalPlan = getCanonicalPlanRecord(planId);
       const limits = getPlanLimits(planId);
+      await tryQuery("ALTER TABLE users ADD COLUMN IF NOT EXISTS card_on_file BOOLEAN DEFAULT false");
       await tryQuery(
         `
           UPDATE users
@@ -266,16 +342,18 @@ router.post('/billing/revenuecat/webhook', async (req, res, next) => {
               storage_limit_gb = $2,
               max_devices = $3,
               revenuecat_customer_id = $4,
-                subscription_status = $5,
+              subscription_status = $5,
+              card_on_file = $6,
               updated_at = now()
-              WHERE id::text = $6
+              WHERE id::text = $7
         `,
         [
-          status === 'active' ? planId : 'trial',
+          status === 'active' ? planId : 'free',
           limits.storageLimitGb,
           limits.maxDevices,
           String(appUserId),
           status,
+          status === 'active',
           String(appUserId),
         ],
       );
@@ -363,6 +441,9 @@ async function loadPlans() {
     cloud_backup_gb: plan.cloudBackupGb,
     priority_support: plan.prioritySupport,
     api_access: plan.apiAccess,
+    team_members: plan.teamMembers,
+    agency_dashboard: plan.agencyDashboard,
+    compliance_center: plan.complianceCenter,
     analytics: plan.analytics,
     custom_integrations: plan.customIntegrations,
     revenuecat_entitlement: plan.revenueCatEntitlement,

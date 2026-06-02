@@ -1,4 +1,5 @@
-import { authSessionStore } from '@/lib/auth-client';
+import {authSessionStore} from '@/lib/auth-client';
+import {sessionStore} from '@/lib/auth';
 
 const DEFAULT_API_URL = '/api';
 
@@ -10,7 +11,9 @@ export function getLiveApiBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
   if (configured) {
     const normalized = trimTrailingSlash(configured);
-    if (!normalized) return '/api';
+    if (!normalized) {
+      return '/api';
+    }
 
     if (/^https?:\/\//i.test(normalized)) {
       try {
@@ -29,16 +32,22 @@ export function getLiveApiBaseUrl(): string {
   return DEFAULT_API_URL;
 }
 
-function getAccessToken(): string | null {
-  if (typeof window === 'undefined') return null;
+export function getLiveAccessToken(): string | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
 
   const sessionToken = authSessionStore.read()?.accessToken;
-  if (sessionToken) return sessionToken;
-  return localStorage.getItem('accessToken');
+  if (sessionToken) {
+    return sessionToken;
+  }
+  return sessionStore.getAccessToken();
 }
 
 export function getCurrentUserId(): string {
-  if (typeof window === 'undefined') return 'local-user';
+  if (typeof window === 'undefined') {
+    return 'local-user';
+  }
 
   try {
     const session = authSessionStore.read();
@@ -54,8 +63,11 @@ export function buildLiveApiUrl(path: string): string {
   return `${base}${normalizedPath}`;
 }
 
-export async function liveRequest<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = getAccessToken();
+export async function liveRequest<T>(
+  path: string,
+  options?: RequestInit,
+): Promise<T> {
+  const token = getLiveAccessToken();
   const userId = getCurrentUserId();
 
   const response = await fetch(buildLiveApiUrl(path), {
@@ -63,7 +75,7 @@ export async function liveRequest<T>(path: string, options?: RequestInit): Promi
     headers: {
       'Content-Type': 'application/json',
       'x-user-id': userId,
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(token ? {Authorization: `Bearer ${token}`} : {}),
       ...(options?.headers ?? {}),
     },
   });
@@ -79,11 +91,19 @@ export async function liveRequest<T>(path: string, options?: RequestInit): Promi
   return (await response.json()) as T;
 }
 
-export function buildLiveEventStreamUrl(path: string, params?: Record<string, string>): string {
+export function buildLiveEventStreamUrl(
+  path: string,
+  params?: Record<string, string>,
+): string {
   const target = buildLiveApiUrl(path);
   const url = /^https?:\/\//i.test(target)
     ? new URL(target)
-    : new URL(target, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+    : new URL(
+        target,
+        typeof window !== 'undefined'
+          ? window.location.origin
+          : 'http://localhost',
+      );
   if (params) {
     Object.entries(params).forEach(([key, value]) => {
       url.searchParams.set(key, value);

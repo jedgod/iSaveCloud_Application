@@ -1,9 +1,19 @@
-"use client";
+'use client';
 
-import { Download, FileArchive, FileJson, FileSpreadsheet, FileText, Table } from 'lucide-react';
-import { toast } from 'sonner';
-import { downloadEvidenceExport, type EvidenceExportFormat } from '@/lib/evidence-export-api';
-import { Button } from '@/components/ui/button';
+import {
+  Download,
+  FileArchive,
+  FileJson,
+  FileSpreadsheet,
+  FileText,
+  Table,
+} from 'lucide-react';
+import {toast} from 'sonner';
+import {
+  downloadEvidenceExport,
+  type EvidenceExportFormat,
+} from '@/lib/evidence-export-api';
+import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -56,7 +66,7 @@ const exportOptions: {
   },
 ];
 
-export function EvidenceExportMenu({ caseId, onExport }: Props) {
+export function EvidenceExportMenu({caseId, onExport}: Props) {
   async function handleExport(format: EvidenceExportFormat) {
     if (!caseId) {
       return;
@@ -66,7 +76,10 @@ export function EvidenceExportMenu({ caseId, onExport }: Props) {
       await downloadEvidenceExport(caseId, format);
       onExport?.(format);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unable to start evidence export';
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Unable to start evidence export';
       toast.error(message);
     }
   }
@@ -80,19 +93,22 @@ export function EvidenceExportMenu({ caseId, onExport }: Props) {
         </Button>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent align="end" className="w-80 border-slate-700! bg-slate-950! text-slate-100!">
-        <DropdownMenuLabel className="text-slate-50">Choose Export Format</DropdownMenuLabel>
+      <DropdownMenuContent
+        align="end"
+        className="w-80 border-slate-700! bg-slate-950! text-slate-100!">
+        <DropdownMenuLabel className="text-slate-50">
+          Choose Export Format
+        </DropdownMenuLabel>
         <DropdownMenuSeparator className="bg-slate-700" />
 
-        {exportOptions.map((item) => (
+        {exportOptions.map(item => (
           <DropdownMenuItem
             key={item.format}
             onClick={() => {
               void handleExport(item.format);
             }}
             className="flex cursor-pointer items-start gap-3 rounded-lg p-3 text-slate-100! hover:bg-slate-800! disabled:cursor-not-allowed disabled:opacity-60"
-            aria-disabled={!caseId}
-          >
+            aria-disabled={!caseId}>
             {item.icon}
             <div>
               <p className="font-semibold text-slate-50">{item.label}</p>

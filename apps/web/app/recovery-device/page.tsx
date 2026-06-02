@@ -1,1 +1,1 @@
-export { default } from "../recovery/page";
+export {default} from '../recovery/page';

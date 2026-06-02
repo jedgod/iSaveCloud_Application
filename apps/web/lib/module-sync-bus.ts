@@ -9,7 +9,9 @@ export type ModuleSyncEvent = {
 };
 
 export function emitModuleSync(event: Omit<ModuleSyncEvent, 'ts'>) {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined') {
+    return;
+  }
 
   const message: ModuleSyncEvent = {
     ...event,
@@ -43,7 +45,9 @@ export function subscribeModuleSync(onEvent: (event: ModuleSyncEvent) => void) {
   let channel: BroadcastChannel | null = null;
 
   const onStorage = (event: StorageEvent) => {
-    if (event.key !== MODULE_SYNC_CHANNEL || !event.newValue) return;
+    if (event.key !== MODULE_SYNC_CHANNEL || !event.newValue) {
+      return;
+    }
 
     try {
       onEvent(JSON.parse(event.newValue) as ModuleSyncEvent);
@@ -57,7 +61,7 @@ export function subscribeModuleSync(onEvent: (event: ModuleSyncEvent) => void) {
   try {
     if (typeof BroadcastChannel !== 'undefined') {
       channel = new BroadcastChannel(MODULE_SYNC_CHANNEL);
-      channel.onmessage = (event) => {
+      channel.onmessage = event => {
         onEvent(event.data as ModuleSyncEvent);
       };
     }
@@ -67,6 +71,8 @@ export function subscribeModuleSync(onEvent: (event: ModuleSyncEvent) => void) {
 
   return () => {
     window.removeEventListener('storage', onStorage);
-    if (channel) channel.close();
+    if (channel) {
+      channel.close();
+    }
   };
 }

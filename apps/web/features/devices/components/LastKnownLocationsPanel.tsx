@@ -1,12 +1,12 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import { MapPin, ChevronDown, ChevronUp } from 'lucide-react';
-import { useLastKnownLocations } from '../hooks/useLastKnownLocations';
-import type { LastKnownLocation } from '../services/device-location-panel.api';
+import React, {useState, useEffect, useRef} from 'react';
+import {MapPin, ChevronDown, ChevronUp} from 'lucide-react';
+import {useLastKnownLocations} from '../hooks/useLastKnownLocations';
+import type {LastKnownLocation} from '../services/device-location-panel.api';
 
 export function LastKnownLocationsPanel() {
-  const { locations, loading } = useLastKnownLocations();
+  const {locations, loading} = useLastKnownLocations();
   const [open, setOpen] = useState(false);
 
   const rows = locations;
@@ -15,17 +15,24 @@ export function LastKnownLocationsPanel() {
     <div className="overflow-hidden rounded-3xl border border-slate-800 bg-linear-to-b from-[#0a1730] via-[#071426] to-[#06111d] shadow-[0_24px_80px_rgba(0,0,0,0.35)]">
       <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-4">
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-wide text-cyan-300">Last Known Locations</p>
-          <p className="mt-1 text-sm text-slate-400">Live tracking from registered devices</p>
+          <p className="text-[11px] font-bold uppercase tracking-wide text-cyan-300">
+            Last Known Locations
+          </p>
+          <p className="mt-1 text-sm text-slate-400">
+            Live tracking from registered devices
+          </p>
         </div>
 
         <button
           type="button"
-          onClick={() => setOpen((prev) => !prev)}
-          className="inline-flex items-center gap-1 text-sm font-semibold text-blue-400 hover:text-blue-300"
-        >
+          onClick={() => setOpen(prev => !prev)}
+          className="inline-flex items-center gap-1 text-sm font-semibold text-blue-400 hover:text-blue-300">
           {open ? 'Hide All' : 'View All'}
-          {open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          {open ? (
+            <ChevronUp className="h-4 w-4" />
+          ) : (
+            <ChevronDown className="h-4 w-4" />
+          )}
         </button>
       </div>
 
@@ -35,12 +42,18 @@ export function LastKnownLocationsPanel() {
         {open && (
           <div className="mt-3 overflow-hidden rounded-2xl border border-slate-700 bg-[#071224]">
             <div className="border-b border-slate-800 px-5 py-3">
-              <p className="text-xs font-bold uppercase tracking-wide text-cyan-300">Device Location List</p>
-              <h3 className="mt-0.5 text-lg font-black text-white">All Last Known Locations</h3>
+              <p className="text-xs font-bold uppercase tracking-wide text-cyan-300">
+                Device Location List
+              </p>
+              <h3 className="mt-0.5 text-lg font-black text-white">
+                All Last Known Locations
+              </h3>
             </div>
             <div className="overflow-auto">
               {loading ? (
-                <div className="p-5 text-sm text-slate-300">Loading locations...</div>
+                <div className="p-5 text-sm text-slate-300">
+                  Loading locations...
+                </div>
               ) : (
                 <table className="w-full text-left text-sm">
                   <thead className="bg-slate-900/70 text-xs uppercase tracking-wide text-slate-400">
@@ -51,21 +64,37 @@ export function LastKnownLocationsPanel() {
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((item) => (
-                      <tr key={item.deviceId} className="border-t border-slate-800/80">
+                    {rows.map(item => (
+                      <tr
+                        key={item.deviceId}
+                        className="border-t border-slate-800/80">
                         <td className="px-4 py-3 font-medium text-white">
                           <span className="inline-flex items-center gap-2.5">
                             <span className="relative inline-flex h-3.5 w-3.5 shrink-0">
-                              <span className={`absolute inset-0 animate-ping rounded-full opacity-75 ${pingColor(item.markerColor)}`} />
-                              <span className={`relative h-3.5 w-3.5 rounded-full border ${dotColor(item.markerColor)}`} />
+                              <span
+                                className={`absolute inset-0 animate-ping rounded-full opacity-75 ${pingColor(
+                                  item.markerColor,
+                                )}`}
+                              />
+                              <span
+                                className={`relative h-3.5 w-3.5 rounded-full border ${dotColor(
+                                  item.markerColor,
+                                )}`}
+                              />
                             </span>
                             {item.deviceName}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-slate-300">{item.time}</td>
+                        <td className="px-4 py-3 text-slate-300">
+                          {item.time}
+                        </td>
                         <td className="px-4 py-3 text-slate-300">
                           <span className="inline-flex items-center gap-2">
-                            <MapPin className={`h-4 w-4 ${pinColor(item.markerColor)}`} />
+                            <MapPin
+                              className={`h-4 w-4 ${pinColor(
+                                item.markerColor,
+                              )}`}
+                            />
                             {item.address}
                           </span>
                         </td>
@@ -90,7 +119,7 @@ const MARKER_COLORS: Record<string, string> = {
   red: '#ef4444',
 };
 
-function MapPreview({ locations }: { locations: LastKnownLocation[] }) {
+function MapPreview({locations}: {locations: LastKnownLocation[]}) {
   const mapElRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<any>(null);
 
@@ -98,17 +127,23 @@ function MapPreview({ locations }: { locations: LastKnownLocation[] }) {
     let cancelled = false;
 
     const init = async () => {
-      if (!mapElRef.current || mapRef.current) return;
+      if (!mapElRef.current || mapRef.current) {
+        return;
+      }
 
       const L = await import('leaflet');
-      if (cancelled || !mapElRef.current || mapRef.current) return;
+      if (cancelled || !mapElRef.current || mapRef.current) {
+        return;
+      }
 
       // Patch Leaflet default icon URL resolution
       (L.Icon.Default.prototype as any)._getIconUrl = undefined;
       L.Icon.Default.mergeOptions({
         iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-        iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-        shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+        iconRetinaUrl:
+          'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
+        shadowUrl:
+          'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
       });
 
       const map = L.map(mapElRef.current, {
@@ -120,7 +155,7 @@ function MapPreview({ locations }: { locations: LastKnownLocation[] }) {
         maxZoom: 19,
       }).addTo(map);
 
-      const locs = locations.filter((l) => l.lat != null && l.lng != null);
+      const locs = locations.filter(l => l.lat != null && l.lng != null);
 
       for (const loc of locs) {
         const color = MARKER_COLORS[loc.markerColor ?? 'blue'] ?? '#3b82f6';
@@ -130,14 +165,16 @@ function MapPreview({ locations }: { locations: LastKnownLocation[] }) {
           iconSize: [14, 14],
           iconAnchor: [7, 7],
         });
-        L.marker([loc.lat as number, loc.lng as number], { icon })
-          .bindTooltip(loc.deviceName, { direction: 'top', offset: [0, -10] })
+        L.marker([loc.lat as number, loc.lng as number], {icon})
+          .bindTooltip(loc.deviceName, {direction: 'top', offset: [0, -10]})
           .addTo(map);
       }
 
       if (locs.length > 0) {
-        const bounds = L.latLngBounds(locs.map((l) => [l.lat as number, l.lng as number] as [number, number]));
-        map.fitBounds(bounds, { padding: [30, 30], maxZoom: 13 });
+        const bounds = L.latLngBounds(
+          locs.map(l => [l.lat as number, l.lng as number] as [number, number]),
+        );
+        map.fitBounds(bounds, {padding: [30, 30], maxZoom: 13});
       }
 
       mapRef.current = map;
@@ -162,30 +199,13 @@ function MapPreview({ locations }: { locations: LastKnownLocation[] }) {
   );
 }
 
-function LocationRow({ item }: { item: LastKnownLocation }) {
+function MapMarker({color, className}: {color: string; className?: string}) {
   return (
-    <div className="grid grid-cols-[24px_1fr_auto] items-center gap-3 border-b border-slate-800/70 px-4 py-3 text-left last:border-b-0">
-      <MapMarker color={item.markerColor} className="static" />
-
-      <div className="min-w-0">
-        <p className="truncate text-sm font-semibold text-white">{item.deviceName}</p>
-        <p className="truncate text-xs text-slate-400">{item.address}</p>
-      </div>
-
-      <p className="text-xs text-slate-300">{item.time}</p>
-    </div>
-  );
-}
-
-function MapMarker({
-  color,
-  className,
-}: {
-  color: string;
-  className?: string;
-}) {
-  return (
-    <span className={[className ?? '', 'relative inline-flex h-4 w-4 shrink-0 items-center justify-center'].join(' ')}>
+    <span
+      className={[
+        className ?? '',
+        'relative inline-flex h-4 w-4 shrink-0 items-center justify-center',
+      ].join(' ')}>
       <span className={`h-3.5 w-3.5 rounded-full border ${dotColor(color)}`} />
     </span>
   );

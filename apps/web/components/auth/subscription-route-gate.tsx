@@ -1,15 +1,15 @@
 'use client';
 
-import { type ReactNode, useEffect, useState } from 'react';
-import { Button } from '@/components/ui/button';
+import {type ReactNode, useEffect, useState} from 'react';
+import {Button} from '@/components/ui/button';
 import {
   getDashboardVariant,
   getEntitlements,
   hasMinimumPlan,
   normalizePlanId,
   type EntitlementsResponse,
-  type SubscriptionPlanLevel,
 } from '@/lib/entitlements';
+import {type SubscriptionPlanLevel} from '@/lib/plan-catalog';
 
 export function SubscriptionRouteGate({
   minimumPlan,
@@ -23,21 +23,22 @@ export function SubscriptionRouteGate({
   children: ReactNode;
 }) {
   const [state, setState] = useState<
-    { loading: true; data: null } | { loading: false; data: EntitlementsResponse | null }
-  >({ loading: true, data: null });
+    | {loading: true; data: null}
+    | {loading: false; data: EntitlementsResponse | null}
+  >({loading: true, data: null});
 
   useEffect(() => {
     let cancelled = false;
 
     getEntitlements()
-      .then((data) => {
+      .then(data => {
         if (!cancelled) {
-          setState({ loading: false, data });
+          setState({loading: false, data});
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setState({ loading: false, data: null });
+          setState({loading: false, data: null});
         }
       });
 
@@ -47,7 +48,11 @@ export function SubscriptionRouteGate({
   }, []);
 
   if (state.loading) {
-    return <div className="p-6 text-sm font-semibold text-slate-500">Checking subscription access...</div>;
+    return (
+      <div className="p-6 text-sm font-semibold text-slate-500">
+        Checking subscription access...
+      </div>
+    );
   }
 
   const activePlanId = state.data?.plan?.id;
@@ -56,17 +61,25 @@ export function SubscriptionRouteGate({
 
     return (
       <div className="mx-auto max-w-3xl rounded-3xl border border-blue-200 bg-white p-8 text-[#000b2f] shadow-sm">
-        <p className="text-xs font-black uppercase tracking-[0.22em] text-blue-700">{dashboardVariant.eyebrow}</p>
+        <p className="text-xs font-black uppercase tracking-[0.22em] text-blue-700">
+          {dashboardVariant.eyebrow}
+        </p>
         <h2 className="mt-3 text-3xl font-black">{title}</h2>
-        <p className="mt-3 text-sm font-semibold text-[#274577]">{description}</p>
+        <p className="mt-3 text-sm font-semibold text-[#274577]">
+          {description}
+        </p>
         <p className="mt-4 rounded-2xl border border-blue-100 bg-[#f7fbff] p-4 text-sm font-semibold text-[#163564]">
-          Your current plan is <strong>{normalizePlanId(activePlanId)}</strong>. {dashboardVariant.description}
+          Your current plan is <strong>{normalizePlanId(activePlanId)}</strong>.{' '}
+          {dashboardVariant.description}
         </p>
         <div className="mt-6 flex flex-wrap gap-3">
           <Button asChild className="bg-blue-700 text-white hover:bg-blue-800">
             <a href="/billing">Upgrade Plan</a>
           </Button>
-          <Button asChild variant="outline" className="border-blue-300 text-[#0b1f4f] hover:bg-blue-50">
+          <Button
+            asChild
+            variant="outline"
+            className="border-blue-300 text-[#0b1f4f] hover:bg-blue-50">
             <a href="/dashboard">Back to Dashboard</a>
           </Button>
         </div>
@@ -78,20 +91,24 @@ export function SubscriptionRouteGate({
 }
 
 export function DashboardPlanBanner() {
-  const [planId, setPlanId] = useState<string>('basic_trial');
+  const [planId, setPlanId] = useState<string>('free');
+  const [trial, setTrial] = useState<EntitlementsResponse['trial']>();
+  const [billing, setBilling] = useState<EntitlementsResponse['billing']>();
 
   useEffect(() => {
     let cancelled = false;
 
     getEntitlements()
-      .then((data) => {
+      .then(data => {
         if (!cancelled) {
           setPlanId(data.plan.id);
+          setTrial(data.trial);
+          setBilling(data.billing);
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setPlanId('basic_trial');
+          setPlanId('free');
         }
       });
 
@@ -101,12 +118,37 @@ export function DashboardPlanBanner() {
   }, []);
 
   const variant = getDashboardVariant(planId);
+  const paymentUrl =
+    billing?.paymentActivationUrl || '/billing?activatePayment=1&plan=basic';
 
   return (
     <section className="mb-8 rounded-2xl border border-cyan-400/20 bg-cyan-400/10 p-5 text-slate-100">
-      <p className="text-xs font-black uppercase tracking-[0.22em] text-cyan-200">{variant.eyebrow}</p>
+      <p className="text-xs font-black uppercase tracking-[0.22em] text-cyan-200">
+        {variant.eyebrow}
+      </p>
       <h2 className="mt-2 text-2xl font-black text-white">{variant.title}</h2>
-      <p className="mt-2 max-w-3xl text-sm font-semibold text-slate-200">{variant.description}</p>
+      <p className="mt-2 max-w-3xl text-sm font-semibold text-slate-200">
+        {variant.description}
+      </p>
+      {trial ? (
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-slate-950/40 p-4 text-sm font-semibold">
+          <span>
+            {trial.expired
+              ? 'Your 30-day trial has ended.'
+              : `${trial.daysRemaining ?? trial.trialDays} trial day${
+                  (trial.daysRemaining ?? trial.trialDays) === 1 ? '' : 's'
+                } remaining.`}
+          </span>
+          <span className="text-slate-300">
+            Card on file: {billing?.cardOnFile ? 'Yes' : 'No'}
+          </span>
+          {!billing?.cardOnFile ? (
+            <a className="font-black text-cyan-200 underline" href={paymentUrl}>
+              Activate payment
+            </a>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }

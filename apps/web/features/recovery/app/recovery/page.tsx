@@ -1,3 +1,3 @@
 'use client';
 
-export { default } from '@/app/recovery/page';
+export {default} from '@/app/recovery/page';

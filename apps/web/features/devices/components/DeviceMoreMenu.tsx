@@ -1,34 +1,28 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, {useState} from 'react';
 import {
   Activity,
-  BarChart3,
   Battery,
   Cloud,
   Download,
   EllipsisVertical,
   FileCheck,
   FileText,
-  HardDrive,
   Info,
   LockKeyhole,
   Network,
   Pencil,
   RefreshCw,
-  Settings,
-  Shield,
   ShieldAlert,
   Siren,
   Trash2,
-  UserCheck,
   Users,
-  X,
 } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Input } from '@/components/ui/input';
+import {Button} from '@/components/ui/button';
+import {Badge} from '@/components/ui/badge';
+import {Input} from '@/components/ui/input';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,9 +37,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {toast} from 'sonner';
 
-import { deviceMoreApi } from '../services/device-more.api';
-import { backupApi } from '@/features/backups/services/backup.api';
+import {deviceMoreApi} from '../services/device-more.api';
+import {backupApi} from '@/features/backups/services/backup.api';
 
 type ActivePanel =
   | 'details'
@@ -103,7 +98,9 @@ export function DeviceMoreMenu({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button type="button" className="flex w-17.5 flex-col items-center gap-2 text-sm font-medium text-slate-200">
+          <button
+            type="button"
+            className="flex w-17.5 flex-col items-center gap-2 text-sm font-medium text-slate-200">
             <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-slate-700/60 bg-slate-800/60 text-slate-300">
               <EllipsisVertical className="h-5 w-5" />
             </span>
@@ -113,80 +110,130 @@ export function DeviceMoreMenu({
 
         <DropdownMenuContent
           align="end"
-          className="z-120 w-72 border-slate-300! bg-white! text-slate-900! opacity-100! shadow-2xl backdrop-blur-none!"
-        >
-          <DropdownMenuLabel className="rounded-sm bg-slate-900! text-cyan-100! text-base font-black tracking-wide">Advanced Device Actions</DropdownMenuLabel>
+          className="z-120 w-72 border-slate-300! bg-white! text-slate-900! opacity-100! shadow-2xl backdrop-blur-none!">
+          <DropdownMenuLabel className="rounded-sm bg-slate-900! text-cyan-100! text-base font-black tracking-wide">
+            Advanced Device Actions
+          </DropdownMenuLabel>
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => openPanel('details', () => deviceMoreApi.details(device.id))}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() =>
+              openPanel('details', () => deviceMoreApi.details(device.id))
+            }>
             <Info className="mr-2 h-4 w-4 text-cyan-300" />
             Device Details
           </DropdownMenuItem>
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => openPanel('rename')}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() => openPanel('rename')}>
             <Pencil className="mr-2 h-4 w-4 text-blue-300" />
             Rename Device
           </DropdownMenuItem>
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => openPanel('diagnostics', () => deviceMoreApi.diagnostics(device.id))}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() =>
+              openPanel('diagnostics', () =>
+                deviceMoreApi.diagnostics(device.id),
+              )
+            }>
             <Activity className="mr-2 h-4 w-4 text-emerald-300" />
             Device Diagnostics
           </DropdownMenuItem>
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => openPanel('security', () => deviceMoreApi.securityStatus(device.id))}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() =>
+              openPanel('security', () =>
+                deviceMoreApi.securityStatus(device.id),
+              )
+            }>
             <ShieldAlert className="mr-2 h-4 w-4 text-orange-300" />
             Security Status
           </DropdownMenuItem>
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => openPanel('activity', () => deviceMoreApi.activityLog(device.id))}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() =>
+              openPanel('activity', () => deviceMoreApi.activityLog(device.id))
+            }>
             <FileText className="mr-2 h-4 w-4 text-slate-300" />
             View Activity Log
           </DropdownMenuItem>
 
           <DropdownMenuSeparator className="bg-slate-800" />
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => openPanel('backup-settings')}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() => openPanel('backup-settings')}>
             <Cloud className="mr-2 h-4 w-4 text-purple-300" />
             Backup Settings
           </DropdownMenuItem>
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => openPanel('recovery-settings')}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() => openPanel('recovery-settings')}>
             <ShieldAlert className="mr-2 h-4 w-4 text-red-300" />
             Recovery Settings
           </DropdownMenuItem>
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => openPanel('battery')}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() => openPanel('battery')}>
             <Battery className="mr-2 h-4 w-4 text-yellow-300" />
             Battery Analytics
           </DropdownMenuItem>
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => openPanel('network')}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() => openPanel('network')}>
             <Network className="mr-2 h-4 w-4 text-cyan-300" />
             Network Information
           </DropdownMenuItem>
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => openPanel('contacts')}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() => openPanel('contacts')}>
             <Users className="mr-2 h-4 w-4 text-emerald-300" />
             Trusted Contacts
           </DropdownMenuItem>
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => openPanel('transfer')}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() => openPanel('transfer')}>
             <RefreshCw className="mr-2 h-4 w-4 text-blue-300" />
             Transfer Backup
           </DropdownMenuItem>
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => openPanel('ownership')}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() => openPanel('ownership')}>
             <FileCheck className="mr-2 h-4 w-4 text-cyan-300" />
             Generate Ownership Proof
           </DropdownMenuItem>
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => window.open(deviceMoreApi.exportReportUrl(device.id), '_blank')}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() =>
+              window.open(deviceMoreApi.exportReportUrl(device.id), '_blank')
+            }>
             <Download className="mr-2 h-4 w-4 text-slate-300" />
             Export Device Report
           </DropdownMenuItem>
 
           <DropdownMenuSeparator className="bg-slate-800" />
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => quickAction(() => deviceMoreApi.backupNow(device.id, { backupType: 'FULL', encrypted: true }))}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() =>
+              quickAction(() =>
+                deviceMoreApi.backupNow(device.id, {
+                  backupType: 'FULL',
+                  encrypted: true,
+                }),
+              )
+            }>
             <Cloud className="mr-2 h-4 w-4 text-purple-300" />
             Backup Now
           </DropdownMenuItem>
@@ -202,23 +249,32 @@ export function DeviceMoreMenu({
                   reason: 'Manual backup from More menu',
                 }),
               )
-            }
-          >
+            }>
             <Cloud className="mr-2 h-4 w-4 text-cyan-300" />
             Create Encrypted Backup
           </DropdownMenuItem>
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => quickAction(() => deviceMoreApi.playSiren(device.id, { durationSeconds: '30' }))}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() =>
+              quickAction(() =>
+                deviceMoreApi.playSiren(device.id, {durationSeconds: '30'}),
+              )
+            }>
             <Siren className="mr-2 h-4 w-4 text-orange-300" />
             Play Siren
           </DropdownMenuItem>
 
-          <DropdownMenuItem className="bg-white! text-slate-900! hover:bg-slate-100!" onClick={() => openPanel('freeze')}>
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() => openPanel('freeze')}>
             <LockKeyhole className="mr-2 h-4 w-4 text-red-300" />
             Secure Freeze
           </DropdownMenuItem>
 
-          <DropdownMenuItem onClick={() => openPanel('wipe')} className="text-red-400">
+          <DropdownMenuItem
+            onClick={() => openPanel('wipe')}
+            className="text-red-400">
             <ShieldAlert className="mr-2 h-4 w-4" />
             Factory Wipe
           </DropdownMenuItem>
@@ -227,15 +283,14 @@ export function DeviceMoreMenu({
 
           <DropdownMenuItem
             onClick={() => quickAction(() => deviceMoreApi.remove(device.id))}
-            className="text-red-400"
-          >
+            className="text-red-400">
             <Trash2 className="mr-2 h-4 w-4" />
             Remove Device
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog open={!!panel} onOpenChange={(open) => !open && setPanel(null)}>
+      <Dialog open={!!panel} onOpenChange={open => !open && setPanel(null)}>
         <DialogContent className="max-w-4xl border-slate-800 bg-[#071426] text-white">
           <DialogHeader>
             <DialogTitle>{getPanelTitle(panel)}</DialogTitle>
@@ -279,7 +334,7 @@ function MorePanel({
       <div className="space-y-4">
         <Input
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={e => setName(e.target.value)}
           className="border-slate-700 bg-slate-950"
         />
         <Button
@@ -288,18 +343,25 @@ function MorePanel({
             onChanged?.();
             onClose();
           }}
-          className="bg-cyan-400 text-slate-950 hover:bg-cyan-300"
-        >
+          className="bg-cyan-400 text-slate-950 hover:bg-cyan-300">
           Save Name
         </Button>
       </div>
     );
   }
 
-  if (panel === 'details') return <JsonPanel data={data} />;
-  if (panel === 'diagnostics') return <JsonPanel data={data} />;
-  if (panel === 'security') return <SecurityPanel data={data} />;
-  if (panel === 'activity') return <ActivityLog data={data} />;
+  if (panel === 'details') {
+    return <JsonPanel data={data} />;
+  }
+  if (panel === 'diagnostics') {
+    return <JsonPanel data={data} />;
+  }
+  if (panel === 'security') {
+    return <SecurityPanel data={data} />;
+  }
+  if (panel === 'activity') {
+    return <ActivityLog data={data} />;
+  }
 
   if (panel === 'backup-settings') {
     return (
@@ -320,7 +382,10 @@ function MorePanel({
         title="Recovery Settings"
         items={[
           ['Lost Mode', 'Available'],
-          ['Wipe protection', device.wipeProtectionEnabled ? 'Enabled' : 'Disabled'],
+          [
+            'Wipe protection',
+            device.wipeProtectionEnabled ? 'Enabled' : 'Disabled',
+          ],
           ['Monitoring', device.monitoringEnabled ? 'Enabled' : 'Disabled'],
         ]}
       />
@@ -391,7 +456,7 @@ function MorePanel({
         button="Generate Proof"
         onClick={async () => {
           const proof = await deviceMoreApi.ownershipProof(device.id);
-          alert(`Ownership proof generated: ${proof.proofCode}`);
+          toast.success(`Ownership proof generated: ${proof.proofCode}`);
           onClose();
         }}
       />
@@ -426,7 +491,7 @@ function MorePanel({
 
         <Input
           value={verificationCode}
-          onChange={(e) => setVerificationCode(e.target.value)}
+          onChange={e => setVerificationCode(e.target.value)}
           placeholder="Type CONFIRM-WIPE"
           className="border-slate-700 bg-slate-950"
         />
@@ -439,8 +504,7 @@ function MorePanel({
               reason: 'User requested wipe from More menu',
             });
             onClose();
-          }}
-        >
+          }}>
           Queue Factory Wipe
         </Button>
       </div>
@@ -471,7 +535,7 @@ function getPanelTitle(panel: ActivePanel) {
   return panel ? titles[panel] : 'Device Action';
 }
 
-function JsonPanel({ data }: { data: any }) {
+function JsonPanel({data}: {data: any}) {
   return (
     <pre className="max-h-130 overflow-auto rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs text-slate-300">
       {JSON.stringify(data, null, 2)}
@@ -479,7 +543,7 @@ function JsonPanel({ data }: { data: any }) {
   );
 }
 
-function SecurityPanel({ data }: { data: any }) {
+function SecurityPanel({data}: {data: any}) {
   return (
     <div className="space-y-4">
       <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
@@ -491,13 +555,17 @@ function SecurityPanel({ data }: { data: any }) {
   );
 }
 
-function ActivityLog({ data }: { data: any[] }) {
+function ActivityLog({data}: {data: any[]}) {
   return (
     <div className="space-y-3">
-      {(data ?? []).map((item) => (
-        <div key={item.id} className="rounded-xl border border-slate-800 bg-slate-950 p-4">
+      {(data ?? []).map(item => (
+        <div
+          key={item.id}
+          className="rounded-xl border border-slate-800 bg-slate-950 p-4">
           <p className="font-semibold">{item.action}</p>
-          <p className="text-xs text-slate-400">{new Date(item.createdAt).toLocaleString()}</p>
+          <p className="text-xs text-slate-400">
+            {new Date(item.createdAt).toLocaleString()}
+          </p>
         </div>
       ))}
     </div>
@@ -546,16 +614,18 @@ function ActionPanel({
           danger
             ? 'rounded-xl border border-red-900 bg-red-950/30 p-4'
             : 'rounded-xl border border-slate-800 bg-slate-900/70 p-4'
-        }
-      >
+        }>
         <h3 className="font-bold">{title}</h3>
         <p className="mt-2 text-sm text-slate-400">{description}</p>
       </div>
 
       <Button
         onClick={onClick}
-        className={danger ? 'bg-red-600 hover:bg-red-500' : 'bg-cyan-400 text-slate-950 hover:bg-cyan-300'}
-      >
+        className={
+          danger
+            ? 'bg-red-600 hover:bg-red-500'
+            : 'bg-cyan-400 text-slate-950 hover:bg-cyan-300'
+        }>
         {button}
       </Button>
     </div>

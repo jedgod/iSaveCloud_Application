@@ -1,25 +1,31 @@
-"use client";
+'use client';
 
-import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Smartphone } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { toast } from "sonner";
-import { AppShell } from "@/components/app-shell";
-import { Button } from "@/components/ui/button";
-import { RecoveryStats } from "@/features/recovery/components/RecoveryStats";
-import { ReportMissingModal } from "@/features/recovery/components/ReportMissingModal";
-import { apiGet, subscribeCaseLive } from "@/lib/recovery-api";
-import { useRecovery } from "@/features/recovery/hooks/useRecovery";
-import { subscribeModuleSync, emitModuleSync } from "@/lib/module-sync-bus";
-import { recoveryApi } from "@/features/recovery/services/recovery.api";
-import { deviceApi } from "@/features/devices/services/device.api";
-import { downloadPoliceReport as openPoliceReport } from "@/lib/police-report-api";
-import CaseOverview from "./components/CaseOverview";
-import RecoveryTopSection from "./components/RecoveryTopSection";
-import { EvidenceTimeline } from "./[caseId]/_components/evidence-timeline";
-import { LocationTimeline } from "./[caseId]/_components/location-timeline";
-import { BackupRestore } from "./[caseId]/_components/backup-restore";
-import { AuditDashboard } from "./[caseId]/_components/audit-dashboard";
+import {useEffect, useRef, useState} from 'react';
+import {AlertTriangle, Smartphone} from 'lucide-react';
+import {useRouter} from 'next/navigation';
+import {toast} from 'sonner';
+import {AppShell} from '@/components/app-shell';
+import {Button} from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {RecoveryStats} from '@/features/recovery/components/RecoveryStats';
+import {ReportMissingModal} from '@/features/recovery/components/ReportMissingModal';
+import {apiGet, subscribeCaseLive} from '@/lib/recovery-api';
+import {useRecovery} from '@/features/recovery/hooks/useRecovery';
+import {subscribeModuleSync, emitModuleSync} from '@/lib/module-sync-bus';
+import {recoveryApi} from '@/features/recovery/services/recovery.api';
+import {deviceApi} from '@/features/devices/services/device.api';
+import {downloadPoliceReport as openPoliceReport} from '@/lib/police-report-api';
+import CaseOverview from './components/CaseOverview';
+import RecoveryTopSection from './components/RecoveryTopSection';
+import {EvidenceTimeline} from './[caseId]/_components/evidence-timeline';
+import {LocationTimeline} from './[caseId]/_components/location-timeline';
+import {BackupRestore} from './[caseId]/_components/backup-restore';
+import {AuditDashboard} from './[caseId]/_components/audit-dashboard';
 
 export default function RecoveryPage() {
   const router = useRouter();
@@ -28,6 +34,7 @@ export default function RecoveryPage() {
   const [tabLocations, setTabLocations] = useState<any[]>([]);
   const [tabBackups, setTabBackups] = useState<any[]>([]);
   const [tabAudit, setTabAudit] = useState<any[]>([]);
+  const [confirmStopLostModeOpen, setConfirmStopLostModeOpen] = useState(false);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const {
     activeCase,
@@ -43,12 +50,13 @@ export default function RecoveryPage() {
   } = useRecovery();
 
   async function loadLegacyTabs(caseId: string) {
-    const [evidenceRows, locationRows, backupRows, auditRows] = await Promise.all([
-      apiGet<any[]>(`/recovery/cases/${caseId}/evidence`),
-      apiGet<any[]>(`/recovery/cases/${caseId}/locations`),
-      apiGet<any[]>(`/recovery/cases/${caseId}/backups`),
-      apiGet<any[]>(`/recovery/cases/${caseId}/audit`),
-    ]);
+    const [evidenceRows, locationRows, backupRows, auditRows] =
+      await Promise.all([
+        apiGet<any[]>(`/recovery/cases/${caseId}/evidence`),
+        apiGet<any[]>(`/recovery/cases/${caseId}/locations`),
+        apiGet<any[]>(`/recovery/cases/${caseId}/backups`),
+        apiGet<any[]>(`/recovery/cases/${caseId}/audit`),
+      ]);
 
     setTabEvidence(evidenceRows);
     setTabLocations(locationRows);
@@ -71,8 +79,12 @@ export default function RecoveryPage() {
       return;
     }
 
-    void loadLegacyTabs(caseId).catch((error) => {
-      toast.error(`Failed to load tab data: ${error instanceof Error ? error.message : "Unknown error"}`);
+    void loadLegacyTabs(caseId).catch(error => {
+      toast.error(
+        `Failed to load tab data: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
     });
 
     const close = subscribeCaseLive(caseId, () => {
@@ -82,8 +94,12 @@ export default function RecoveryPage() {
 
       refreshTimerRef.current = setTimeout(() => {
         refreshTimerRef.current = null;
-        void Promise.all([loadLegacyTabs(caseId), refresh()]).catch((error) => {
-          toast.error(`Live refresh failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+        void Promise.all([loadLegacyTabs(caseId), refresh()]).catch(error => {
+          toast.error(
+            `Live refresh failed: ${
+              error instanceof Error ? error.message : 'Unknown error'
+            }`,
+          );
         });
       }, 500);
     });
@@ -98,8 +114,10 @@ export default function RecoveryPage() {
   }, [activeCase?.id, refresh]);
 
   useEffect(() => {
-    const close = subscribeModuleSync((event) => {
-      if (!["recovery", "files", "sharing", "access-policy"].includes(event.topic)) {
+    const close = subscribeModuleSync(event => {
+      if (
+        !['recovery', 'files', 'sharing', 'access-policy'].includes(event.topic)
+      ) {
         return;
       }
 
@@ -112,14 +130,22 @@ export default function RecoveryPage() {
         const caseId = activeCase?.id;
 
         if (caseId) {
-          void Promise.all([loadLegacyTabs(caseId), refresh()]).catch((error) => {
-            toast.error(`Live refresh failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+          void Promise.all([loadLegacyTabs(caseId), refresh()]).catch(error => {
+            toast.error(
+              `Live refresh failed: ${
+                error instanceof Error ? error.message : 'Unknown error'
+              }`,
+            );
           });
           return;
         }
 
-        void refresh().catch((error) => {
-          toast.error(`Live refresh failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+        void refresh().catch(error => {
+          toast.error(
+            `Live refresh failed: ${
+              error instanceof Error ? error.message : 'Unknown error'
+            }`,
+          );
         });
       }, 350);
     });
@@ -152,72 +178,96 @@ export default function RecoveryPage() {
   async function onReportMissing(payload: any) {
     try {
       const created = await reportMissing(payload);
-      toast.success("Recovery case submitted");
+      toast.success('Recovery case submitted');
 
       if ((created as any)?.id) {
         router.push(`/recovery/${(created as any).id}`);
       }
     } catch (error) {
-      toast.error(`Failed to submit case: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(
+        `Failed to submit case: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
     }
   }
 
   async function onNotifyContacts() {
     if (!activeCase) {
-      toast.error("No active recovery case");
+      toast.error('No active recovery case');
       return;
     }
 
     try {
       const result = await notifyTrustedContacts(activeCase.id);
       const sent = Number((result as any)?.notifications?.length ?? 0);
-      toast.success(sent > 0 ? `Notified ${sent} trusted contact(s)` : "Notification request sent");
+      toast.success(
+        sent > 0
+          ? `Notified ${sent} trusted contact(s)`
+          : 'Notification request sent',
+      );
     } catch (error) {
-      toast.error(`Failed to notify contacts: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(
+        `Failed to notify contacts: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
     }
   }
 
   async function onDownloadBackup(backupId: string) {
     try {
       await downloadBackup(backupId);
-      toast.success("Backup download link opened");
+      toast.success('Backup download link opened');
     } catch (error) {
-      toast.error(`Backup download failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(
+        `Backup download failed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
     }
   }
 
   async function onDownloadPoliceReport() {
     if (!activeCase) {
-      toast.error("No active recovery case");
+      toast.error('No active recovery case');
       return;
     }
 
     try {
       const caseId = activeCase.caseId ?? activeCase.id;
       openPoliceReport(caseId);
-      toast.success("Police report opened");
+      toast.success('Police report opened');
     } catch (error) {
-      toast.error(`Police report failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(
+        `Police report failed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
     }
   }
 
   async function onDownloadEvidenceZip() {
     if (!activeCase) {
-      toast.error("No active recovery case");
+      toast.error('No active recovery case');
       return;
     }
 
     try {
       await downloadEvidenceZip(activeCase.id);
-      toast.success("Evidence package opened");
+      toast.success('Evidence package opened');
     } catch (error) {
-      toast.error(`Evidence export failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(
+        `Evidence export failed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
     }
   }
 
   async function onRefreshLocation() {
     if (!activeCase?.id) {
-      toast.error("No active recovery case");
+      toast.error('No active recovery case');
       return;
     }
 
@@ -225,20 +275,24 @@ export default function RecoveryPage() {
       await loadLegacyTabs(activeCase.id);
       await refresh();
       emitModuleSync({
-        topic: "recovery",
-        action: "location-refreshed",
-        source: "recovery-page",
-        payload: { caseId: activeCase.id },
+        topic: 'recovery',
+        action: 'location-refreshed',
+        source: 'recovery-page',
+        payload: {caseId: activeCase.id},
       });
-      toast.success("Latest location synced");
+      toast.success('Latest location synced');
     } catch (error) {
-      toast.error(`Location refresh failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(
+        `Location refresh failed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
     }
   }
 
   async function onEditCase() {
     if (!activeCase?.id) {
-      toast.error("No active recovery case");
+      toast.error('No active recovery case');
       return;
     }
 
@@ -247,111 +301,139 @@ export default function RecoveryPage() {
 
   async function onLockDevice() {
     if (!activeCase?.deviceId) {
-      toast.error("No active case device available");
+      toast.error('No active case device available');
       return;
     }
 
     try {
       await deviceApi.command(activeCase.deviceId, {
-        commandType: "LOCK_DEVICE",
-        payload: { reason: "Recovery console lock action" },
+        commandType: 'LOCK_DEVICE',
+        payload: {reason: 'Recovery console lock action'},
       });
 
       emitModuleSync({
-        topic: "recovery",
-        action: "device-lock-commanded",
-        source: "recovery-page",
-        payload: { caseId: activeCase.id, deviceId: activeCase.deviceId },
+        topic: 'recovery',
+        action: 'device-lock-commanded',
+        source: 'recovery-page',
+        payload: {caseId: activeCase.id, deviceId: activeCase.deviceId},
       });
-      toast.success("Lock command queued");
+      toast.success('Lock command queued');
     } catch (error) {
-      toast.error(`Lock command failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(
+        `Lock command failed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
     }
   }
 
   async function onPlaySound() {
     if (!activeCase?.deviceId) {
-      toast.error("No active case device available");
+      toast.error('No active case device available');
       return;
     }
 
     try {
       await deviceApi.command(activeCase.deviceId, {
-        commandType: "PLAY_SOUND",
-        payload: { durationSeconds: 30 },
+        commandType: 'PLAY_SOUND',
+        payload: {durationSeconds: 30},
       });
 
       emitModuleSync({
-        topic: "recovery",
-        action: "play-sound-commanded",
-        source: "recovery-page",
-        payload: { caseId: activeCase.id, deviceId: activeCase.deviceId },
+        topic: 'recovery',
+        action: 'play-sound-commanded',
+        source: 'recovery-page',
+        payload: {caseId: activeCase.id, deviceId: activeCase.deviceId},
       });
-      toast.success("Sound alert command queued");
+      toast.success('Sound alert command queued');
     } catch (error) {
-      toast.error(`Sound command failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(
+        `Sound command failed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
     }
   }
 
   async function onStopLostMode() {
     if (!activeCase?.id) {
-      toast.error("No active recovery case");
+      toast.error('No active recovery case');
       return;
     }
 
-    const shouldStop = window.confirm("Stop lost mode for this case?");
-    if (!shouldStop) return;
+    setConfirmStopLostModeOpen(true);
+  }
+
+  async function confirmStopLostMode() {
+    if (!activeCase?.id) {
+      setConfirmStopLostModeOpen(false);
+      return;
+    }
 
     try {
-      await recoveryApi.stopLostMode(activeCase.id, { reason: "Stopped from recovery dashboard" });
+      await recoveryApi.stopLostMode(activeCase.id, {
+        reason: 'Stopped from recovery dashboard',
+      });
       await refresh();
-      toast.success("Lost mode stopped");
+      toast.success('Lost mode stopped');
     } catch (error) {
-      toast.error(`Stop lost mode failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(
+        `Stop lost mode failed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
+    } finally {
+      setConfirmStopLostModeOpen(false);
     }
   }
 
   async function onManageContacts() {
-    router.push("/sharing");
+    router.push('/sharing');
     emitModuleSync({
-      topic: "recovery",
-      action: "manage-contacts-opened",
-      source: "recovery-page",
-      payload: { caseId: activeCase?.id ?? null },
+      topic: 'recovery',
+      action: 'manage-contacts-opened',
+      source: 'recovery-page',
+      payload: {caseId: activeCase?.id ?? null},
     });
   }
 
   async function onEvidenceRefresh() {
     if (!activeCase?.id) {
-      toast.error("No active recovery case");
+      toast.error('No active recovery case');
       return;
     }
 
     try {
       await loadLegacyTabs(activeCase.id);
       emitModuleSync({
-        topic: "recovery",
-        action: "evidence-refreshed",
-        source: "recovery-page",
-        payload: { caseId: activeCase.id },
+        topic: 'recovery',
+        action: 'evidence-refreshed',
+        source: 'recovery-page',
+        payload: {caseId: activeCase.id},
       });
-      toast.success("Evidence timeline refreshed");
+      toast.success('Evidence timeline refreshed');
     } catch (error) {
-      toast.error(`Evidence refresh failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(
+        `Evidence refresh failed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
     }
   }
 
-  async function onEvidenceExport(format: 'json' | 'pdf' | 'xlsx' | 'csv' | 'zip') {
+  async function onEvidenceExport(
+    format: 'json' | 'pdf' | 'xlsx' | 'csv' | 'zip',
+  ) {
     if (!activeCase?.id) {
-      toast.error("No active recovery case");
+      toast.error('No active recovery case');
       return;
     }
 
     emitModuleSync({
-      topic: "recovery",
-      action: "evidence-exported",
-      source: "recovery-page",
-      payload: { caseId: activeCase.id, count: tabEvidence.length, format },
+      topic: 'recovery',
+      action: 'evidence-exported',
+      source: 'recovery-page',
+      payload: {caseId: activeCase.id, count: tabEvidence.length, format},
     });
     toast.success(`Evidence ${format.toUpperCase()} export started`);
   }
@@ -362,37 +444,41 @@ export default function RecoveryPage() {
 
   async function onCreateBackupNow() {
     if (!activeCase?.deviceId) {
-      toast.error("No active case device available");
+      toast.error('No active case device available');
       return;
     }
 
     try {
       await deviceApi.command(activeCase.deviceId, {
-        commandType: "BACKUP_NOW",
-        payload: { mode: "RECOVERY" },
+        commandType: 'BACKUP_NOW',
+        payload: {mode: 'RECOVERY'},
       });
 
       emitModuleSync({
-        topic: "recovery",
-        action: "backup-requested",
-        source: "recovery-page",
-        payload: { caseId: activeCase.id, deviceId: activeCase.deviceId },
+        topic: 'recovery',
+        action: 'backup-requested',
+        source: 'recovery-page',
+        payload: {caseId: activeCase.id, deviceId: activeCase.deviceId},
       });
-      toast.success("Backup command queued");
+      toast.success('Backup command queued');
     } catch (error) {
-      toast.error(`Backup command failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(
+        `Backup command failed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
     }
   }
 
   async function onRestoreLatestBackup() {
     if (!activeCase?.deviceId) {
-      toast.error("No active case device available");
+      toast.error('No active case device available');
       return;
     }
 
     const latestBackup = backups[0];
     if (!latestBackup?.id) {
-      toast.error("No backup available to restore");
+      toast.error('No backup available to restore');
       return;
     }
 
@@ -403,9 +489,13 @@ export default function RecoveryPage() {
         targetDeviceId: activeCase.deviceId,
       });
       await refresh();
-      toast.success("Restore job started");
+      toast.success('Restore job started');
     } catch (error) {
-      toast.error(`Restore failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(
+        `Restore failed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
     }
   }
 
@@ -416,74 +506,85 @@ export default function RecoveryPage() {
       backups: tabBackups,
     };
 
-    const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify(report, null, 2)], {
+      type: 'application/json',
+    });
     const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
+    const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = `backup-report-${activeCase?.id ?? "case"}.json`;
+    anchor.download = `backup-report-${activeCase?.id ?? 'case'}.json`;
     anchor.click();
     URL.revokeObjectURL(url);
 
     emitModuleSync({
-      topic: "recovery",
-      action: "backup-report-exported",
-      source: "recovery-page",
-      payload: { caseId: activeCase?.id ?? null },
+      topic: 'recovery',
+      action: 'backup-report-exported',
+      source: 'recovery-page',
+      payload: {caseId: activeCase?.id ?? null},
     });
-    toast.success("Backup report exported");
+    toast.success('Backup report exported');
   }
 
   async function onAuditRefresh() {
     if (!activeCase?.id) {
-      toast.error("No active recovery case");
+      toast.error('No active recovery case');
       return;
     }
 
     try {
       await Promise.all([loadLegacyTabs(activeCase.id), refresh()]);
       emitModuleSync({
-        topic: "recovery",
-        action: "audit-refreshed",
-        source: "recovery-page",
-        payload: { caseId: activeCase.id },
+        topic: 'recovery',
+        action: 'audit-refreshed',
+        source: 'recovery-page',
+        payload: {caseId: activeCase.id},
       });
-      toast.success("Audit refreshed");
+      toast.success('Audit refreshed');
     } catch (error) {
-      toast.error(`Audit refresh failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(
+        `Audit refresh failed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
     }
   }
 
-  async function onWorkflowAction(action: "markRecovered" | "stopLostMode" | "refreshWorkflow") {
+  async function onWorkflowAction(
+    action: 'markRecovered' | 'stopLostMode' | 'refreshWorkflow',
+  ) {
     if (!activeCase?.id) {
-      toast.error("No active recovery case");
+      toast.error('No active recovery case');
       return;
     }
 
     try {
-      if (action === "refreshWorkflow") {
+      if (action === 'refreshWorkflow') {
         await Promise.all([loadLegacyTabs(activeCase.id), refresh()]);
-        toast.success("Workflow state refreshed");
+        toast.success('Workflow state refreshed');
         return;
       }
 
-      if (action === "stopLostMode") {
+      if (action === 'stopLostMode') {
         await onStopLostMode();
         return;
       }
 
       await recoveryApi.markRecovered(activeCase.id);
       await refresh();
-      toast.success("Case marked as recovered");
+      toast.success('Case marked as recovered');
     } catch (error) {
-      toast.error(`Workflow action failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+      toast.error(
+        `Workflow action failed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
     }
   }
 
   return (
     <AppShell
       backgroundClassName="bg-[#071022] text-white"
-      contentClassName="mx-auto max-w-[1500px] space-y-6 px-8 py-6"
-    >
+      contentClassName="mx-auto max-w-[1500px] space-y-6 px-8 py-6">
       <div className="space-y-6">
         <header className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
           <div>
@@ -503,20 +604,17 @@ export default function RecoveryPage() {
             <Button
               variant="outline"
               className="border-slate-700 bg-slate-950/50"
-              onClick={() => router.push("/devices")}
-            >
+              onClick={() => router.push('/devices')}>
               <Smartphone className="mr-2 h-4 w-4" />
               My Devices
             </Button>
 
             <Button
               className="bg-cyan-400 text-slate-950 hover:bg-cyan-300"
-              onClick={() => setReportModalOpen(true)}
-            >
+              onClick={() => setReportModalOpen(true)}>
               <AlertTriangle className="mr-2 h-4 w-4" />
               Report Missing/Stolen
             </Button>
-
           </div>
         </header>
 
@@ -526,14 +624,14 @@ export default function RecoveryPage() {
           activeCase={activeCase}
           onViewCaseDetails={() => {
             if (!activeCase?.id) {
-              toast.error("No active recovery case");
+              toast.error('No active recovery case');
               return;
             }
 
             router.push(`/recovery/${activeCase.id}`);
           }}
           onRefreshLocation={() => void onRefreshLocation()}
-          onWorkflowAction={(action) => {
+          onWorkflowAction={action => {
             void onWorkflowAction(action);
           }}
         />
@@ -546,7 +644,7 @@ export default function RecoveryPage() {
           onDownloadBackup={onDownloadBackup}
           onDownloadPoliceReport={onDownloadPoliceReport}
           onDownloadEvidenceZip={onDownloadEvidenceZip}
-          onViewDevice={() => router.push("/devices")}
+          onViewDevice={() => router.push('/devices')}
           onEditCase={() => void onEditCase()}
           onLockDevice={() => void onLockDevice()}
           onRefreshLocation={() => void onRefreshLocation()}
@@ -555,7 +653,7 @@ export default function RecoveryPage() {
           onManageContacts={() => void onManageContacts()}
           onOpenCaseWorkspace={() => {
             if (!activeCase?.id) {
-              toast.error("No active recovery case");
+              toast.error('No active recovery case');
               return;
             }
 
@@ -568,7 +666,7 @@ export default function RecoveryPage() {
               onRefresh={() => {
                 void onEvidenceRefresh();
               }}
-              onExport={(format) => {
+              onExport={format => {
                 void onEvidenceExport(format);
               }}
             />
@@ -609,6 +707,35 @@ export default function RecoveryPage() {
           devices={devices}
           onSubmit={onReportMissing}
         />
+
+        <Dialog
+          open={confirmStopLostModeOpen}
+          onOpenChange={setConfirmStopLostModeOpen}>
+          <DialogContent className="max-w-md rounded-2xl border border-slate-700 bg-slate-950 text-white">
+            <DialogHeader>
+              <DialogTitle>Stop Lost Mode</DialogTitle>
+            </DialogHeader>
+            <p className="mt-2 text-sm text-slate-300">
+              Stop lost mode for this case and return the device to normal
+              operation?
+            </p>
+            <div className="mt-5 flex justify-end gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                className="border-slate-700 bg-slate-900 text-white"
+                onClick={() => setConfirmStopLostModeOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                className="bg-cyan-400 text-slate-950 hover:bg-cyan-300"
+                onClick={() => void confirmStopLostMode()}>
+                Stop Lost Mode
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
       </div>
     </AppShell>
   );

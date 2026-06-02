@@ -1,4 +1,4 @@
-import { buildDeviceApiUrl, deviceRequest } from './device-api-client';
+import {buildDeviceApiUrl, deviceRequest} from './device-api-client';
 
 export type DeviceLocationPoint = {
   id: string;
@@ -27,11 +27,13 @@ export const deviceLocationApi = {
     }),
 
   lastKnown: (deviceId: string) =>
-      deviceRequest<DeviceLocationPoint | null>(`/devices/${deviceId}/location`),
+    deviceRequest<DeviceLocationPoint | null>(`/devices/${deviceId}/location`),
 
   timeline: (deviceId: string) =>
-      deviceRequest<DeviceLocationPoint[]>(`/devices/${deviceId}/location/timeline`),
+    deviceRequest<DeviceLocationPoint[]>(
+      `/devices/${deviceId}/location/timeline`,
+    ),
 
   exportUrl: (deviceId: string) =>
-      buildDeviceApiUrl(`/devices/${deviceId}/location/export`),
+    buildDeviceApiUrl(`/devices/${deviceId}/location/export`),
 };

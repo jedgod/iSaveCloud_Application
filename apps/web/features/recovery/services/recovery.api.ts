@@ -1,5 +1,5 @@
-import { buildLiveApiUrl, liveRequest } from '@/lib/live-api-client';
-import { emitModuleSync } from '@/lib/module-sync-bus';
+import {buildLiveApiUrl, liveRequest} from '@/lib/live-api-client';
+import {emitModuleSync} from '@/lib/module-sync-bus';
 
 export const recoveryApi = {
   listCases: () => liveRequest<any[]>('/recovery/cases'),
@@ -16,7 +16,7 @@ export const recoveryApi = {
       topic: 'recovery',
       action: 'case-reported',
       source: 'recovery-api',
-      payload: { caseId: created?.id },
+      payload: {caseId: created?.id},
     });
 
     return created;
@@ -26,10 +26,10 @@ export const recoveryApi = {
     liveRequest<any[]>(`/recovery/devices/${deviceId}/backups`),
 
   createBackupDownloadUrl: (backupId: string) =>
-    liveRequest<{ downloadUrl: string }>(
+    liveRequest<{downloadUrl: string}>(
       `/recovery/backups/${backupId}/signed-download-url`,
       {
-      method: 'POST',
+        method: 'POST',
       },
     ),
 
@@ -43,7 +43,7 @@ export const recoveryApi = {
       topic: 'recovery',
       action: 'restore-started',
       source: 'recovery-api',
-      payload: { jobId: job?.id },
+      payload: {jobId: job?.id},
     });
 
     return job;
@@ -56,48 +56,60 @@ export const recoveryApi = {
   listCaseLocations: (caseId: string) =>
     liveRequest<any[]>(`/recovery/cases/${caseId}/locations`),
 
-  activateLostMode: async (caseId: string, payload?: Record<string, unknown>) => {
-    const result = await liveRequest<any>(`/recovery/cases/${caseId}/lost-mode`, {
-      method: 'POST',
-      body: JSON.stringify(payload ?? {}),
-    });
+  activateLostMode: async (
+    caseId: string,
+    payload?: Record<string, unknown>,
+  ) => {
+    const result = await liveRequest<any>(
+      `/recovery/cases/${caseId}/lost-mode`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
+      },
+    );
 
     emitModuleSync({
       topic: 'recovery',
       action: 'lost-mode-activated',
       source: 'recovery-api',
-      payload: { caseId },
+      payload: {caseId},
     });
 
     return result;
   },
 
   stopLostMode: async (caseId: string, payload?: Record<string, unknown>) => {
-    const result = await liveRequest<any>(`/recovery/cases/${caseId}/lost-mode/stop`, {
-      method: 'POST',
-      body: JSON.stringify(payload ?? {}),
-    });
+    const result = await liveRequest<any>(
+      `/recovery/cases/${caseId}/lost-mode/stop`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
+      },
+    );
 
     emitModuleSync({
       topic: 'recovery',
       action: 'lost-mode-stopped',
       source: 'recovery-api',
-      payload: { caseId },
+      payload: {caseId},
     });
 
     return result;
   },
 
   markRecovered: async (caseId: string) => {
-    const result = await liveRequest<any>(`/recovery/cases/${caseId}/recovered`, {
-      method: 'PATCH',
-    });
+    const result = await liveRequest<any>(
+      `/recovery/cases/${caseId}/recovered`,
+      {
+        method: 'PATCH',
+      },
+    );
 
     emitModuleSync({
       topic: 'recovery',
       action: 'case-recovered',
       source: 'recovery-api',
-      payload: { caseId },
+      payload: {caseId},
     });
 
     return result;
@@ -113,38 +125,47 @@ export const recoveryApi = {
       topic: 'recovery',
       action: 'case-closed',
       source: 'recovery-api',
-      payload: { caseId },
+      payload: {caseId},
     });
 
     return result;
   },
 
-  generatePoliceReport: async (caseId: string, payload?: Record<string, unknown>) => {
-    const result = await liveRequest<any>(`/recovery/cases/${caseId}/police-report`, {
-      method: 'POST',
-      body: JSON.stringify(payload ?? {}),
-    });
+  generatePoliceReport: async (
+    caseId: string,
+    payload?: Record<string, unknown>,
+  ) => {
+    const result = await liveRequest<any>(
+      `/recovery/cases/${caseId}/police-report`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
+      },
+    );
 
     emitModuleSync({
       topic: 'recovery',
       action: 'police-report-generated',
       source: 'recovery-api',
-      payload: { caseId },
+      payload: {caseId},
     });
 
     return result;
   },
 
   notifyTrustedContacts: async (caseId: string) => {
-    const result = await liveRequest(`/recovery/cases/${caseId}/notify-trusted-contacts`, {
-      method: 'POST',
-    });
+    const result = await liveRequest(
+      `/recovery/cases/${caseId}/notify-trusted-contacts`,
+      {
+        method: 'POST',
+      },
+    );
 
     emitModuleSync({
       topic: 'recovery',
       action: 'contacts-notified',
       source: 'recovery-api',
-      payload: { caseId },
+      payload: {caseId},
     });
 
     return result;

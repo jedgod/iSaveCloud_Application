@@ -1,8 +1,8 @@
-"use client";
+'use client';
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { recoveryApi } from "../services/recovery.api";
-import { deviceApi } from "@/features/devices/services/device.api";
+import {useCallback, useEffect, useMemo, useState} from 'react';
+import {recoveryApi} from '../services/recovery.api';
+import {deviceApi} from '@/features/devices/services/device.api';
 
 export function useRecovery() {
   const [cases, setCases] = useState<any[]>([]);
@@ -37,7 +37,11 @@ export function useRecovery() {
         setBackups(await recoveryApi.listBackups(selectedDeviceId));
       }
     } catch (refreshError) {
-      setError(refreshError instanceof Error ? refreshError.message : "Unable to load recovery data.");
+      setError(
+        refreshError instanceof Error
+          ? refreshError.message
+          : 'Unable to load recovery data.',
+      );
     } finally {
       setLoading(false);
     }
@@ -45,24 +49,22 @@ export function useRecovery() {
 
   async function reportMissing(payload: any) {
     const created = await recoveryApi.reportMissing(payload);
-    setCases((prev) => [created, ...prev]);
+    setCases(prev => [created, ...prev]);
     return created;
   }
 
   async function downloadBackup(backupId: string) {
     const result = await recoveryApi.createBackupDownloadUrl(backupId);
-    window.open(result.downloadUrl, "_blank");
+    window.open(result.downloadUrl, '_blank');
   }
 
   function generatePoliceReport(caseId: string) {
-    const api =
-      process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ??
-      "/api";
+    const api = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ?? '/api';
 
     window.open(
       `${api}/recovery-cases/${caseId}/police-report`,
-      "_blank",
-      "noopener,noreferrer"
+      '_blank',
+      'noopener,noreferrer',
     );
   }
 
@@ -71,7 +73,7 @@ export function useRecovery() {
   }
 
   async function downloadEvidenceZip(caseId: string) {
-    window.open(recoveryApi.evidenceZipUrl(caseId), "_blank");
+    window.open(recoveryApi.evidenceZipUrl(caseId), '_blank');
   }
 
   async function notifyTrustedContacts(caseId: string) {
@@ -80,7 +82,7 @@ export function useRecovery() {
 
   async function startRestore(payload: any) {
     const job = await recoveryApi.startRestore(payload);
-    setRestoreJobs((prev) => [job, ...prev]);
+    setRestoreJobs(prev => [job, ...prev]);
   }
 
   async function auditDashboard(caseId: string) {
@@ -89,13 +91,13 @@ export function useRecovery() {
 
   const stats = useMemo(
     () => ({
-      openCases: cases.filter((c) => c.status === "OPEN").length,
-      lostModeActive: cases.filter((c) => c.status === "OPEN").length,
+      openCases: cases.filter(c => c.status === 'OPEN').length,
+      lostModeActive: cases.filter(c => c.status === 'OPEN').length,
       backupsAvailable: backups.length,
       restoreJobs: restoreJobs.length,
       trustedContacts: trustedContacts.length,
     }),
-    [cases, backups, restoreJobs, trustedContacts]
+    [cases, backups, restoreJobs, trustedContacts],
   );
 
   useEffect(() => {

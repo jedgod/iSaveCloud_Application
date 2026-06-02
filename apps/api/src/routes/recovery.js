@@ -4,6 +4,7 @@ const { S3Client, GetObjectCommand } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const { PassThrough } = require('stream');
 const { pool } = require('../db');
+const { resolveUserId } = require('../lib/request-user');
 
 const router = Router();
 
@@ -131,7 +132,34 @@ async function getClient() {
 }
 
 function getUserId(req) {
-  return String(req.header('x-user-id') || req.query.userId || 'local-user').trim();
+  return resolveUserId(req);
+}
+
+function normalizePlanId(planId) {
+  const normalized = String(planId || '').toLowerCase();
+  if (normalized === 'enterprise') return 'enterprise';
+  if (normalized === 'pro' || normalized === 'professional') return 'pro';
+  if (normalized === 'basic' || normalized === 'personal') return 'basic';
+  if (normalized === 'trial' || normalized === 'basic_trial') return 'free';
+  return 'free';
+}
+
+async function loadUserLimits(client, userId) {
+  const userResult = await client.query(
+    'SELECT plan_id, recovery_case_limit, subscription_status FROM users WHERE id::text = $1 LIMIT 1',
+    [String(userId)]
+  );
+  const user = userResult.rows[0] || {};
+  const planId = normalizePlanId(user.plan_id);
+
+  return {
+    planId,
+    subscriptionStatus: String(user.subscription_status || 'active'),
+    recoveryCaseLimit:
+      user.recovery_case_limit == null
+        ? (planId === 'enterprise' ? null : planId === 'pro' ? 25 : planId === 'basic' ? 5 : 1)
+        : Number(user.recovery_case_limit),
+  };
 }
 
 function createId() {
@@ -562,12 +590,12 @@ function mapRestoreJob(row) {
 }
 
 async function loadDevice(client, deviceId, userId) {
-  const result = await client.query('SELECT * FROM devices WHERE id = $1 AND user_id = $2', [deviceId, userId]);
+  const result = await client.query('SELECT * FROM devices WHERE id = $1 AND "userId" = $2', [deviceId, userId]);
   return result.rows[0] || null;
 }
 
 async function loadRecoveryCase(client, caseId, userId) {
-  const result = await client.query('SELECT * FROM recovery_cases WHERE id = $1 AND user_id = $2', [caseId, userId]);
+  const result = await client.query('SELECT * FROM recovery_cases WHERE id = $1 AND "userId" = $2', [caseId, userId]);
   return result.rows[0] || null;
 }
 
@@ -2471,7 +2499,7 @@ async function buildEvidenceZipBuffer(evidencePackage) {
 
 async function ensureBackupSnapshot(client, userId, device) {
   const existing = await client.query(
-    'SELECT * FROM device_backups WHERE user_id = $1 AND device_id = $2 AND backup_type = $3 ORDER BY created_at DESC LIMIT 1',
+    'SELECT * FROM device_backups WHERE "userId" = $1 AND "deviceId" = $2 AND "backupType" = $3 ORDER BY "createdAt" DESC LIMIT 1',
     [userId, device.id, 'RECOVERY']
   );
 
@@ -2482,7 +2510,7 @@ async function ensureBackupSnapshot(client, userId, device) {
   const created = await client.query(
     `
       INSERT INTO device_backups (
-        id, user_id, device_id, backup_type, file_url, size_bytes, encrypted, checksum, created_at, updated_at
+        id, "userId", "deviceId", "backupType", "fileUrl", "sizeBytes", encrypted, checksum, "createdAt", "updatedAt"
       )
       VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, NOW(), NOW())
       RETURNING *
@@ -3173,6 +3201,26 @@ router.post('/recovery/report', async (req, res) => {
 
     let recoveryCase = activeCaseResult.rows[0];
     if (!recoveryCase) {
+      const userLimits = await loadUserLimits(client, userId);
+      if (userLimits.recoveryCaseLimit != null) {
+        const countResult = await client.query(
+          'SELECT COUNT(*)::int AS count FROM recovery_cases WHERE user_id = $1 AND status <> $2',
+          [userId, 'CLOSED']
+        );
+        const activeCaseCount = Number(countResult.rows[0]?.count || 0);
+        if (activeCaseCount >= userLimits.recoveryCaseLimit) {
+          await client.query('ROLLBACK');
+          res.status(402).json({
+            error: 'Recovery case limit reached',
+            upgradeRequired: true,
+            currentPlan: userLimits.planId,
+            requiredPlan: 'basic',
+            limits: { recoveryCases: userLimits.recoveryCaseLimit },
+          });
+          return;
+        }
+      }
+
       const created = await client.query(
         `
           INSERT INTO recovery_cases (

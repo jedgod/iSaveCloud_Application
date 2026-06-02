@@ -10,4 +10,4 @@ export const getDeviceApiBaseUrl = getLiveApiBaseUrl;
 export const buildDeviceApiUrl = buildLiveApiUrl;
 export const deviceRequest = liveRequest;
 export const buildDeviceEventStreamUrl = buildLiveEventStreamUrl;
-export { getCurrentUserId };
+export {getCurrentUserId};

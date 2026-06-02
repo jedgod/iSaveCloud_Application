@@ -1,6 +1,4 @@
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ??
-  '/api';
+const API_BASE = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ?? '/api';
 
 export type EvidenceExportFormat = 'json' | 'pdf' | 'xlsx' | 'csv' | 'zip';
 
@@ -30,7 +28,9 @@ function candidateUrls(caseId: string, format: EvidenceExportFormat) {
   for (const base of bases) {
     for (const path of paths) {
       const url = withBase(base, path);
-      if (seen.has(url)) continue;
+      if (seen.has(url)) {
+        continue;
+      }
       seen.add(url);
       urls.push(url);
     }
@@ -43,7 +43,10 @@ function toProbeUrl(downloadUrl: string) {
   return `${downloadUrl}&probe=1`;
 }
 
-async function findWorkingEndpoint(caseId: string, format: EvidenceExportFormat) {
+async function findWorkingEndpoint(
+  caseId: string,
+  format: EvidenceExportFormat,
+) {
   const urls = candidateUrls(caseId, format);
 
   for (const url of urls) {
@@ -72,7 +75,7 @@ async function recordExportEndpointSelection(input: {
   try {
     await fetch(`${API_BASE}/client-telemetry`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
         category: 'EXPORT_ENDPOINT_SELECTED',
         ...input,
@@ -85,7 +88,10 @@ async function recordExportEndpointSelection(input: {
   }
 }
 
-export async function downloadEvidenceExport(caseId: string, format: EvidenceExportFormat) {
+export async function downloadEvidenceExport(
+  caseId: string,
+  format: EvidenceExportFormat,
+) {
   const attemptedEndpoints = candidateUrls(caseId, format);
   const endpoint = await findWorkingEndpoint(caseId, format);
 

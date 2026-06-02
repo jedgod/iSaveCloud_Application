@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, {useEffect, useState} from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -21,9 +21,9 @@ import {
   X,
 } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { lostModeApi } from '../services/lost-mode.api';
+import {Button} from '@/components/ui/button';
+import {Badge} from '@/components/ui/badge';
+import {lostModeApi} from '../services/lost-mode.api';
 
 export function LostModeMenu({
   recoveryCaseId,
@@ -65,7 +65,9 @@ export function LostModeMenu({
   const isActive = lostModeStatus?.lostMode?.status === 'ACTIVE';
 
   async function loadStatus() {
-    if (!recoveryCaseId) return;
+    if (!recoveryCaseId) {
+      return;
+    }
 
     try {
       const status = await lostModeApi.status(recoveryCaseId);
@@ -76,10 +78,15 @@ export function LostModeMenu({
   }
 
   useEffect(() => {
-    if (open) void loadStatus();
+    if (open) {
+      void loadStatus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, recoveryCaseId]);
 
-  if (!open) return null;
+  if (!open) {
+    return null;
+  }
 
   async function activate() {
     setLoading(true);
@@ -136,8 +143,8 @@ export function LostModeMenu({
             </p>
             <h2 className="mt-1 text-3xl font-black">{deviceName}</h2>
             <p className="text-slate-400">
-              Escalated theft recovery mode with lock, live tracking, evidence timeline,
-              backup preservation, and police-report workflow.
+              Escalated theft recovery mode with lock, live tracking, evidence
+              timeline, backup preservation, and police-report workflow.
             </p>
           </div>
 
@@ -147,8 +154,7 @@ export function LostModeMenu({
                 isActive
                   ? 'bg-red-950 text-red-300'
                   : 'bg-slate-800 text-slate-300'
-              }
-            >
+              }>
               {isActive ? 'LOST MODE ACTIVE' : 'NOT ACTIVE'}
             </Badge>
 
@@ -156,8 +162,7 @@ export function LostModeMenu({
               size="icon"
               variant="outline"
               className="border-slate-700 bg-slate-900"
-              onClick={() => onOpenChange(false)}
-            >
+              onClick={() => onOpenChange(false)}>
               <X className="h-5 w-5" />
             </Button>
           </div>
@@ -173,9 +178,10 @@ export function LostModeMenu({
                     High-security recovery action
                   </h3>
                   <p className="mt-1 text-sm text-orange-100/80">
-                    Lost Mode marks the device as stolen, locks it where supported,
-                    preserves evidence, increases heartbeat/location reporting, and
-                    records every step in the recovery audit trail.
+                    Lost Mode marks the device as stolen, locks it where
+                    supported, preserves evidence, increases heartbeat/location
+                    reporting, and records every step in the recovery audit
+                    trail.
                   </p>
                 </div>
               </div>
@@ -282,7 +288,7 @@ export function LostModeMenu({
                   title="Owner recovery message"
                   placeholder="Message shown on the device lock screen"
                   value={ownerMessage}
-                  onChange={(e) => setOwnerMessage(e.target.value)}
+                  onChange={e => setOwnerMessage(e.target.value)}
                   className="min-h-28 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm outline-none placeholder:text-slate-500"
                 />
               </div>
@@ -296,7 +302,7 @@ export function LostModeMenu({
                 <input
                   title="Callback number"
                   value={callbackNumber}
-                  onChange={(e) => setCallbackNumber(e.target.value)}
+                  onChange={e => setCallbackNumber(e.target.value)}
                   placeholder="+1 555-123-4567"
                   className="h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm outline-none placeholder:text-slate-500"
                 />
@@ -312,7 +318,7 @@ export function LostModeMenu({
                       min={15}
                       max={3600}
                       value={heartbeatIntervalSeconds}
-                      onChange={(e) =>
+                      onChange={e =>
                         setHeartbeatIntervalSeconds(Number(e.target.value))
                       }
                       className="h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm outline-none"
@@ -329,7 +335,7 @@ export function LostModeMenu({
                       min={15}
                       max={3600}
                       value={locationIntervalSeconds}
-                      onChange={(e) =>
+                      onChange={e =>
                         setLocationIntervalSeconds(Number(e.target.value))
                       }
                       className="h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm outline-none"
@@ -356,8 +362,7 @@ export function LostModeMenu({
               <Button
                 disabled={loading || isActive}
                 onClick={() => void activate()}
-                className="h-12 w-full bg-orange-500 text-slate-950 hover:bg-orange-400"
-              >
+                className="h-12 w-full bg-orange-500 text-slate-950 hover:bg-orange-400">
                 {loading ? (
                   <Loader2 className="mr-2 h-5 w-5 animate-spin" />
                 ) : (
@@ -370,8 +375,7 @@ export function LostModeMenu({
                 disabled={loading || !isActive}
                 onClick={() => void stop()}
                 variant="outline"
-                className="h-12 w-full border-red-900 bg-red-950/40 text-red-300 hover:bg-red-950/60"
-              >
+                className="h-12 w-full border-red-900 bg-red-950/40 text-red-300 hover:bg-red-950/60">
                 <StopCircle className="mr-2 h-5 w-5" />
                 Stop Lost Mode
               </Button>
@@ -381,11 +385,26 @@ export function LostModeMenu({
               <h3 className="mb-4 text-lg font-bold">Workflow Enabled</h3>
 
               <WorkflowItem label="Start recovery workflow" enabled />
-              <WorkflowItem label="Enable evidence capture" enabled={evidenceTimelineEnabled} />
-              <WorkflowItem label="Enable live tracking" enabled={continuousLocation} />
-              <WorkflowItem label="Trigger emergency backup" enabled={preserveBackup} />
-              <WorkflowItem label="Notify trusted contacts" enabled={notifyTrustedContacts} />
-              <WorkflowItem label="Generate police case" enabled={generatePoliceCase} />
+              <WorkflowItem
+                label="Enable evidence capture"
+                enabled={evidenceTimelineEnabled}
+              />
+              <WorkflowItem
+                label="Enable live tracking"
+                enabled={continuousLocation}
+              />
+              <WorkflowItem
+                label="Trigger emergency backup"
+                enabled={preserveBackup}
+              />
+              <WorkflowItem
+                label="Notify trusted contacts"
+                enabled={notifyTrustedContacts}
+              />
+              <WorkflowItem
+                label="Generate police case"
+                enabled={generatePoliceCase}
+              />
             </div>
 
             <div className="mt-5 rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
@@ -396,15 +415,16 @@ export function LostModeMenu({
                   {lostModeStatus.commands.map((cmd: any) => (
                     <div
                       key={cmd.id}
-                      className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-sm"
-                    >
+                      className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-sm">
                       <p className="font-semibold">{cmd.command}</p>
                       <p className="text-slate-400">{cmd.status}</p>
                     </div>
                   ))}
                 </div>
               ) : (
-                <p className="text-sm text-slate-400">No Lost Mode commands yet.</p>
+                <p className="text-sm text-slate-400">
+                  No Lost Mode commands yet.
+                </p>
               )}
             </div>
           </aside>
@@ -436,8 +456,7 @@ function ToggleCard({
         checked
           ? 'border-orange-500/50 bg-orange-500/10'
           : 'border-slate-800 bg-slate-900/70',
-      ].join(' ')}
-    >
+      ].join(' ')}>
       <div className="flex items-start gap-3">
         <Icon
           className={
@@ -478,13 +497,34 @@ function LostModeSummary({
 
       <div className="mt-4 space-y-3 text-sm">
         <Summary label="Status" value={isActive ? 'Active' : 'Not active'} />
-        <Summary label="Aggressive heartbeat" value={aggressiveHeartbeat ? 'Enabled' : 'Disabled'} />
-        <Summary label="Live location" value={continuousLocation ? 'Enabled' : 'Disabled'} />
-        <Summary label="Device lock" value={lockDevice ? 'Enabled' : 'Disabled'} />
-        <Summary label="Backup preservation" value={preserveBackup ? 'Enabled' : 'Disabled'} />
-        <Summary label="Evidence timeline" value={evidenceTimelineEnabled ? 'Enabled' : 'Disabled'} />
-        <Summary label="Trusted contacts" value={notifyTrustedContacts ? 'Notify' : 'Skip'} />
-        <Summary label="Police case workflow" value={generatePoliceCase ? 'Enabled' : 'Disabled'} />
+        <Summary
+          label="Aggressive heartbeat"
+          value={aggressiveHeartbeat ? 'Enabled' : 'Disabled'}
+        />
+        <Summary
+          label="Live location"
+          value={continuousLocation ? 'Enabled' : 'Disabled'}
+        />
+        <Summary
+          label="Device lock"
+          value={lockDevice ? 'Enabled' : 'Disabled'}
+        />
+        <Summary
+          label="Backup preservation"
+          value={preserveBackup ? 'Enabled' : 'Disabled'}
+        />
+        <Summary
+          label="Evidence timeline"
+          value={evidenceTimelineEnabled ? 'Enabled' : 'Disabled'}
+        />
+        <Summary
+          label="Trusted contacts"
+          value={notifyTrustedContacts ? 'Notify' : 'Skip'}
+        />
+        <Summary
+          label="Police case workflow"
+          value={generatePoliceCase ? 'Enabled' : 'Disabled'}
+        />
       </div>
 
       <Badge className="mt-5 bg-red-950 text-red-300">
@@ -494,7 +534,7 @@ function LostModeSummary({
   );
 }
 
-function Summary({ label, value }: { label: string; value: string }) {
+function Summary({label, value}: {label: string; value: string}) {
   return (
     <div className="flex justify-between gap-4">
       <span className="text-slate-400">{label}</span>
@@ -503,17 +543,18 @@ function Summary({ label, value }: { label: string; value: string }) {
   );
 }
 
-function WorkflowItem({ label, enabled }: { label: string; enabled: boolean }) {
+function WorkflowItem({label, enabled}: {label: string; enabled: boolean}) {
   return (
     <div className="mb-3 flex items-center justify-between gap-4 text-sm">
-      <span className={enabled ? 'text-slate-100' : 'text-slate-500'}>{label}</span>
+      <span className={enabled ? 'text-slate-100' : 'text-slate-500'}>
+        {label}
+      </span>
       <Badge
         className={
           enabled
             ? 'bg-emerald-950 text-emerald-300'
             : 'bg-slate-800 text-slate-400'
-        }
-      >
+        }>
         {enabled ? 'Enabled' : 'Off'}
       </Badge>
     </div>

@@ -1,11 +1,17 @@
 import path from 'path';
 import type {NextConfig} from 'next';
+import {PHASE_DEVELOPMENT_SERVER} from 'next/constants';
 
-const nextConfig: NextConfig = {
+function createNextConfig(phase: string): NextConfig {
+  const isDevServer = phase === PHASE_DEVELOPMENT_SERVER;
+
+  return {
   devIndicators: {
     buildActivity: false,
   },
-  distDir: 'node_modules/.cache/next-runtime',
+  distDir: isDevServer
+    ? `node_modules/.cache/next-runtime-dev-${process.pid}`
+    : 'node_modules/.cache/next-runtime',
   outputFileTracingRoot: path.join(__dirname, '../../'),
   async headers() {
     return [
@@ -14,7 +20,8 @@ const nextConfig: NextConfig = {
         headers: [
           {
             key: 'Cache-Control',
-            value: 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
+            value:
+              'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
           },
           {
             key: 'Pragma',
@@ -43,6 +50,15 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [];
   },
-};
+  webpack: config => {
+    config.resolve = config.resolve || {};
+    config.resolve.alias = {
+      ...(config.resolve.alias || {}),
+    };
 
-export default nextConfig;
+    return config;
+  },
+};
+}
+
+export default createNextConfig;

@@ -1,21 +1,33 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { getAccessTokenFromCookies } from '@/lib/auth-cookies';
+import {NextRequest, NextResponse} from 'next/server';
+import {getAccessTokenFromCookies} from '@/lib/auth-cookies';
 
 const PRIMARY_BACKEND_BASE =
   process.env.INTERNAL_API_BASE_URL ||
   process.env.NEXT_PRIVATE_API_BASE_URL ||
   'http://localhost:4000/api';
 
+const SECONDARY_BACKEND_BASE = 'http://localhost:3801/api';
+const ALLOW_LOCAL_BACKEND_FALLBACK =
+  process.env.NODE_ENV !== 'production' &&
+  process.env.ALLOW_LOCAL_BACKEND_FALLBACK === 'true';
+
 async function proxy(request: NextRequest, path: string[], method: string) {
-  const bases = [PRIMARY_BACKEND_BASE];
+  const bases = [
+    PRIMARY_BACKEND_BASE,
+    ALLOW_LOCAL_BACKEND_FALLBACK ? SECONDARY_BACKEND_BASE : '',
+  ].filter((base, index, all) => all.indexOf(base) === index);
   const pathPart = path.join('/');
   let lastError: string | null = null;
 
   const hasBody = !['GET', 'HEAD'].includes(method);
-  const requestContentType = request.headers.get('content-type') || 'application/json';
+  const requestContentType =
+    request.headers.get('content-type') || 'application/json';
   const body = hasBody ? await request.text() : undefined;
   const cookieAccessToken = getAccessTokenFromCookies(request.cookies);
-  const authorizationHeader = request.headers.get('authorization') || (cookieAccessToken ? `Bearer ${cookieAccessToken}` : '');
+  const authorizationHeader =
+    request.headers.get('authorization') ||
+    (cookieAccessToken ? `Bearer ${cookieAccessToken}` : '');
+  const forwardedUserId = request.headers.get('x-user-id') || '';
 
   for (const base of bases) {
     const target = `${base.replace(/\/$/, '')}/${pathPart}`;
@@ -23,13 +35,21 @@ async function proxy(request: NextRequest, path: string[], method: string) {
     const timeout = setTimeout(() => controller.abort(), 20_000);
 
     try {
+      const outboundHeaders: Record<string, string> = {
+        'content-type': requestContentType,
+      };
+
+      if (authorizationHeader) {
+        outboundHeaders.authorization = authorizationHeader;
+      }
+
+      if (forwardedUserId) {
+        outboundHeaders['x-user-id'] = forwardedUserId;
+      }
+
       const response = await fetch(target, {
         method,
-        headers: {
-          'content-type': requestContentType,
-          authorization: authorizationHeader,
-          'x-user-id': request.headers.get('x-user-id') || 'local-user',
-        },
+        headers: outboundHeaders,
         body: hasBody ? body : undefined,
         signal: controller.signal,
         cache: 'no-store',
@@ -74,8 +94,8 @@ async function proxy(request: NextRequest, path: string[], method: string) {
   }
 
   return NextResponse.json(
-    { error: lastError || 'Proxy failed', targets: bases },
-    { status: 502 },
+    {error: lastError || 'Proxy failed', targets: bases},
+    {status: 502},
   );
 }
 

@@ -1,6 +1,7 @@
 'use client';
+/* eslint-disable @typescript-eslint/no-unused-vars */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import type * as Leaflet from 'leaflet';
 import {
   Bell,
@@ -26,15 +27,15 @@ import {
   Watch,
 } from 'lucide-react';
 
-import { AppShell } from '@/components/app-shell';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
+import {AppShell} from '@/components/app-shell';
+import {Button} from '@/components/ui/button';
+import {Badge} from '@/components/ui/badge';
 import DeviceListPanel from '@/app/devices/components/DeviceListPanel';
-import { deviceApi } from '@/features/devices/services/device.api';
-import { backupApi } from '@/features/backups/services/backup.api';
-import { recoveryApi } from '@/features/recovery/services/recovery.api';
-import { getCurrentUserId } from '@/features/devices/services/device-api-client';
-import { LastKnownLocationsPanel } from '@/features/devices/components/LastKnownLocationsPanel';
+import {deviceApi} from '@/features/devices/services/device.api';
+import {backupApi} from '@/features/backups/services/backup.api';
+import {recoveryApi} from '@/features/recovery/services/recovery.api';
+import {getCurrentUserId} from '@/features/devices/services/device-api-client';
+import {LastKnownLocationsPanel} from '@/features/devices/components/LastKnownLocationsPanel';
 
 type DeviceStatus = 'ONLINE' | 'OFFLINE' | 'LOCKED';
 type DeviceType = 'phone' | 'laptop' | 'watch' | 'tablet' | 'earbuds';
@@ -154,7 +155,9 @@ const initialDevices: Device[] = [
 export default function MyDevicesPage() {
   const [query, setQuery] = useState('');
   const [deviceItems, setDeviceItems] = useState<Device[]>([]);
-  const [activeMapDeviceId, setActiveMapDeviceId] = useState(initialDevices[0]?.id ?? '');
+  const [activeMapDeviceId, setActiveMapDeviceId] = useState(
+    initialDevices[0]?.id ?? '',
+  );
   const [actionMessage, setActionMessage] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const devicesPerPage = 6;
@@ -162,9 +165,15 @@ export default function MyDevicesPage() {
   const mapApiDevices = (list: any[]): Device[] => {
     const mapType = (rawType: unknown): DeviceType => {
       const value = String(rawType || '').toUpperCase();
-      if (value === 'LAPTOP' || value === 'DESKTOP') return 'laptop';
-      if (value === 'TABLET') return 'tablet';
-      if (value === 'WATCH') return 'watch';
+      if (value === 'LAPTOP' || value === 'DESKTOP') {
+        return 'laptop';
+      }
+      if (value === 'TABLET') {
+        return 'tablet';
+      }
+      if (value === 'WATCH') {
+        return 'watch';
+      }
       return 'phone';
     };
 
@@ -181,7 +190,9 @@ export default function MyDevicesPage() {
           : item.status === 'ONLINE'
           ? 'ONLINE'
           : 'OFFLINE',
-      lastSeen: item.lastSyncAt ? new Date(item.lastSyncAt).toLocaleString() : 'Unknown',
+      lastSeen: item.lastSyncAt
+        ? new Date(item.lastSyncAt).toLocaleString()
+        : 'Unknown',
       location: item.location || 'Location unavailable',
       battery: null,
       activeRecoveryCaseId: item.activeRecoveryCaseId,
@@ -192,16 +203,20 @@ export default function MyDevicesPage() {
     }));
   };
 
-  const filtered = deviceItems.filter((d) =>
+  const filtered = deviceItems.filter(d =>
     `${d.name} ${d.model} ${d.os} ${d.status}`
       .toLowerCase()
-      .includes(query.toLowerCase())
+      .includes(query.toLowerCase()),
   );
   const totalPages = Math.max(1, Math.ceil(filtered.length / devicesPerPage));
   const currentPageSafe = Math.min(currentPage, totalPages);
-  const pageStart = filtered.length === 0 ? 0 : (currentPageSafe - 1) * devicesPerPage + 1;
+  const pageStart =
+    filtered.length === 0 ? 0 : (currentPageSafe - 1) * devicesPerPage + 1;
   const pageEnd = Math.min(currentPageSafe * devicesPerPage, filtered.length);
-  const visibleDevices = filtered.slice(pageStart === 0 ? 0 : pageStart - 1, pageEnd);
+  const visibleDevices = filtered.slice(
+    pageStart === 0 ? 0 : pageStart - 1,
+    pageEnd,
+  );
 
   useEffect(() => {
     const loadDevices = async () => {
@@ -211,7 +226,7 @@ export default function MyDevicesPage() {
 
         setDeviceItems(mapped);
         if (mapped[0]?.id) {
-          setActiveMapDeviceId((current) => current || mapped[0].id);
+          setActiveMapDeviceId(current => current || mapped[0].id);
         }
       } catch {
         setDeviceItems([]);
@@ -235,39 +250,53 @@ export default function MyDevicesPage() {
   const setMessage = (message: string): void => {
     setActionMessage(message);
     window.setTimeout(() => {
-      setActionMessage((current) => (current === message ? '' : current));
+      setActionMessage(current => (current === message ? '' : current));
     }, 2800);
   };
 
   const handleLocate = (id: string): void => {
-    const device = deviceItems.find((item) => item.id === id);
-    if (!device) return;
+    const device = deviceItems.find(item => item.id === id);
+    if (!device) {
+      return;
+    }
     setActiveMapDeviceId(id);
     setMessage(`Locating ${device.name} on the map.`);
   };
 
   const handleToggleLock = (id: string): void => {
-    setDeviceItems((previous) =>
-      previous.map((device) => {
-        if (device.id !== id) return device;
-        const nextStatus: DeviceStatus = device.status === 'LOCKED' ? 'ONLINE' : 'LOCKED';
+    setDeviceItems(previous =>
+      previous.map(device => {
+        if (device.id !== id) {
+          return device;
+        }
+        const nextStatus: DeviceStatus =
+          device.status === 'LOCKED' ? 'ONLINE' : 'LOCKED';
         return {
           ...device,
           status: nextStatus,
-          action: nextStatus === 'LOCKED' ? 'Recovery' : device.action === 'Recovery' ? 'Lost Mode' : device.action,
+          action:
+            nextStatus === 'LOCKED'
+              ? 'Recovery'
+              : device.action === 'Recovery'
+              ? 'Lost Mode'
+              : device.action,
         };
-      })
+      }),
     );
 
-    const target = deviceItems.find((item) => item.id === id);
+    const target = deviceItems.find(item => item.id === id);
     if (target) {
-      setMessage(`${target.status === 'LOCKED' ? 'Unlocked' : 'Locked'} ${target.name}.`);
+      setMessage(
+        `${target.status === 'LOCKED' ? 'Unlocked' : 'Locked'} ${target.name}.`,
+      );
     }
   };
 
   const handleMainAction = (id: string, action: Device['action']): void => {
-    const device = deviceItems.find((item) => item.id === id);
-    if (!device) return;
+    const device = deviceItems.find(item => item.id === id);
+    if (!device) {
+      return;
+    }
 
     if (action === 'Backup') {
       void backupApi
@@ -280,15 +309,18 @@ export default function MyDevicesPage() {
         .then(() => {
           setMessage(`Backup queued for ${device.name}.`);
         })
-        .catch((error) => {
-          const message = error instanceof Error ? error.message : 'Backup request failed';
+        .catch(error => {
+          const message =
+            error instanceof Error ? error.message : 'Backup request failed';
           setMessage(message);
         });
       return;
     }
 
     if (action === 'Lost Mode') {
-      setMessage(`Open Lost Mode to configure recovery actions for ${device.name}.`);
+      setMessage(
+        `Open Lost Mode to configure recovery actions for ${device.name}.`,
+      );
       return;
     }
 
@@ -312,8 +344,12 @@ export default function MyDevicesPage() {
     }
   };
 
-  const ensureRecoveryCase = async (deviceId: string): Promise<string | undefined> => {
-    const existing = deviceItems.find((item) => item.id === deviceId)?.activeRecoveryCaseId;
+  const ensureRecoveryCase = async (
+    deviceId: string,
+  ): Promise<string | undefined> => {
+    const existing = deviceItems.find(
+      item => item.id === deviceId,
+    )?.activeRecoveryCaseId;
     if (existing) {
       return existing;
     }
@@ -324,11 +360,12 @@ export default function MyDevicesPage() {
         type: 'MISSING',
         description: 'Recovery case created from My Devices Lost Mode flow.',
       });
-      const newCaseId = typeof created?.id === 'string' ? created.id : undefined;
+      const newCaseId =
+        typeof created?.id === 'string' ? created.id : undefined;
 
       if (newCaseId) {
-        setDeviceItems((previous) =>
-          previous.map((item) =>
+        setDeviceItems(previous =>
+          previous.map(item =>
             item.id === deviceId
               ? {
                   ...item,
@@ -350,34 +387,41 @@ export default function MyDevicesPage() {
   const stats = useMemo(
     () => ({
       total: deviceItems.length,
-      online: deviceItems.filter((d) => d.status === 'ONLINE').length,
-      offline: deviceItems.filter((d) => d.status === 'OFFLINE').length,
-      locked: deviceItems.filter((d) => d.status === 'LOCKED').length,
+      online: deviceItems.filter(d => d.status === 'ONLINE').length,
+      offline: deviceItems.filter(d => d.status === 'OFFLINE').length,
+      locked: deviceItems.filter(d => d.status === 'LOCKED').length,
       protected: 4,
       backups: 3,
       lost: 2,
     }),
-    [deviceItems]
+    [deviceItems],
   );
 
   return (
-    <AppShell backgroundClassName="bg-[#071426] text-white" contentClassName="mx-auto max-w-[1600px] space-y-7 p-8">
+    <AppShell
+      backgroundClassName="bg-[#071426] text-white"
+      contentClassName="mx-auto max-w-[1600px] space-y-7 p-8">
       <main>
         <div className="space-y-6">
           <header className="flex items-start justify-between">
             <div>
               <h1 className="text-3xl font-black">My Devices</h1>
               <p className="mt-1 text-[12.5px] text-slate-300">
-                Register, monitor, protect, lock, and recover your trusted devices.
+                Register, monitor, protect, lock, and recover your trusted
+                devices.
               </p>
             </div>
 
             <div className="flex gap-3">
-              <Button variant="outline" className="h-11 border-slate-700 bg-slate-900/60 px-4 text-[12.5px]">
+              <Button
+                variant="outline"
+                className="h-11 border-slate-700 bg-slate-900/60 px-4 text-[12.5px]">
                 <RefreshCw className="mr-2 h-4 w-4" />
                 Sync All
               </Button>
-              <Button variant="outline" className="h-11 border-slate-700 bg-slate-900/60 px-4 text-[12.5px]">
+              <Button
+                variant="outline"
+                className="h-11 border-slate-700 bg-slate-900/60 px-4 text-[12.5px]">
                 <Download className="mr-2 h-4 w-4" />
                 Export
               </Button>
@@ -389,12 +433,46 @@ export default function MyDevicesPage() {
           </header>
 
           <section className="grid gap-4 xl:grid-cols-6">
-            <Stat icon={Smartphone} label="Total Devices" value={stats.total} helper="All registered devices" />
-            <Stat icon={ShieldCheck} label="Online" value={stats.online} helper="Currently online" tone="emerald" />
-            <Stat icon={Laptop} label="Offline" value={stats.offline} helper="Not seen recently" />
-            <Stat icon={Lock} label="Lost Mode Active" value={stats.lost} helper="Protection enabled" tone="orange" />
-            <Stat icon={Lock} label="Locked" value={stats.locked} helper="Remotely locked" tone="red" />
-            <Stat icon={Cloud} label="Backup Enabled" value={stats.backups} helper="Backups available" tone="cyan" />
+            <Stat
+              icon={Smartphone}
+              label="Total Devices"
+              value={stats.total}
+              helper="All registered devices"
+            />
+            <Stat
+              icon={ShieldCheck}
+              label="Online"
+              value={stats.online}
+              helper="Currently online"
+              tone="emerald"
+            />
+            <Stat
+              icon={Laptop}
+              label="Offline"
+              value={stats.offline}
+              helper="Not seen recently"
+            />
+            <Stat
+              icon={Lock}
+              label="Lost Mode Active"
+              value={stats.lost}
+              helper="Protection enabled"
+              tone="orange"
+            />
+            <Stat
+              icon={Lock}
+              label="Locked"
+              value={stats.locked}
+              helper="Remotely locked"
+              tone="red"
+            />
+            <Stat
+              icon={Cloud}
+              label="Backup Enabled"
+              value={stats.backups}
+              helper="Backups available"
+              tone="cyan"
+            />
           </section>
 
           <section className="grid gap-4 xl:grid-cols-12">
@@ -404,16 +482,31 @@ export default function MyDevicesPage() {
                   <Search className="h-5 w-5 text-slate-400" />
                   <input
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={e => setQuery(e.target.value)}
                     placeholder="Search by name, model, type, or status..."
                     className="h-10 w-full bg-transparent text-[11px] font-medium leading-tight text-slate-100 outline-none placeholder:font-normal placeholder:text-slate-500"
                   />
                 </div>
 
                 <Filter label="All Status" compact boxClass="h-7 px-0.5" />
-                <Filter label="All Types" compact textSizeClass="text-[10px]!" boxClass="h-7 px-0.5" />
-                <Filter label="All Platforms" compact textSizeClass="text-[10px]!" boxClass="h-7 px-0.5" />
-                <Filter label="Sort: Last Seen" compact textSizeClass="text-[10px]!" boxClass="h-7 px-0.5" />
+                <Filter
+                  label="All Types"
+                  compact
+                  textSizeClass="text-[10px]!"
+                  boxClass="h-7 px-0.5"
+                />
+                <Filter
+                  label="All Platforms"
+                  compact
+                  textSizeClass="text-[10px]!"
+                  boxClass="h-7 px-0.5"
+                />
+                <Filter
+                  label="Sort: Last Seen"
+                  compact
+                  textSizeClass="text-[10px]!"
+                  boxClass="h-7 px-0.5"
+                />
               </div>
 
               {actionMessage ? (
@@ -429,8 +522,10 @@ export default function MyDevicesPage() {
                 total={filtered.length}
                 currentPage={currentPageSafe}
                 totalPages={totalPages}
-                onPrevPage={() => setCurrentPage((page) => Math.max(1, page - 1))}
-                onNextPage={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
+                onPrevPage={() => setCurrentPage(page => Math.max(1, page - 1))}
+                onNextPage={() =>
+                  setCurrentPage(page => Math.min(totalPages, page + 1))
+                }
                 onSetPage={setCurrentPage}
                 onLocate={handleLocate}
                 onToggleLock={handleToggleLock}
@@ -453,7 +548,7 @@ export default function MyDevicesPage() {
   );
 }
 
-function Stat({ icon: Icon, label, value, helper, tone = 'blue' }: any) {
+function Stat({icon: Icon, label, value, helper, tone = 'blue'}: any) {
   const tones: any = {
     blue: 'bg-blue-500/20 text-blue-300 border-blue-500/40',
     emerald: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
@@ -464,7 +559,8 @@ function Stat({ icon: Icon, label, value, helper, tone = 'blue' }: any) {
 
   return (
     <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5.5">
-      <div className={`mb-4 flex h-12 w-12 items-center justify-center rounded-xl border ${tones[tone]}`}>
+      <div
+        className={`mb-4 flex h-12 w-12 items-center justify-center rounded-xl border ${tones[tone]}`}>
         <Icon className="h-6 w-6" />
       </div>
       <p className="text-[12.5px] text-slate-300">{label}</p>
@@ -491,8 +587,7 @@ function Filter({
         'w-full whitespace-nowrap rounded-xl border border-slate-800 bg-slate-950 text-center font-medium leading-none! tracking-tight text-slate-100',
         textSizeClass,
         boxClass ?? (compact ? 'h-8 px-1' : 'h-10 px-2'),
-      ].join(' ')}
-    >
+      ].join(' ')}>
       {label}
     </div>
   );
@@ -523,10 +618,17 @@ function DeviceRow({
       : 'phone-default';
 
   const statusTone =
-    device.status === 'ONLINE' ? 'green' : device.status === 'LOCKED' ? 'orange' : 'slate';
+    device.status === 'ONLINE'
+      ? 'green'
+      : device.status === 'LOCKED'
+      ? 'orange'
+      : 'slate';
 
   const thirdAction =
-    device.action === 'Backup' || device.action === 'Lost Mode' || device.action === 'Recovery' || device.action === 'Play Sound'
+    device.action === 'Backup' ||
+    device.action === 'Lost Mode' ||
+    device.action === 'Recovery' ||
+    device.action === 'Play Sound'
       ? device.action
       : undefined;
 
@@ -537,7 +639,9 @@ function DeviceRow({
 
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <h3 className="truncate text-xl font-black text-white">{device.name}</h3>
+            <h3 className="truncate text-xl font-black text-white">
+              {device.name}
+            </h3>
             {device.primary && (
               <Badge className="border border-blue-400/50 bg-blue-600/30 px-2 py-0.5 text-xs text-blue-200">
                 PRIMARY
@@ -548,7 +652,9 @@ function DeviceRow({
           <p className="mt-3 text-sm text-slate-300">
             {device.type === 'phone' ? 'IMEI' : 'Serial'}: {device.imei}
           </p>
-          <p className="mt-2 text-sm text-slate-300">{device.os} • {device.model}</p>
+          <p className="mt-2 text-sm text-slate-300">
+            {device.os} • {device.model}
+          </p>
         </div>
       </div>
 
@@ -567,7 +673,12 @@ function DeviceRow({
       <div className="hidden h-24 w-px bg-slate-800 lg:block" />
 
       <div className="col-span-12 flex justify-start gap-8 lg:col-span-3 lg:justify-end">
-        <ActionButton icon={MapPin} label="Locate" tone="blue" onClick={() => onLocate(device.id)} />
+        <ActionButton
+          icon={MapPin}
+          label="Locate"
+          tone="blue"
+          onClick={() => onLocate(device.id)}
+        />
 
         <ActionButton
           icon={Lock}
@@ -591,7 +702,12 @@ function DeviceRow({
           />
         )}
 
-        <ActionButton icon={EllipsisVertical} label="More" tone="slate" onClick={() => onMore(device.id)} />
+        <ActionButton
+          icon={EllipsisVertical}
+          label="More"
+          tone="slate"
+          onClick={() => onMore(device.id)}
+        />
       </div>
     </article>
   );
@@ -620,7 +736,9 @@ function DeviceTelemetry({
   return (
     <div className="space-y-2 text-sm">
       <p className={`flex items-center gap-2 font-bold ${tone}`}>
-        <span className={`h-3 w-3 rounded-full ${tone.replace('text-', 'bg-')}`} />
+        <span
+          className={`h-3 w-3 rounded-full ${tone.replace('text-', 'bg-')}`}
+        />
         {device.status === 'ONLINE'
           ? 'Online'
           : device.status === 'LOCKED'
@@ -665,10 +783,12 @@ function ActionButton({
   };
 
   return (
-    <button type="button" onClick={onClick} className="flex min-w-17.5 flex-col items-center gap-2 text-sm font-medium text-slate-200">
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex min-w-17.5 flex-col items-center gap-2 text-sm font-medium text-slate-200">
       <span
-        className={`flex h-14 w-14 items-center justify-center rounded-xl border ${tones[tone]}`}
-      >
+        className={`flex h-14 w-14 items-center justify-center rounded-xl border ${tones[tone]}`}>
         <Icon className="h-7 w-7" />
       </span>
       {label}
@@ -676,7 +796,17 @@ function ActionButton({
   );
 }
 
-function DeviceArt({ type }: { type: 'laptop-blue' | 'watch-black' | 'tablet-purple' | 'phone-purple' | 'airpods' | 'phone-default' }) {
+function DeviceArt({
+  type,
+}: {
+  type:
+    | 'laptop-blue'
+    | 'watch-black'
+    | 'tablet-purple'
+    | 'phone-purple'
+    | 'airpods'
+    | 'phone-default';
+}) {
   if (type === 'laptop-blue') {
     return (
       <div className="flex h-20 w-24 shrink-0 items-end justify-center">
@@ -750,26 +880,38 @@ function MapPanel({
   const [discoveredDevices, setDiscoveredDevices] = useState<Device[]>([]);
   const [showAllLocations, setShowAllLocations] = useState(false);
   const [statusNow, setStatusNow] = useState(Date.now());
-  const [telemetryFilter, setTelemetryFilter] = useState<'ALL' | 'LIVE' | 'STALE'>('ALL');
-  const [positions, setPositions] = useState<Record<string, { lat: number; lng: number; updatedAt: string }>>(() => {
+  const [telemetryFilter, setTelemetryFilter] = useState<
+    'ALL' | 'LIVE' | 'STALE'
+  >('ALL');
+  const [positions, setPositions] = useState<
+    Record<string, {lat: number; lng: number; updatedAt: string}>
+  >(() => {
     return Object.fromEntries(
-      devices.map((d) => [
+      devices.map(d => [
         d.id,
         {
           lat: d.lat,
           lng: d.lng,
           updatedAt: new Date().toISOString(),
         },
-      ])
+      ]),
     );
   });
 
   const normalizeDeviceType = (value?: string): DeviceType => {
     const key = String(value || '').toUpperCase();
-    if (key === 'PHONE') return 'phone';
-    if (key === 'LAPTOP' || key === 'DESKTOP') return 'laptop';
-    if (key === 'TABLET') return 'tablet';
-    if (key === 'OTHER') return 'earbuds';
+    if (key === 'PHONE') {
+      return 'phone';
+    }
+    if (key === 'LAPTOP' || key === 'DESKTOP') {
+      return 'laptop';
+    }
+    if (key === 'TABLET') {
+      return 'tablet';
+    }
+    if (key === 'OTHER') {
+      return 'earbuds';
+    }
     return 'phone';
   };
 
@@ -783,17 +925,21 @@ function MapPanel({
 
   const allDevices = useMemo(() => {
     const map = new Map<string, Device>();
-    devices.forEach((device) => map.set(device.id, device));
-    discoveredDevices.forEach((device) => {
+    devices.forEach(device => map.set(device.id, device));
+    discoveredDevices.forEach(device => {
       if (!map.has(device.id)) {
         map.set(device.id, device);
       }
     });
     return Array.from(map.values());
   }, [devices, discoveredDevices]);
-  const [trails, setTrails] = useState<Record<string, [number, number][]>>(() => {
-    return Object.fromEntries(devices.map((d) => [d.id, [[d.lat, d.lng]] as [number, number][]]));
-  });
+  const [trails, setTrails] = useState<Record<string, [number, number][]>>(
+    () => {
+      return Object.fromEntries(
+        devices.map(d => [d.id, [[d.lat, d.lng]] as [number, number][]]),
+      );
+    },
+  );
   const markerColorById = useMemo(
     () => ({
       '1': '#22c55e',
@@ -802,17 +948,17 @@ function MapPanel({
       '4': '#a855f7',
       '5': '#ef4444',
     }),
-    []
+    [],
   );
   const markerDotClassById = useMemo(
     () => ({
-      '1': { dot: 'bg-emerald-400', ping: 'bg-emerald-400/70' },
-      '2': { dot: 'bg-sky-400', ping: 'bg-sky-400/70' },
-      '3': { dot: 'bg-amber-400', ping: 'bg-amber-400/70' },
-      '4': { dot: 'bg-purple-400', ping: 'bg-purple-400/70' },
-      '5': { dot: 'bg-red-400', ping: 'bg-red-400/70' },
+      '1': {dot: 'bg-emerald-400', ping: 'bg-emerald-400/70'},
+      '2': {dot: 'bg-sky-400', ping: 'bg-sky-400/70'},
+      '3': {dot: 'bg-amber-400', ping: 'bg-amber-400/70'},
+      '4': {dot: 'bg-purple-400', ping: 'bg-purple-400/70'},
+      '5': {dot: 'bg-red-400', ping: 'bg-red-400/70'},
     }),
-    []
+    [],
   );
 
   useEffect(() => {
@@ -836,7 +982,8 @@ function MapPanel({
       }).setView([37.7749, -122.4194], 10);
 
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+        attribution:
+          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
         maxZoom: 19,
       }).addTo(map);
 
@@ -857,7 +1004,9 @@ function MapPanel({
   }, []);
 
   useEffect(() => {
-    if (!mapRef.current || !mapElRef.current) return;
+    if (!mapRef.current || !mapElRef.current) {
+      return;
+    }
 
     const map = mapRef.current;
     const container = mapElRef.current;
@@ -878,7 +1027,9 @@ function MapPanel({
     const syncRegisteredDevices = async () => {
       try {
         const payload = await deviceApi.list();
-        if (!Array.isArray(payload)) return;
+        if (!Array.isArray(payload)) {
+          return;
+        }
 
         const mapped = payload.map((item: any) => ({
           id: String(item.id),
@@ -910,16 +1061,31 @@ function MapPanel({
     // Load initial positions from the latest-heartbeat endpoint
     deviceApi
       .latestLocations(userId)
-      .then((data: { deviceId: string; lat: number; lng: number; updatedAt: string }[]) => {
-        if (!Array.isArray(data)) return;
-        setPositions((prev) => {
-          const next = { ...prev };
-          for (const item of data) {
-            next[item.deviceId] = { lat: item.lat, lng: item.lng, updatedAt: item.updatedAt };
+      .then(
+        (
+          data: {
+            deviceId: string;
+            lat: number;
+            lng: number;
+            updatedAt: string;
+          }[],
+        ) => {
+          if (!Array.isArray(data)) {
+            return;
           }
-          return next;
-        });
-      })
+          setPositions(prev => {
+            const next = {...prev};
+            for (const item of data) {
+              next[item.deviceId] = {
+                lat: item.lat,
+                lng: item.lng,
+                updatedAt: item.updatedAt,
+              };
+            }
+            return next;
+          });
+        },
+      )
       .catch(() => {
         // API unavailable — static seed positions already in state
       });
@@ -927,7 +1093,7 @@ function MapPanel({
     // Subscribe to real-time GPS updates via Server-Sent Events
     const es = new EventSource(deviceApi.locationStreamUrl(userId));
 
-    es.onmessage = (event) => {
+    es.onmessage = event => {
       try {
         const data = JSON.parse(event.data) as {
           deviceId: string;
@@ -935,9 +1101,14 @@ function MapPanel({
           lng: number;
           updatedAt: string;
         };
-        if (typeof data.deviceId !== 'string' || typeof data.lat !== 'number') return;
-        setDiscoveredDevices((prev) => {
-          if (devices.some((item) => item.id === data.deviceId) || prev.some((item) => item.id === data.deviceId)) {
+        if (typeof data.deviceId !== 'string' || typeof data.lat !== 'number') {
+          return;
+        }
+        setDiscoveredDevices(prev => {
+          if (
+            devices.some(item => item.id === data.deviceId) ||
+            prev.some(item => item.id === data.deviceId)
+          ) {
             return prev;
           }
           return [
@@ -959,9 +1130,13 @@ function MapPanel({
             ...prev,
           ];
         });
-        setPositions((prev) => ({
+        setPositions(prev => ({
           ...prev,
-          [data.deviceId]: { lat: data.lat, lng: data.lng, updatedAt: data.updatedAt },
+          [data.deviceId]: {
+            lat: data.lat,
+            lng: data.lng,
+            updatedAt: data.updatedAt,
+          },
         }));
       } catch {
         // ignore malformed frames
@@ -984,18 +1159,24 @@ function MapPanel({
   }, []);
 
   useEffect(() => {
-    setTrails((prev) => {
-      const next = { ...prev };
+    setTrails(prev => {
+      const next = {...prev};
 
       Object.entries(positions).forEach(([id, pos]) => {
         const current = prev[id] ?? [];
         const last = current[current.length - 1];
-        if (last && Math.abs(last[0] - pos.lat) < 0.00001 && Math.abs(last[1] - pos.lng) < 0.00001) {
+        if (
+          last &&
+          Math.abs(last[0] - pos.lat) < 0.00001 &&
+          Math.abs(last[1] - pos.lng) < 0.00001
+        ) {
           next[id] = current;
           return;
         }
 
-        next[id] = [...current, [pos.lat, pos.lng] as [number, number]].slice(-12);
+        next[id] = [...current, [pos.lat, pos.lng] as [number, number]].slice(
+          -12,
+        );
       });
 
       return next;
@@ -1012,14 +1193,15 @@ function MapPanel({
 
     layer.clearLayers();
 
-    allDevices.forEach((device) => {
+    allDevices.forEach(device => {
       const pos = positions[device.id];
       if (!pos) {
         return;
       }
 
       const isActive = activeId === device.id;
-      const markerColor = markerColorById[device.id as keyof typeof markerColorById] || '#60a5fa';
+      const markerColor =
+        markerColorById[device.id as keyof typeof markerColorById] || '#60a5fa';
       const marker = L.circleMarker([pos.lat, pos.lng], {
         radius: isActive ? 9 : 7,
         color: markerColor,
@@ -1036,7 +1218,7 @@ function MapPanel({
           ${device.location}<br/>
           Lat: ${pos.lat.toFixed(5)}<br/>
           Lng: ${pos.lng.toFixed(5)}
-        </div>`
+        </div>`,
       );
 
       marker.on('click', () => onActiveIdChange(device.id));
@@ -1058,42 +1240,85 @@ function MapPanel({
         duration: 0.8,
       });
     }
-  }, [activeId, allDevices, onActiveIdChange, positions, trails, markerColorById]);
+  }, [
+    activeId,
+    allDevices,
+    onActiveIdChange,
+    positions,
+    trails,
+    markerColorById,
+  ]);
 
   const getLastAgeLabel = (updatedAt?: string) => {
-    if (!updatedAt) return 'N/A';
-    const ageSeconds = Math.max(0, Math.floor((statusNow - new Date(updatedAt).getTime()) / 1000));
-    if (ageSeconds < 60) return `${ageSeconds}s ago`;
-    if (ageSeconds < 3600) return `${Math.floor(ageSeconds / 60)}m ago`;
+    if (!updatedAt) {
+      return 'N/A';
+    }
+    const ageSeconds = Math.max(
+      0,
+      Math.floor((statusNow - new Date(updatedAt).getTime()) / 1000),
+    );
+    if (ageSeconds < 60) {
+      return `${ageSeconds}s ago`;
+    }
+    if (ageSeconds < 3600) {
+      return `${Math.floor(ageSeconds / 60)}m ago`;
+    }
     return `${Math.floor(ageSeconds / 3600)}h ago`;
   };
 
   const getHealth = (device: Device) => {
     const pos = positions[device.id];
-    if (!pos) return { label: 'No Signal', className: 'text-slate-300 bg-slate-800/80 border-slate-700' };
-    const ageSeconds = Math.max(0, Math.floor((statusNow - new Date(pos.updatedAt).getTime()) / 1000));
+    if (!pos) {
+      return {
+        label: 'No Signal',
+        className: 'text-slate-300 bg-slate-800/80 border-slate-700',
+      };
+    }
+    const ageSeconds = Math.max(
+      0,
+      Math.floor((statusNow - new Date(pos.updatedAt).getTime()) / 1000),
+    );
     if (ageSeconds <= 120) {
-      return { label: 'Live', className: 'text-emerald-300 bg-emerald-900/40 border-emerald-600/40' };
+      return {
+        label: 'Live',
+        className: 'text-emerald-300 bg-emerald-900/40 border-emerald-600/40',
+      };
     }
     if (ageSeconds <= 600) {
-      return { label: 'Delayed', className: 'text-amber-300 bg-amber-900/35 border-amber-600/40' };
+      return {
+        label: 'Delayed',
+        className: 'text-amber-300 bg-amber-900/35 border-amber-600/40',
+      };
     }
-    return { label: 'Stale', className: 'text-red-300 bg-red-900/35 border-red-600/40' };
+    return {
+      label: 'Stale',
+      className: 'text-red-300 bg-red-900/35 border-red-600/40',
+    };
   };
 
   const getBatteryClass = (battery: number | null) => {
-    if (battery == null) return 'text-slate-300 bg-slate-800/80 border-slate-700';
-    if (battery >= 70) return 'text-emerald-300 bg-emerald-900/40 border-emerald-600/40';
-    if (battery >= 30) return 'text-amber-300 bg-amber-900/35 border-amber-600/40';
+    if (battery == null) {
+      return 'text-slate-300 bg-slate-800/80 border-slate-700';
+    }
+    if (battery >= 70) {
+      return 'text-emerald-300 bg-emerald-900/40 border-emerald-600/40';
+    }
+    if (battery >= 30) {
+      return 'text-amber-300 bg-amber-900/35 border-amber-600/40';
+    }
     return 'text-red-300 bg-red-900/35 border-red-600/40';
   };
 
   const locationPreviewDevices = allDevices.slice(0, 5);
 
-  const filteredTelemetryDevices = allDevices.filter((device) => {
-    if (telemetryFilter === 'ALL') return true;
+  const filteredTelemetryDevices = allDevices.filter(device => {
+    if (telemetryFilter === 'ALL') {
+      return true;
+    }
     const health = getHealth(device).label;
-    if (telemetryFilter === 'LIVE') return health === 'Live';
+    if (telemetryFilter === 'LIVE') {
+      return health === 'Live';
+    }
     return health !== 'Live';
   });
 
@@ -1108,24 +1333,31 @@ function MapPanel({
       }
       return acc;
     },
-    { live: 0, stale: 0, all: 0 }
+    {live: 0, stale: 0, all: 0},
   );
 
   return (
     <div className="overflow-hidden rounded-3xl border border-slate-800 bg-linear-to-b from-[#0a1730] via-[#071426] to-[#06111d] shadow-[0_24px_80px_rgba(0,0,0,0.35)]">
       <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-4">
         <div>
-          <p className="text-[11px] font-black uppercase tracking-[0.22em] text-cyan-300">Last Known Locations</p>
-          <p className="mt-1 text-sm text-slate-400">Live tracking from registered devices</p>
+          <p className="text-[11px] font-black uppercase tracking-[0.22em] text-cyan-300">
+            Last Known Locations
+          </p>
+          <p className="mt-1 text-sm text-slate-400">
+            Live tracking from registered devices
+          </p>
         </div>
 
         <button
           type="button"
-          onClick={() => setShowAllLocations((value) => !value)}
-          className="inline-flex items-center gap-1 text-[13px] font-medium text-cyan-300 hover:text-cyan-200"
-        >
+          onClick={() => setShowAllLocations(value => !value)}
+          className="inline-flex items-center gap-1 text-[13px] font-medium text-cyan-300 hover:text-cyan-200">
           {showAllLocations ? 'Hide All' : 'View All'}
-          {showAllLocations ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          {showAllLocations ? (
+            <ChevronUp className="h-4 w-4" />
+          ) : (
+            <ChevronDown className="h-4 w-4" />
+          )}
         </button>
       </div>
 
@@ -1142,11 +1374,14 @@ function MapPanel({
 
           <div className="pointer-events-none absolute bottom-4 left-4 rounded-xl border border-slate-700 bg-slate-950/85 px-4 py-3 shadow-2xl backdrop-blur-sm">
             <p className="text-base font-bold text-white">
-              {allDevices.find((device) => device.id === activeId)?.name ?? 'San Francisco'}
+              {allDevices.find(device => device.id === activeId)?.name ??
+                'San Francisco'}
             </p>
             <p className="mt-1 text-[12px] text-slate-300">
               {positions[activeId]
-                ? `${positions[activeId].lat.toFixed(4)}, ${positions[activeId].lng.toFixed(4)}`
+                ? `${positions[activeId].lat.toFixed(4)}, ${positions[
+                    activeId
+                  ].lng.toFixed(4)}`
                 : 'Tap a device to pin it on the map'}
             </p>
           </div>
@@ -1169,32 +1404,53 @@ function MapPanel({
                 className={[
                   'grid w-full grid-cols-[26px_1fr_auto_1.1fr] items-center gap-3 border-b border-slate-800/70 px-4 py-3 text-left transition last:border-b-0',
                   index % 2 === 0 ? 'bg-slate-950/20' : 'bg-slate-900/20',
-                  isActive ? 'bg-cyan-500/10 ring-1 ring-cyan-400/35' : 'hover:bg-slate-900/40',
-                ].join(' ')}
-              >
+                  isActive
+                    ? 'bg-cyan-500/10 ring-1 ring-cyan-400/35'
+                    : 'hover:bg-slate-900/40',
+                ].join(' ')}>
                 <span className="relative inline-flex h-4 w-4">
                   <span
-                    className={`absolute inset-0 animate-ping rounded-full ${markerDotClassById[device.id as keyof typeof markerDotClassById]?.ping || 'bg-sky-400/70'}`}
+                    className={`absolute inset-0 animate-ping rounded-full ${
+                      markerDotClassById[
+                        device.id as keyof typeof markerDotClassById
+                      ]?.ping || 'bg-sky-400/70'
+                    }`}
                   />
                   <span
-                    className={`relative h-4 w-4 rounded-full border border-white/35 ${markerDotClassById[device.id as keyof typeof markerDotClassById]?.dot || 'bg-sky-400'}`}
+                    className={`relative h-4 w-4 rounded-full border border-white/35 ${
+                      markerDotClassById[
+                        device.id as keyof typeof markerDotClassById
+                      ]?.dot || 'bg-sky-400'
+                    }`}
                   />
                 </span>
 
                 <div className="min-w-0">
-                  <p className="truncate text-[15px] font-semibold text-white">{device.name}</p>
+                  <p className="truncate text-[15px] font-semibold text-white">
+                    {device.name}
+                  </p>
                 </div>
 
-                <p className="text-[13px] text-slate-300">{getLastAgeLabel(position?.updatedAt)}</p>
+                <p className="text-[13px] text-slate-300">
+                  {getLastAgeLabel(position?.updatedAt)}
+                </p>
 
                 <div className="min-w-0 text-right text-[13px] text-slate-300">
                   <span className="truncate">{locationLabel}</span>
                 </div>
 
                 <div className="col-span-4 mt-2 flex items-center gap-2 pl-7">
-                  <span className={`rounded-md border px-1.5 py-0.5 text-[10px] ${health.className}`}>{health.label}</span>
-                  <span className={`rounded-md border px-1.5 py-0.5 text-[10px] ${getBatteryClass(device.battery)}`}>
-                    {device.battery == null ? 'Battery N/A' : `Battery ${device.battery}%`}
+                  <span
+                    className={`rounded-md border px-1.5 py-0.5 text-[10px] ${health.className}`}>
+                    {health.label}
+                  </span>
+                  <span
+                    className={`rounded-md border px-1.5 py-0.5 text-[10px] ${getBatteryClass(
+                      device.battery,
+                    )}`}>
+                    {device.battery == null
+                      ? 'Battery N/A'
+                      : `Battery ${device.battery}%`}
                   </span>
                   <span className="rounded-md border border-cyan-700/40 bg-cyan-950/30 px-1.5 py-0.5 text-[10px] text-cyan-200">
                     {position ? 'Tracked' : 'Registered'}
@@ -1208,8 +1464,12 @@ function MapPanel({
         {showAllLocations && (
           <div className="mt-3 overflow-hidden rounded-2xl border border-slate-700 bg-[#071224]">
             <div className="border-b border-slate-800 px-5 py-3">
-              <p className="text-xs font-bold uppercase tracking-wide text-cyan-300">Device Location List</p>
-              <h3 className="mt-0.5 text-lg font-black text-white">All Last Known Locations</h3>
+              <p className="text-xs font-bold uppercase tracking-wide text-cyan-300">
+                Device Location List
+              </p>
+              <h3 className="mt-0.5 text-lg font-black text-white">
+                All Last Known Locations
+              </h3>
             </div>
             <div className="overflow-auto">
               <table className="w-full text-left text-sm">
@@ -1222,7 +1482,7 @@ function MapPanel({
                   </tr>
                 </thead>
                 <tbody>
-                  {allDevices.map((device) => {
+                  {allDevices.map(device => {
                     const position = positions[device.id];
                     const health = getHealth(device);
                     const locationLabel = position
@@ -1232,10 +1492,13 @@ function MapPanel({
                       <tr
                         key={device.id}
                         className="cursor-pointer border-t border-slate-800/80 hover:bg-slate-800/30"
-                        onClick={() => onActiveIdChange(device.id)}
-                      >
-                        <td className="px-4 py-3 font-medium text-white">{device.name}</td>
-                        <td className="px-4 py-3 text-slate-300">{getLastAgeLabel(position?.updatedAt)}</td>
+                        onClick={() => onActiveIdChange(device.id)}>
+                        <td className="px-4 py-3 font-medium text-white">
+                          {device.name}
+                        </td>
+                        <td className="px-4 py-3 text-slate-300">
+                          {getLastAgeLabel(position?.updatedAt)}
+                        </td>
                         <td className="px-4 py-3 text-slate-300">
                           <span className="inline-flex items-center gap-2">
                             <MapPin className="h-4 w-4 text-cyan-400" />
@@ -1243,7 +1506,10 @@ function MapPanel({
                           </span>
                         </td>
                         <td className="px-4 py-3">
-                          <span className={`rounded-md border px-1.5 py-0.5 text-[10px] ${health.className}`}>{health.label}</span>
+                          <span
+                            className={`rounded-md border px-1.5 py-0.5 text-[10px] ${health.className}`}>
+                            {health.label}
+                          </span>
                         </td>
                       </tr>
                     );
@@ -1309,34 +1575,41 @@ function ActivityPanel() {
   return (
     <div className="rounded-2xl border border-slate-800 bg-slate-900/70 px-5 py-4.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]">
       <div className="mb-4 flex items-center justify-between border-b border-slate-800 pb-4">
-        <h2 className="text-[14px] font-bold text-slate-100">Recent Activity</h2>
+        <h2 className="text-[14px] font-bold text-slate-100">
+          Recent Activity
+        </h2>
         <button
           type="button"
-          onClick={() => setShowAllActivity((value) => !value)}
-          className="text-[12.5px] font-medium text-cyan-300 transition hover:text-cyan-200"
-        >
+          onClick={() => setShowAllActivity(value => !value)}
+          className="text-[12.5px] font-medium text-cyan-300 transition hover:text-cyan-200">
           {showAllActivity ? 'Show Less' : 'View All'}
         </button>
       </div>
 
       <div className="space-y-5">
-        {visibleActivity.map((item) => {
+        {visibleActivity.map(item => {
           const Icon = item.icon;
 
           return (
-          <div key={item.title} className="flex items-start gap-4">
-            <div className={[
-              'flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]',
-              item.iconClassName,
-            ].join(' ')}>
-              <Icon className="h-5.5 w-5.5" />
+            <div key={item.title} className="flex items-start gap-4">
+              <div
+                className={[
+                  'flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]',
+                  item.iconClassName,
+                ].join(' ')}>
+                <Icon className="h-5.5 w-5.5" />
+              </div>
+              <div className="space-y-1 pt-0.5">
+                <p className="text-[12.5px] font-medium leading-snug text-slate-100">
+                  {item.title}
+                </p>
+                <p className="text-[11.5px] leading-none text-slate-400">
+                  {item.time}
+                </p>
+              </div>
             </div>
-            <div className="space-y-1 pt-0.5">
-              <p className="text-[12.5px] font-medium leading-snug text-slate-100">{item.title}</p>
-              <p className="text-[11.5px] leading-none text-slate-400">{item.time}</p>
-            </div>
-          </div>
-        )})}
+          );
+        })}
       </div>
     </div>
   );

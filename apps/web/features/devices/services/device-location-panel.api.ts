@@ -1,4 +1,4 @@
-import { deviceRequest } from './device-api-client';
+import {deviceRequest} from './device-api-client';
 
 export type LastKnownLocation = {
   deviceId: string;
@@ -17,9 +17,10 @@ export type LastKnownLocation = {
 };
 
 export const deviceLocationPanelApi = {
-  list: () => deviceRequest<LastKnownLocation[]>('/devices/last-known-locations'),
+  list: () =>
+    deviceRequest<LastKnownLocation[]>('/devices/last-known-locations'),
 
-  add: (payload: Partial<LastKnownLocation> & { deviceId: string }) =>
+  add: (payload: Partial<LastKnownLocation> & {deviceId: string}) =>
     deviceRequest<unknown>('/devices/locations', {
       method: 'POST',
       body: JSON.stringify(payload),

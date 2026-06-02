@@ -1,909 +1,1029 @@
 //apps/web/app/create-account/page.tsx
 'use client';
 
-import React, {useMemo, useState} from 'react';
+import React, {useState} from 'react';
 import {useRouter} from 'next/navigation';
 
 type FormState = {
-	fullName: string;
-	email: string;
-	phone: string;
-	country: string;
-	password: string;
-	confirmPassword: string;
-	emailOtp: string;
-	phoneOtp: string;
-	pin: string;
-	confirmPin: string;
-	biometricEnabled: boolean;
-	twoFactorEnabled: boolean;
-	trustedDevice: boolean;
-	deviceName: string;
-	deviceType: string;
-	platform: string;
-	serialNumber: string;
-	imei: string;
-	meid: string;
-	esn: string;
-	emergencyName: string;
-	emergencyPhone: string;
-	emergencyEmail: string;
-	locationConsent: boolean;
-	theftAlertConsent: boolean;
-	remoteLockConsent: boolean;
-	backupConsent: boolean;
-	terms: boolean;
-	privacy: boolean;
-	ageConfirm: boolean;
+  fullName: string;
+  email: string;
+  phone: string;
+  country: string;
+  password: string;
+  confirmPassword: string;
+  emailOtp: string;
+  phoneOtp: string;
+  pin: string;
+  confirmPin: string;
+  biometricEnabled: boolean;
+  twoFactorEnabled: boolean;
+  trustedDevice: boolean;
+  deviceName: string;
+  deviceType: string;
+  platform: string;
+  serialNumber: string;
+  imei: string;
+  meid: string;
+  esn: string;
+  emergencyName: string;
+  emergencyPhone: string;
+  emergencyEmail: string;
+  locationConsent: boolean;
+  theftAlertConsent: boolean;
+  remoteLockConsent: boolean;
+  backupConsent: boolean;
+  terms: boolean;
+  privacy: boolean;
+  ageConfirm: boolean;
 };
 
 const initialForm: FormState = {
-	fullName: '',
-	email: '',
-	phone: '',
-	country: '',
-	password: '',
-	confirmPassword: '',
-	emailOtp: '',
-	phoneOtp: '',
-	pin: '',
-	confirmPin: '',
-	biometricEnabled: true,
-	twoFactorEnabled: true,
-	trustedDevice: false,
-	deviceName: '',
-	deviceType: 'Smartphone',
-	platform: '',
-	serialNumber: '',
-	imei: '',
-	meid: '',
-	esn: '',
-	emergencyName: '',
-	emergencyPhone: '',
-	emergencyEmail: '',
-	locationConsent: false,
-	theftAlertConsent: false,
-	remoteLockConsent: false,
-	backupConsent: false,
-	terms: false,
-	privacy: false,
-	ageConfirm: false,
+  fullName: '',
+  email: '',
+  phone: '',
+  country: '',
+  password: '',
+  confirmPassword: '',
+  emailOtp: '',
+  phoneOtp: '',
+  pin: '',
+  confirmPin: '',
+  biometricEnabled: true,
+  twoFactorEnabled: true,
+  trustedDevice: false,
+  deviceName: '',
+  deviceType: 'Smartphone',
+  platform: '',
+  serialNumber: '',
+  imei: '',
+  meid: '',
+  esn: '',
+  emergencyName: '',
+  emergencyPhone: '',
+  emergencyEmail: '',
+  locationConsent: false,
+  theftAlertConsent: false,
+  remoteLockConsent: false,
+  backupConsent: false,
+  terms: false,
+  privacy: false,
+  ageConfirm: false,
 };
 
-const steps = ['Account', 'Verify', 'Security', 'Device Vault', 'Recovery Contact', 'Consent'];
+const steps = [
+  'Account',
+  'Verify',
+  'Security',
+  'Device Vault',
+  'Recovery Contact',
+  'Consent',
+];
 
 const countries = [
-	{value: '', label: 'Select country'},
-	{value: 'US', label: 'United States'},
-	{value: 'GH', label: 'Ghana'},
-	{value: 'GB', label: 'United Kingdom'},
-	{value: 'CA', label: 'Canada'},
-	{value: 'AE', label: 'United Arab Emirates'},
+  {value: '', label: 'Select country'},
+  {value: 'US', label: 'United States'},
+  {value: 'GH', label: 'Ghana'},
+  {value: 'GB', label: 'United Kingdom'},
+  {value: 'CA', label: 'Canada'},
+  {value: 'AE', label: 'United Arab Emirates'},
 ];
 
 const platforms = [
-	{value: '', label: 'Select platform'},
-	{value: 'Android', label: 'Android'},
-	{value: 'iOS', label: 'iOS'},
-	{value: 'Windows', label: 'Windows'},
-	{value: 'macOS', label: 'macOS'},
+  {value: '', label: 'Select platform'},
+  {value: 'Android', label: 'Android'},
+  {value: 'iOS', label: 'iOS'},
+  {value: 'Windows', label: 'Windows'},
+  {value: 'macOS', label: 'macOS'},
 ];
 
 const deviceTypes = ['Smartphone', 'Tablet', 'Laptop'];
 
 const inputClassName =
-	'w-full rounded-none border border-slate-700 bg-slate-950 px-4 py-2.5 text-xs text-white outline-none transition placeholder:text-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20';
+  'w-full rounded-none border border-slate-700 bg-slate-950 px-4 py-2.5 text-xs text-white outline-none transition placeholder:text-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20';
 
-const panelClassName = 'rounded-none border border-white/10 bg-slate-900/95 text-white shadow-2xl';
+const panelClassName =
+  'rounded-none border border-white/10 bg-slate-900/95 text-white shadow-2xl';
 
 export default function CreateAccountPage(): React.JSX.Element {
-	const router = useRouter();
-	const [step, setStep] = useState(0);
-	const [form, setForm] = useState<FormState>(initialForm);
-	const [showPassword, setShowPassword] = useState(false);
-	const [showPin, setShowPin] = useState(false);
-	const [created, setCreated] = useState(false);
-	const [message, setMessage] = useState('');
-	const [loading, setLoading] = useState(false);
-	const [verificationUrl, setVerificationUrl] = useState('');
+  const router = useRouter();
+  const [step, setStep] = useState(0);
+  const [form, setForm] = useState<FormState>(initialForm);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showPin, setShowPin] = useState(false);
+  const [created, setCreated] = useState(false);
+  const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [verificationUrl, setVerificationUrl] = useState('');
 
-	const progress = useMemo(() => ((step + 1) / steps.length) * 100, [step]);
+  function update<K extends keyof FormState>(
+    key: K,
+    value: FormState[K],
+  ): void {
+    setForm(prev => ({...prev, [key]: value}));
+  }
 
-	function update<K extends keyof FormState>(key: K, value: FormState[K]): void {
-		setForm(prev => ({...prev, [key]: value}));
-	}
+  function next(): void {
+    setMessage('');
+    setStep(prev => Math.min(prev + 1, steps.length - 1));
+  }
 
-	function next(): void {
-		setMessage('');
-		setStep(prev => Math.min(prev + 1, steps.length - 1));
-	}
+  function back(): void {
+    setMessage('');
+    setStep(prev => Math.max(prev - 1, 0));
+  }
 
-	function back(): void {
-		setMessage('');
-		setStep(prev => Math.max(prev - 1, 0));
-	}
+  async function createAccount(): Promise<void> {
+    setMessage('');
 
-	async function createAccount(): Promise<void> {
-		setMessage('');
+    if (form.fullName.trim().length < 2) {
+      setStep(0);
+      setMessage('Enter your full name to continue.');
+      return;
+    }
 
-		if (form.fullName.trim().length < 2) {
-			setStep(0);
-			setMessage('Enter your full name to continue.');
-			return;
-		}
+    if (form.email.trim().length < 4 || !form.email.includes('@')) {
+      setStep(0);
+      setMessage('Enter a valid email address.');
+      return;
+    }
 
-		if (form.email.trim().length < 4 || !form.email.includes('@')) {
-			setStep(0);
-			setMessage('Enter a valid email address.');
-			return;
-		}
+    if (form.password.length < 8 || form.password !== form.confirmPassword) {
+      setStep(0);
+      setMessage('Use an 8+ character password and confirm it correctly.');
+      return;
+    }
 
-		if (form.password.length < 8 || form.password !== form.confirmPassword) {
-			setStep(0);
-			setMessage('Use an 8+ character password and confirm it correctly.');
-			return;
-		}
+    if (form.pin.length < 4 || form.pin !== form.confirmPin) {
+      setStep(2);
+      setMessage('Use a 4-6 digit PIN and confirm it correctly.');
+      return;
+    }
 
-		if (form.pin.length < 4 || form.pin !== form.confirmPin) {
-			setStep(2);
-			setMessage('Use a 4-6 digit PIN and confirm it correctly.');
-			return;
-		}
+    if (!form.terms || !form.privacy || !form.ageConfirm) {
+      setStep(5);
+      setMessage(
+        'Accept the required consent items before creating your account.',
+      );
+      return;
+    }
 
-		if (!form.terms || !form.privacy || !form.ageConfirm) {
-			setStep(5);
-			setMessage('Accept the required consent items before creating your account.');
-			return;
-		}
+    setLoading(true);
+    try {
+      const response = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          fullName: form.fullName.trim(),
+          email: form.email.trim(),
+          password: form.password,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          data.error ||
+            data.message ||
+            'Unable to create your account right now.',
+        );
+      }
+      setVerificationUrl(data.verificationUrl || '');
+      setCreated(true);
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : 'Unable to create your account right now.';
+      setMessage(errorMessage);
+    } finally {
+      setLoading(false);
+    }
+  }
 
-		setLoading(true);
-		try {
-			const response = await fetch('/api/auth/register', {
-				method: 'POST',
-				headers: {'Content-Type': 'application/json'},
-				body: JSON.stringify({
-					fullName: form.fullName.trim(),
-					email: form.email.trim(),
-					password: form.password,
-				}),
-			});
-			const data = await response.json().catch(() => ({}));
-			if (!response.ok) {
-				throw new Error(data.error || data.message || 'Unable to create your account right now.');
-			}
-			setVerificationUrl(data.verificationUrl || '');
-			setCreated(true);
-		} catch (error) {
-			const errorMessage = error instanceof Error ? error.message : 'Unable to create your account right now.';
-			setMessage(errorMessage);
-		} finally {
-			setLoading(false);
-		}
-	}
+  if (created) {
+    return (
+      <main className="min-h-screen bg-slate-950 px-4 py-10 text-white">
+        <div className="mx-auto max-w-2xl">
+          <section className="rounded-none border border-emerald-500/30 bg-slate-900 p-8 text-white shadow-2xl sm:p-10">
+            <div className="text-center">
+              <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-none bg-emerald-500/15">
+                <CheckCircleIcon className="h-9 w-9 text-emerald-400" />
+              </div>
+              <h1 className="text-2xl font-black">Account Created</h1>
+              <p className="mt-3 text-sm text-slate-400">
+                Your account starts on the Free plan. Verify your email, then
+                sign in to open the dashboard.
+              </p>
+              {verificationUrl ? (
+                <a
+                  href={verificationUrl}
+                  className="mt-4 inline-block text-sm font-bold text-emerald-300 underline">
+                  Open verification link
+                </a>
+              ) : null}
+            </div>
 
-	if (created) {
-		return (
-			<main className="min-h-screen bg-slate-950 px-4 py-10 text-white">
-				<div className="mx-auto max-w-2xl">
-					<section className="rounded-none border border-emerald-500/30 bg-slate-900 p-8 text-white shadow-2xl sm:p-10">
-						<div className="text-center">
-							<div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-none bg-emerald-500/15">
-								<CheckCircleIcon className="h-9 w-9 text-emerald-400" />
-							</div>
-							<h1 className="text-2xl font-black">Account Created</h1>
-							<p className="mt-3 text-sm text-slate-400">
-								Your account was created with a 30-day Basic Trial. Verify your email, then sign in to open the dashboard.
-							</p>
-							{verificationUrl ? (
-								<a href={verificationUrl} className="mt-4 inline-block text-sm font-bold text-emerald-300 underline">
-									Open verification link
-								</a>
-							) : null}
-						</div>
+            <button
+              type="button"
+              onClick={() => router.push('/login')}
+              className="mt-8 w-full rounded-none bg-emerald-500 px-4 py-3 text-xs font-bold text-slate-950 transition hover:bg-emerald-400">
+              Continue to Login
+            </button>
+          </section>
+        </div>
+      </main>
+    );
+  }
 
-						<button
-							type="button"
-							onClick={() => router.push('/login')}
-							className="mt-8 w-full rounded-none bg-emerald-500 px-4 py-3 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
-						>
-							Continue to Login
-						</button>
-					</section>
-				</div>
-			</main>
-		);
-	}
+  return (
+    <main className="min-h-screen bg-[radial-gradient(circle_at_top,#0f766e,transparent_30%),#020617] px-4 py-8 text-white">
+      <div className="mx-auto grid max-w-6xl gap-6 lg:grid-cols-[0.9fr_1.4fr]">
+        <aside className="hidden lg:block">
+          <section className="sticky top-8 rounded-none border border-white/10 bg-white/10 p-8 text-white backdrop-blur-xl">
+            <div className="inline-flex rounded-none bg-emerald-500/20 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-emerald-200">
+              iSave Cloud
+            </div>
+            <h1 className="mt-4 text-3xl font-black leading-tight">
+              Secure your phone before it is lost
+            </h1>
+            <p className="mt-4 text-sm text-slate-300">
+              Register your device identity, enable theft alerts, prepare
+              recovery contacts, and protect your phone with cloud-backed
+              security controls.
+            </p>
 
-	return (
-		<main className="min-h-screen bg-[radial-gradient(circle_at_top,#0f766e,transparent_30%),#020617] px-4 py-8 text-white">
-			<div className="mx-auto grid max-w-6xl gap-6 lg:grid-cols-[0.9fr_1.4fr]">
-				<aside className="hidden lg:block">
-					<section className="sticky top-8 rounded-none border border-white/10 bg-white/10 p-8 text-white backdrop-blur-xl">
-						<div className="inline-flex rounded-none bg-emerald-500/20 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-emerald-200">
-							iSave Cloud
-						</div>
-						<h1 className="mt-4 text-3xl font-black leading-tight">Secure your phone before it is lost</h1>
-						<p className="mt-4 text-sm text-slate-300">
-							Register your device identity, enable theft alerts, prepare recovery contacts, and protect your phone with cloud-backed security controls.
-						</p>
+            <div className="mt-8 space-y-4">
+              <Feature
+                icon={<SmartphoneIcon className="h-5 w-5" />}
+                title="Device Vault"
+                text="Store IMEI, MEID, ESN, serial number, model, and owner data."
+              />
+              <Feature
+                icon={<MapPinIcon className="h-5 w-5" />}
+                title="Lost Mode Ready"
+                text="Prepare real-time location, SIM-change reporting, and recovery alerts."
+              />
+              <Feature
+                icon={<ShieldCheckIcon className="h-5 w-5" />}
+                title="Remote Security"
+                text="Support Android lock workflows and iOS managed-device recovery paths."
+              />
+              <Feature
+                icon={<LockKeyholeIcon className="h-5 w-5" />}
+                title="Privacy First"
+                text="Use encryption, 2FA, consent controls, and delayed KYC."
+              />
+            </div>
+          </section>
+        </aside>
 
-						<div className="mt-8 space-y-4">
-							<Feature icon={<SmartphoneIcon className="h-5 w-5" />} title="Device Vault" text="Store IMEI, MEID, ESN, serial number, model, and owner data." />
-							<Feature icon={<MapPinIcon className="h-5 w-5" />} title="Lost Mode Ready" text="Prepare real-time location, SIM-change reporting, and recovery alerts." />
-							<Feature icon={<ShieldCheckIcon className="h-5 w-5" />} title="Remote Security" text="Support Android lock workflows and iOS managed-device recovery paths." />
-							<Feature icon={<LockKeyholeIcon className="h-5 w-5" />} title="Privacy First" text="Use encryption, 2FA, consent controls, and delayed KYC." />
-						</div>
-					</section>
-				</aside>
+        <section className={panelClassName}>
+          <div className="p-6 sm:p-8">
+            <div className="mb-4">
+              <div className="mb-2 flex justify-between text-xs text-slate-400">
+                <span>
+                  Step {step + 1} of {steps.length}
+                </span>
+                <span>{steps[step]}</span>
+              </div>
 
-				<section className={panelClassName}>
-					<div className="p-6 sm:p-8">
-						<div className="mb-4">
-							<div className="mb-2 flex justify-between text-xs text-slate-400">
-								<span>
-									Step {step + 1} of {steps.length}
-								</span>
-								<span>{steps[step]}</span>
-							</div>
+              <div className="grid grid-cols-6 gap-2">
+                {steps.map((stepLabel, stepIndex) => (
+                  <div
+                    key={stepLabel}
+                    className={`h-2 rounded-none transition-all ${
+                      stepIndex <= step ? 'bg-emerald-500' : 'bg-slate-800'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
 
-							<div className="grid grid-cols-6 gap-2">
-								{steps.map((stepLabel, stepIndex) => (
-									<div
-										key={stepLabel}
-										className={`h-2 rounded-none transition-all ${stepIndex <= step ? 'bg-emerald-500' : 'bg-slate-800'}`}
-									/>
-								))}
-							</div>
-						</div>
+            <h2 className="text-xl font-black">{steps[step]}</h2>
+            <p className="mt-2 text-sm text-slate-400">
+              Collect only what is needed now. Sensitive ownership or KYC
+              verification happens later when recovery actions require it.
+            </p>
 
-						<h2 className="text-xl font-black">{steps[step]}</h2>
-						<p className="mt-2 text-sm text-slate-400">
-							Collect only what is needed now. Sensitive ownership or KYC verification happens later when recovery actions require it.
-						</p>
+            <div className="mt-6 space-y-6">
+              {step === 0 ? (
+                <div className="grid gap-4 md:grid-cols-2">
+                  <Field label="Full legal name">
+                    <input
+                      type="text"
+                      value={form.fullName}
+                      onChange={event => update('fullName', event.target.value)}
+                      placeholder="Full name"
+                      className={inputClassName}
+                      autoComplete="name"
+                    />
+                  </Field>
 
-						<div className="mt-6 space-y-6">
-							{step === 0 ? (
-								<div className="grid gap-4 md:grid-cols-2">
-									<Field label="Full legal name">
-										<input
-											type="text"
-											value={form.fullName}
-											onChange={event => update('fullName', event.target.value)}
-											placeholder="Full name"
-											className={inputClassName}
-											autoComplete="name"
-										/>
-									</Field>
+                  <Field label="Email address">
+                    <input
+                      type="email"
+                      value={form.email}
+                      onChange={event => update('email', event.target.value)}
+                      placeholder="you@example.com"
+                      className={inputClassName}
+                      autoComplete="email"
+                    />
+                  </Field>
 
-									<Field label="Email address">
-										<input
-											type="email"
-											value={form.email}
-											onChange={event => update('email', event.target.value)}
-											placeholder="you@example.com"
-											className={inputClassName}
-											autoComplete="email"
-										/>
-									</Field>
+                  <Field label="Phone number">
+                    <input
+                      type="tel"
+                      value={form.phone}
+                      onChange={event => update('phone', event.target.value)}
+                      placeholder="+1 240 000 0000"
+                      className={inputClassName}
+                      autoComplete="tel"
+                    />
+                  </Field>
 
-									<Field label="Phone number">
-										<input
-											type="tel"
-											value={form.phone}
-											onChange={event => update('phone', event.target.value)}
-											placeholder="+1 240 000 0000"
-											className={inputClassName}
-											autoComplete="tel"
-										/>
-									</Field>
+                  <Field label="Country / region">
+                    <select
+                      value={form.country}
+                      onChange={event => update('country', event.target.value)}
+                      className={inputClassName}
+                      aria-label="Country or region"
+                      title="Country or region">
+                      {countries.map(option => (
+                        <option
+                          key={option.value || 'placeholder'}
+                          value={option.value}
+                          className="bg-slate-950 text-white">
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
 
-									<Field label="Country / region">
-										<select
-											value={form.country}
-											onChange={event => update('country', event.target.value)}
-											className={inputClassName}
-											aria-label="Country or region"
-											title="Country or region"
-										>
-											{countries.map(option => (
-												<option key={option.value || 'placeholder'} value={option.value} className="bg-slate-950 text-white">
-													{option.label}
-												</option>
-											))}
-										</select>
-									</Field>
+                  <Field label="Password">
+                    <SecureInput
+                      value={form.password}
+                      onChange={value => update('password', value)}
+                      visible={showPassword}
+                      setVisible={setShowPassword}
+                      placeholder="Create password"
+                    />
+                  </Field>
 
-									<Field label="Password">
-										<SecureInput
-											value={form.password}
-											onChange={value => update('password', value)}
-											visible={showPassword}
-											setVisible={setShowPassword}
-											placeholder="Create password"
-										/>
-									</Field>
+                  <Field label="Confirm password">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={form.confirmPassword}
+                      onChange={event =>
+                        update('confirmPassword', event.target.value)
+                      }
+                      placeholder="Confirm password"
+                      className={inputClassName}
+                      autoComplete="new-password"
+                    />
+                  </Field>
+                </div>
+              ) : null}
 
-									<Field label="Confirm password">
-										<input
-											type={showPassword ? 'text' : 'password'}
-											value={form.confirmPassword}
-											onChange={event => update('confirmPassword', event.target.value)}
-											placeholder="Confirm password"
-											className={inputClassName}
-											autoComplete="new-password"
-										/>
-									</Field>
-								</div>
-							) : null}
+              {step === 1 ? (
+                <div className="space-y-5">
+                  <Info
+                    icon={<MailIcon className="h-5 w-5" />}
+                    title="Verify email"
+                    text={`OTP will be sent to ${form.email || 'your email'}.`}
+                  />
 
-							{step === 1 ? (
-								<div className="space-y-5">
-									<Info icon={<MailIcon className="h-5 w-5" />} title="Verify email" text={`OTP will be sent to ${form.email || 'your email'}.`} />
+                  <Field label="Email OTP">
+                    <input
+                      type="text"
+                      value={form.emailOtp}
+                      onChange={event => update('emailOtp', event.target.value)}
+                      placeholder="6-digit code"
+                      className={inputClassName}
+                      maxLength={6}
+                      inputMode="numeric"
+                    />
+                  </Field>
 
-									<Field label="Email OTP">
-										<input
-											type="text"
-											value={form.emailOtp}
-											onChange={event => update('emailOtp', event.target.value)}
-											placeholder="6-digit code"
-											className={inputClassName}
-											maxLength={6}
-											inputMode="numeric"
-										/>
-									</Field>
+                  <div className="h-px bg-slate-800" />
 
-									<div className="h-px bg-slate-800" />
+                  <Info
+                    icon={<PhoneIcon className="h-5 w-5" />}
+                    title="Verify phone"
+                    text={`OTP will be sent to ${form.phone || 'your phone'}.`}
+                  />
 
-									<Info icon={<PhoneIcon className="h-5 w-5" />} title="Verify phone" text={`OTP will be sent to ${form.phone || 'your phone'}.`} />
+                  <Field label="Phone OTP">
+                    <input
+                      type="text"
+                      value={form.phoneOtp}
+                      onChange={event => update('phoneOtp', event.target.value)}
+                      placeholder="6-digit code"
+                      className={inputClassName}
+                      maxLength={6}
+                      inputMode="numeric"
+                    />
+                  </Field>
+                </div>
+              ) : null}
 
-									<Field label="Phone OTP">
-										<input
-											type="text"
-											value={form.phoneOtp}
-											onChange={event => update('phoneOtp', event.target.value)}
-											placeholder="6-digit code"
-											className={inputClassName}
-											maxLength={6}
-											inputMode="numeric"
-										/>
-									</Field>
-								</div>
-							) : null}
+              {step === 2 ? (
+                <div className="grid gap-4 md:grid-cols-2">
+                  <Field label="Create security PIN">
+                    <PinInput
+                      value={form.pin}
+                      onChange={value => update('pin', value)}
+                      visible={showPin}
+                      setVisible={setShowPin}
+                    />
+                  </Field>
 
-							{step === 2 ? (
-								<div className="grid gap-4 md:grid-cols-2">
-									<Field label="Create security PIN">
-										<PinInput
-											value={form.pin}
-											onChange={value => update('pin', value)}
-											visible={showPin}
-											setVisible={setShowPin}
-										/>
-									</Field>
+                  <Field label="Confirm PIN">
+                    <input
+                      type={showPin ? 'text' : 'password'}
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={form.confirmPin}
+                      onChange={event =>
+                        update(
+                          'confirmPin',
+                          event.target.value.replace(/\D/g, ''),
+                        )
+                      }
+                      placeholder="Confirm PIN"
+                      className={inputClassName}
+                    />
+                  </Field>
 
-									<Field label="Confirm PIN">
-										<input
-											type={showPin ? 'text' : 'password'}
-											inputMode="numeric"
-											maxLength={6}
-											value={form.confirmPin}
-											onChange={event => update('confirmPin', event.target.value.replace(/\D/g, ''))}
-											placeholder="Confirm PIN"
-											className={inputClassName}
-										/>
-									</Field>
+                  <ToggleRow
+                    title="Enable biometric unlock"
+                    description="Use Face ID, Touch ID, or supported device biometrics."
+                    checked={form.biometricEnabled}
+                    onChange={value => update('biometricEnabled', value)}
+                  />
 
-									<ToggleRow
-										title="Enable biometric unlock"
-										description="Use Face ID, Touch ID, or supported device biometrics."
-										checked={form.biometricEnabled}
-										onChange={value => update('biometricEnabled', value)}
-									/>
+                  <ToggleRow
+                    title="Enable 2FA"
+                    description="Protect account login and remote security actions."
+                    checked={form.twoFactorEnabled}
+                    onChange={value => update('twoFactorEnabled', value)}
+                  />
 
-									<ToggleRow
-										title="Enable 2FA"
-										description="Protect account login and remote security actions."
-										checked={form.twoFactorEnabled}
-										onChange={value => update('twoFactorEnabled', value)}
-									/>
+                  <ToggleRow
+                    title="Trust this device"
+                    description="Mark this current phone or browser as trusted after verification."
+                    checked={form.trustedDevice}
+                    onChange={value => update('trustedDevice', value)}
+                  />
+                </div>
+              ) : null}
 
-									<ToggleRow
-										title="Trust this device"
-										description="Mark this current phone or browser as trusted after verification."
-										checked={form.trustedDevice}
-										onChange={value => update('trustedDevice', value)}
-									/>
-								</div>
-							) : null}
+              {step === 3 ? (
+                <div className="grid gap-4 md:grid-cols-2">
+                  <Field label="Device nickname">
+                    <input
+                      type="text"
+                      value={form.deviceName}
+                      onChange={event =>
+                        update('deviceName', event.target.value)
+                      }
+                      placeholder="Jerry's iPhone / Samsung S24"
+                      className={inputClassName}
+                    />
+                  </Field>
 
-							{step === 3 ? (
-								<div className="grid gap-4 md:grid-cols-2">
-									<Field label="Device nickname">
-										<input
-											type="text"
-											value={form.deviceName}
-											onChange={event => update('deviceName', event.target.value)}
-											placeholder="Jerry's iPhone / Samsung S24"
-											className={inputClassName}
-										/>
-									</Field>
+                  <Field label="Device type">
+                    <select
+                      value={form.deviceType}
+                      onChange={event =>
+                        update('deviceType', event.target.value)
+                      }
+                      className={inputClassName}
+                      aria-label="Device type"
+                      title="Device type">
+                      {deviceTypes.map(option => (
+                        <option
+                          key={option}
+                          value={option}
+                          className="bg-slate-950 text-white">
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
 
-									<Field label="Device type">
-										<select
-											value={form.deviceType}
-											onChange={event => update('deviceType', event.target.value)}
-											className={inputClassName}
-											aria-label="Device type"
-											title="Device type"
-										>
-											{deviceTypes.map(option => (
-												<option key={option} value={option} className="bg-slate-950 text-white">
-													{option}
-												</option>
-											))}
-										</select>
-									</Field>
+                  <Field label="Platform">
+                    <select
+                      value={form.platform}
+                      onChange={event => update('platform', event.target.value)}
+                      className={inputClassName}
+                      aria-label="Platform"
+                      title="Platform">
+                      {platforms.map(option => (
+                        <option
+                          key={option.value || 'placeholder'}
+                          value={option.value}
+                          className="bg-slate-950 text-white">
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
 
-									<Field label="Platform">
-										<select
-											value={form.platform}
-											onChange={event => update('platform', event.target.value)}
-											className={inputClassName}
-											aria-label="Platform"
-											title="Platform"
-										>
-											{platforms.map(option => (
-												<option key={option.value || 'placeholder'} value={option.value} className="bg-slate-950 text-white">
-													{option.label}
-												</option>
-											))}
-										</select>
-									</Field>
+                  <Field label="Serial number">
+                    <input
+                      type="text"
+                      value={form.serialNumber}
+                      onChange={event =>
+                        update('serialNumber', event.target.value)
+                      }
+                      placeholder="Device serial number"
+                      className={inputClassName}
+                    />
+                  </Field>
 
-									<Field label="Serial number">
-										<input
-											type="text"
-											value={form.serialNumber}
-											onChange={event => update('serialNumber', event.target.value)}
-											placeholder="Device serial number"
-											className={inputClassName}
-										/>
-									</Field>
+                  <Field label="IMEI">
+                    <input
+                      type="text"
+                      value={form.imei}
+                      onChange={event => update('imei', event.target.value)}
+                      placeholder="Optional at signup"
+                      className={inputClassName}
+                    />
+                  </Field>
 
-									<Field label="IMEI">
-										<input
-											type="text"
-											value={form.imei}
-											onChange={event => update('imei', event.target.value)}
-											placeholder="Optional at signup"
-											className={inputClassName}
-										/>
-									</Field>
+                  <Field label="MEID">
+                    <input
+                      type="text"
+                      value={form.meid}
+                      onChange={event => update('meid', event.target.value)}
+                      placeholder="Optional"
+                      className={inputClassName}
+                    />
+                  </Field>
 
-									<Field label="MEID">
-										<input
-											type="text"
-											value={form.meid}
-											onChange={event => update('meid', event.target.value)}
-											placeholder="Optional"
-											className={inputClassName}
-										/>
-									</Field>
+                  <Field label="ESN">
+                    <input
+                      type="text"
+                      value={form.esn}
+                      onChange={event => update('esn', event.target.value)}
+                      placeholder="Optional"
+                      className={inputClassName}
+                    />
+                  </Field>
 
-									<Field label="ESN">
-										<input
-											type="text"
-											value={form.esn}
-											onChange={event => update('esn', event.target.value)}
-											placeholder="Optional"
-											className={inputClassName}
-										/>
-									</Field>
+                  <div className="rounded-none border border-emerald-500/20 bg-emerald-500/10 p-4 text-xs text-emerald-100 md:col-span-2">
+                    Ownership documents, purchase receipt, carrier proof, or ID
+                    verification should be requested later when the user enables
+                    advanced lost-device recovery.
+                  </div>
+                </div>
+              ) : null}
 
-									<div className="rounded-none border border-emerald-500/20 bg-emerald-500/10 p-4 text-xs text-emerald-100 md:col-span-2">
-										Ownership documents, purchase receipt, carrier proof, or ID verification should be requested later when the user enables advanced lost-device recovery.
-									</div>
-								</div>
-							) : null}
+              {step === 4 ? (
+                <div className="grid gap-4 md:grid-cols-2">
+                  <Field label="Emergency contact name">
+                    <input
+                      type="text"
+                      value={form.emergencyName}
+                      onChange={event =>
+                        update('emergencyName', event.target.value)
+                      }
+                      placeholder="Trusted contact"
+                      className={inputClassName}
+                    />
+                  </Field>
 
-							{step === 4 ? (
-								<div className="grid gap-4 md:grid-cols-2">
-									<Field label="Emergency contact name">
-										<input
-											type="text"
-											value={form.emergencyName}
-											onChange={event => update('emergencyName', event.target.value)}
-											placeholder="Trusted contact"
-											className={inputClassName}
-										/>
-									</Field>
+                  <Field label="Emergency contact phone">
+                    <input
+                      type="tel"
+                      value={form.emergencyPhone}
+                      onChange={event =>
+                        update('emergencyPhone', event.target.value)
+                      }
+                      placeholder="+1 240 000 0000"
+                      className={inputClassName}
+                    />
+                  </Field>
 
-									<Field label="Emergency contact phone">
-										<input
-											type="tel"
-											value={form.emergencyPhone}
-											onChange={event => update('emergencyPhone', event.target.value)}
-											placeholder="+1 240 000 0000"
-											className={inputClassName}
-										/>
-									</Field>
+                  <Field label="Emergency contact email">
+                    <input
+                      type="email"
+                      value={form.emergencyEmail}
+                      onChange={event =>
+                        update('emergencyEmail', event.target.value)
+                      }
+                      placeholder="contact@example.com"
+                      className={inputClassName}
+                    />
+                  </Field>
 
-									<Field label="Emergency contact email">
-										<input
-											type="email"
-											value={form.emergencyEmail}
-											onChange={event => update('emergencyEmail', event.target.value)}
-											placeholder="contact@example.com"
-											className={inputClassName}
-										/>
-									</Field>
+                  <div className="rounded-none border border-blue-500/20 bg-blue-500/10 p-4 text-xs text-blue-100 md:col-span-2">
+                    Emergency contacts can receive recovery alerts, lost-mode
+                    instructions, and device-location assistance when enabled by
+                    the user.
+                  </div>
+                </div>
+              ) : null}
 
-									<div className="rounded-none border border-blue-500/20 bg-blue-500/10 p-4 text-xs text-blue-100 md:col-span-2">
-										Emergency contacts can receive recovery alerts, lost-mode instructions, and device-location assistance when enabled by the user.
-									</div>
-								</div>
-							) : null}
+              {step === 5 ? (
+                <div className="space-y-4">
+                  <Consent
+                    checked={form.locationConsent}
+                    onChange={value => update('locationConsent', value)}
+                    text="I allow iSave Cloud to use location services for lost-device tracking."
+                  />
+                  <Consent
+                    checked={form.theftAlertConsent}
+                    onChange={value => update('theftAlertConsent', value)}
+                    text="I allow theft alerts, SIM-change alerts, login alerts, and recovery notifications."
+                  />
+                  <Consent
+                    checked={form.remoteLockConsent}
+                    onChange={value => update('remoteLockConsent', value)}
+                    text="I understand remote lock or wipe features depend on platform permissions, Android Device Admin, iOS MDM or APNs, and device enrollment."
+                  />
+                  <Consent
+                    checked={form.backupConsent}
+                    onChange={value => update('backupConsent', value)}
+                    text="I allow secure contact backup and recovery-copy features when enabled."
+                  />
+                  <Consent
+                    checked={form.terms}
+                    onChange={value => update('terms', value)}
+                    text="I agree to the Terms of Service."
+                  />
+                  <Consent
+                    checked={form.privacy}
+                    onChange={value => update('privacy', value)}
+                    text="I agree to the Privacy Policy."
+                  />
+                  <Consent
+                    checked={form.ageConfirm}
+                    onChange={value => update('ageConfirm', value)}
+                    text="I confirm that I am 18 years or older."
+                  />
+                </div>
+              ) : null}
 
-							{step === 5 ? (
-								<div className="space-y-4">
-									<Consent checked={form.locationConsent} onChange={value => update('locationConsent', value)} text="I allow iSave Cloud to use location services for lost-device tracking." />
-									<Consent checked={form.theftAlertConsent} onChange={value => update('theftAlertConsent', value)} text="I allow theft alerts, SIM-change alerts, login alerts, and recovery notifications." />
-									<Consent checked={form.remoteLockConsent} onChange={value => update('remoteLockConsent', value)} text="I understand remote lock or wipe features depend on platform permissions, Android Device Admin, iOS MDM or APNs, and device enrollment." />
-									<Consent checked={form.backupConsent} onChange={value => update('backupConsent', value)} text="I allow secure contact backup and recovery-copy features when enabled." />
-									<Consent checked={form.terms} onChange={value => update('terms', value)} text="I agree to the Terms of Service." />
-									<Consent checked={form.privacy} onChange={value => update('privacy', value)} text="I agree to the Privacy Policy." />
-									<Consent checked={form.ageConfirm} onChange={value => update('ageConfirm', value)} text="I confirm that I am 18 years or older." />
-								</div>
-							) : null}
+              {message ? (
+                <p className="rounded-none border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
+                  {message}
+                </p>
+              ) : null}
+            </div>
 
-							{message ? <p className="rounded-none border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">{message}</p> : null}
-						</div>
+            <div className="mt-8 flex items-center justify-between pt-4">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => router.push('/login')}
+                  disabled={loading}
+                  className="inline-flex items-center rounded-none border border-blue-500/60 bg-blue-500/10 px-4 py-3 text-xs font-bold text-blue-100 transition hover:bg-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50">
+                  Sign In
+                </button>
 
-						<div className="mt-8 flex items-center justify-between pt-4">
-							<div className="flex items-center gap-3">
-								<button
-									type="button"
-									onClick={() => router.push('/login')}
-									disabled={loading}
-									className="inline-flex items-center rounded-none border border-blue-500/60 bg-blue-500/10 px-4 py-3 text-xs font-bold text-blue-100 transition hover:bg-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50"
-								>
-									Sign In
-								</button>
+                <button
+                  type="button"
+                  onClick={back}
+                  disabled={step === 0 || loading}
+                  className="inline-flex items-center rounded-none border border-slate-700 bg-transparent px-4 py-3 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">
+                  <ArrowLeftIcon className="mr-2 h-4 w-4" />
+                  Back
+                </button>
+              </div>
 
-								<button
-									type="button"
-									onClick={back}
-									disabled={step === 0 || loading}
-									className="inline-flex items-center rounded-none border border-slate-700 bg-transparent px-4 py-3 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-								>
-									<ArrowLeftIcon className="mr-2 h-4 w-4" />
-									Back
-								</button>
-							</div>
-
-							{step < steps.length - 1 ? (
-								<button
-									type="button"
-									onClick={next}
-									disabled={loading}
-									className="inline-flex items-center rounded-none bg-emerald-600 px-4 py-3 text-xs font-bold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
-								>
-									Continue
-									<ArrowRightIcon className="ml-2 h-4 w-4" />
-								</button>
-							) : (
-								<button
-									type="button"
-									onClick={() => {
-										void createAccount();
-									}}
-									disabled={loading}
-									className="inline-flex items-center rounded-none bg-emerald-500 px-4 py-3 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
-								>
-									{loading ? 'Creating...' : 'Create Account'}
-									<CheckCircleIcon className="ml-2 h-4 w-4" />
-								</button>
-							)}
-						</div>
-					</div>
-				</section>
-			</div>
-		</main>
-	);
+              {step < steps.length - 1 ? (
+                <button
+                  type="button"
+                  onClick={next}
+                  disabled={loading}
+                  className="inline-flex items-center rounded-none bg-emerald-600 px-4 py-3 text-xs font-bold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50">
+                  Continue
+                  <ArrowRightIcon className="ml-2 h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void createAccount();
+                  }}
+                  disabled={loading}
+                  className="inline-flex items-center rounded-none bg-emerald-500 px-4 py-3 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50">
+                  {loading ? 'Creating...' : 'Create Account'}
+                  <CheckCircleIcon className="ml-2 h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  );
 }
 
-function Field({label, children}: {label: string; children: React.ReactNode}): React.JSX.Element {
-	return (
-		<div className="space-y-2">
-			<label className="text-xs font-semibold text-slate-200">{label}</label>
-			{children}
-		</div>
-	);
+function Field({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <div className="space-y-2">
+      <label className="text-xs font-semibold text-slate-200">{label}</label>
+      {children}
+    </div>
+  );
 }
 
 function Feature({
-	icon,
-	title,
-	text,
+  icon,
+  title,
+  text,
 }: {
-	icon: React.ReactNode;
-	title: string;
-	text: string;
+  icon: React.ReactNode;
+  title: string;
+  text: string;
 }): React.JSX.Element {
-	return (
-		<div className="flex gap-4 rounded-none border border-white/10 bg-white/5 p-4">
-			<div className="text-emerald-300">{icon}</div>
-			<div>
-				<h3 className="text-sm font-semibold">{title}</h3>
-				<p className="text-xs text-slate-300">{text}</p>
-			</div>
-		</div>
-	);
+  return (
+    <div className="flex gap-4 rounded-none border border-white/10 bg-white/5 p-4">
+      <div className="text-emerald-300">{icon}</div>
+      <div>
+        <h3 className="text-sm font-semibold">{title}</h3>
+        <p className="text-xs text-slate-300">{text}</p>
+      </div>
+    </div>
+  );
 }
 
 function Info({
-	icon,
-	title,
-	text,
+  icon,
+  title,
+  text,
 }: {
-	icon: React.ReactNode;
-	title: string;
-	text: string;
+  icon: React.ReactNode;
+  title: string;
+  text: string;
 }): React.JSX.Element {
-	return (
-		<div className="flex items-center gap-4 rounded-none border border-slate-800 bg-slate-950 p-4">
-			<div className="text-emerald-400">{icon}</div>
-			<div>
-				<p className="text-sm font-medium">{title}</p>
-				<p className="text-xs text-slate-400">{text}</p>
-			</div>
-		</div>
-	);
+  return (
+    <div className="flex items-center gap-4 rounded-none border border-slate-800 bg-slate-950 p-4">
+      <div className="text-emerald-400">{icon}</div>
+      <div>
+        <p className="text-sm font-medium">{title}</p>
+        <p className="text-xs text-slate-400">{text}</p>
+      </div>
+    </div>
+  );
 }
 
 function SecureInput({
-	value,
-	onChange,
-	visible,
-	setVisible,
-	placeholder,
+  value,
+  onChange,
+  visible,
+  setVisible,
+  placeholder,
 }: {
-	value: string;
-	onChange: (value: string) => void;
-	visible: boolean;
-	setVisible: (value: boolean) => void;
-	placeholder: string;
+  value: string;
+  onChange: (value: string) => void;
+  visible: boolean;
+  setVisible: (value: boolean) => void;
+  placeholder: string;
 }): React.JSX.Element {
-	return (
-		<div className="relative">
-			<input
-				type={visible ? 'text' : 'password'}
-				value={value}
-				onChange={event => onChange(event.target.value)}
-				placeholder={placeholder}
-				className={`${inputClassName} pr-11`}
-			/>
-			<button
-				type="button"
-				onClick={() => setVisible(!visible)}
-				className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition hover:text-white"
-				aria-label={visible ? 'Hide password' : 'Show password'}
-			>
-				{visible ? <EyeOffIcon className="h-5 w-5" /> : <EyeIcon className="h-5 w-5" />}
-			</button>
-		</div>
-	);
+  return (
+    <div className="relative">
+      <input
+        type={visible ? 'text' : 'password'}
+        value={value}
+        onChange={event => onChange(event.target.value)}
+        placeholder={placeholder}
+        className={`${inputClassName} pr-11`}
+      />
+      <button
+        type="button"
+        onClick={() => setVisible(!visible)}
+        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition hover:text-white"
+        aria-label={visible ? 'Hide password' : 'Show password'}>
+        {visible ? (
+          <EyeOffIcon className="h-5 w-5" />
+        ) : (
+          <EyeIcon className="h-5 w-5" />
+        )}
+      </button>
+    </div>
+  );
 }
 
 function PinInput({
-	value,
-	onChange,
-	visible,
-	setVisible,
+  value,
+  onChange,
+  visible,
+  setVisible,
 }: {
-	value: string;
-	onChange: (value: string) => void;
-	visible: boolean;
-	setVisible: (value: boolean) => void;
+  value: string;
+  onChange: (value: string) => void;
+  visible: boolean;
+  setVisible: (value: boolean) => void;
 }): React.JSX.Element {
-	return (
-		<div className="relative">
-			<input
-				type={visible ? 'text' : 'password'}
-				inputMode="numeric"
-				maxLength={6}
-				value={value}
-				onChange={event => onChange(event.target.value.replace(/\D/g, ''))}
-				placeholder="4-6 digit PIN"
-				className={`${inputClassName} pr-11`}
-			/>
-			<button
-				type="button"
-				onClick={() => setVisible(!visible)}
-				className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition hover:text-white"
-				aria-label={visible ? 'Hide PIN' : 'Show PIN'}
-			>
-				<LockKeyholeIcon className="h-5 w-5" />
-			</button>
-		</div>
-	);
+  return (
+    <div className="relative">
+      <input
+        type={visible ? 'text' : 'password'}
+        inputMode="numeric"
+        maxLength={6}
+        value={value}
+        onChange={event => onChange(event.target.value.replace(/\D/g, ''))}
+        placeholder="4-6 digit PIN"
+        className={`${inputClassName} pr-11`}
+      />
+      <button
+        type="button"
+        onClick={() => setVisible(!visible)}
+        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition hover:text-white"
+        aria-label={visible ? 'Hide PIN' : 'Show PIN'}>
+        <LockKeyholeIcon className="h-5 w-5" />
+      </button>
+    </div>
+  );
 }
 
 function ToggleRow({
-	title,
-	description,
-	checked,
-	onChange,
+  title,
+  description,
+  checked,
+  onChange,
 }: {
-	title: string;
-	description: string;
-	checked: boolean;
-	onChange: (value: boolean) => void;
+  title: string;
+  description: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
 }): React.JSX.Element {
-	return (
-		<div className="rounded-none border border-slate-800 bg-slate-950 p-4 md:col-span-2">
-			<div className="flex items-center justify-between gap-4">
-				<div>
-					<p className="text-sm font-medium">{title}</p>
-					<p className="text-xs text-slate-400">{description}</p>
-				</div>
-				<button
-					type="button"
-					onClick={() => onChange(!checked)}
-					className={`relative inline-flex h-7 w-12 items-center rounded-none transition ${checked ? 'bg-emerald-500' : 'bg-slate-700'}`}
-					aria-label={title}
-					title={title}
-				>
-					<span className={`inline-block h-5 w-5 rounded-none bg-white transition ${checked ? 'translate-x-6' : 'translate-x-1'}`} />
-				</button>
-			</div>
-		</div>
-	);
+  return (
+    <div className="rounded-none border border-slate-800 bg-slate-950 p-4 md:col-span-2">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <p className="text-sm font-medium">{title}</p>
+          <p className="text-xs text-slate-400">{description}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onChange(!checked)}
+          className={`relative inline-flex h-7 w-12 items-center rounded-none transition ${
+            checked ? 'bg-emerald-500' : 'bg-slate-700'
+          }`}
+          aria-label={title}
+          title={title}>
+          <span
+            className={`inline-block h-5 w-5 rounded-none bg-white transition ${
+              checked ? 'translate-x-6' : 'translate-x-1'
+            }`}
+          />
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function Consent({
-	checked,
-	onChange,
-	text,
+  checked,
+  onChange,
+  text,
 }: {
-	checked: boolean;
-	onChange: (value: boolean) => void;
-	text: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  text: string;
 }): React.JSX.Element {
-	return (
-		<label className="flex cursor-pointer items-start gap-3 rounded-none border border-slate-800 bg-slate-950 p-4">
-			<input
-				type="checkbox"
-				checked={checked}
-				onChange={event => onChange(event.target.checked)}
-				className="mt-1 h-4 w-4 rounded-none border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500"
-			/>
-			<span className="text-xs text-slate-200">{text}</span>
-		</label>
-	);
+  return (
+    <label className="flex cursor-pointer items-start gap-3 rounded-none border border-slate-800 bg-slate-950 p-4">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={event => onChange(event.target.checked)}
+        className="mt-1 h-4 w-4 rounded-none border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500"
+      />
+      <span className="text-xs text-slate-200">{text}</span>
+    </label>
+  );
 }
 
 function SvgIcon({
-	children,
-	className,
+  children,
+  className,
 }: {
-	children: React.ReactNode;
-	className?: string;
+  children: React.ReactNode;
+  className?: string;
 }): React.JSX.Element {
-	return (
-		<svg
-			viewBox="0 0 24 24"
-			fill="none"
-			stroke="currentColor"
-			strokeWidth="1.8"
-			strokeLinecap="round"
-			strokeLinejoin="round"
-			className={className}
-			aria-hidden="true"
-		>
-			{children}
-		</svg>
-	);
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true">
+      {children}
+    </svg>
+  );
 }
 
 function ArrowLeftIcon({className}: {className?: string}): React.JSX.Element {
-	return (
-		<SvgIcon className={className}>
-			<path d="M19 12H5" />
-			<path d="m12 19-7-7 7-7" />
-		</SvgIcon>
-	);
+  return (
+    <SvgIcon className={className}>
+      <path d="M19 12H5" />
+      <path d="m12 19-7-7 7-7" />
+    </SvgIcon>
+  );
 }
 
 function ArrowRightIcon({className}: {className?: string}): React.JSX.Element {
-	return (
-		<SvgIcon className={className}>
-			<path d="M5 12h14" />
-			<path d="m12 5 7 7-7 7" />
-		</SvgIcon>
-	);
+  return (
+    <SvgIcon className={className}>
+      <path d="M5 12h14" />
+      <path d="m12 5 7 7-7 7" />
+    </SvgIcon>
+  );
 }
 
 function CheckCircleIcon({className}: {className?: string}): React.JSX.Element {
-	return (
-		<SvgIcon className={className}>
-			<circle cx="12" cy="12" r="9" />
-			<path d="m9 12 2 2 4-4" />
-		</SvgIcon>
-	);
+  return (
+    <SvgIcon className={className}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m9 12 2 2 4-4" />
+    </SvgIcon>
+  );
 }
 
 function EyeIcon({className}: {className?: string}): React.JSX.Element {
-	return (
-		<SvgIcon className={className}>
-			<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
-			<circle cx="12" cy="12" r="3" />
-		</SvgIcon>
-	);
+  return (
+    <SvgIcon className={className}>
+      <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+      <circle cx="12" cy="12" r="3" />
+    </SvgIcon>
+  );
 }
 
 function EyeOffIcon({className}: {className?: string}): React.JSX.Element {
-	return (
-		<SvgIcon className={className}>
-			<path d="m3 3 18 18" />
-			<path d="M10.6 10.6A3 3 0 0 0 12 15a3 3 0 0 0 1.4-.4" />
-			<path d="M9.4 5.1A10.5 10.5 0 0 1 12 5c6.5 0 10 7 10 7a16 16 0 0 1-4 4.8" />
-			<path d="M6.2 6.2C3.8 8 2 12 2 12a16.8 16.8 0 0 0 7.5 5.2" />
-		</SvgIcon>
-	);
+  return (
+    <SvgIcon className={className}>
+      <path d="m3 3 18 18" />
+      <path d="M10.6 10.6A3 3 0 0 0 12 15a3 3 0 0 0 1.4-.4" />
+      <path d="M9.4 5.1A10.5 10.5 0 0 1 12 5c6.5 0 10 7 10 7a16 16 0 0 1-4 4.8" />
+      <path d="M6.2 6.2C3.8 8 2 12 2 12a16.8 16.8 0 0 0 7.5 5.2" />
+    </SvgIcon>
+  );
 }
 
 function LockKeyholeIcon({className}: {className?: string}): React.JSX.Element {
-	return (
-		<SvgIcon className={className}>
-			<rect x="4" y="11" width="16" height="9" rx="2" />
-			<path d="M8 11V8a4 4 0 1 1 8 0v3" />
-			<circle cx="12" cy="15" r="1" />
-			<path d="M12 16v2" />
-		</SvgIcon>
-	);
+  return (
+    <SvgIcon className={className}>
+      <rect x="4" y="11" width="16" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 1 1 8 0v3" />
+      <circle cx="12" cy="15" r="1" />
+      <path d="M12 16v2" />
+    </SvgIcon>
+  );
 }
 
 function MailIcon({className}: {className?: string}): React.JSX.Element {
-	return (
-		<SvgIcon className={className}>
-			<rect x="3" y="5" width="18" height="14" rx="2" />
-			<path d="m4 7 8 6 8-6" />
-		</SvgIcon>
-	);
+  return (
+    <SvgIcon className={className}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m4 7 8 6 8-6" />
+    </SvgIcon>
+  );
 }
 
 function MapPinIcon({className}: {className?: string}): React.JSX.Element {
-	return (
-		<SvgIcon className={className}>
-			<path d="M12 21s6-5.3 6-11a6 6 0 1 0-12 0c0 5.7 6 11 6 11Z" />
-			<circle cx="12" cy="10" r="2.5" />
-		</SvgIcon>
-	);
+  return (
+    <SvgIcon className={className}>
+      <path d="M12 21s6-5.3 6-11a6 6 0 1 0-12 0c0 5.7 6 11 6 11Z" />
+      <circle cx="12" cy="10" r="2.5" />
+    </SvgIcon>
+  );
 }
 
 function PhoneIcon({className}: {className?: string}): React.JSX.Element {
-	return (
-		<SvgIcon className={className}>
-			<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1A19.4 19.4 0 0 1 5.2 12.8 19.8 19.8 0 0 1 2.1 4.1 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7l.5 3a2 2 0 0 1-.6 1.8l-1.3 1.3a16 16 0 0 0 6.4 6.4l1.3-1.3a2 2 0 0 1 1.8-.6l3 .5A2 2 0 0 1 22 16.9Z" />
-		</SvgIcon>
-	);
+  return (
+    <SvgIcon className={className}>
+      <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1A19.4 19.4 0 0 1 5.2 12.8 19.8 19.8 0 0 1 2.1 4.1 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7l.5 3a2 2 0 0 1-.6 1.8l-1.3 1.3a16 16 0 0 0 6.4 6.4l1.3-1.3a2 2 0 0 1 1.8-.6l3 .5A2 2 0 0 1 22 16.9Z" />
+    </SvgIcon>
+  );
 }
 
 function ShieldCheckIcon({className}: {className?: string}): React.JSX.Element {
-	return (
-		<SvgIcon className={className}>
-			<path d="M12 3 5 6v5c0 5 3.4 8.9 7 10 3.6-1.1 7-5 7-10V6l-7-3Z" />
-			<path d="m9.5 12 1.8 1.8 3.7-3.8" />
-		</SvgIcon>
-	);
+  return (
+    <SvgIcon className={className}>
+      <path d="M12 3 5 6v5c0 5 3.4 8.9 7 10 3.6-1.1 7-5 7-10V6l-7-3Z" />
+      <path d="m9.5 12 1.8 1.8 3.7-3.8" />
+    </SvgIcon>
+  );
 }
 
 function SmartphoneIcon({className}: {className?: string}): React.JSX.Element {
-	return (
-		<SvgIcon className={className}>
-			<rect x="7" y="2" width="10" height="20" rx="2" />
-			<path d="M11 18h2" />
-		</SvgIcon>
-	);
+  return (
+    <SvgIcon className={className}>
+      <rect x="7" y="2" width="10" height="20" rx="2" />
+      <path d="M11 18h2" />
+    </SvgIcon>
+  );
 }

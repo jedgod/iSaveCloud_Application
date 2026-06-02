@@ -1,5 +1,5 @@
-export type DeviceStatus = "ONLINE" | "OFFLINE" | "SYNCING" | "LOCKED";
-export type DeviceType = "PHONE" | "TABLET" | "LAPTOP" | "DESKTOP" | "OTHER";
+export type DeviceStatus = 'ONLINE' | 'OFFLINE' | 'SYNCING' | 'LOCKED';
+export type DeviceType = 'PHONE' | 'TABLET' | 'LAPTOP' | 'DESKTOP' | 'OTHER';
 
 export type Device = {
   id: string;
@@ -31,15 +31,15 @@ export type RegisterDevicePayload = {
 };
 
 export type DeviceCommandType =
-  | "SYNC_NOW"
-  | "REMOTE_LOCK"
-  | "PREVENT_WIPE"
-  | "ALLOW_WIPE"
-  | "GENERATE_REPORT"
-  | "ENABLE_MONITORING"
-  | "DISABLE_MONITORING"
-  | "LOST_MODE"
-  | "REVOKE_DEVICE";
+  | 'SYNC_NOW'
+  | 'REMOTE_LOCK'
+  | 'PREVENT_WIPE'
+  | 'ALLOW_WIPE'
+  | 'GENERATE_REPORT'
+  | 'ENABLE_MONITORING'
+  | 'DISABLE_MONITORING'
+  | 'LOST_MODE'
+  | 'REVOKE_DEVICE';
 
 export type DeviceCommandPayload = {
   command: DeviceCommandType;
@@ -48,13 +48,13 @@ export type DeviceCommandPayload = {
 };
 
 export type DeviceCommandStatus =
-  | "QUEUED"
-  | "SENT"
-  | "ACKNOWLEDGED"
-  | "RUNNING"
-  | "COMPLETED"
-  | "FAILED"
-  | "EXPIRED";
+  | 'QUEUED'
+  | 'SENT'
+  | 'ACKNOWLEDGED'
+  | 'RUNNING'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'EXPIRED';
 
 export type DeviceCommand = {
   id: string;
@@ -75,7 +75,7 @@ export type DeviceAuditLog = {
   deviceId?: string;
   commandId?: string;
   action: string;
-  severity: "INFO" | "WARNING" | "CRITICAL";
+  severity: 'INFO' | 'WARNING' | 'CRITICAL';
   metadata?: Record<string, any>;
   createdAt: string;
 };

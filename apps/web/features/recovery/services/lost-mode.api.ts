@@ -1,4 +1,4 @@
-import { liveRequest } from '@/lib/live-api-client';
+import {liveRequest} from '@/lib/live-api-client';
 
 export type LostModePayload = {
   aggressiveHeartbeat?: boolean;
@@ -28,7 +28,7 @@ export const lostModeApi = {
   stop: (recoveryCaseId: string, reason?: string) =>
     liveRequest(`/recovery/cases/${recoveryCaseId}/lost-mode/stop`, {
       method: 'POST',
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({reason}),
     }),
 
   status: (recoveryCaseId: string) =>

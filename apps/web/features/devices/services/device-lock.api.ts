@@ -1,4 +1,4 @@
-import { deviceRequest } from './device-api-client';
+import {deviceRequest} from './device-api-client';
 
 export type LockDevicePayload = {
   requirePin?: boolean;

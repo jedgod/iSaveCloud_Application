@@ -1,19 +1,28 @@
-"use client";
+'use client';
 
-import { ArrowRightLeft } from "lucide-react";
-import { useEffect, useState } from "react";
-import type { Device } from "@/features/devices/types/device.types";
-import type { DeviceBackup } from "../types/recovery.types";
+import {ArrowRightLeft} from 'lucide-react';
+import {useEffect, useState} from 'react';
+import type {Device} from '@/features/devices/types/device.types';
+import type {DeviceBackup} from '../types/recovery.types';
 
 type TransferToDevicePanelProps = {
   backups: DeviceBackup[];
   targetDevices: Device[];
-  onTransfer: (backupId: string, targetDeviceId: string) => Promise<void> | void;
+  onTransfer: (
+    backupId: string,
+    targetDeviceId: string,
+  ) => Promise<void> | void;
 };
 
-export function TransferToDevicePanel({ backups, targetDevices, onTransfer }: TransferToDevicePanelProps): React.JSX.Element {
-  const [backupId, setBackupId] = useState(backups[0]?.id ?? "");
-  const [targetDeviceId, setTargetDeviceId] = useState(targetDevices[0]?.id ?? "");
+export function TransferToDevicePanel({
+  backups,
+  targetDevices,
+  onTransfer,
+}: TransferToDevicePanelProps): React.JSX.Element {
+  const [backupId, setBackupId] = useState(backups[0]?.id ?? '');
+  const [targetDeviceId, setTargetDeviceId] = useState(
+    targetDevices[0]?.id ?? '',
+  );
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -32,16 +41,24 @@ export function TransferToDevicePanel({ backups, targetDevices, onTransfer }: Tr
     <article className="rounded-3xl border border-white/10 bg-white/5 p-6">
       <div className="flex items-center gap-3">
         <ArrowRightLeft className="h-5 w-5 text-cyan-300" />
-        <h2 className="text-xl font-black text-white">Transfer Backup to Another Device</h2>
+        <h2 className="text-xl font-black text-white">
+          Transfer Backup to Another Device
+        </h2>
       </div>
       <p className="mt-3 text-sm leading-6 text-slate-400">
-        Restore a user-owned encrypted backup to another registered device that the user controls.
+        Restore a user-owned encrypted backup to another registered device that
+        the user controls.
       </p>
 
       <div className="mt-5 grid gap-4">
         <label className="space-y-2">
-          <span className="text-sm font-semibold text-slate-200">Backup snapshot</span>
-          <select value={backupId} onChange={event => setBackupId(event.target.value)} className="w-full rounded-2xl border border-white/10 bg-slate-900 px-4 py-3 text-sm outline-none">
+          <span className="text-sm font-semibold text-slate-200">
+            Backup snapshot
+          </span>
+          <select
+            value={backupId}
+            onChange={event => setBackupId(event.target.value)}
+            className="w-full rounded-2xl border border-white/10 bg-slate-900 px-4 py-3 text-sm outline-none">
             {backups.map(backup => (
               <option key={backup.id} value={backup.id}>
                 {backup.backupType} · {backup.createdAt}
@@ -51,8 +68,13 @@ export function TransferToDevicePanel({ backups, targetDevices, onTransfer }: Tr
         </label>
 
         <label className="space-y-2">
-          <span className="text-sm font-semibold text-slate-200">Target registered device</span>
-          <select value={targetDeviceId} onChange={event => setTargetDeviceId(event.target.value)} className="w-full rounded-2xl border border-white/10 bg-slate-900 px-4 py-3 text-sm outline-none">
+          <span className="text-sm font-semibold text-slate-200">
+            Target registered device
+          </span>
+          <select
+            value={targetDeviceId}
+            onChange={event => setTargetDeviceId(event.target.value)}
+            className="w-full rounded-2xl border border-white/10 bg-slate-900 px-4 py-3 text-sm outline-none">
             {targetDevices.map(device => (
               <option key={device.id} value={device.id}>
                 {device.name} · {device.type}
@@ -72,9 +94,8 @@ export function TransferToDevicePanel({ backups, targetDevices, onTransfer }: Tr
               setSubmitting(false);
             }
           }}
-          className="rounded-2xl bg-cyan-400 px-4 py-3 text-sm font-black text-slate-950 disabled:opacity-60"
-        >
-          {submitting ? "Transferring..." : "Transfer backup"}
+          className="rounded-2xl bg-cyan-400 px-4 py-3 text-sm font-black text-slate-950 disabled:opacity-60">
+          {submitting ? 'Transferring...' : 'Transfer backup'}
         </button>
       </div>
     </article>

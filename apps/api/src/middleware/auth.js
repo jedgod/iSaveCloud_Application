@@ -54,16 +54,24 @@ async function requireAuth(req, res, next) {
     }
 
     const decoded = verifyAccessToken(header.replace('Bearer ', ''));
+    await pool
+      .query("ALTER TABLE users ADD COLUMN IF NOT EXISTS card_on_file BOOLEAN DEFAULT false")
+      .catch(() => {});
     const result = await pool.query(
       `
         SELECT
           u.id,
           u.email,
           COALESCE(u.full_name, u.name, u.email) AS full_name,
-          COALESCE(u.subscription_status, 'trialing') AS subscription_status,
+          COALESCE(u.subscription_status, 'active') AS subscription_status,
+          u.trial_start,
           u.trial_end,
-          COALESCE(p.tier, 'BASIC') AS tier,
-          COALESCE(p.id, u.plan_id, 'basic_trial') AS plan_id
+          u.trial_started_at,
+          u.trial_expires_at,
+          u.revenuecat_customer_id,
+          COALESCE(u.card_on_file, false) AS card_on_file,
+          COALESCE(p.tier, 'FREE') AS tier,
+          COALESCE(p.id, u.plan_id, 'free') AS plan_id
         FROM users u
         LEFT JOIN plans p ON p.id = u.plan_id
         WHERE u.id::text = $1

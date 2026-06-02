@@ -46,6 +46,74 @@ async function initializeDatabase() {
     EXECUTE FUNCTION set_updated_at()
   `);
 
+  // Ensure core device tables exist before triggers, ALTERs, and indexes run.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS devices (
+      id TEXT PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      model TEXT,
+      imei TEXT,
+      "serialNumber" TEXT,
+      status TEXT NOT NULL DEFAULT 'OFFLINE',
+      "storageUsedGb" DOUBLE PRECISION NOT NULL DEFAULT 0,
+      "storageTotalGb" DOUBLE PRECISION NOT NULL DEFAULT 128,
+      "wipeProtectionEnabled" BOOLEAN NOT NULL DEFAULT TRUE,
+      "factoryResetProtectionEnabled" BOOLEAN NOT NULL DEFAULT TRUE,
+      "remoteLockEnabled" BOOLEAN NOT NULL DEFAULT TRUE,
+      "monitoringEnabled" BOOLEAN NOT NULL DEFAULT TRUE,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS device_commands (
+      id TEXT PRIMARY KEY,
+      "userId" TEXT,
+      "deviceId" TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+      command TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'QUEUED',
+      reason TEXT,
+      payload JSONB,
+      result JSONB,
+      "issuedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "sentAt" TIMESTAMP(3),
+      "acknowledgedAt" TIMESTAMP(3),
+      "completedAt" TIMESTAMP(3),
+      "failedAt" TIMESTAMP(3),
+      "expiresAt" TIMESTAMP(3),
+      "failureReason" TEXT
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS device_audit_logs (
+      id TEXT PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "deviceId" TEXT,
+      "commandId" TEXT,
+      action TEXT NOT NULL,
+      severity TEXT NOT NULL DEFAULT 'INFO',
+      metadata JSONB,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS device_heartbeats (
+      id TEXT PRIMARY KEY,
+      "deviceId" TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+      battery INTEGER,
+      gps JSONB,
+      rooted BOOLEAN,
+      charging BOOLEAN,
+      network TEXT,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
   await pool.query(`DROP TRIGGER IF EXISTS devices_set_updated_at ON devices`);
   await pool.query(`
     CREATE TRIGGER devices_set_updated_at

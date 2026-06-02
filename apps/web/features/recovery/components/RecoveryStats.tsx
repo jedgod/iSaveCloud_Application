@@ -1,7 +1,7 @@
-import { CloudDownload, Lock, RotateCcw, Shield, Users } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
+import {CloudDownload, Lock, RotateCcw, Shield, Users} from 'lucide-react';
+import {Card, CardContent} from '@/components/ui/card';
 
-export function RecoveryStats({ stats }: { stats: any }) {
+export function RecoveryStats({stats}: {stats: any}) {
   const getValue = (...candidates: Array<string>) => {
     for (const key of candidates) {
       const value = stats?.[key];
@@ -14,25 +14,70 @@ export function RecoveryStats({ stats }: { stats: any }) {
   };
 
   const items = [
-    { icon: Shield, label: "Open Cases", value: getValue("openCases", "open_cases"), helper: "View all cases ->", glow: "bg-blue-500/20 text-blue-300", helperClass: "text-cyan-300" },
-    { icon: Lock, label: "Lost Mode Active", value: getValue("lostModeActive", "lost_mode_active"), helper: "Devices protected", glow: "bg-emerald-500/20 text-emerald-300", helperClass: "text-slate-300" },
-    { icon: CloudDownload, label: "Backups Available", value: getValue("backupsAvailable", "backups_available"), helper: "Ready to download", glow: "bg-violet-500/20 text-violet-300", helperClass: "text-slate-300" },
-    { icon: RotateCcw, label: "Restore Jobs", value: getValue("restoreJobs", "restore_jobs"), helper: "In progress", glow: "bg-amber-500/20 text-amber-300", helperClass: "text-slate-300" },
-    { icon: Users, label: "Trusted Contacts", value: getValue("trustedContacts", "trusted_contacts"), helper: "Contacted", glow: "bg-yellow-500/20 text-yellow-300", helperClass: "text-slate-300" },
+    {
+      icon: Shield,
+      label: 'Open Cases',
+      value: getValue('openCases', 'open_cases'),
+      helper: 'View all cases ->',
+      glow: 'bg-blue-500/20 text-blue-300',
+      helperClass: 'text-cyan-300',
+    },
+    {
+      icon: Lock,
+      label: 'Lost Mode Active',
+      value: getValue('lostModeActive', 'lost_mode_active'),
+      helper: 'Devices protected',
+      glow: 'bg-emerald-500/20 text-emerald-300',
+      helperClass: 'text-slate-300',
+    },
+    {
+      icon: CloudDownload,
+      label: 'Backups Available',
+      value: getValue('backupsAvailable', 'backups_available'),
+      helper: 'Ready to download',
+      glow: 'bg-violet-500/20 text-violet-300',
+      helperClass: 'text-slate-300',
+    },
+    {
+      icon: RotateCcw,
+      label: 'Restore Jobs',
+      value: getValue('restoreJobs', 'restore_jobs'),
+      helper: 'In progress',
+      glow: 'bg-amber-500/20 text-amber-300',
+      helperClass: 'text-slate-300',
+    },
+    {
+      icon: Users,
+      label: 'Trusted Contacts',
+      value: getValue('trustedContacts', 'trusted_contacts'),
+      helper: 'Contacted',
+      glow: 'bg-yellow-500/20 text-yellow-300',
+      helperClass: 'text-slate-300',
+    },
   ];
 
   return (
     <section className="grid gap-3 xl:grid-cols-5">
-      {items.map(({ icon: Icon, ...item }) => (
-        <Card key={item.label} className="border-slate-800/90 bg-linear-to-br from-[#0d1f40] to-[#0a1633] text-white shadow-[0_0_0_1px_rgba(15,23,42,0.6),inset_0_1px_0_rgba(148,163,184,0.08)]">
+      {items.map(({icon: Icon, ...item}) => (
+        <Card
+          key={item.label}
+          className="border-slate-800/90 bg-linear-to-br from-[#0d1f40] to-[#0a1633] text-white shadow-[0_0_0_1px_rgba(15,23,42,0.6),inset_0_1px_0_rgba(148,163,184,0.08)]">
           <CardContent className="grid min-h-28 grid-cols-[46px_minmax(0,1fr)] items-start gap-3 px-5 pb-4 pt-5">
-            <div className={`mt-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${item.glow}`}>
+            <div
+              className={`mt-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${item.glow}`}>
               <Icon className="h-4 w-4" />
             </div>
             <div className="flex min-h-20 min-w-0 flex-col">
-              <p className="text-[13px] leading-tight text-slate-100">{item.label}</p>
-              <h3 className="mt-1 text-[34px] font-black leading-none text-white">{item.value}</h3>
-              <p className={`mt-auto pt-1.5 text-[12px] leading-snug ${item.helperClass}`}>{item.helper}</p>
+              <p className="text-[13px] leading-tight text-slate-100">
+                {item.label}
+              </p>
+              <h3 className="mt-1 text-[34px] font-black leading-none text-white">
+                {item.value}
+              </h3>
+              <p
+                className={`mt-auto pt-1.5 text-[12px] leading-snug ${item.helperClass}`}>
+                {item.helper}
+              </p>
             </div>
           </CardContent>
         </Card>

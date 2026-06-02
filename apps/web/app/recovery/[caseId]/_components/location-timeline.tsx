@@ -1,7 +1,7 @@
-import { MapPin } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { EmptyState, InfoBox } from './shared-helpers';
+import {MapPin} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Card, CardContent} from '@/components/ui/card';
+import {EmptyState, InfoBox} from './shared-helpers';
 
 type LocationItem = {
   id: string;
@@ -32,18 +32,29 @@ export function LocationTimeline({
             <MapPin className="h-5 w-5 text-cyan-300" />
             <div>
               <p className="text-lg font-bold text-white">Location Timeline</p>
-              <p className="text-sm text-slate-100">Live GPS/network route history with latest point diagnostics.</p>
+              <p className="text-sm text-slate-100">
+                Live GPS/network route history with latest point diagnostics.
+              </p>
             </div>
           </div>
-          <Button variant="outline" className="border-cyan-500/40 bg-slate-950 text-cyan-200 hover:bg-slate-900" onClick={onLiveTracking}>
+          <Button
+            variant="outline"
+            className="border-cyan-500/40 bg-slate-950 text-cyan-200 hover:bg-slate-900"
+            onClick={onLiveTracking}>
             Live Tracking
           </Button>
         </div>
 
         <div className="grid gap-3 md:grid-cols-4">
           <InfoBox label="Address" value={latest?.address ?? 'Unknown'} />
-          <InfoBox label="Accuracy" value={latest?.accuracy ? `${latest.accuracy}m` : 'N/A'} />
-          <InfoBox label="Battery" value={latest?.battery != null ? `${latest.battery}%` : 'N/A'} />
+          <InfoBox
+            label="Accuracy"
+            value={latest?.accuracy ? `${latest.accuracy}m` : 'N/A'}
+          />
+          <InfoBox
+            label="Battery"
+            value={latest?.battery != null ? `${latest.battery}%` : 'N/A'}
+          />
           <InfoBox label="Network" value={latest?.network ?? 'N/A'} />
         </div>
 
@@ -51,11 +62,19 @@ export function LocationTimeline({
           <EmptyState text="No location points available for this case." />
         ) : (
           <div className="space-y-3">
-            {locations.map((loc) => (
-              <div key={loc.id} className="rounded-xl border border-slate-600 bg-slate-950 p-4">
-                <p className="text-sm font-semibold text-white">{loc.address ?? 'Unknown address'}</p>
-                <p className="text-xs text-slate-100">Lat: {loc.latitude} / Lng: {loc.longitude}</p>
-                <p className="mt-2 text-xs text-slate-300">{new Date(loc.createdAt).toLocaleString()}</p>
+            {locations.map(loc => (
+              <div
+                key={loc.id}
+                className="rounded-xl border border-slate-600 bg-slate-950 p-4">
+                <p className="text-sm font-semibold text-white">
+                  {loc.address ?? 'Unknown address'}
+                </p>
+                <p className="text-xs text-slate-100">
+                  Lat: {loc.latitude} / Lng: {loc.longitude}
+                </p>
+                <p className="mt-2 text-xs text-slate-300">
+                  {new Date(loc.createdAt).toLocaleString()}
+                </p>
               </div>
             ))}
           </div>

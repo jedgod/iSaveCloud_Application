@@ -1,6 +1,4 @@
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ??
-  '/api';
+const API_BASE = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ?? '/api';
 
 export function policeReportUrl(caseId: string) {
   return `${API_BASE}/recovery-cases/${caseId}/police-report`;

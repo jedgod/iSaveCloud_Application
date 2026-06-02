@@ -1,11 +1,20 @@
-import { authSessionStore } from '@/lib/auth-client';
-import { buildLiveApiUrl, buildLiveEventStreamUrl, getCurrentUserId } from '@/lib/live-api-client';
+import {authSessionStore} from '@/lib/auth-client';
+import {
+  buildLiveApiUrl,
+  buildLiveEventStreamUrl,
+  getCurrentUserId,
+  getLiveAccessToken,
+} from '@/lib/live-api-client';
 
 function getAccessToken(): string | null {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined') {
+    return null;
+  }
   const sessionToken = authSessionStore.read()?.accessToken;
-  if (sessionToken) return sessionToken;
-  return localStorage.getItem('accessToken');
+  if (sessionToken) {
+    return sessionToken;
+  }
+  return getLiveAccessToken();
 }
 
 export async function apiGet<T>(path: string): Promise<T> {
@@ -17,7 +26,7 @@ export async function apiGet<T>(path: string): Promise<T> {
     headers: {
       'Content-Type': 'application/json',
       'x-user-id': userId,
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(token ? {Authorization: `Bearer ${token}`} : {}),
     },
   });
 
@@ -33,10 +42,12 @@ export function subscribeCaseLive(
   onMessage: (data: unknown) => void,
 ): () => void {
   const userId = getCurrentUserId();
-  const url = buildLiveEventStreamUrl(`/recovery/cases/${caseId}/live`, { userId });
+  const url = buildLiveEventStreamUrl(`/recovery/cases/${caseId}/live`, {
+    userId,
+  });
   const source = new EventSource(url);
 
-  source.onmessage = (event) => {
+  source.onmessage = event => {
     try {
       onMessage(JSON.parse(event.data));
     } catch {

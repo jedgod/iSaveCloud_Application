@@ -7,6 +7,8 @@ const { execFile } = require('child_process');
 const path = require('path');
 const os = require('os');
 const { promisify } = require('util');
+const { pool } = require('../db');
+const { resolveUserId: resolveRequestUserId } = require('../lib/request-user');
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -129,6 +131,34 @@ function resolveActor(req, body = {}) {
   };
 }
 
+function resolveUserId(req, body = {}) {
+  return resolveRequestUserId(req, { body });
+}
+
+function normalizePlanId(planId) {
+  const normalized = String(planId || '').toLowerCase();
+  if (normalized === 'enterprise') return 'enterprise';
+  if (normalized === 'pro' || normalized === 'professional') return 'pro';
+  if (normalized === 'basic' || normalized === 'personal') return 'basic';
+  if (normalized === 'trial' || normalized === 'basic_trial') return 'free';
+  return 'free';
+}
+
+async function loadStorageLimitGb(userId) {
+  try {
+    const result = await pool.query(
+      'SELECT plan_id, storage_limit_gb FROM users WHERE id::text = $1 LIMIT 1',
+      [String(userId)]
+    );
+    const row = result.rows[0] || {};
+    const planId = normalizePlanId(row.plan_id);
+    const defaultLimit = planId === 'enterprise' ? 110 : planId === 'pro' ? 20 : planId === 'basic' ? 10 : 3;
+    return Number(row.storage_limit_gb ?? defaultLimit);
+  } catch {
+    return 3;
+  }
+}
+
 router.get('/secure-files', async (req, res) => {
   try {
     const q = req.query.q ? String(req.query.q) : undefined;
@@ -207,11 +237,33 @@ router.get('/secure-files/summary', async (_req, res) => {
 router.post('/secure-files/upload', async (req, res) => {
   try {
     const body = req.body || {};
+    const userId = resolveUserId(req, body);
     const fileName = String(body.name || 'unnamed-file.bin');
     const checksum = checksumFor(fileName);
     const storageKey = `secure-files/${checksum}`;
     const contentBase64 = body.contentBase64 ? String(body.contentBase64) : '';
     const sizeBytes = Number(body.sizeBytes || 0);
+
+    const storageLimitGb = await loadStorageLimitGb(userId);
+    const usedAggregate = await prisma.secureFile.aggregate({
+      where: {
+        ownerName: userId,
+        status: 'ACTIVE',
+      },
+      _sum: { sizeBytes: true },
+    });
+    const usedBytes = Number(usedAggregate?._sum?.sizeBytes || 0);
+    const projectedGb = (usedBytes + Math.max(sizeBytes, 0)) / (1024 * 1024 * 1024);
+
+    if (projectedGb > storageLimitGb) {
+      return res.status(402).json({
+        error: 'Storage limit exceeded',
+        upgradeRequired: true,
+        requiredPlan: 'basic',
+        currentUsageGb: Number((usedBytes / (1024 * 1024 * 1024)).toFixed(4)),
+        limitGb: storageLimitGb,
+      });
+    }
 
     if (contentBase64) {
       await writeSecureFile(storageKey, contentBase64);
@@ -227,7 +279,7 @@ router.post('/secure-files/upload', async (req, res) => {
         folder: String(body.folder || 'Evidence'),
         mimeType: String(body.mimeType || 'application/octet-stream'),
         sizeBytes,
-        ownerName: String(body.ownerName || 'Jerry Coffie'),
+        ownerName: String(body.ownerName || userId),
         sensitivity: String(body.sensitivity || 'PRIVATE'),
         encrypted: true,
         scanned: true,

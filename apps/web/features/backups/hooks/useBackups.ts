@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import {useEffect, useState} from 'react';
 import {
   backupApi,
   type BackupType,
@@ -18,7 +18,12 @@ export function useBackups(deviceId?: string) {
     totalGb: number;
   } | null>(null);
   const [jobs, setJobs] = useState<
-    Array<{ id: string; backupType: BackupType; status: string; progress: number }>
+    Array<{
+      id: string;
+      backupType: BackupType;
+      status: string;
+      progress: number;
+    }>
   >([]);
   const [loading, setLoading] = useState(true);
 
@@ -65,6 +70,7 @@ export function useBackups(deviceId?: string) {
 
   useEffect(() => {
     void refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deviceId]);
 
   return {
