@@ -6,14 +6,16 @@ const workspaceRoot = path.resolve(projectRoot, '../../..');
 
 const config = getDefaultConfig(projectRoot);
 
-config.watchFolders = [
-  path.resolve(workspaceRoot, 'packages/shared'),
-  path.resolve(workspaceRoot, 'packages/ui'),
-];
-
+config.watchFolders = [];
 config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
   path.resolve(workspaceRoot, 'node_modules'),
 ];
+config.resolver.disableHierarchicalLookup = true;
+config.resolver.extraNodeModules = {
+  expo: path.resolve(workspaceRoot, 'node_modules/expo'),
+  react: path.resolve(projectRoot, 'node_modules/react'),
+  'react-native': path.resolve(projectRoot, 'node_modules/react-native'),
+};
 
 module.exports = config;
