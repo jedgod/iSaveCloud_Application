@@ -30,3 +30,72 @@ textarea {
 .leaflet-bottom {
   z-index: 10;
 }
+
+.isavecloud-map-marker {
+  background: transparent;
+  border: 0;
+}
+
+.isavecloud-map-marker span {
+  position: relative;
+  display: block;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--marker-color) 18%, white);
+  border: 2px solid #ffffff;
+  box-shadow:
+    0 8px 18px rgb(15 23 42 / 0.22),
+    0 0 0 6px color-mix(in srgb, var(--marker-color) 18%, transparent);
+}
+
+.isavecloud-map-marker span::after {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border-radius: inherit;
+  border: 1px solid color-mix(in srgb, var(--marker-color) 45%, transparent);
+}
+
+.isavecloud-map-marker i {
+  position: absolute;
+  inset: 7px;
+  display: block;
+  border-radius: inherit;
+  background: var(--marker-color);
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.75);
+}
+
+.leaflet-container {
+  background: #dce9f2;
+  font-family: inherit;
+}
+
+.isavecloud-world-map .leaflet-container {
+  background: #9fc7d3;
+}
+
+.isavecloud-world-map .leaflet-tile {
+  background: transparent;
+  filter: saturate(1.28) contrast(1.08) brightness(0.98);
+}
+
+.isavecloud-world-map .leaflet-control-zoom {
+  border: 0;
+  box-shadow: 0 10px 24px rgb(15 23 42 / 0.18);
+}
+
+.isavecloud-world-map .leaflet-control-zoom a {
+  border-color: #cbd5e1;
+  background: #ffffff;
+  color: #020617;
+  font-weight: 800;
+}
+
+.isavecloud-world-map .leaflet-control-attribution {
+  display: none;
+}
+
+.leaflet-control-zoom a {
+  color: #0f172a;
+}

@@ -22,6 +22,8 @@ const pool = new Pool({
 
 async function initializeDatabase() {
   // Runtime compatibility bootstrap for the Prisma camelCase schema.
+  await pool.query(`CREATE EXTENSION IF NOT EXISTS pgcrypto`);
+
   await pool.query(`
     CREATE OR REPLACE FUNCTION set_updated_at()
     RETURNS TRIGGER AS $$
@@ -66,6 +68,71 @@ async function initializeDatabase() {
       "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
       "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
     )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS device_catalog (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      device_type TEXT NOT NULL,
+      brand TEXT NOT NULL,
+      model TEXT NOT NULL,
+      model_number TEXT,
+      tac_prefix TEXT,
+      os_family TEXT,
+      image_url TEXT NOT NULL,
+      created_at TIMESTAMP DEFAULT now()
+    )
+  `);
+
+  await pool.query(`
+    ALTER TABLE devices
+    ADD COLUMN IF NOT EXISTS registration_source TEXT DEFAULT 'manual',
+    ADD COLUMN IF NOT EXISTS brand TEXT,
+    ADD COLUMN IF NOT EXISTS model_number TEXT,
+    ADD COLUMN IF NOT EXISTS serial_number_encrypted TEXT,
+    ADD COLUMN IF NOT EXISTS imei_encrypted TEXT,
+    ADD COLUMN IF NOT EXISTS imei_hash TEXT,
+    ADD COLUMN IF NOT EXISTS os_family TEXT,
+    ADD COLUMN IF NOT EXISTS os_version TEXT,
+    ADD COLUMN IF NOT EXISTS storage_capacity TEXT,
+    ADD COLUMN IF NOT EXISTS color TEXT,
+    ADD COLUMN IF NOT EXISTS device_image_url TEXT,
+    ADD COLUMN IF NOT EXISTS custom_image_url TEXT,
+    ADD COLUMN IF NOT EXISTS trust_status TEXT DEFAULT 'pending'
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_device_catalog_model_number
+      ON device_catalog (model_number)
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_device_catalog_tac_prefix
+      ON device_catalog (tac_prefix)
+  `);
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_device_catalog_seed_identity
+      ON device_catalog (
+        lower(device_type),
+        lower(brand),
+        lower(model),
+        COALESCE(lower(model_number), ''),
+        COALESCE(tac_prefix, ''),
+        COALESCE(lower(os_family), '')
+      )
+  `);
+
+  await pool.query(`
+    INSERT INTO device_catalog (
+      device_type, brand, model, model_number, tac_prefix, os_family, image_url
+    )
+    VALUES
+      ('phone', 'Apple', 'iPhone 14', 'A2649', '35912345', 'iOS', '/devices/generic-phone.svg'),
+      ('phone', 'Apple', 'iPhone 14', 'A2882', NULL, 'iOS', '/devices/generic-phone.svg'),
+      ('phone', 'Samsung', 'Galaxy S24', 'SM-S921U', NULL, 'Android', '/devices/generic-phone.svg'),
+      ('tablet', 'Apple', 'iPad Pro', 'A2436', NULL, 'iPadOS', '/devices/generic-phone.svg'),
+      ('laptop', 'Apple', 'MacBook Pro', NULL, NULL, 'macOS', '/devices/generic-computer.svg'),
+      ('desktop', 'Windows', 'Desktop Computer', NULL, NULL, 'Windows', '/devices/generic-computer.svg')
+    ON CONFLICT DO NOTHING
   `);
 
   await pool.query(`

@@ -24,9 +24,6 @@ import {loginWithPreference, sessionStore} from '../../lib/auth';
 
 type LocaleCode = 'en' | 'fr' | 'es' | 'pt' | 'de';
 
-const DEMO_EMAIL = 'jwonder@isavecloud.com';
-const DEMO_PASSWORD = 'Etikese86';
-
 const languageOptions: Array<{code: LocaleCode; label: string}> = [
   {code: 'en', label: 'English'},
   {code: 'fr', label: 'Francais'},
@@ -168,36 +165,6 @@ function LoginPageContent() {
       );
     } catch (error) {
       setAuthStatus(error instanceof Error ? error.message : 'Sign in failed.');
-      setIsSigningIn(false);
-    }
-  };
-
-  const handleDemoSignIn = async () => {
-    if (isSigningIn) {
-      return;
-    }
-
-    try {
-      setIsSigningIn(true);
-      setEmail(DEMO_EMAIL);
-      setPassword(DEMO_PASSWORD);
-      setRememberMe(true);
-      setAuthStatus('Signing in with demo account...');
-      const session = await loginWithPreference(
-        DEMO_EMAIL,
-        DEMO_PASSWORD,
-        true,
-      );
-      sessionStore.save(session, 'local');
-      setAuthStatus('Demo sign in successful. Redirecting to dashboard...');
-      router.replace(
-        redirectTo ||
-          getDashboardRouteForPlan(session.user?.plan || session.user?.planId),
-      );
-    } catch (error) {
-      setAuthStatus(
-        error instanceof Error ? error.message : 'Demo sign in failed.',
-      );
       setIsSigningIn(false);
     }
   };
@@ -512,18 +479,6 @@ function LoginPageContent() {
                     {isSigningIn ? 'Signing In...' : t.signIn}
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={handleDemoSignIn}
-                    disabled={isSigningIn}
-                    className={`flex w-full items-center justify-center gap-2.5 rounded-none border py-3.5 text-sm font-semibold ${
-                      isDarkMode
-                        ? 'border-blue-500/50 bg-blue-500/10 text-blue-100 hover:bg-blue-500/20'
-                        : 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
-                    }`}>
-                    <ShieldCheck size={18} />
-                    Use Demo Account
-                  </button>
                 </form>
 
                 {authStatus ? (

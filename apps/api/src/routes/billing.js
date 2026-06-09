@@ -8,6 +8,7 @@ const { formatRegionalPrice, getPricingRegion } = require('../services/geo-prici
 const { revenueCatService } = require('../services/revenuecat.service');
 const { resolveUserId } = require('../lib/request-user');
 const { buildPaymentActivationUrl } = require('../lib/trial-access');
+const { signAccessToken, verifyAccessToken } = require('../middleware/auth');
 
 const router = Router();
 
@@ -97,6 +98,33 @@ function getPlanLimits(planId) {
   }
 
   return { storageLimitGb: 3, maxDevices: 1 };
+}
+
+function getPlanTier(planId) {
+  if (planId === 'enterprise') return 'ENTERPRISE';
+  if (planId === 'pro') return 'PRO';
+  if (planId === 'basic') return 'BASIC';
+  return 'FREE';
+}
+
+function getPlanName(planId) {
+  if (planId === 'enterprise') return 'Enterprise';
+  if (planId === 'pro') return 'Pro';
+  if (planId === 'basic') return 'Basic';
+  return 'Free';
+}
+
+function getAuthPayload(req) {
+  const header = String(req.headers.authorization || '');
+  if (!header.startsWith('Bearer ')) {
+    return null;
+  }
+
+  try {
+    return verifyAccessToken(header.replace('Bearer ', ''));
+  } catch {
+    return null;
+  }
 }
 
 function normalizeBillingPlanRow(plan) {
@@ -249,6 +277,141 @@ router.post('/billing/payment-activation', async (req, res, next) => {
     const planId = req.body?.planId || req.query?.planId || 'basic';
     const result = await createCheckoutForPlan(req, planId, req.body?.email);
     res.status(result.status).json(result.body);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/billing/confirm-payment', async (req, res, next) => {
+  try {
+    const resolvedPlanId = normalizePlanId(req.body?.planId || 'pro');
+    const plan = getCanonicalPlanRecord(resolvedPlanId);
+    if (!plan || resolvedPlanId === 'free') {
+      res.status(400).json({ error: 'A paid plan is required.' });
+      return;
+    }
+
+    const authPayload = getAuthPayload(req);
+    const userId = String(authPayload?.sub || getUserId(req) || 'local-demo-user');
+    const email = String(authPayload?.email || req.body?.email || 'jwonder@isavecloud.com');
+    const tier = getPlanTier(resolvedPlanId);
+    const limits = getPlanLimits(resolvedPlanId);
+
+    const updateUserResult = await tryQuery(
+      `
+        UPDATE users
+        SET plan = $1,
+            plan_id = $1,
+            subscription_status = 'active',
+            card_on_file = true,
+            storage_limit_gb = $2,
+            max_devices = $3,
+            updated_at = now()
+        WHERE id::text = $4
+      `,
+      [resolvedPlanId, limits.storageLimitGb, limits.maxDevices, userId],
+    );
+
+    if (!updateUserResult || updateUserResult.rowCount === 0) {
+      await tryQuery(
+        `
+          INSERT INTO users (
+            id,
+            email,
+            name,
+            full_name,
+            role,
+            plan,
+            plan_id,
+            subscription_status,
+            card_on_file,
+            storage_limit_gb,
+            max_devices,
+            email_verified,
+            "createdAt",
+            "updatedAt"
+          )
+          VALUES ($1,$2,$3,$3,'user',$4,$4,'active',true,$5,$6,true,now(),now())
+        `,
+        [
+          userId,
+          email,
+          email === 'jwonder@isavecloud.com' ? 'Jerry Wonder' : email.split('@')[0],
+          resolvedPlanId,
+          limits.storageLimitGb,
+          limits.maxDevices,
+        ],
+      );
+    }
+
+    await tryQuery(
+      `
+        INSERT INTO subscriptions (
+          id,
+          user_id,
+          plan_id,
+          provider,
+          provider_customer_id,
+          provider_subscription_id,
+          status,
+          current_period_start,
+          current_period_end
+        )
+        VALUES ($1,$2,$3,'demo-payment',$2,$4,'active',now(),now() + interval '1 month')
+      `,
+      [`sub_${crypto.randomUUID()}`, userId, resolvedPlanId, `demo_${crypto.randomUUID()}`],
+    );
+
+    await logBillingEvent({
+      userId,
+      category: 'billing',
+      action: 'PAYMENT_CONFIRMED',
+      planId: resolvedPlanId,
+      provider: 'demo-payment',
+      status: 'success',
+      ipAddress: req.ip,
+      metadata: { planId: resolvedPlanId },
+    });
+
+    const accessToken = signAccessToken({
+      sub: userId,
+      email,
+      planId: resolvedPlanId,
+      tier,
+    });
+
+    res.json({
+      ok: true,
+      accessToken,
+      token: accessToken,
+      refreshToken: `pay_${crypto.randomUUID()}`,
+      redirectTo: '/dashboard',
+      subscription: {
+        planId: resolvedPlanId,
+        status: 'active',
+        provider: 'demo-payment',
+      },
+      user: {
+        id: userId,
+        userId,
+        name: email === 'jwonder@isavecloud.com' ? 'Jerry Wonder' : email.split('@')[0],
+        fullName: email === 'jwonder@isavecloud.com' ? 'Jerry Wonder' : email.split('@')[0],
+        email,
+        role: 'user',
+        plan: resolvedPlanId,
+        planId: resolvedPlanId,
+        tier,
+        planName: getPlanName(resolvedPlanId),
+        subscriptionStatus: 'active',
+        cardOnFile: true,
+        limits: {
+          storageGb: limits.storageLimitGb,
+          devices: limits.maxDevices,
+          recoveryCases: plan.recoveryCasesLimit,
+          evidenceExport: plan.evidenceExportTier,
+        },
+      },
+    });
   } catch (error) {
     next(error);
   }

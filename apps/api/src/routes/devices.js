@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const EventEmitter = require('events');
 const { pool } = require('../db');
 const { resolveUserId } = require('../lib/request-user');
+const { verifyAccessToken } = require('../middleware/auth');
 
 const router = Router();
 let compatibilityEnsured = false;
@@ -38,14 +39,47 @@ function normalizePlanId(planId) {
   return 'free';
 }
 
-async function loadUserLimits(client, userId) {
+function getAuthContext(req) {
+  const header = String(req.headers?.authorization || '');
+  if (!header.startsWith('Bearer ')) {
+    return {};
+  }
+
+  try {
+    return verifyAccessToken(header.slice('Bearer '.length));
+  } catch {
+    return {};
+  }
+}
+
+async function ensureUserForDeviceRegistration(client, req, userId) {
+  const auth = getAuthContext(req);
+  const planId = normalizePlanId(auth.planId || auth.plan || auth.tier || 'free');
+  const email = `${String(userId).replace(/[^a-z0-9._-]/gi, '-')}@isavecloud.local`;
+  const name = String(auth.email || '').toLowerCase() === 'jwonder@isavecloud.com' ? 'Jerry Wonder' : 'Device Owner';
+  await client.query(
+    `
+      INSERT INTO users (id, email, name, "createdAt")
+      VALUES ($1, $2, $3, NOW())
+      ON CONFLICT (id)
+      DO UPDATE SET
+        email = EXCLUDED.email,
+        name = COALESCE(users.name, EXCLUDED.name)
+    `,
+    [String(userId), email, name],
+  );
+
+  return planId;
+}
+
+async function loadUserLimits(client, userId, planHint = null) {
   const userResult = await client.query(
     'SELECT plan_id, max_devices, storage_limit_gb, subscription_status FROM users WHERE id::text = $1 LIMIT 1',
     [String(userId)]
   );
 
   const user = userResult.rows[0] || {};
-  const planId = normalizePlanId(user.plan_id);
+  const planId = normalizePlanId(planHint || user.plan_id);
 
   return {
     planId,
@@ -61,6 +95,36 @@ function createId() {
   return crypto.randomUUID();
 }
 
+function emptyToNull(value) {
+  const text = String(value || '').trim();
+  return text ? text : null;
+}
+
+function hashIdentifier(value) {
+  const text = emptyToNull(value);
+  return text ? crypto.createHash('sha256').update(text).digest('hex') : null;
+}
+
+function protectIdentifierForDemo(value) {
+  const text = emptyToNull(value);
+  return text ? Buffer.from(text, 'utf8').toString('base64') : null;
+}
+
+function normalizeCatalogDevice(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    deviceType: row.device_type,
+    brand: row.brand,
+    model: row.model,
+    modelNumber: row.model_number || undefined,
+    tacPrefix: row.tac_prefix || undefined,
+    osFamily: row.os_family || undefined,
+    imageUrl: row.image_url,
+    createdAt: row.created_at ? row.created_at.toISOString() : undefined,
+  };
+}
+
 function mapDevice(row) {
   return {
     id: row.id,
@@ -68,8 +132,19 @@ function mapDevice(row) {
     name: row.name,
     type: row.type,
     model: row.model || undefined,
+    registrationSource: row.registration_source || undefined,
+    brand: row.brand || undefined,
+    modelNumber: row.model_number || undefined,
     serialNumber: row.serialNumber || undefined,
     imei: row.imei || undefined,
+    imeiHash: row.imei_hash || undefined,
+    osFamily: row.os_family || undefined,
+    osVersion: row.os_version || undefined,
+    storageCapacity: row.storage_capacity || undefined,
+    color: row.color || undefined,
+    deviceImageUrl: row.device_image_url || undefined,
+    customImageUrl: row.custom_image_url || undefined,
+    trustStatus: row.trust_status || undefined,
     status: row.status,
     storageUsedGb: row.storageUsedGb,
     storageTotalGb: row.storageTotalGb,
@@ -315,6 +390,70 @@ router.get('/devices', async (req, res) => {
   }
 });
 
+router.post('/devices/lookup', async (req, res) => {
+  const deviceType = emptyToNull(req.body?.deviceType || req.body?.type);
+  const brand = emptyToNull(req.body?.brand);
+  const model = emptyToNull(req.body?.model);
+  const modelNumber = emptyToNull(req.body?.modelNumber);
+  const imei = emptyToNull(req.body?.imei);
+  const osFamily = emptyToNull(req.body?.osFamily);
+  const tacPrefix = imei ? imei.replace(/\D/g, '').slice(0, 8) : null;
+
+  try {
+    const result = await pool.query(
+      `
+        SELECT *
+        FROM device_catalog
+        WHERE
+          ($1::text IS NOT NULL AND lower(model_number) = lower($1))
+          OR ($2::text IS NOT NULL AND tac_prefix = $2)
+          OR (
+            $3::text IS NOT NULL
+            AND $4::text IS NOT NULL
+            AND lower(brand) = lower($3)
+            AND lower(model) ILIKE lower($4)
+          )
+          OR (
+            $5::text IS NOT NULL
+            AND $6::text IS NOT NULL
+            AND $4::text IS NOT NULL
+            AND lower(device_type) = lower($5)
+            AND lower(os_family) = lower($6)
+            AND lower(model) ILIKE lower($4)
+          )
+        LIMIT 1
+      `,
+      [
+        modelNumber,
+        tacPrefix,
+        brand,
+        model ? `%${model}%` : null,
+        deviceType,
+        osFamily,
+      ],
+    );
+
+    const device = normalizeCatalogDevice(result.rows[0]);
+    if (!device) {
+      return res.json({
+        matched: false,
+        imageUrl:
+          /laptop|desktop|computer/i.test(deviceType || '')
+            ? '/devices/generic-computer.svg'
+            : '/devices/generic-phone.svg',
+      });
+    }
+
+    res.json({
+      matched: true,
+      device,
+      imageUrl: device.imageUrl,
+    });
+  } catch (error) {
+    res.status(500).json({error: error.message || 'Unable to lookup device'});
+  }
+});
+
 router.post('/devices', async (req, res) => {
   const name = String(req.body?.name || '').trim();
   const type = String(req.body?.type || '').trim().toUpperCase();
@@ -322,6 +461,16 @@ router.post('/devices', async (req, res) => {
   const serialNumber = String(req.body?.serialNumber || '').trim() || null;
   const imei = String(req.body?.imei || '').trim() || null;
   const storageTotalGb = Number(req.body?.storageTotalGb || 128);
+  const registrationSource = emptyToNull(req.body?.registrationSource) || 'manual';
+  const brand = emptyToNull(req.body?.brand);
+  const modelNumber = emptyToNull(req.body?.modelNumber);
+  const osFamily = emptyToNull(req.body?.osFamily);
+  const osVersion = emptyToNull(req.body?.osVersion);
+  const storageCapacity = emptyToNull(req.body?.storageCapacity);
+  const color = emptyToNull(req.body?.color);
+  const deviceImageUrl = emptyToNull(req.body?.deviceImageUrl);
+  const customImageUrl = emptyToNull(req.body?.customImageUrl);
+  const trustStatus = emptyToNull(req.body?.trustStatus) || 'pending';
 
   if (!name) {
     res.status(400).json({ error: 'Device name is required' });
@@ -337,7 +486,8 @@ router.post('/devices', async (req, res) => {
   try {
     await client.query('BEGIN');
     const userId = getUserId(req);
-    const userLimits = await loadUserLimits(client, userId);
+    const planHint = await ensureUserForDeviceRegistration(client, req, userId);
+    const userLimits = await loadUserLimits(client, userId, planHint);
     if (userLimits.maxDevices != null) {
       const currentCountResult = await client.query('SELECT COUNT(*)::int AS count FROM devices WHERE "userId" = $1', [userId]);
       const currentCount = Number(currentCountResult.rows[0]?.count || 0);
@@ -357,19 +507,51 @@ router.post('/devices', async (req, res) => {
     const created = await client.query(
       `
         INSERT INTO devices (
-          id, "userId", name, type, model, "serialNumber", imei, "storageTotalGb", "updatedAt"
+          id, "userId", name, type, model, "serialNumber", imei,
+          "storageTotalGb", registration_source, brand, model_number,
+          serial_number_encrypted, imei_encrypted, imei_hash, os_family,
+          os_version, storage_capacity, color, device_image_url, custom_image_url,
+          trust_status, "updatedAt"
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+        VALUES (
+          $1, $2, $3, $4, $5, $6, $7,
+          $8, $9, $10, $11,
+          $12, $13, $14, $15,
+          $16, $17, $18, $19, $20,
+          $21, NOW()
+        )
         RETURNING *
       `,
-      [createId(), userId, name, type, model, serialNumber, imei, Number.isFinite(storageTotalGb) ? storageTotalGb : 128]
+      [
+        createId(),
+        userId,
+        name,
+        type,
+        model,
+        serialNumber,
+        imei,
+        Number.isFinite(storageTotalGb) ? storageTotalGb : 128,
+        registrationSource,
+        brand,
+        modelNumber,
+        protectIdentifierForDemo(serialNumber),
+        protectIdentifierForDemo(imei),
+        hashIdentifier(imei),
+        osFamily,
+        osVersion,
+        storageCapacity,
+        color,
+        deviceImageUrl,
+        customImageUrl,
+        trustStatus,
+      ]
     );
 
     await insertAuditLog(client, {
       userId: getUserId(req),
       deviceId: created.rows[0].id,
       action: 'DEVICE_REGISTERED',
-      metadata: { name, type, model },
+      metadata: { name, type, model, registrationSource, brand, modelNumber },
     });
 
     await client.query('COMMIT');

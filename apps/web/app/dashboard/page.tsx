@@ -127,7 +127,7 @@ const DeviceMap = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="grid h-105 place-items-center rounded-b-2xl bg-slate-900 text-sm text-slate-300">
+      <div className="grid h-[420px] place-items-center rounded-b-2xl bg-slate-900 text-sm text-slate-300">
         Loading map...
       </div>
     ),
@@ -605,9 +605,11 @@ export default function DashboardPage(): React.JSX.Element {
             <div
               id="location-list"
               className={`border-t border-white/10 transition-all duration-300 ${
-                showAllLocations ? 'max-h-105 opacity-100' : 'max-h-0 opacity-0'
+                showAllLocations
+                  ? 'max-h-[420px] opacity-100'
+                  : 'max-h-0 opacity-0'
               }`}>
-              <div className="max-h-105 overflow-y-auto">
+              <div className="max-h-[420px] overflow-y-auto">
                 {visibleDevices.map((device, index) => (
                   <div
                     key={device.id}

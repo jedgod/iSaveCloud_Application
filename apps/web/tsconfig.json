@@ -38,17 +38,20 @@
     "node_modules/.cache/next-runtime-dev-12904/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-14572/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-1480/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-16024/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-18284/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-19576/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-20564/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-24904/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-2524/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-29360/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-34452/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-34620/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-35396/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-35740/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-7824/types/**/*.ts",
     "node_modules/.cache/next-runtime/types/**/*.ts",
-    "node_modules/.cache/next-runtime-dev-7824/types/**/*.ts"
+    "node_modules/.cache/next-runtime-dev-17092/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

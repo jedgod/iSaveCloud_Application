@@ -1,0 +1,179 @@
+const {Router} = require('express');
+const crypto = require('crypto');
+const fs = require('fs/promises');
+const path = require('path');
+const {pool} = require('../db');
+const {resolveUserId} = require('../lib/request-user');
+
+const router = Router();
+
+const UPLOAD_ROOT =
+  process.env.REGISTRATION_UPLOAD_ROOT ||
+  path.resolve(__dirname, '../../../..', 'data_upload_c-tainer');
+
+const MIME_EXTENSIONS = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/bmp': '.bmp',
+  'image/tiff': '.tiff',
+  'application/pdf': '.pdf',
+};
+
+function parseDataUrl(dataUrl) {
+  const match = String(dataUrl || '').match(/^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!match) return null;
+  return {
+    mimeType: match[1].toLowerCase(),
+    bytes: Buffer.from(match[2].replace(/\s+/g, ''), 'base64'),
+  };
+}
+
+function cleanFileName(value) {
+  const parsed = path.parse(String(value || 'upload'));
+  const name = parsed.name.replace(/[^a-z0-9._-]/gi, '-').replace(/-+/g, '-');
+  return name || 'upload';
+}
+
+function extensionFor(mimeType, fileName) {
+  const fromName = path.extname(String(fileName || '')).toLowerCase();
+  if (fromName && fromName.length <= 10) return fromName;
+  return MIME_EXTENSIONS[mimeType] || '.bin';
+}
+
+function folderForUpload({uploadKind, documentType}) {
+  if (String(uploadKind || '').toLowerCase() === 'profile-photo') {
+    return 'passport-pic';
+  }
+  if (String(uploadKind || '').toLowerCase() === 'device-image') {
+    return 'DeviceImage';
+  }
+  if (/birth/i.test(documentType || '')) return 'BirthCert';
+  if (/school|student/i.test(documentType || '')) return 'StdID';
+  if (/passport/i.test(documentType || '')) return 'Licence';
+  if (/government|driver|driving|licen[cs]e|id card/i.test(documentType || '')) {
+    return 'Licence';
+  }
+  return 'Licence';
+}
+
+async function ensureUploadSchema() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS registration_uploads (
+      id TEXT PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "deviceId" TEXT,
+      "deviceRegistrationCode" TEXT,
+      "uploadKind" TEXT NOT NULL,
+      "documentType" TEXT,
+      "storageFolder" TEXT NOT NULL,
+      "storagePath" TEXT NOT NULL,
+      "originalFileName" TEXT NOT NULL,
+      "mimeType" TEXT NOT NULL,
+      "sizeBytes" INTEGER NOT NULL,
+      metadata JSONB,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_registration_uploads_registration_code
+      ON registration_uploads("deviceRegistrationCode")
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_registration_uploads_user_id
+      ON registration_uploads("userId", "createdAt" DESC)
+  `);
+}
+
+router.post('/registration-uploads', async (req, res) => {
+  try {
+    await ensureUploadSchema();
+    const userId = resolveUserId(req, {body: req.body});
+    const {
+      uploadKind = 'id-document',
+      documentType = '',
+      fileName = 'upload',
+      dataUrl,
+      deviceRegistrationCode = '',
+      metadata = {},
+    } = req.body || {};
+    const parsed = parseDataUrl(dataUrl);
+    if (!parsed) {
+      return res.status(400).json({error: 'A base64 data URL file is required.'});
+    }
+    if (parsed.bytes.length > 15 * 1024 * 1024) {
+      return res.status(413).json({error: 'Uploaded file is too large.'});
+    }
+
+    const storageFolder = folderForUpload({uploadKind, documentType});
+    const targetDirectory = path.join(UPLOAD_ROOT, storageFolder);
+    await fs.mkdir(targetDirectory, {recursive: true});
+
+    const id = crypto.randomUUID();
+    const storedName = `${new Date().toISOString().replace(/[:.]/g, '-')}-${id}-${cleanFileName(
+      fileName,
+    )}${extensionFor(parsed.mimeType, fileName)}`;
+    const storagePath = path.join(targetDirectory, storedName);
+    await fs.writeFile(storagePath, parsed.bytes);
+
+    await pool.query(
+      `
+        INSERT INTO registration_uploads (
+          id, "userId", "deviceRegistrationCode", "uploadKind", "documentType",
+          "storageFolder", "storagePath", "originalFileName", "mimeType",
+          "sizeBytes", metadata
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+      `,
+      [
+        id,
+        String(userId),
+        String(deviceRegistrationCode || ''),
+        String(uploadKind),
+        String(documentType || ''),
+        storageFolder,
+        storagePath,
+        String(fileName || 'upload'),
+        parsed.mimeType,
+        parsed.bytes.length,
+        JSON.stringify(metadata || {}),
+      ],
+    );
+
+    res.status(201).json({
+      id,
+      storageFolder,
+      storagePath,
+      originalFileName: String(fileName || 'upload'),
+      sizeBytes: parsed.bytes.length,
+    });
+  } catch (error) {
+    res.status(500).json({error: error.message || 'Failed to store uploaded file.'});
+  }
+});
+
+router.post('/registration-uploads/link-device', async (req, res) => {
+  try {
+    await ensureUploadSchema();
+    const userId = resolveUserId(req, {body: req.body});
+    const {deviceRegistrationCode, deviceId} = req.body || {};
+    if (!deviceRegistrationCode || !deviceId) {
+      return res.status(400).json({error: 'deviceRegistrationCode and deviceId are required.'});
+    }
+    const result = await pool.query(
+      `
+        UPDATE registration_uploads
+        SET "deviceId" = $1
+        WHERE "userId" = $2 AND "deviceRegistrationCode" = $3
+      `,
+      [String(deviceId), String(userId), String(deviceRegistrationCode)],
+    );
+    res.json({linked: result.rowCount});
+  } catch (error) {
+    res.status(500).json({error: error.message || 'Failed to link uploaded files.'});
+  }
+});
+
+module.exports = router;

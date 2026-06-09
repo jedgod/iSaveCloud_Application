@@ -22,17 +22,58 @@ export function DeviceMap({
   const mapElementRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<L.LayerGroup | null>(null);
+  const markerByDeviceIdRef = useRef<Map<string, L.Marker>>(new Map());
+  const lastCoordinateKeyRef = useRef('');
 
-  const center = useMemo<[number, number]>(() => {
-    if (!devices.length) {
-      return [10.3157, 123.8854];
+  const validDevices = useMemo(
+    () =>
+      devices.filter(
+        device =>
+          Number.isFinite(device.lat) &&
+          Number.isFinite(device.lng) &&
+          device.lat >= -90 &&
+          device.lat <= 90 &&
+          device.lng >= -180 &&
+          device.lng <= 180,
+      ),
+    [devices],
+  );
+
+  const coordinateKey = useMemo(() => {
+    return validDevices
+      .map(device => `${device.id}:${device.lat.toFixed(5)},${device.lng.toFixed(5)}`)
+      .sort()
+      .join('|');
+  }, [validDevices]);
+
+  const locationBounds = useMemo(() => {
+    if (!validDevices.length) {
+      return null;
     }
-    const lat =
-      devices.reduce((sum, device) => sum + device.lat, 0) / devices.length;
-    const lng =
-      devices.reduce((sum, device) => sum + device.lng, 0) / devices.length;
-    return [lat, lng];
-  }, [devices]);
+
+    return L.latLngBounds(
+      validDevices.map(device => [device.lat, device.lng] as [number, number]),
+    );
+  }, [validDevices]);
+
+  const markerIcon = useMemo(() => {
+    return (color: string) =>
+      L.divIcon({
+        className: 'isavecloud-map-marker',
+        html: `<span style="--marker-color:${color}"><i></i></span>`,
+        iconSize: [28, 28],
+        iconAnchor: [14, 14],
+        popupAnchor: [0, -14],
+      });
+  }, []);
+
+  const buildPopup = (device: MapDevice) =>
+    `<div style="font-size: 12px; line-height: 1.35;">
+      <strong>${device.name}</strong><br/>
+      ${device.location}<br/>
+      Health: ${device.health}%<br/>
+      Status: ${device.status}
+    </div>`;
 
   useEffect(() => {
     if (!mapElementRef.current || mapRef.current) {
@@ -41,25 +82,44 @@ export function DeviceMap({
 
     const map = L.map(mapElementRef.current, {
       zoomControl: true,
-      attributionControl: true,
-    }).setView(center, 5);
+      attributionControl: false,
+      preferCanvas: true,
+      worldCopyJump: true,
+      zoomSnap: 0.25,
+      zoomDelta: 0.5,
+      minZoom: 2,
+      maxZoom: 12,
+      maxBounds: [
+        [-85, -180],
+        [85, 180],
+      ],
+      maxBoundsViscosity: 0.85,
+    }).setView([20, 0], 2);
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-      maxZoom: 19,
-    }).addTo(map);
+    L.tileLayer(
+      'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      {
+        attribution:
+          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+        errorTileUrl:
+          'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==',
+        subdomains: 'abc',
+        maxZoom: 12,
+      },
+    ).addTo(map);
 
     const markers = L.layerGroup().addTo(map);
     mapRef.current = map;
     markersRef.current = markers;
+    window.setTimeout(() => map.invalidateSize(), 150);
 
     return () => {
       map.remove();
       mapRef.current = null;
       markersRef.current = null;
+      markerByDeviceIdRef.current.clear();
     };
-  }, [center]);
+  }, []);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -68,37 +128,67 @@ export function DeviceMap({
       return;
     }
 
-    markers.clearLayers();
+    const activeIds = new Set(validDevices.map(device => device.id));
+    for (const [deviceId, marker] of markerByDeviceIdRef.current) {
+      if (!activeIds.has(deviceId)) {
+        markers.removeLayer(marker);
+        markerByDeviceIdRef.current.delete(deviceId);
+      }
+    }
 
-    devices.forEach(device => {
+    validDevices.forEach(device => {
       const markerBase =
         device.markerColor ||
         (device.status === 'Healthy' ? '#10b981' : '#f59e0b');
+      const markerPosition = L.latLng(device.lat, device.lng);
+      const existingMarker = markerByDeviceIdRef.current.get(device.id);
 
-      const marker = L.circleMarker([device.lat, device.lng], {
-        radius: 8,
-        color: markerBase,
-        fillColor: markerBase,
-        fillOpacity: 0.9,
-        weight: 2,
-      }).addTo(markers);
+      if (existingMarker) {
+        existingMarker.setLatLng(markerPosition);
+        existingMarker.setIcon(markerIcon(markerBase));
+        existingMarker.bindPopup(buildPopup(device));
+        return;
+      }
 
-      marker.bindPopup(
-        `<div style="font-size: 12px; line-height: 1.35;">
-          <strong>${device.name}</strong><br/>
-          ${device.location}<br/>
-          Health: ${device.health}%<br/>
-          Status: ${device.status}
-        </div>`,
-      );
+      const marker = L.marker(markerPosition, {
+        icon: markerIcon(markerBase),
+        keyboard: true,
+        title: device.name,
+      }).bindPopup(buildPopup(device));
+
+      marker.addTo(markers);
+      markerByDeviceIdRef.current.set(device.id, marker);
     });
 
-    map.setView(center, map.getZoom(), {animate: true});
-  }, [devices, center]);
+    if (coordinateKey !== lastCoordinateKeyRef.current) {
+      lastCoordinateKeyRef.current = coordinateKey;
+
+      if (!locationBounds) {
+        map.setView([20, 0], 2, {animate: false});
+      } else if (validDevices.length === 1) {
+        map.setView([20, 0], 2, {animate: false});
+      } else {
+        map.fitBounds(locationBounds.pad(0.45), {
+          animate: false,
+          maxZoom: 3.25,
+          padding: [36, 36],
+        });
+      }
+
+      window.setTimeout(() => map.invalidateSize(), 100);
+    }
+  }, [validDevices, coordinateKey, locationBounds, markerIcon]);
 
   return (
-    <div className="h-105 overflow-hidden rounded-b-2xl">
+    <div className="isavecloud-world-map relative h-[420px] overflow-hidden rounded-b-2xl bg-[#9fc7d3]">
       <div ref={mapElementRef} className="h-full w-full" />
+      {!validDevices.length ? (
+        <div className="pointer-events-none absolute inset-0 grid place-items-center bg-slate-950/10">
+          <div className="rounded-xl border border-slate-300/70 bg-white/90 px-4 py-3 text-center text-sm font-semibold text-slate-700 shadow-sm">
+            No device locations reported yet
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

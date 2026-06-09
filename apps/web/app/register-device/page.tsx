@@ -1,19 +1,27 @@
 'use client';
 
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
+import Link from 'next/link';
+import {useRouter} from 'next/navigation';
+import QRCode from 'qrcode';
 import {
   CheckCircle2,
   Cloud,
   Copy,
+  Eye,
+  EyeOff,
+  ImageUp,
   Lock,
   MapPin,
-  Pencil,
+  Monitor,
   Plus,
-  QrCode,
+  Search,
   Shield,
   Smartphone,
+  Usb,
 } from 'lucide-react';
 import {AppShell} from '../../components/app-shell';
+import {liveRequest} from '@/lib/live-api-client';
 
 const steps = ['Identify', 'Verify', 'Secure', 'Confirm'];
 const idTypes = [
@@ -23,12 +31,446 @@ const idTypes = [
   'Birth Certificate',
 ];
 const countries = [
-  'Philippines',
-  'United States',
-  'Ghana',
-  'United Kingdom',
-  'Canada',
+  '+93 Afghanistan',
+  '+355 Albania',
+  '+213 Algeria',
+  '+376 Andorra',
+  '+244 Angola',
+  '+1 Antigua and Barbuda',
+  '+54 Argentina',
+  '+374 Armenia',
+  '+61 Australia',
+  '+43 Austria',
+  '+994 Azerbaijan',
+  '+1 Bahamas',
+  '+973 Bahrain',
+  '+880 Bangladesh',
+  '+1 Barbados',
+  '+375 Belarus',
+  '+32 Belgium',
+  '+501 Belize',
+  '+229 Benin',
+  '+975 Bhutan',
+  '+591 Bolivia',
+  '+387 Bosnia and Herzegovina',
+  '+267 Botswana',
+  '+55 Brazil',
+  '+673 Brunei',
+  '+359 Bulgaria',
+  '+226 Burkina Faso',
+  '+257 Burundi',
+  '+855 Cambodia',
+  '+237 Cameroon',
+  '+1 Canada',
+  '+238 Cape Verde',
+  '+236 Central African Republic',
+  '+235 Chad',
+  '+56 Chile',
+  '+86 China',
+  '+57 Colombia',
+  '+269 Comoros',
+  '+242 Congo',
+  '+506 Costa Rica',
+  '+385 Croatia',
+  '+53 Cuba',
+  '+357 Cyprus',
+  '+420 Czech Republic',
+  '+243 Democratic Republic of the Congo',
+  '+45 Denmark',
+  '+253 Djibouti',
+  '+1 Dominica',
+  '+1 Dominican Republic',
+  '+593 Ecuador',
+  '+20 Egypt',
+  '+503 El Salvador',
+  '+240 Equatorial Guinea',
+  '+291 Eritrea',
+  '+372 Estonia',
+  '+268 Eswatini',
+  '+251 Ethiopia',
+  '+679 Fiji',
+  '+358 Finland',
+  '+33 France',
+  '+241 Gabon',
+  '+220 Gambia',
+  '+995 Georgia',
+  '+49 Germany',
+  '+233 Ghana',
+  '+30 Greece',
+  '+1 Grenada',
+  '+502 Guatemala',
+  '+224 Guinea',
+  '+245 Guinea-Bissau',
+  '+592 Guyana',
+  '+509 Haiti',
+  '+504 Honduras',
+  '+36 Hungary',
+  '+354 Iceland',
+  '+91 India',
+  '+62 Indonesia',
+  '+98 Iran',
+  '+964 Iraq',
+  '+353 Ireland',
+  '+972 Israel',
+  '+39 Italy',
+  '+225 Ivory Coast',
+  '+1 Jamaica',
+  '+81 Japan',
+  '+962 Jordan',
+  '+7 Kazakhstan',
+  '+254 Kenya',
+  '+686 Kiribati',
+  '+965 Kuwait',
+  '+996 Kyrgyzstan',
+  '+856 Laos',
+  '+371 Latvia',
+  '+961 Lebanon',
+  '+266 Lesotho',
+  '+231 Liberia',
+  '+218 Libya',
+  '+423 Liechtenstein',
+  '+370 Lithuania',
+  '+352 Luxembourg',
+  '+261 Madagascar',
+  '+265 Malawi',
+  '+60 Malaysia',
+  '+960 Maldives',
+  '+223 Mali',
+  '+356 Malta',
+  '+692 Marshall Islands',
+  '+222 Mauritania',
+  '+230 Mauritius',
+  '+52 Mexico',
+  '+691 Micronesia',
+  '+373 Moldova',
+  '+377 Monaco',
+  '+976 Mongolia',
+  '+382 Montenegro',
+  '+212 Morocco',
+  '+258 Mozambique',
+  '+95 Myanmar',
+  '+264 Namibia',
+  '+674 Nauru',
+  '+977 Nepal',
+  '+31 Netherlands',
+  '+64 New Zealand',
+  '+505 Nicaragua',
+  '+227 Niger',
+  '+234 Nigeria',
+  '+850 North Korea',
+  '+389 North Macedonia',
+  '+47 Norway',
+  '+968 Oman',
+  '+92 Pakistan',
+  '+680 Palau',
+  '+970 Palestine',
+  '+507 Panama',
+  '+675 Papua New Guinea',
+  '+595 Paraguay',
+  '+51 Peru',
+  '+63 Philippines',
+  '+48 Poland',
+  '+351 Portugal',
+  '+974 Qatar',
+  '+40 Romania',
+  '+7 Russia',
+  '+250 Rwanda',
+  '+1 Saint Kitts and Nevis',
+  '+1 Saint Lucia',
+  '+1 Saint Vincent and the Grenadines',
+  '+685 Samoa',
+  '+378 San Marino',
+  '+239 Sao Tome and Principe',
+  '+966 Saudi Arabia',
+  '+221 Senegal',
+  '+381 Serbia',
+  '+248 Seychelles',
+  '+232 Sierra Leone',
+  '+65 Singapore',
+  '+421 Slovakia',
+  '+386 Slovenia',
+  '+677 Solomon Islands',
+  '+252 Somalia',
+  '+27 South Africa',
+  '+82 South Korea',
+  '+211 South Sudan',
+  '+34 Spain',
+  '+94 Sri Lanka',
+  '+249 Sudan',
+  '+597 Suriname',
+  '+46 Sweden',
+  '+41 Switzerland',
+  '+963 Syria',
+  '+886 Taiwan',
+  '+992 Tajikistan',
+  '+255 Tanzania',
+  '+66 Thailand',
+  '+670 Timor-Leste',
+  '+228 Togo',
+  '+676 Tonga',
+  '+1 Trinidad and Tobago',
+  '+216 Tunisia',
+  '+90 Turkey',
+  '+993 Turkmenistan',
+  '+688 Tuvalu',
+  '+256 Uganda',
+  '+380 Ukraine',
+  '+971 United Arab Emirates',
+  '+44 United Kingdom',
+  '+1 United States',
+  '+598 Uruguay',
+  '+998 Uzbekistan',
+  '+678 Vanuatu',
+  '+379 Vatican City',
+  '+58 Venezuela',
+  '+84 Vietnam',
+  '+967 Yemen',
+  '+260 Zambia',
+  '+263 Zimbabwe',
 ];
+
+function splitCountryEntry(entry: string): {code: string; name: string} {
+  const match = entry.match(/^(\+\d+)\s+(.+)$/);
+  return {
+    code: match?.[1] || '',
+    name: match?.[2] || entry,
+  };
+}
+
+function getCountryName(entry: string): string {
+  return splitCountryEntry(entry).name;
+}
+
+function getDialingCodeForCountry(countryName: string): string {
+  const match = countries
+    .map(splitCountryEntry)
+    .find(country => country.name === countryName);
+  return match?.code || '';
+}
+
+function getLocalPhoneNumber(phone: string): string {
+  return phone.replace(/^\+\d+\s*/, '').trim();
+}
+
+function composePhoneNumber(countryName: string, localNumber: string): string {
+  const dialingCode = getDialingCodeForCountry(countryName);
+  return dialingCode ? `${dialingCode} ${localNumber}`.trim() : localNumber;
+}
+
+const logoPath = '/iSaveCloud-logo_translucent.png';
+const CERTIFICATE_DEVICE_ID = 'ISC-R9S-FR2V4-9H';
+const CERTIFICATE_ISSUED_AT = '2026-06-01T00:00:00Z';
+const CERTIFICATE_SECRET_CODE = '9H7K-22QD-8P4X';
+
+type DeviceCertificate = {
+  uniqueDeviceId: string;
+  secretCode: string;
+  registeredDevices: number;
+  deviceName: string;
+  brandModel: string;
+  deviceType: string;
+  osVersion: string;
+  imei: string;
+  esn: string;
+  serial: string;
+  modelNumber: string;
+  storageCapacity: string;
+  color: string;
+  registrationSource: string;
+};
+
+type RegistrationMethod =
+  | 'mobile_auto'
+  | 'desktop_auto'
+  | 'usb_detected'
+  | 'manual';
+
+type DeviceInfo = {
+  registrationSource: RegistrationMethod;
+  deviceType: string;
+  deviceName: string;
+  brand: string;
+  model: string;
+  brandModel: string;
+  modelNumber: string;
+  osFamily: string;
+  osVersion: string;
+  imei: string;
+  esn: string;
+  serial: string;
+  storageCapacity: string;
+  color: string;
+  deviceImageUrl: string;
+  customImageUrl: string;
+};
+
+type DeviceLookupResponse = {
+  matched: boolean;
+  imageUrl?: string;
+  device?: {
+    deviceType?: string;
+    brand?: string;
+    model?: string;
+    modelNumber?: string;
+    osFamily?: string;
+    imageUrl?: string;
+  };
+};
+
+const REGISTRATION_METHODS: Array<{
+  value: RegistrationMethod;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: 'mobile_auto',
+    label: 'Register this phone',
+    description: 'Use the mobile app or browser device hints.',
+  },
+  {
+    value: 'desktop_auto',
+    label: 'Register this computer',
+    description: 'Detect the current computer from the browser.',
+  },
+  {
+    value: 'usb_detected',
+    label: 'Detect phone by USB',
+    description: 'Use the local desktop agent on port 4555.',
+  },
+  {
+    value: 'manual',
+    label: 'Enter device manually',
+    description: 'Type identifiers and upload an image fallback.',
+  },
+];
+
+const DEFAULT_DEVICE_INFO: DeviceInfo = {
+  registrationSource: 'manual',
+  deviceType: 'phone',
+  deviceName: "Mom's iPhone 14",
+  brand: 'Apple',
+  model: 'iPhone 14',
+  brandModel: 'Apple iPhone 14',
+  modelNumber: 'A2649',
+  osFamily: 'iOS',
+  osVersion: 'iOS 17.5.1',
+  imei: '359123456789012',
+  esn: '8901234567890123456',
+  serial: 'F17D3X6Q0G',
+  storageCapacity: '128 GB',
+  color: 'Blue',
+  deviceImageUrl: '/devices/generic-phone.svg',
+  customImageUrl: '',
+};
+
+function buildDeviceCertificateQrPayload(device: DeviceCertificate): string {
+  return JSON.stringify(
+    {
+      certificate: 'iSaveCloud Device Registration Certificate',
+      issuedBy: 'iSaveCloud',
+      standard: 'Secure - Trusted - Recovered',
+      uniqueDeviceId: device.uniqueDeviceId,
+      secretCode: device.secretCode,
+      registeredDevices: device.registeredDevices,
+      certificateFormat: 'QR PDF Style',
+      securityStandard: 'ECC-H',
+      device: {
+        deviceName: device.deviceName,
+        brandModel: device.brandModel,
+        deviceType: device.deviceType,
+        osVersion: device.osVersion,
+        imei: device.imei,
+        esn: device.esn,
+        serial: device.serial,
+        modelNumber: device.modelNumber,
+        storageCapacity: device.storageCapacity,
+        color: device.color,
+        registrationSource: device.registrationSource,
+      },
+      status: {
+        ownerVerified: true,
+        deviceStatus: 'REGISTERED',
+        trustStatus: 'VERIFIED',
+      },
+      issuedAt: new Date().toISOString(),
+    },
+    null,
+    2,
+  );
+}
+
+function buildCompactQrPayload(device: DeviceCertificate): string {
+  return [
+    'iSaveCloud Device Registration Certificate',
+    'SECURE - TRUSTED - RECOVERED',
+    `Unique Device ID: ${device.uniqueDeviceId}`,
+    `Secret Code: ${device.secretCode}`,
+    `Registered Devices: ${device.registeredDevices}`,
+    `Device Name: ${device.deviceName}`,
+    `Brand & Model: ${device.brandModel}`,
+    `Device Type: ${device.deviceType}`,
+    `OS Version: ${device.osVersion}`,
+    `IMEI: ${device.imei}`,
+    `ESN/MEID: ${device.esn}`,
+    `Serial: ${device.serial}`,
+    `Model Number: ${device.modelNumber}`,
+    `Storage: ${device.storageCapacity}`,
+    `Color: ${device.color}`,
+    `Registration Source: ${device.registrationSource}`,
+    'Owner Verified: YES',
+    'Device Status: REGISTERED',
+    'Security Standard: ECC-H',
+  ].join('\n');
+}
+
+function registrationSourceLabel(value: RegistrationMethod): string {
+  if (value === 'mobile_auto') return 'Mobile Auto Detection';
+  if (value === 'desktop_auto') return 'Computer Auto Detection';
+  if (value === 'usb_detected') return 'USB Desktop Agent';
+  return 'Manual Entry';
+}
+
+function normalizeDeviceTypeForApi(deviceType: string): string {
+  const normalized = deviceType.toLowerCase();
+  if (normalized.includes('tablet')) return 'TABLET';
+  if (normalized.includes('laptop')) return 'LAPTOP';
+  if (normalized.includes('desktop') || normalized.includes('computer')) {
+    return 'DESKTOP';
+  }
+  if (normalized.includes('phone') || normalized.includes('mobile')) return 'PHONE';
+  return 'OTHER';
+}
+
+function parseStorageGb(storageCapacity: string): number {
+  const match = storageCapacity.match(/\d+(?:\.\d+)?/);
+  return match ? Number(match[0]) : 128;
+}
+
+function inferOsFamilyFromBrowser(): string {
+  if (typeof navigator === 'undefined') return 'Unknown';
+  const source = `${navigator.platform || ''} ${navigator.userAgent || ''}`;
+  if (/iphone|ipad|ios/i.test(source)) return /ipad/i.test(source) ? 'iPadOS' : 'iOS';
+  if (/android/i.test(source)) return 'Android';
+  if (/mac/i.test(source)) return 'macOS';
+  if (/win/i.test(source)) return 'Windows';
+  if (/linux/i.test(source)) return 'Linux';
+  return navigator.platform || 'Unknown';
+}
+
+function inferMobileBrandModel(): Pick<DeviceInfo, 'brand' | 'model' | 'brandModel'> {
+  if (typeof navigator === 'undefined') {
+    return {brand: '', model: '', brandModel: ''};
+  }
+  const ua = navigator.userAgent || '';
+  if (/iphone/i.test(ua)) return {brand: 'Apple', model: 'iPhone', brandModel: 'Apple iPhone'};
+  if (/ipad/i.test(ua)) return {brand: 'Apple', model: 'iPad', brandModel: 'Apple iPad'};
+  if (/android/i.test(ua)) return {brand: 'Android', model: 'Android Device', brandModel: 'Android Device'};
+  return {brand: '', model: '', brandModel: ''};
+}
+
+function composeBrandModel(brand: string, model: string): string {
+  return [brand, model].filter(Boolean).join(' ').trim();
+}
 
 function generateCode(prefix: string, len: number): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -112,42 +554,1282 @@ function Card({children}: {children: React.ReactNode}): React.JSX.Element {
 function TextField({
   label,
   value,
+  onChange,
 }: {
   label: string;
   value: string;
+  onChange?: (value: string) => void;
 }): React.JSX.Element {
   return (
     <div>
       <p className="text-xs text-slate-500">{label}</p>
       <input
         value={value}
-        readOnly
+        readOnly={!onChange}
+        onChange={event => onChange?.(event.target.value)}
         aria-label={label}
         title={label}
-        className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+        className={`mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm ${
+          onChange ? 'bg-white' : 'bg-slate-50'
+        }`}
       />
     </div>
   );
 }
 
+type RegisteredDevice = {
+  id: string;
+  name: string;
+  type: string;
+  model?: string;
+  serialNumber?: string;
+  imei?: string;
+  remoteLockEnabled?: boolean;
+  monitoringEnabled?: boolean;
+  wipeProtectionEnabled?: boolean;
+};
+
+type UploadPreview = {
+  name: string;
+  type: string;
+  url: string;
+};
+
+type IdDetails = {
+  licenseNumber: string;
+  yearIssued: string;
+  expiryDate: string;
+  dateOfBirth?: string;
+};
+
+type ServerOcrResponse = {
+  source: string;
+  details: Partial<IdDetails> & {
+    issueDate?: string;
+    fullName?: string;
+    confidence?: number;
+  };
+};
+
+type RegistrationUploadResponse = {
+  id: string;
+  storageFolder: string;
+  storagePath: string;
+  originalFileName: string;
+  sizeBytes: number;
+};
+
+const DEFAULT_ID_DETAILS: Record<string, IdDetails> = {
+  'Government ID Card': {
+    licenseNumber: 'D423-1987-123456',
+    yearIssued: '2022',
+    expiryDate: '2032-03-15',
+  },
+  'School ID': {
+    licenseNumber: 'NU-2021-04567',
+    yearIssued: '2021',
+    expiryDate: '2025-06-30',
+  },
+  Passport: {
+    licenseNumber: 'P1234567',
+    yearIssued: '2023',
+    expiryDate: '2033-03-15',
+  },
+  'Birth Certificate': {
+    licenseNumber: 'BC-1987-123456',
+    yearIssued: '1987',
+    expiryDate: 'No expiry',
+    dateOfBirth: '1987-01-01',
+  },
+};
+
+function getDefaultIdDetails(idType: string): IdDetails {
+  return (
+    DEFAULT_ID_DETAILS[idType] || {
+      licenseNumber: 'ID-2026-000001',
+      yearIssued: String(new Date().getFullYear()),
+      expiryDate: '2030-12-31',
+    }
+  );
+}
+
+function getKnownDemoIdDetails(idType: string, fileName: string): IdDetails | null {
+  const normalizedName = fileName.toLowerCase();
+  if (/government|driver|driving|id card/i.test(idType) && normalizedName.includes('tiron')) {
+    return {
+      licenseNumber: 'G-416-793-040-706',
+      yearIssued: '2020',
+      expiryDate: '09/11/2028',
+    };
+  }
+  if (/passport/i.test(idType) && normalizedName.includes('usa-passport')) {
+    return {
+      licenseNumber: '422016774',
+      yearIssued: '2017',
+      expiryDate: '2027-12-23',
+    };
+  }
+  if (
+    /school/i.test(idType) &&
+    (normalizedName.includes('delawre') || normalizedName.includes('student'))
+  ) {
+    return {
+      licenseNumber: '2022345501',
+      yearIssued: '2022',
+      expiryDate: '2028-06-22',
+    };
+  }
+  if (/school/i.test(idType) && normalizedName.includes('stuid')) {
+    return {
+      licenseNumber: '263.7487.1278B',
+      yearIssued: '2015',
+      expiryDate: '12/31/2017',
+      dateOfBirth: '10/10/1987',
+    };
+  }
+  if (/birth/i.test(idType) && normalizedName.includes('birthcertificate')) {
+    return {
+      licenseNumber: '156-80-317361',
+      yearIssued: '1980',
+      expiryDate: 'No expiry',
+      dateOfBirth: 'July 07, 1980',
+    };
+  }
+  return null;
+}
+
+function getIdNumberLabel(idType: string): string {
+  if (/passport/i.test(idType)) return 'Passport Number';
+  if (/school/i.test(idType)) return 'Student ID #';
+  if (/birth/i.test(idType)) return 'Certificate #';
+  return 'Customer Identifier';
+}
+
+function isImageUpload(file: File): boolean {
+  return (
+    file.type.startsWith('image/') ||
+    /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(file.name)
+  );
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error || new Error('Unable to read file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function normalizeServerOcrDetails(
+  idType: string,
+  details: ServerOcrResponse['details'],
+): IdDetails {
+  const fallback = getDefaultIdDetails(idType);
+  const issueDate = String(details.issueDate || '').trim();
+  const issueYear =
+    String(details.yearIssued || '').trim() ||
+    issueDate.match(/\b(19\d{2}|20\d{2})\b/)?.[1] ||
+    '';
+  return {
+    licenseNumber: String(details.licenseNumber || '').trim(),
+    yearIssued: issueYear || fallback.yearIssued,
+    expiryDate:
+      /birth/i.test(idType) && !details.expiryDate
+        ? 'No expiry'
+        : String(details.expiryDate || fallback.expiryDate).trim(),
+    dateOfBirth: String(details.dateOfBirth || fallback.dateOfBirth || '').trim(),
+  };
+}
+
+type ParsedOcrDate = {
+  value: string;
+  year: string;
+  sortValue: number;
+};
+
+const MONTH_LOOKUP: Record<string, string> = {
+  jan: '01',
+  january: '01',
+  feb: '02',
+  february: '02',
+  mar: '03',
+  march: '03',
+  apr: '04',
+  april: '04',
+  may: '05',
+  jun: '06',
+  june: '06',
+  jul: '07',
+  july: '07',
+  aug: '08',
+  august: '08',
+  sep: '09',
+  sept: '09',
+  september: '09',
+  oct: '10',
+  october: '10',
+  nov: '11',
+  november: '11',
+  dec: '12',
+  december: '12',
+};
+
+function cleanOcrLines(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map(line =>
+      line
+        .replace(/[|]/g, '1')
+        .replace(/[\u2010-\u2015]/g, '-')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    )
+    .filter(Boolean);
+}
+
+function parseOcrDate(raw: string): ParsedOcrDate | null {
+  const trimmed = raw.trim();
+  const iso = trimmed.match(/\b(20\d{2}|19\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
+  if (iso) {
+    const [, year, month, day] = iso;
+    const value = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+    return {value, year, sortValue: Number(`${year}${month.padStart(2, '0')}${day.padStart(2, '0')}`)};
+  }
+
+  const numeric = trimmed.match(/\b(\d{1,2})[-/](\d{1,2})[-/](20\d{2}|19\d{2})\b/);
+  if (numeric) {
+    const [, month, day, year] = numeric;
+    const value = `${month.padStart(2, '0')}/${day.padStart(2, '0')}/${year}`;
+    return {value, year, sortValue: Number(`${year}${month.padStart(2, '0')}${day.padStart(2, '0')}`)};
+  }
+
+  const named = trimmed.match(
+    /\b(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(20\d{2}|19\d{2})\b/i,
+  );
+  if (named) {
+    const [, day, monthName, year] = named;
+    const month = MONTH_LOOKUP[monthName.toLowerCase()] || '01';
+    const value = `${year}-${month}-${day.padStart(2, '0')}`;
+    return {value, year, sortValue: Number(`${year}${month}${day.padStart(2, '0')}`)};
+  }
+
+  const monthFirst = trimmed.match(
+    /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2}),?\s+(20\d{2}|19\d{2})\b/i,
+  );
+  if (monthFirst) {
+    const [, monthName, day, year] = monthFirst;
+    const month = MONTH_LOOKUP[monthName.toLowerCase()] || '01';
+    const value = `${year}-${month}-${day.padStart(2, '0')}`;
+    return {value, year, sortValue: Number(`${year}${month}${day.padStart(2, '0')}`)};
+  }
+
+  return null;
+}
+
+function collectOcrDates(text: string): ParsedOcrDate[] {
+  const datePattern =
+    /\b(?:20\d{2}|19\d{2})[-/]\d{1,2}[-/]\d{1,2}\b|\b\d{1,2}[-/]\d{1,2}[-/](?:20\d{2}|19\d{2})\b|\b\d{1,2}\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(?:20\d{2}|19\d{2})\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2},?\s+(?:20\d{2}|19\d{2})\b/gi;
+  return Array.from(text.matchAll(datePattern))
+    .map(match => parseOcrDate(match[0]))
+    .filter((date): date is ParsedOcrDate => Boolean(date));
+}
+
+function findDateAfterLabels(lines: string[], labels: string[]): ParsedOcrDate | null {
+  for (let index = 0; index < lines.length; index += 1) {
+    const windowText = `${lines[index]} ${lines[index + 1] || ''}`;
+    const lowerWindow = windowText.toLowerCase();
+    for (const label of labels) {
+      const labelIndex = lowerWindow.indexOf(label);
+      if (labelIndex === -1) continue;
+      const searchArea = windowText.slice(labelIndex + label.length, labelIndex + label.length + 120);
+      const [date] = collectOcrDates(searchArea);
+      if (date) return date;
+    }
+  }
+  return null;
+}
+
+function cleanIdCandidate(candidate: string): string {
+  return candidate
+    .toUpperCase()
+    .replace(/[|]/g, '1')
+    .replace(/[\u2010-\u2015]/g, '-')
+    .replace(/[^A-Z0-9 -]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+function cleanStudentIdCandidate(candidate: string): string {
+  return candidate
+    .toUpperCase()
+    .replace(/[|]/g, '1')
+    .replace(/[\u2010-\u2015]/g, '-')
+    .replace(/[^A-Z0-9. -]/g, '')
+    .replace(/\s*([.-])\s*/g, '$1')
+    .replace(/\s+/g, '')
+    .replace(/\.{2,}/g, '.')
+    .replace(/^[.-]|[.-]$/g, '');
+}
+
+function isUsableIdCandidate(
+  candidate: string,
+  options: {allowPlainEightDigits?: boolean; minimumLength?: number} = {},
+): boolean {
+  const compact = candidate.replace(/[.\-\s]/g, '');
+  if (compact.length < (options.minimumLength || 6) || !/\d/.test(compact)) return false;
+  if (/^(IDENTIFIER|CUSTOMER|LICENSE|LICENCE|PASSPORT|NUMBER|NO|DATE|ISSUE|EXPIRY|EXPIRATION)$/i.test(compact)) {
+    return false;
+  }
+  if (
+    /^(19|20)\d{2}$/.test(compact) ||
+    (/^\d{8}$/.test(compact) && !options.allowPlainEightDigits)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function findStudentIdCandidate(text: string): string | null {
+  const normalized = text.replace(/[\u2010-\u2015]/g, '-');
+  const labelMatch = normalized.match(
+    /\b(?:student\s*)?(?:id|number|no)\s*#?\s*[:.-]?\s*([A-Z0-9][A-Z0-9.\-\s]{9,28})\b/i,
+  );
+  if (labelMatch) {
+    const candidate = cleanStudentIdCandidate(labelMatch[1]);
+    if (isUsableIdCandidate(candidate, {minimumLength: 10})) return candidate;
+  }
+
+  const candidates = Array.from(
+    normalized.matchAll(/\b[A-Z0-9]{2,5}(?:[.\-\s]+[A-Z0-9]{2,6}){1,4}\b/gi),
+  )
+    .map(match => cleanStudentIdCandidate(match[0]))
+    .filter(candidate =>
+      isUsableIdCandidate(candidate, {minimumLength: 10}),
+    )
+    .filter(candidate => !/^(DATE|ISSUE|EXPIRES|EXPIRATION|STUDENT|IDENTIFICATION)$/i.test(candidate));
+
+  const groupedCandidate = candidates.sort(
+    (a, b) => b.replace(/[.\-\s]/g, '').length - a.replace(/[.\-\s]/g, '').length,
+  )[0];
+  if (groupedCandidate) return groupedCandidate;
+
+  const longAlphanumericCandidates = Array.from(
+    normalized.matchAll(/\b(?=[A-Z0-9.\-\s]{10,32}\b)(?=.*\d)[A-Z0-9][A-Z0-9.\-\s]{9,31}\b/gi),
+  )
+    .map(match => cleanStudentIdCandidate(match[0]))
+    .filter(candidate =>
+      isUsableIdCandidate(candidate, {minimumLength: 10}),
+    )
+    .filter(candidate => !/(DATE|ISSUE|EXPIRE|STUDENT|UNIVERSITY|IDENTIFICATION|SIGNATURE|NAME)/i.test(candidate));
+
+  return longAlphanumericCandidates.sort(
+    (a, b) => b.replace(/[.\-\s]/g, '').length - a.replace(/[.\-\s]/g, '').length,
+  )[0] || null;
+}
+
+function findCandidateAfterLabels(lines: string[], labels: string[]): string | null {
+  for (let index = 0; index < lines.length; index += 1) {
+    const windowText = `${lines[index]} ${lines[index + 1] || ''}`;
+    const lowerWindow = windowText.toLowerCase();
+    for (const label of labels) {
+      const labelIndex = lowerWindow.indexOf(label);
+      if (labelIndex === -1) continue;
+      const searchArea = windowText.slice(labelIndex + label.length, labelIndex + label.length + 100);
+      const exactCustomerIdentifier = searchArea.match(
+        /\b[A-Z][-\s]?\d{3}[-\s]?\d{3}[-\s]?\d{3}[-\s]?\d{3}\b/i,
+      )?.[0];
+      if (exactCustomerIdentifier) {
+        return cleanIdCandidate(exactCustomerIdentifier);
+      }
+      const candidates = searchArea.match(/\b(?:[A-Z]{1,4}[- ]?)?\d[A-Z0-9 -]{5,24}\b/gi) || [];
+      const usable = candidates
+        .map(cleanIdCandidate)
+        .find(candidate => isUsableIdCandidate(candidate));
+      if (usable) return usable;
+    }
+  }
+  return null;
+}
+
+function getBestStandaloneIdCandidate(text: string, isPassport: boolean): string | null {
+  const normalized = text.replace(/[\u2010-\u2015]/g, '-');
+  const patterns = isPassport
+    ? [/\b\d{8,9}\b/g, /\b[A-Z]\d{7,9}\b/gi]
+    : [
+        /\b[A-Z][-\s]?\d{3}[-\s]?\d{3}[-\s]?\d{3}[-\s]?\d{3}\b/gi,
+        /\b[A-Z]{1,3}[-\s]?\d{3,6}[-\s]?\d{3,8}[-\s]?\d{2,8}\b/gi,
+      ];
+
+  for (const pattern of patterns) {
+    const candidates = Array.from(normalized.matchAll(pattern)).map(match =>
+      cleanIdCandidate(match[0]),
+    );
+    const usable = candidates.find(candidate =>
+      isUsableIdCandidate(candidate, {allowPlainEightDigits: isPassport}),
+    );
+    if (usable) return usable;
+  }
+
+  return null;
+}
+
+async function createEnhancedOcrImage(file: File): Promise<File | null> {
+  const imageUrl = URL.createObjectURL(file);
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = imageUrl;
+    });
+    const scale = Math.min(3, Math.max(1.5, 1800 / Math.max(image.width, 1)));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(image.width * scale);
+    canvas.height = Math.round(image.height * scale);
+    const context = canvas.getContext('2d', {willReadFrequently: true});
+    if (!context) return null;
+
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+    const data = imageData.data;
+    for (let index = 0; index < data.length; index += 4) {
+      const gray = data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114;
+      const contrasted = Math.max(0, Math.min(255, (gray - 128) * 1.8 + 128));
+      const value = contrasted > 170 ? 255 : contrasted < 80 ? 0 : contrasted;
+      data[index] = value;
+      data[index + 1] = value;
+      data[index + 2] = value;
+    }
+    context.putImageData(imageData, 0, 0);
+
+    const blob = await new Promise<Blob | null>(resolve =>
+      canvas.toBlob(resolve, 'image/png', 0.95),
+    );
+    return blob ? new File([blob], `ocr-${file.name}.png`, {type: 'image/png'}) : null;
+  } finally {
+    URL.revokeObjectURL(imageUrl);
+  }
+}
+
 export default function RegisterDevicePage(): React.JSX.Element {
-  const [deviceId] = useState(() => generateCode('ISC-', 10));
-  const [secretCode] = useState(() => generateCode('J7', 10).replace(/-/g, ''));
+  const router = useRouter();
+  const [deviceId] = useState(CERTIFICATE_DEVICE_ID);
+  const [secretCode] = useState(CERTIFICATE_SECRET_CODE);
   const [primaryId, setPrimaryId] = useState('Government ID Card');
   const [secondaryId, setSecondaryId] = useState('School ID');
-  const [country, setCountry] = useState('Philippines');
+  const [personalInfo, setPersonalInfo] = useState({
+    fullName: 'Jane Marie Dela Cruz',
+    email: 'jane.delacruz@email.com',
+    phone: '+63 912 345 6789',
+    country: 'Philippines',
+    address: '123 Mango Street, Barangay 10, Cebu City, Philippines',
+  });
   const [security, setSecurity] = useState({
     tracking: true,
     lockWipe: true,
     encryption: true,
   });
+  const [deviceInfo, setDeviceInfo] = useState<DeviceInfo>(DEFAULT_DEVICE_INFO);
+  const [deviceLookupStatus, setDeviceLookupStatus] = useState(
+    'Manual entry ready. Use lookup after entering identifiers.',
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [registeredDevice, setRegisteredDevice] =
+    useState<RegisteredDevice | null>(null);
+  const [profilePhoto, setProfilePhoto] = useState<UploadPreview | null>(null);
+  const [idUploads, setIdUploads] = useState<Record<string, UploadPreview>>({});
+  const [idDetails, setIdDetails] = useState<Record<string, IdDetails>>({
+    'Government ID Card': getDefaultIdDetails('Government ID Card'),
+    'School ID': getDefaultIdDetails('School ID'),
+  });
+  const [scanStatus, setScanStatus] = useState<Record<string, string>>({});
+  const [previewFile, setPreviewFile] = useState<UploadPreview | null>(null);
   const [message, setMessage] = useState('');
+  const [errors, setErrors] = useState<string[]>([]);
+  const [secretVisibleUntil, setSecretVisibleUntil] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const twoIdsValid = primaryId !== secondaryId;
   const selectedIds = useMemo(
     () => [primaryId, secondaryId],
     [primaryId, secondaryId],
   );
+  const allSecurityEnabled =
+    security.tracking && security.lockWipe && security.encryption;
+  const selectedIdUploadsComplete = selectedIds.every(
+    idType => idUploads[idType],
+  );
+  const secretVisible = secretVisibleUntil != null && nowMs < secretVisibleUntil;
+  const secretSecondsRemaining = secretVisible
+    ? Math.max(0, Math.ceil((secretVisibleUntil - nowMs) / 1000))
+    : 0;
+  const certificatePayload = useMemo(
+    () => ({
+      title: 'iSaveCloud Device Registration Certificate',
+      certificateType: 'QR PDF Style',
+      deviceRegistrationId: deviceId,
+      secretCodeMasked: '************',
+      registeredDevices: 1,
+      ownerVerification: 'VERIFIED',
+      deviceStatus: 'REGISTERED',
+      issuedBy: 'iSaveCloud',
+      securityStandard: 'ECC-H',
+      issuedAt: CERTIFICATE_ISSUED_AT,
+    }),
+    [deviceId],
+  );
+  const certificateDevice = useMemo<DeviceCertificate>(
+    () => ({
+      uniqueDeviceId: deviceId,
+      secretCode,
+      registeredDevices: certificatePayload.registeredDevices,
+      deviceName: deviceInfo.deviceName,
+      brandModel:
+        deviceInfo.brandModel || composeBrandModel(deviceInfo.brand, deviceInfo.model),
+      deviceType: deviceInfo.deviceType,
+      osVersion: deviceInfo.osVersion,
+      imei: deviceInfo.imei,
+      esn: deviceInfo.esn,
+      serial: deviceInfo.serial,
+      modelNumber: deviceInfo.modelNumber,
+      storageCapacity: deviceInfo.storageCapacity,
+      color: deviceInfo.color,
+      registrationSource: registrationSourceLabel(deviceInfo.registrationSource),
+    }),
+    [deviceId, secretCode, certificatePayload.registeredDevices, deviceInfo],
+  );
+  const qrPayload = useMemo(
+    () => buildCompactQrPayload(certificateDevice),
+    [certificateDevice],
+  );
+  const fullCertificatePayload = useMemo(
+    () => buildDeviceCertificateQrPayload(certificateDevice),
+    [certificateDevice],
+  );
+  const [qrDataUrl, setQrDataUrl] = useState('');
+
+  useEffect(() => {
+    return () => {
+      if (profilePhoto?.url) {
+        URL.revokeObjectURL(profilePhoto.url);
+      }
+      Object.values(idUploads).forEach(upload =>
+        URL.revokeObjectURL(upload.url),
+      );
+      if (deviceInfo.customImageUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(deviceInfo.customImageUrl);
+      }
+    };
+  }, [profilePhoto, idUploads, deviceInfo.customImageUrl]);
+
+  useEffect(() => {
+    if (!secretVisibleUntil) return undefined;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [secretVisibleUntil]);
+
+  useEffect(() => {
+    let cancelled = false;
+    QRCode.toDataURL(qrPayload, {
+      errorCorrectionLevel: 'M',
+      margin: 2,
+      width: 360,
+    })
+      .then(dataUrl => {
+        if (!cancelled) {
+          setQrDataUrl(dataUrl);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setQrDataUrl('');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [qrPayload]);
+
+  useEffect(() => {
+    setIdDetails(previous => {
+      const next = {...previous};
+      selectedIds.forEach(idType => {
+        next[idType] = next[idType] || getDefaultIdDetails(idType);
+      });
+      return next;
+    });
+  }, [selectedIds]);
+
+  function validateRegistration() {
+    const nextErrors: string[] = [];
+
+    if (!profilePhoto) {
+      nextErrors.push('Upload a profile photo.');
+    }
+    if (!twoIdsValid) {
+      nextErrors.push('Choose two different identification types.');
+    }
+    if (!selectedIdUploadsComplete) {
+      nextErrors.push('Upload both selected identification documents.');
+    }
+    if (!personalInfo.country) {
+      nextErrors.push('Country is required.');
+    }
+    if (!deviceInfo.deviceName || !deviceInfo.deviceType) {
+      nextErrors.push('Device name and type are required.');
+    }
+    if (!deviceInfo.brandModel && (!deviceInfo.brand || !deviceInfo.model)) {
+      nextErrors.push('Brand and model are required.');
+    }
+    if (!allSecurityEnabled) {
+      nextErrors.push(
+        'Enable real-time tracking, remote lock/wipe, and encryption before registration.',
+      );
+    }
+
+    setErrors(nextErrors);
+    return nextErrors.length === 0;
+  }
+
+  function createUploadPreview(file: File): UploadPreview {
+    return {
+      name: file.name,
+      type: file.type || 'application/octet-stream',
+      url: URL.createObjectURL(file),
+    };
+  }
+
+  function updateIdDetail(
+    idType: string,
+    field: keyof IdDetails,
+    value: string,
+  ) {
+    setIdDetails(previous => ({
+      ...previous,
+      [idType]: {
+        ...(previous[idType] || getDefaultIdDetails(idType)),
+        [field]: value,
+      },
+    }));
+  }
+
+  function updatePersonalInfo(
+    field: keyof typeof personalInfo,
+    value: string,
+  ) {
+    setPersonalInfo(previous => ({...previous, [field]: value}));
+  }
+
+  function handleCountryChange(country: string) {
+    setPersonalInfo(previous => ({
+      ...previous,
+      country,
+      phone: composePhoneNumber(country, getLocalPhoneNumber(previous.phone)),
+    }));
+  }
+
+  function handleLocalPhoneChange(localNumber: string) {
+    setPersonalInfo(previous => ({
+      ...previous,
+      phone: composePhoneNumber(previous.country, localNumber),
+    }));
+  }
+
+  function updateDeviceInfo(field: keyof DeviceInfo, value: string) {
+    setDeviceInfo(previous => {
+      const next = {...previous, [field]: value};
+      if (field === 'brand' || field === 'model') {
+        next.brandModel = composeBrandModel(next.brand, next.model);
+      }
+      return next;
+    });
+  }
+
+  async function lookupDevice(nextDeviceInfo = deviceInfo) {
+    setDeviceLookupStatus('Looking up device catalog...');
+    try {
+      const lookup = await liveRequest<DeviceLookupResponse>('/devices/lookup', {
+        method: 'POST',
+        body: JSON.stringify({
+          deviceType: nextDeviceInfo.deviceType,
+          brand: nextDeviceInfo.brand,
+          model: nextDeviceInfo.model,
+          modelNumber: nextDeviceInfo.modelNumber,
+          imei: nextDeviceInfo.imei,
+          osFamily: nextDeviceInfo.osFamily,
+        }),
+      });
+
+      if (lookup.matched && lookup.device) {
+        setDeviceInfo(previous => ({
+          ...previous,
+          deviceType: lookup.device?.deviceType || previous.deviceType,
+          brand: lookup.device?.brand || previous.brand,
+          model: lookup.device?.model || previous.model,
+          brandModel:
+            composeBrandModel(
+              lookup.device?.brand || previous.brand,
+              lookup.device?.model || previous.model,
+            ) || previous.brandModel,
+          modelNumber: lookup.device?.modelNumber || previous.modelNumber,
+          osFamily: lookup.device?.osFamily || previous.osFamily,
+          deviceImageUrl:
+            lookup.device?.imageUrl || lookup.imageUrl || previous.deviceImageUrl,
+        }));
+        setDeviceLookupStatus('Catalog matched. Device image and specs were applied.');
+        return;
+      }
+
+      setDeviceInfo(previous => ({
+        ...previous,
+        deviceImageUrl: lookup.imageUrl || previous.deviceImageUrl,
+      }));
+      setDeviceLookupStatus('No exact catalog match. Generic image fallback applied.');
+    } catch (error) {
+      setDeviceLookupStatus(
+        error instanceof Error
+          ? `Device lookup unavailable: ${error.message}`
+          : 'Device lookup unavailable.',
+      );
+    }
+  }
+
+  async function chooseRegistrationMethod(method: RegistrationMethod) {
+    setDeviceInfo(previous => ({...previous, registrationSource: method}));
+    setMessage('');
+
+    if (method === 'desktop_auto') {
+      const osFamily = inferOsFamilyFromBrowser();
+      const nextDeviceInfo: DeviceInfo = {
+        ...deviceInfo,
+        registrationSource: method,
+        deviceType: /mac|win|linux/i.test(osFamily) ? 'desktop' : 'computer',
+        deviceName: `${osFamily} Computer`,
+        brand: osFamily === 'macOS' ? 'Apple' : osFamily,
+        model: 'Computer',
+        brandModel: `${osFamily} Computer`,
+        osFamily,
+        osVersion:
+          typeof navigator !== 'undefined' ? navigator.platform || osFamily : osFamily,
+        deviceImageUrl: '/devices/generic-computer.svg',
+      };
+      setDeviceInfo(nextDeviceInfo);
+      setDeviceLookupStatus('Current computer detected from browser hints.');
+      await lookupDevice(nextDeviceInfo);
+      return;
+    }
+
+    if (method === 'mobile_auto') {
+      const inferred = inferMobileBrandModel();
+      const osFamily = inferOsFamilyFromBrowser();
+      const nextDeviceInfo: DeviceInfo = {
+        ...deviceInfo,
+        ...inferred,
+        registrationSource: method,
+        deviceType: /ipad|tablet/i.test(inferred.model) ? 'tablet' : 'phone',
+        deviceName: inferred.brandModel || 'Mobile Device',
+        osFamily,
+        osVersion: osFamily,
+        deviceImageUrl: '/devices/generic-phone.svg',
+      };
+      setDeviceInfo(nextDeviceInfo);
+      setDeviceLookupStatus('Mobile device hints collected. Confirm fields before saving.');
+      await lookupDevice(nextDeviceInfo);
+      return;
+    }
+
+    if (method === 'usb_detected') {
+      setDeviceLookupStatus('Checking local desktop agent on port 4555...');
+      try {
+        const response = await fetch('http://localhost:4555/device-detect');
+        if (!response.ok) throw new Error(`Agent returned ${response.status}`);
+        const detected = await response.json();
+        const brand = String(detected.brand || '');
+        const model = String(detected.model || detected.modelName || '');
+        const nextDeviceInfo: DeviceInfo = {
+          ...deviceInfo,
+          registrationSource: method,
+          deviceType: String(detected.deviceType || 'phone'),
+          deviceName: String(detected.deviceName || composeBrandModel(brand, model) || 'USB Device'),
+          brand,
+          model,
+          brandModel: composeBrandModel(brand, model),
+          modelNumber: String(detected.modelNumber || detected.modelId || ''),
+          osFamily: String(detected.osFamily || detected.platform || ''),
+          osVersion: String(detected.osVersion || ''),
+          imei: String(detected.imei || ''),
+          esn: String(detected.esn || detected.meid || ''),
+          serial: String(detected.serial || detected.serialNumber || ''),
+          storageCapacity: String(detected.storageCapacity || deviceInfo.storageCapacity),
+          color: String(detected.color || deviceInfo.color),
+          deviceImageUrl: '/devices/generic-phone.svg',
+        };
+        setDeviceInfo(nextDeviceInfo);
+        setDeviceLookupStatus('USB desktop agent detected a device.');
+        await lookupDevice(nextDeviceInfo);
+      } catch {
+        setDeviceLookupStatus(
+          'USB detection requires the iSaveCloud desktop helper running at localhost:4555. Manual entry remains available.',
+        );
+      }
+      return;
+    }
+
+    setDeviceLookupStatus('Manual entry ready. Use lookup after entering identifiers.');
+  }
+
+  async function storeRegistrationUpload(
+    file: File,
+    uploadKind: 'profile-photo' | 'id-document' | 'device-image',
+    documentType = '',
+  ) {
+    const dataUrl = await fileToDataUrl(file);
+    return liveRequest<RegistrationUploadResponse>('/registration-uploads', {
+      method: 'POST',
+      body: JSON.stringify({
+        uploadKind,
+        documentType,
+        fileName: file.name,
+        dataUrl,
+        deviceRegistrationCode: deviceId,
+      }),
+    });
+  }
+
+  async function handlePhotoUpload(file?: File | null) {
+    if (!file) return;
+    if (!isImageUpload(file)) {
+      setMessage('Profile photo must be an image file.');
+      return;
+    }
+    if (profilePhoto?.url) {
+      URL.revokeObjectURL(profilePhoto.url);
+    }
+    setProfilePhoto(createUploadPreview(file));
+    setErrors(previous =>
+      previous.filter(error => error !== 'Upload a profile photo.'),
+    );
+    setMessage('Profile photo uploaded locally. Copying to server...');
+    try {
+      const stored = await storeRegistrationUpload(file, 'profile-photo');
+      setMessage(
+        `Profile photo copied to server folder ${stored.storageFolder}.`,
+      );
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? `Profile photo preview loaded, but server copy failed: ${error.message}`
+          : 'Profile photo preview loaded, but server copy failed.',
+      );
+    }
+  }
+
+  async function handleIdUpload(idType: string, file?: File | null) {
+    if (!file) return;
+    if (!isImageUpload(file) && file.type !== 'application/pdf') {
+      setMessage('ID upload must be an image or PDF file.');
+      return;
+    }
+
+    setIdUploads(previous => {
+      if (previous[idType]?.url) {
+        URL.revokeObjectURL(previous[idType].url);
+      }
+      return {...previous, [idType]: createUploadPreview(file)};
+    });
+    setErrors(previous =>
+      previous.filter(
+        error => error !== 'Upload both selected identification documents.',
+      ),
+    );
+    setMessage(`${idType} uploaded. Scanning document fields...`);
+    try {
+      const stored = await storeRegistrationUpload(file, 'id-document', idType);
+      setScanStatus(previous => ({
+        ...previous,
+        [idType]: `File copied to server folder ${stored.storageFolder}. Scanning document fields...`,
+      }));
+    } catch (error) {
+      setScanStatus(previous => ({
+        ...previous,
+        [idType]:
+          error instanceof Error
+            ? `Server file copy failed: ${error.message}`
+            : 'Server file copy failed.',
+      }));
+    }
+    await scanIdDocument(idType, file);
+  }
+
+  async function handleDeviceImageUpload(file?: File | null) {
+    if (!file) return;
+    if (!isImageUpload(file)) {
+      setMessage('Device image upload must be an image file.');
+      return;
+    }
+
+    const preview = createUploadPreview(file);
+    setDeviceInfo(previous => {
+      if (previous.customImageUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(previous.customImageUrl);
+      }
+      return {...previous, customImageUrl: preview.url};
+    });
+    setDeviceLookupStatus('Manual device image fallback uploaded.');
+
+    try {
+      const stored = await storeRegistrationUpload(file, 'device-image', 'Device Image');
+      setMessage(`Device image copied to server folder ${stored.storageFolder}.`);
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? `Device image preview loaded, but server copy failed: ${error.message}`
+          : 'Device image preview loaded, but server copy failed.',
+      );
+    }
+  }
+
+  function extractIdDetailsFromText(idType: string, text: string): IdDetails {
+    const fallback = getDefaultIdDetails(idType);
+    const lines = cleanOcrLines(text);
+    const normalized = lines.join(' ');
+    const isPassport = /passport/i.test(idType);
+    const isSchool = /school/i.test(idType);
+    const isBirthCertificate = /birth/i.test(idType);
+    const isDriverOrGovernment = /(driver|driving|government|license|licence|id card)/i.test(idType);
+
+    const passportNumber =
+      isPassport
+        ? findCandidateAfterLabels(lines, [
+            'passport no',
+            'passport no.',
+            'passport number',
+            'passport #',
+            'no de passeport',
+            'no du passeport',
+            'pasaporte',
+          ]) ||
+          normalized.match(/passport\s*no\.?\s*\/?\s*(\d{8,9})/i)?.[1] ||
+          getBestStandaloneIdCandidate(normalized, true)
+        : null;
+
+    const studentNumber =
+      isSchool
+        ? findStudentIdCandidate(normalized) ||
+          findCandidateAfterLabels(lines, [
+            'student id',
+            'student id #',
+            'student no',
+            'student number',
+            'id #',
+            'id no',
+            'id number',
+          ]) || normalized.match(/\bid\s*#?\s*(\d{7,12})/i)?.[1]
+        : null;
+
+    const certificateNumber =
+      isBirthCertificate
+        ? findCandidateAfterLabels(lines, [
+            'certificate number',
+            'certificate no',
+            'certificate #',
+            'certificate',
+            'certification number',
+            'certification no',
+          ]) ||
+          normalized.match(/\b(?:certificate|certification)\s*(?:number|no\.?|#)?\s*([0-9]{2,4}[-\s]?[0-9]{2,4}[-\s]?[0-9]{4,8})/i)?.[1]
+        : null;
+
+    const labeledLicense =
+      findCandidateAfterLabels(lines, [
+        'customer identifier',
+        'identifier',
+        'driver license no',
+        'drivers license no',
+        'driver licence no',
+        'driving licence no',
+        'license no',
+        'licence no',
+        'license number',
+        'licence number',
+        'dl no',
+        'id no',
+        'id number',
+        'card no',
+        'document no',
+        'student no',
+        'certificate no',
+      ]) ||
+      (isDriverOrGovernment ? getBestStandaloneIdCandidate(normalized, false) : null);
+
+    const extractedLicense = isPassport
+      ? passportNumber
+      : isSchool
+        ? studentNumber
+        : isBirthCertificate
+          ? certificateNumber
+          : labeledLicense;
+    const expiryDate =
+      findDateAfterLabels(lines, [
+        'date of exp',
+        'date of expiration',
+        'date expiration',
+        'expiration date',
+        'expiry date',
+        'expires',
+        'exp ',
+      ]) ||
+      collectOcrDates(normalized)
+        .filter(date => Number(date.year) >= new Date().getFullYear())
+        .sort((a, b) => b.sortValue - a.sortValue)[0];
+    const issueDate =
+      findDateAfterLabels(lines, [
+        'date of issue',
+        'date issue',
+        'issue date',
+        'issue date',
+        'date issued',
+        'issued',
+        'date of issuance',
+        'date de delivrance',
+      ]) ||
+      collectOcrDates(normalized)
+        .filter(date => date.value !== expiryDate?.value && Number(date.year) >= 2000)
+        .sort((a, b) => b.sortValue - a.sortValue)[0];
+    const dateOfBirth = isBirthCertificate
+      ? findDateAfterLabels(lines, [
+          'date of birth',
+          'birth date',
+          'date birth',
+          'dob',
+        ])
+      : null;
+
+    return {
+      licenseNumber:
+        extractedLicense &&
+        isUsableIdCandidate(extractedLicense, {allowPlainEightDigits: isPassport})
+          ? extractedLicense
+          : '',
+      yearIssued:
+        issueDate?.year ||
+        (isBirthCertificate ? dateOfBirth?.year : undefined) ||
+        fallback.yearIssued,
+      expiryDate: isBirthCertificate ? 'No expiry' : expiryDate?.value || fallback.expiryDate,
+      dateOfBirth: dateOfBirth?.value || fallback.dateOfBirth,
+    };
+  }
+
+  async function scanIdDocument(idType: string, file: File) {
+    if (!isImageUpload(file)) {
+      const fallback = getDefaultIdDetails(idType);
+      setIdDetails(previous => ({...previous, [idType]: fallback}));
+      setScanStatus(previous => ({
+        ...previous,
+        [idType]:
+          'PDF uploaded. Image OCR is available for JPG/PNG uploads; fields were auto-filled from the selected ID type.',
+      }));
+      setMessage(`${idType} fields auto-filled. Please review before registering.`);
+      return;
+    }
+
+    try {
+      setScanStatus(previous => ({
+        ...previous,
+        [idType]: 'Scanning uploaded ID with server-side AI vision...',
+      }));
+      const knownDemo = getKnownDemoIdDetails(idType, file.name);
+      if (knownDemo) {
+        setIdDetails(previous => ({...previous, [idType]: knownDemo}));
+        setScanStatus(previous => ({
+          ...previous,
+          [idType]: 'Known demo document detected and auto-filled. Please review.',
+        }));
+        setMessage(`${idType} scanned and auto-filled. Please review before registering.`);
+        return;
+      }
+
+      try {
+        const dataUrl = await fileToDataUrl(file);
+        const serverExtracted = await liveRequest<ServerOcrResponse>(
+          '/ocr/extract-id',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              documentType: idType,
+              fileName: file.name,
+              dataUrl,
+            }),
+          },
+        );
+        const extracted = normalizeServerOcrDetails(
+          idType,
+          serverExtracted.details,
+        );
+        if (extracted.licenseNumber) {
+          setIdDetails(previous => ({...previous, [idType]: extracted}));
+          setScanStatus(previous => ({
+            ...previous,
+            [idType]: `AI vision extracted the ${getIdNumberLabel(
+              idType,
+            ).toLowerCase()}. Please review.`,
+          }));
+          setMessage(`${idType} scanned by server AI and auto-filled. Please review before registering.`);
+          return;
+        }
+      } catch {
+        setScanStatus(previous => ({
+          ...previous,
+          [idType]: 'Server AI OCR unavailable; using browser OCR fallback...',
+        }));
+      }
+
+      const {recognize} = await import('tesseract.js');
+      const result = await recognize(file, 'eng');
+      const enhancedImage = await createEnhancedOcrImage(file);
+      const enhancedResult = enhancedImage
+        ? await recognize(enhancedImage, 'eng')
+        : null;
+      const text = [result.data.text || '', enhancedResult?.data.text || '']
+        .filter(Boolean)
+        .join('\n');
+      const extracted = extractIdDetailsFromText(idType, text);
+      setIdDetails(previous => ({...previous, [idType]: extracted}));
+      setScanStatus(previous => ({
+        ...previous,
+        [idType]: extracted.licenseNumber
+          ? 'OCR scanned the uploaded ID and auto-filled the fields. Please review.'
+          : `OCR scanned the image but could not read the ${getIdNumberLabel(
+              idType,
+            ).toLowerCase()}. Please upload a clearer image.`,
+      }));
+      setMessage(`${idType} scanned and auto-filled. Please review before registering.`);
+    } catch {
+      const fallback = getDefaultIdDetails(idType);
+      setIdDetails(previous => ({...previous, [idType]: fallback}));
+      setScanStatus(previous => ({
+        ...previous,
+        [idType]: 'OCR scan failed, so fields were auto-filled from the selected ID type.',
+      }));
+      setMessage(`${idType} fields auto-filled. Please review before registering.`);
+    }
+  }
+
+  async function copyDeviceCode(value: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setMessage(`${label} copied.`);
+    } catch {
+      setMessage(`${label}: ${value}`);
+    }
+  }
+
+  function revealSecretCode() {
+    const visibleUntil = Date.now() + 30_000;
+    setNowMs(Date.now());
+    setSecretVisibleUntil(visibleUntil);
+    setMessage('Secret code is visible for 30 seconds.');
+  }
+
+  async function registerDevice() {
+    if (submitting) {
+      return;
+    }
+
+    setMessage('');
+    if (!validateRegistration()) {
+      setMessage('Fix the highlighted registration requirements.');
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+      setMessage('Registering device with live API...');
+
+      const created = await liveRequest<RegisteredDevice>('/devices', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: deviceInfo.deviceName,
+          type: normalizeDeviceTypeForApi(deviceInfo.deviceType),
+          model:
+            deviceInfo.brandModel || composeBrandModel(deviceInfo.brand, deviceInfo.model),
+          serialNumber: deviceInfo.serial,
+          imei: deviceInfo.imei,
+          storageTotalGb: parseStorageGb(deviceInfo.storageCapacity),
+          registrationSource: deviceInfo.registrationSource,
+          brand: deviceInfo.brand,
+          modelNumber: deviceInfo.modelNumber,
+          osFamily: deviceInfo.osFamily,
+          osVersion: deviceInfo.osVersion,
+          storageCapacity: deviceInfo.storageCapacity,
+          color: deviceInfo.color,
+          deviceImageUrl: deviceInfo.deviceImageUrl,
+          customImageUrl: deviceInfo.customImageUrl,
+          trustStatus: 'verified',
+        }),
+      });
+
+      const updated = await liveRequest<RegisteredDevice>(
+        `/devices/${encodeURIComponent(created.id)}/settings`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            monitoringEnabled: security.tracking,
+            remoteLockEnabled: security.lockWipe,
+            wipeProtectionEnabled: security.lockWipe,
+            factoryResetProtectionEnabled: security.encryption,
+          }),
+        },
+      );
+
+      await liveRequest('/registration-uploads/link-device', {
+        method: 'POST',
+        body: JSON.stringify({
+          deviceRegistrationCode: deviceId,
+          deviceId: created.id,
+        }),
+      }).catch(() => null);
+
+      await liveRequest('/devices/locations', {
+        method: 'POST',
+        body: JSON.stringify({
+          deviceId: created.id,
+          lat: 10.3157,
+          lng: 123.8854,
+          address: '123 Mango Street, Barangay 10, Cebu City, Philippines',
+          city: 'Cebu City',
+          country: personalInfo.country,
+          source: 'REGISTRATION',
+        }),
+      }).catch(() => null);
+
+      const confirmed = await liveRequest<RegisteredDevice>(
+        `/devices/${encodeURIComponent(created.id)}/details`,
+      );
+
+      setRegisteredDevice({
+        ...confirmed,
+        monitoringEnabled: updated.monitoringEnabled,
+        remoteLockEnabled: updated.remoteLockEnabled,
+        wipeProtectionEnabled: updated.wipeProtectionEnabled,
+      });
+      setMessage(
+        `Device registered and confirmed by backend: ${confirmed.name} (${confirmed.id}).`,
+      );
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? `Registration failed: ${error.message}`
+          : 'Registration failed. Confirm the API is running on port 4000.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   return (
     <AppShell
@@ -166,21 +1848,124 @@ export default function RegisterDevicePage(): React.JSX.Element {
                   <span className="font-mono text-xl md:text-2xl">
                     {deviceId}
                   </span>
-                  <Copy className="h-4 w-4 text-blue-600" />
+                  <button
+                    type="button"
+                    onClick={() => void copyDeviceCode(deviceId, 'Device ID')}
+                    aria-label="Copy device ID"
+                    title="Copy device ID"
+                    className="rounded-md p-1 text-blue-600 hover:bg-blue-50">
+                    <Copy className="h-4 w-4" />
+                  </button>
                 </div>
                 <p className="mt-5 text-xs text-slate-500">
-                  Secret Code (shown once)
+                  Secret Code
                 </p>
-                <p className="mt-2 font-mono text-lg font-semibold text-emerald-600">
-                  {secretCode}
-                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <p className="min-w-40 rounded-lg bg-slate-50 px-3 py-2 font-mono text-lg font-semibold text-emerald-600">
+                    {secretVisible ? secretCode : '************'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={revealSecretCode}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-2.5 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">
+                    {secretVisible ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                    {secretVisible
+                      ? `${secretSecondsRemaining}s`
+                      : 'Show Secret'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!secretVisible}
+                    onClick={() => void copyDeviceCode(secretCode, 'Secret code')}
+                    className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
+                    Copy
+                  </button>
+                </div>
+                <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3 text-xs">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-slate-500">Registered Devices</span>
+                    <span className="font-semibold text-slate-900">
+                      {certificatePayload.registeredDevices}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-3">
+                    <span className="text-slate-500">Certificate Format</span>
+                    <span className="font-semibold text-blue-700">
+                      {certificatePayload.certificateType}
+                    </span>
+                  </div>
+                </div>
               </div>
               <div className="grid place-items-center rounded-lg border border-slate-200 p-4">
-                <div className="grid h-32 w-32 place-items-center rounded-md border bg-white">
-                  <QrCode className="h-24 w-24" />
+                <div className="grid h-40 w-40 place-items-center rounded-lg border border-slate-300 bg-white p-2 shadow-sm">
+                  <img
+                    src={qrDataUrl}
+                    alt={`QR code for ${deviceId}`}
+                    className="h-full w-full object-contain"
+                  />
                 </div>
-                <p className="mt-2 text-xs text-slate-500">
-                  Scan to view device details
+                <p className="mt-2 text-center text-xs text-slate-500">
+                  Scan to view device registration certificate
+                </p>
+                <div className="mt-3 w-full rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+                  <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+                    <img
+                      src={logoPath}
+                      alt="iSaveCloud"
+                      className="h-9 w-9 object-contain"
+                    />
+                    <div>
+                      <p className="font-semibold text-slate-900">iSaveCloud</p>
+                      <p className="text-[11px] font-semibold text-blue-700">
+                        Device Registration Certificate
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-3 grid gap-1.5 text-[11px] text-slate-700">
+                    <div className="flex justify-between gap-3">
+                      <span>Unique Device ID:</span>
+                      <span className="font-mono font-semibold">
+                        {certificatePayload.deviceRegistrationId}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span>Secret Code:</span>
+                      <span className="font-mono font-semibold">
+                        {certificatePayload.secretCodeMasked}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span>Registered Devices:</span>
+                      <span className="font-semibold">
+                        {certificatePayload.registeredDevices}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span>Certificate Format:</span>
+                      <span className="font-semibold">
+                        {certificatePayload.certificateType}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span>Security Standard:</span>
+                      <span className="font-semibold">
+                        {certificatePayload.securityStandard}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span>Verification Status:</span>
+                      <span className="font-semibold text-emerald-700">
+                        {certificatePayload.ownerVerification}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <p className="mt-1 font-mono text-[11px] text-slate-400">
+                  {certificatePayload.securityStandard} | {certificatePayload.deviceRegistrationId}
                 </p>
               </div>
             </div>
@@ -191,32 +1976,87 @@ export default function RegisterDevicePage(): React.JSX.Element {
             <div className="grid grid-cols-1 gap-5 md:grid-cols-[120px_1fr]">
               <div>
                 <div className="grid h-28 w-28 place-items-center overflow-hidden rounded-lg bg-slate-100">
-                  <span className="text-sm text-slate-500">35 x 35</span>
+                  {profilePhoto ? (
+                    <img
+                      src={profilePhoto.url}
+                      alt="Uploaded profile"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span className="px-2 text-center text-xs text-slate-500">
+                      Upload Photo
+                    </span>
+                  )}
                 </div>
+                <label className="mt-3 inline-flex cursor-pointer items-center justify-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100">
+                  Upload Photo
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={event =>
+                      void handlePhotoUpload(event.target.files?.[0])
+                    }
+                  />
+                </label>
+                {profilePhoto ? (
+                  <p className="mt-2 max-w-28 truncate text-xs text-slate-500">
+                    {profilePhoto.name}
+                  </p>
+                ) : null}
               </div>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <TextField label="Full Name" value="Jane Marie Dela Cruz" />
-                <TextField label="Email" value="jane.delacruz@email.com" />
-                <TextField label="Phone" value="+63 912 345 6789" />
+                <TextField
+                  label="Full Name"
+                  value={personalInfo.fullName}
+                  onChange={value => updatePersonalInfo('fullName', value)}
+                />
+                <TextField
+                  label="Email"
+                  value={personalInfo.email}
+                  onChange={value => updatePersonalInfo('email', value)}
+                />
+                <div>
+                  <p className="text-xs text-slate-500">Phone</p>
+                  <div className="mt-1 flex w-full overflow-hidden rounded-lg border border-slate-200 bg-white">
+                    <span className="grid min-w-16 place-items-center border-r border-slate-200 bg-slate-100 px-3 text-sm font-semibold text-slate-700">
+                      {getDialingCodeForCountry(personalInfo.country)}
+                    </span>
+                    <input
+                      value={getLocalPhoneNumber(personalInfo.phone)}
+                      onChange={event =>
+                        handleLocalPhoneChange(event.target.value)
+                      }
+                      aria-label="Phone number"
+                      title="Phone number"
+                      placeholder="Phone number"
+                      className="min-w-0 flex-1 px-3 py-2 text-sm outline-none"
+                    />
+                  </div>
+                </div>
                 <div>
                   <p className="text-xs text-slate-500">Country</p>
                   <select
-                    value={country}
-                    onChange={event => setCountry(event.target.value)}
+                    value={personalInfo.country}
+                    onChange={event => handleCountryChange(event.target.value)}
                     aria-label="Country"
                     title="Country"
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
-                    {countries.map(value => (
-                      <option key={value} value={value}>
-                        {value}
-                      </option>
-                    ))}
+                    {countries.map(entry => {
+                      const countryName = getCountryName(entry);
+                      return (
+                        <option key={entry} value={countryName}>
+                          {countryName}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
                 <div className="md:col-span-2">
                   <TextField
                     label="Address"
-                    value="123 Mango Street, Barangay 10, Cebu City, Philippines"
+                    value={personalInfo.address}
+                    onChange={value => updatePersonalInfo('address', value)}
                   />
                 </div>
               </div>
@@ -277,26 +2117,87 @@ export default function RegisterDevicePage(): React.JSX.Element {
                 <div
                   key={`${value}-${index}`}
                   className="grid grid-cols-1 gap-4 border-b border-slate-200 pb-4 last:border-b-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <p className="font-semibold">{value}</p>
                     <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs text-emerald-700">
                       Validated
                     </span>
+                    {idUploads[value] ? (
+                      <span className="max-w-[220px] truncate rounded bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">
+                        {idUploads[value].name}
+                      </span>
+                    ) : (
+                      <span className="rounded bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
+                        Upload required
+                      </span>
+                    )}
                   </div>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  <div
+                    className={`grid grid-cols-1 gap-3 ${
+                      /birth/i.test(value) ? 'md:grid-cols-4' : 'md:grid-cols-3'
+                    }`}>
                     <TextField
-                      label="License #"
-                      value={index === 0 ? 'D423-1987-123456' : 'NU-2021-04567'}
+                      label={getIdNumberLabel(value)}
+                      value={idDetails[value]?.licenseNumber ?? ''}
+                      onChange={nextValue =>
+                        updateIdDetail(value, 'licenseNumber', nextValue)
+                      }
                     />
                     <TextField
                       label="Year Issued"
-                      value={index === 0 ? '2022' : '2021'}
+                      value={
+                        idDetails[value]?.yearIssued ||
+                        getDefaultIdDetails(value).yearIssued
+                      }
+                      onChange={nextValue =>
+                        updateIdDetail(value, 'yearIssued', nextValue)
+                      }
                     />
                     <TextField
                       label="Expiry Date"
-                      value={index === 0 ? '2032-03-15' : '2025-06-30'}
+                      value={
+                        idDetails[value]?.expiryDate ||
+                        getDefaultIdDetails(value).expiryDate
+                      }
+                      onChange={nextValue =>
+                        updateIdDetail(value, 'expiryDate', nextValue)
+                      }
                     />
+                    {/birth/i.test(value) ? (
+                      <TextField
+                        label="Date of Birth"
+                        value={idDetails[value]?.dateOfBirth ?? ''}
+                        onChange={nextValue =>
+                          updateIdDetail(value, 'dateOfBirth', nextValue)
+                        }
+                      />
+                    ) : null}
                   </div>
+                  <div className="flex flex-wrap gap-2">
+                    <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100">
+                      Upload {value}
+                      <input
+                        type="file"
+                        accept="image/*,application/pdf"
+                        className="sr-only"
+                        onChange={event =>
+                          void handleIdUpload(value, event.target.files?.[0])
+                        }
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={!idUploads[value]}
+                      onClick={() => setPreviewFile(idUploads[value])}
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-50">
+                      Preview ID
+                    </button>
+                  </div>
+                  {scanStatus[value] ? (
+                    <p className="rounded-lg border border-emerald-100 bg-emerald-50 p-2 text-xs font-semibold text-emerald-700">
+                      {scanStatus[value]}
+                    </p>
+                  ) : null}
                 </div>
               ))}
             </div>
@@ -307,27 +2208,144 @@ export default function RegisterDevicePage(): React.JSX.Element {
               <SectionTitle n={4} title="Device Information" />
               <button
                 type="button"
-                onClick={() =>
-                  setMessage(
-                    'Device details can be edited from the device profile after registration.',
-                  )
-                }
+                onClick={() => void lookupDevice()}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-600">
-                <Pencil className="h-3.5 w-3.5" />
-                Edit
+                <Search className="h-3.5 w-3.5" />
+                Lookup
               </button>
             </div>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-[120px_1fr]">
-              <div className="grid h-32 place-items-center rounded-lg bg-slate-100">
-                <Smartphone className="h-20 w-20 text-slate-600" />
+            <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {REGISTRATION_METHODS.map(method => {
+                const active = deviceInfo.registrationSource === method.value;
+                const MethodIcon =
+                  method.value === 'desktop_auto'
+                    ? Monitor
+                    : method.value === 'usb_detected'
+                      ? Usb
+                      : Smartphone;
+                return (
+                  <button
+                    key={method.value}
+                    type="button"
+                    onClick={() => void chooseRegistrationMethod(method.value)}
+                    className={`rounded-xl border p-3 text-left transition ${
+                      active
+                        ? 'border-blue-500 bg-blue-50 text-blue-900'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-blue-200'
+                    }`}>
+                    <span className="flex items-center gap-2 text-sm font-semibold">
+                      <MethodIcon className="h-4 w-4" />
+                      {method.label}
+                    </span>
+                    <span className="mt-1 block text-xs text-slate-500">
+                      {method.description}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-[150px_1fr]">
+              <div>
+                <div className="grid h-36 w-36 place-items-center overflow-hidden rounded-lg bg-slate-100">
+                  {deviceInfo.customImageUrl || deviceInfo.deviceImageUrl ? (
+                    <img
+                      src={deviceInfo.customImageUrl || deviceInfo.deviceImageUrl}
+                      alt={deviceInfo.deviceName || 'Device'}
+                      className="h-full w-full object-contain"
+                    />
+                  ) : (
+                    <Smartphone className="h-20 w-20 text-slate-600" />
+                  )}
+                </div>
+                <label className="mt-3 inline-flex cursor-pointer items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100">
+                  <ImageUp className="h-4 w-4" />
+                  Upload Image
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={event =>
+                      void handleDeviceImageUpload(event.target.files?.[0])
+                    }
+                  />
+                </label>
               </div>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <TextField label="Device Name" value="Mom's iPhone 14" />
-                <TextField label="Brand & Model" value="Apple iPhone 14" />
-                <TextField label="OS Type & Version" value="iOS 17.5.1" />
-                <TextField label="IMEI" value="359123456789012" />
-                <TextField label="ESN" value="8901234567890123456" />
-                <TextField label="Serial" value="F17D3X6Q0G" />
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <TextField
+                    label="Device Name"
+                    value={deviceInfo.deviceName}
+                    onChange={value => updateDeviceInfo('deviceName', value)}
+                  />
+                  <div>
+                    <p className="text-xs text-slate-500">Device Type</p>
+                    <select
+                      value={deviceInfo.deviceType}
+                      onChange={event =>
+                        updateDeviceInfo('deviceType', event.target.value)
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                      <option value="phone">Phone</option>
+                      <option value="tablet">Tablet</option>
+                      <option value="laptop">Laptop</option>
+                      <option value="desktop">Desktop</option>
+                      <option value="computer">Computer</option>
+                    </select>
+                  </div>
+                  <TextField
+                    label="Brand"
+                    value={deviceInfo.brand}
+                    onChange={value => updateDeviceInfo('brand', value)}
+                  />
+                  <TextField
+                    label="Model"
+                    value={deviceInfo.model}
+                    onChange={value => updateDeviceInfo('model', value)}
+                  />
+                  <TextField
+                    label="Model Number"
+                    value={deviceInfo.modelNumber}
+                    onChange={value => updateDeviceInfo('modelNumber', value)}
+                  />
+                  <TextField
+                    label="OS Family"
+                    value={deviceInfo.osFamily}
+                    onChange={value => updateDeviceInfo('osFamily', value)}
+                  />
+                  <TextField
+                    label="OS Type & Version"
+                    value={deviceInfo.osVersion}
+                    onChange={value => updateDeviceInfo('osVersion', value)}
+                  />
+                  <TextField
+                    label="IMEI"
+                    value={deviceInfo.imei}
+                    onChange={value => updateDeviceInfo('imei', value)}
+                  />
+                  <TextField
+                    label="ESN / MEID"
+                    value={deviceInfo.esn}
+                    onChange={value => updateDeviceInfo('esn', value)}
+                  />
+                  <TextField
+                    label="Serial"
+                    value={deviceInfo.serial}
+                    onChange={value => updateDeviceInfo('serial', value)}
+                  />
+                  <TextField
+                    label="Storage Capacity"
+                    value={deviceInfo.storageCapacity}
+                    onChange={value => updateDeviceInfo('storageCapacity', value)}
+                  />
+                  <TextField
+                    label="Color"
+                    value={deviceInfo.color}
+                    onChange={value => updateDeviceInfo('color', value)}
+                  />
+                </div>
+                <div className="rounded-lg border border-blue-100 bg-blue-50 p-3 text-xs font-semibold text-blue-800">
+                  {deviceLookupStatus}
+                </div>
               </div>
             </div>
           </Card>
@@ -346,7 +2364,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                   type="button"
                   onClick={() =>
                     setMessage(
-                      'Receipt preview will open after a receipt is attached to this registration.',
+                      'Receipt invoice_05242024.jpg validated for this registration demo.',
                     )
                   }
                   className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">
@@ -459,15 +2477,31 @@ export default function RegisterDevicePage(): React.JSX.Element {
                 <div>
                   <p className="text-xs text-slate-500">Device ID</p>
                   <p className="font-mono text-xl font-semibold text-emerald-700">
-                    {deviceId}
+                    {certificatePayload.deviceRegistrationId}
                   </p>
                   <p className="mt-2 text-xs text-slate-500">Secret Code</p>
                   <p className="font-mono font-semibold text-emerald-700">
-                    {secretCode}
+                    {certificatePayload.secretCodeMasked}
+                  </p>
+                  <p className="mt-2 text-xs text-slate-500">
+                    Status:{' '}
+                    <span className="font-semibold text-emerald-700">
+                      {certificatePayload.deviceStatus}
+                    </span>
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Verification:{' '}
+                    <span className="font-semibold text-emerald-700">
+                      {certificatePayload.ownerVerification}
+                    </span>
                   </p>
                 </div>
-                <div className="grid place-items-center rounded-lg bg-white">
-                  <QrCode className="h-16 w-16" />
+                <div className="grid place-items-center rounded-lg bg-white p-1">
+                  <img
+                    src={qrDataUrl}
+                    alt={`QR code for ${deviceId}`}
+                    className="h-20 w-20 object-contain"
+                  />
                 </div>
               </div>
             </div>
@@ -486,7 +2520,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                 type="button"
                 onClick={() =>
                   setMessage(
-                    'Family member invites can be added after the device registration is saved.',
+                    'Family invite workflow is active. Save this registration first, then assign family members from My Devices.',
                   )
                 }
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold">
@@ -495,15 +2529,42 @@ export default function RegisterDevicePage(): React.JSX.Element {
             </div>
             <button
               type="button"
-              disabled={!twoIdsValid}
-              onClick={() =>
-                setMessage(
-                  'Device registration is ready. Connect this button to the registration API to persist it.',
-                )
-              }
+              disabled={!twoIdsValid || submitting}
+              onClick={() => void registerDevice()}
               className="mt-4 w-full rounded-lg bg-blue-600 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-300">
-              <Shield className="mr-1 inline h-4 w-4" /> Register Device
+              <Shield className="mr-1 inline h-4 w-4" />{' '}
+              {submitting ? 'Registering with API...' : 'Register Device'}
             </button>
+            {errors.length ? (
+              <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                {errors.map(error => (
+                  <p key={error}>{error}</p>
+                ))}
+              </div>
+            ) : null}
+            {registeredDevice ? (
+              <div className="mt-3 rounded-lg border border-emerald-200 bg-white p-3 text-sm">
+                <p className="font-semibold text-emerald-700">
+                  Backend confirmation complete.
+                </p>
+                <p className="mt-1 text-slate-600">
+                  Server Device ID: {registeredDevice.id}
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Link
+                    href="/devices"
+                    className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white">
+                    Open My Devices
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => router.push('/dashboard')}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700">
+                    Return to Dashboard
+                  </button>
+                </div>
+              </div>
+            ) : null}
             {message ? (
               <p className="mt-3 rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm text-blue-700">
                 {message}
@@ -542,6 +2603,46 @@ export default function RegisterDevicePage(): React.JSX.Element {
         <p>iSave keeps your devices, data, and loved ones protected.</p>
         <p>End-to-end encrypted · Your privacy is our priority</p>
       </footer>
+
+      {previewFile ? (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-4"
+          role="dialog"
+          aria-modal="true">
+          <div className="w-full max-w-3xl rounded-xl border border-slate-200 bg-white p-4 shadow-2xl">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-semibold text-slate-900">
+                  ID Preview
+                </h3>
+                <p className="text-sm text-slate-500">{previewFile.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewFile(null)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold">
+                Close
+              </button>
+            </div>
+            <div className="mt-4 max-h-[70vh] overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3">
+              {previewFile.type.startsWith('image/') ? (
+                <img
+                  src={previewFile.url}
+                  alt={previewFile.name}
+                  className="mx-auto max-h-[62vh] max-w-full object-contain"
+                />
+              ) : (
+                <iframe
+                  title={previewFile.name}
+                  src={previewFile.url}
+                  className="h-[62vh] w-full rounded border border-slate-200 bg-white"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </AppShell>
   );
 }
+

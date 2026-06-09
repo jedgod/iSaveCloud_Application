@@ -1,7 +1,8 @@
 'use client';
 
-import {useEffect, useState} from 'react';
+import {type FormEvent, useEffect, useState} from 'react';
 import Image from 'next/image';
+import {useRouter} from 'next/navigation';
 import {
   Check,
   CreditCard,
@@ -15,8 +16,7 @@ import {
 
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') || '/api';
+import {sessionStore, type AuthSession} from '@/lib/auth';
 
 const PLAN_OPTIONS = {
   basic: {
@@ -67,6 +67,9 @@ const PLAN_OPTIONS = {
 };
 
 type PlanKey = keyof typeof PLAN_OPTIONS;
+type PaymentErrors = Partial<
+  Record<'cardNumber' | 'expiryDate' | 'cvc' | 'zipCode', string>
+>;
 
 function readPlanFromQuery(): PlanKey {
   const value =
@@ -81,15 +84,97 @@ function readPlanFromQuery(): PlanKey {
 }
 
 export function PaymentCheckoutPage() {
+  const router = useRouter();
   const [planKey, setPlanKey] = useState<PlanKey>('pro');
   const selectedPlan = PLAN_OPTIONS[planKey];
   const [loading, setLoading] = useState(false);
+  const [cardNumber, setCardNumber] = useState('');
+  const [expiryDate, setExpiryDate] = useState('');
+  const [cvc, setCvc] = useState('');
+  const [zipCode, setZipCode] = useState('');
+  const [errors, setErrors] = useState<PaymentErrors>({});
+  const [paymentStatus, setPaymentStatus] = useState('');
 
   useEffect(() => {
     setPlanKey(readPlanFromQuery());
   }, []);
 
-  async function handlePayment() {
+  function formatCardNumber(value: string) {
+    return value
+      .replace(/\D/g, '')
+      .slice(0, 19)
+      .replace(/(.{4})/g, '$1 ')
+      .trim();
+  }
+
+  function formatExpiryDate(value: string) {
+    const digits = value.replace(/\D/g, '').slice(0, 4);
+    if (digits.length <= 2) return digits;
+    return `${digits.slice(0, 2)} / ${digits.slice(2)}`;
+  }
+
+  function luhnCheck(value: string) {
+    const digits = value.replace(/\D/g, '');
+    let sum = 0;
+    let shouldDouble = false;
+
+    for (let index = digits.length - 1; index >= 0; index -= 1) {
+      let digit = Number(digits[index]);
+      if (shouldDouble) {
+        digit *= 2;
+        if (digit > 9) digit -= 9;
+      }
+      sum += digit;
+      shouldDouble = !shouldDouble;
+    }
+
+    return digits.length >= 13 && sum % 10 === 0;
+  }
+
+  function validatePaymentForm() {
+    const nextErrors: PaymentErrors = {};
+    const cardDigits = cardNumber.replace(/\D/g, '');
+    const expiryDigits = expiryDate.replace(/\D/g, '');
+    const month = Number(expiryDigits.slice(0, 2));
+    const year = Number(`20${expiryDigits.slice(2, 4)}`);
+    const expiry = new Date(year, month);
+    const now = new Date();
+    const currentMonth = new Date(now.getFullYear(), now.getMonth() + 1);
+
+    if (!luhnCheck(cardDigits)) {
+      nextErrors.cardNumber = 'Enter a valid card number.';
+    }
+
+    if (
+      expiryDigits.length !== 4 ||
+      month < 1 ||
+      month > 12 ||
+      expiry <= currentMonth
+    ) {
+      nextErrors.expiryDate = 'Enter a valid future expiry date.';
+    }
+
+    if (!/^\d{3,4}$/.test(cvc)) {
+      nextErrors.cvc = 'Enter a valid 3 or 4 digit CVC.';
+    }
+
+    if (!/^[0-9A-Za-z][0-9A-Za-z\s-]{2,9}$/.test(zipCode.trim())) {
+      nextErrors.zipCode = 'Enter a valid ZIP or postal code.';
+    }
+
+    setErrors(nextErrors);
+    return Object.keys(nextErrors).length === 0;
+  }
+
+  async function handlePayment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPaymentStatus('');
+
+    if (!validatePaymentForm()) {
+      setPaymentStatus('Fix the highlighted payment fields to continue.');
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -98,7 +183,7 @@ export function PaymentCheckoutPage() {
         localStorage.getItem('isavecloud.accessToken') ||
         localStorage.getItem('isavecloud_auth_token');
 
-      const res = await fetch(`${API_BASE}/billing/revenuecat/checkout`, {
+      const res = await fetch('/api/billing/confirm-payment', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -107,22 +192,33 @@ export function PaymentCheckoutPage() {
         body: JSON.stringify({
           planId: selectedPlan.id,
           productId: selectedPlan.productId,
+          billingZip: zipCode.trim(),
         }),
       });
 
       const data = await res.json().catch(() => ({}));
 
-      if (!res.ok || !data?.checkoutUrl) {
-        window.location.href = `/payment/fallback?plan=${selectedPlan.id}`;
+      if (!res.ok || !data?.accessToken) {
+        setPaymentStatus(data?.error || 'Payment could not be completed.');
         return;
       }
 
-      window.location.href = data.checkoutUrl;
-    } catch {
-      window.location.href = `/payment/fallback?plan=${selectedPlan.id}`;
+      sessionStore.save(data as AuthSession, 'local');
+      setPaymentStatus('Payment approved. Opening your dashboard...');
+      router.replace('/dashboard?payment=success');
+    } catch (error) {
+      setPaymentStatus(
+        error instanceof Error ? error.message : 'Payment service unavailable.',
+      );
     } finally {
       setLoading(false);
     }
+  }
+
+  function fieldClass(field: keyof PaymentErrors) {
+    return errors[field]
+      ? 'h-10 border-red-400 bg-red-50 text-base focus:border-red-500 focus:ring-red-100'
+      : 'h-10 text-base';
   }
 
   return (
@@ -170,15 +266,30 @@ export function PaymentCheckoutPage() {
             encrypted payment processing system.
           </p>
 
-          <div className="mx-auto mt-4 max-w-[520px] space-y-2.5">
+          <form
+            className="mx-auto mt-4 max-w-[520px] space-y-2.5"
+            onSubmit={handlePayment}
+            noValidate>
             <div>
               <label className="mb-1.5 block text-sm font-bold text-slate-700">
                 Card Number
               </label>
               <Input
                 placeholder="1234 5678 9012 3456"
-                className="h-10 text-base"
+                inputMode="numeric"
+                autoComplete="cc-number"
+                value={cardNumber}
+                onChange={event => {
+                  setCardNumber(formatCardNumber(event.target.value));
+                  setErrors(previous => ({...previous, cardNumber: undefined}));
+                }}
+                className={fieldClass('cardNumber')}
               />
+              {errors.cardNumber ? (
+                <p className="mt-1 text-xs font-semibold text-red-600">
+                  {errors.cardNumber}
+                </p>
+              ) : null}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -186,14 +297,47 @@ export function PaymentCheckoutPage() {
                 <label className="mb-1.5 block text-sm font-bold text-slate-700">
                   Expiry Date
                 </label>
-                <Input placeholder="MM / YY" className="h-10 text-base" />
+                <Input
+                  placeholder="MM / YY"
+                  inputMode="numeric"
+                  autoComplete="cc-exp"
+                  value={expiryDate}
+                  onChange={event => {
+                    setExpiryDate(formatExpiryDate(event.target.value));
+                    setErrors(previous => ({
+                      ...previous,
+                      expiryDate: undefined,
+                    }));
+                  }}
+                  className={fieldClass('expiryDate')}
+                />
+                {errors.expiryDate ? (
+                  <p className="mt-1 text-xs font-semibold text-red-600">
+                    {errors.expiryDate}
+                  </p>
+                ) : null}
               </div>
 
               <div>
                 <label className="mb-1.5 block text-sm font-bold text-slate-700">
                   CVC
                 </label>
-                <Input placeholder="123" className="h-10 text-base" />
+                <Input
+                  placeholder="123"
+                  inputMode="numeric"
+                  autoComplete="cc-csc"
+                  value={cvc}
+                  onChange={event => {
+                    setCvc(event.target.value.replace(/\D/g, '').slice(0, 4));
+                    setErrors(previous => ({...previous, cvc: undefined}));
+                  }}
+                  className={fieldClass('cvc')}
+                />
+                {errors.cvc ? (
+                  <p className="mt-1 text-xs font-semibold text-red-600">
+                    {errors.cvc}
+                  </p>
+                ) : null}
               </div>
             </div>
 
@@ -201,18 +345,42 @@ export function PaymentCheckoutPage() {
               <label className="mb-1.5 block text-sm font-bold text-slate-700">
                 Zip Code
               </label>
-              <Input className="h-10 text-base" />
+              <Input
+                autoComplete="postal-code"
+                value={zipCode}
+                onChange={event => {
+                  setZipCode(event.target.value.slice(0, 10));
+                  setErrors(previous => ({...previous, zipCode: undefined}));
+                }}
+                className={fieldClass('zipCode')}
+              />
+              {errors.zipCode ? (
+                <p className="mt-1 text-xs font-semibold text-red-600">
+                  {errors.zipCode}
+                </p>
+              ) : null}
             </div>
 
             <Button
-              onClick={handlePayment}
+              type="submit"
               disabled={loading}
               className="h-10 w-full rounded-md bg-emerald-600 text-base font-extrabold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60">
               <Lock className="mr-2 h-5 w-5" />
               {loading
-                ? 'Redirecting to Secure Checkout...'
+                ? 'Processing Payment...'
                 : 'Pay Securely Now'}
             </Button>
+
+            {paymentStatus ? (
+              <p
+                className={`text-center text-xs font-bold ${
+                  paymentStatus.includes('approved')
+                    ? 'text-emerald-700'
+                    : 'text-red-600'
+                }`}>
+                {paymentStatus}
+              </p>
+            ) : null}
 
             <p className="text-center text-xs font-semibold text-slate-600">
               You will be charged {selectedPlan.price} today.
@@ -242,7 +410,7 @@ export function PaymentCheckoutPage() {
                 />
               </div>
             </div>
-          </div>
+          </form>
         </section>
 
         <aside className="space-y-4">
