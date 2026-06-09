@@ -7,8 +7,8 @@
     "@isavecloud/shared": "0.1.0",
     "@isavecloud/ui": "0.1.0",
     "expo": "56.0.9",
-    "react": "^19.1.0",
-    "react-native": "^0.80.3"
+    "react": "19.2.3",
+    "react-native": "0.85.3"
   },
   "scripts": {
     "start": "expo start",
