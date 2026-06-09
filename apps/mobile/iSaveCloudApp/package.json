@@ -6,7 +6,7 @@
   "dependencies": {
     "@isavecloud/shared": "0.1.0",
     "@isavecloud/ui": "0.1.0",
-    "expo": "^54.0.0",
+    "expo": "56.0.9",
     "react": "^19.1.0",
     "react-native": "^0.80.3"
   },
