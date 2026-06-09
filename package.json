@@ -4,17 +4,18 @@
   "private": true,
   "workspaces": [
     "apps/*",
+    "apps/mobile/*",
     "packages/*"
   ],
   "scripts": {
-    "android": "react-native run-android",
+    "android": "npm --workspace @isavecloud/mobile run android",
     "api:dev": "npm run -w @isavecloud/api dev",
     "api:start": "npm run -w @isavecloud/api start",
     "db:setup": "node server/setupDatabase.js",
-    "ios": "react-native run-ios",
+    "ios": "npm --workspace @isavecloud/mobile run ios",
     "lint": "eslint .",
     "server": "node server/index.js",
-    "start": "react-native start",
+    "start": "npm --workspace @isavecloud/mobile run start",
     "web": "webpack serve --config webpack.config.js --mode development",
     "web:build": "webpack --config webpack.config.js --mode production",
     "test": "jest"
@@ -34,7 +35,7 @@
     "react-native": "^0.80.3",
     "react-native-purchases": "^8.10.1",
     "react-native-purchases-ui": "^8.10.1",
-    "react-native-web": "0.19.13",
+    "react-native-web": "^0.21.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -42,23 +43,24 @@
     "@babel/preset-env": "^7.20.0",
     "@babel/runtime": "^7.20.0",
     "@react-native/babel-preset": "0.74.85",
+    "@react-native-community/cli": "latest",
     "@react-native/eslint-config": "0.74.85",
     "@react-native/metro-config": "0.74.85",
     "@react-native/typescript-config": "0.74.85",
-    "@types/react": "^18.2.6",
-    "@types/react-dom": "^18.2.24",
-    "@types/react-test-renderer": "^18.0.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@types/react-test-renderer": "^19.1.0",
     "babel-jest": "^29.6.3",
     "babel-loader": "^9.2.1",
     "eslint": "^8.19.0",
     "html-webpack-plugin": "^5.6.0",
     "jest": "^29.6.3",
     "prettier": "2.8.8",
-    "react-test-renderer": "18.2.0",
+    "react-test-renderer": "19.1.0",
     "typescript": "5.0.4",
     "webpack": "^5.94.0",
     "webpack-cli": "^5.1.4",
-    "webpack-dev-server": "^1.16.5"
+    "webpack-dev-server": "^5.2.2"
   },
   "engines": {
     "node": ">=18"

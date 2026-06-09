@@ -28,7 +28,9 @@ export function DropdownMenuTrigger({
   children,
 }: {
   asChild?: boolean;
-  children: React.ReactElement;
+  children: React.ReactElement<{
+    onClick?: (event: React.MouseEvent) => void;
+  }>;
 }) {
   const ctx = React.useContext(DropdownContext);
   if (!ctx) {

@@ -1,5 +1,6 @@
 'use client';
 
+import type React from 'react';
 import {
   Download,
   FileArchive,
@@ -31,7 +32,7 @@ type Props = {
 const exportOptions: {
   label: string;
   format: EvidenceExportFormat;
-  icon: JSX.Element;
+  icon: React.ReactElement;
   description: string;
 }[] = [
   {
