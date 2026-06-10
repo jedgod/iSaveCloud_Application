@@ -21,7 +21,6 @@
     "test": "jest"
   },
   "dependencies": {
-    "@react-native-async-storage/async-storage": "^1.24.0",
     "axios": "^1.16.1",
     "cors": "^2.8.6",
     "dotenv": "^16.6.1",
@@ -32,9 +31,6 @@
     "pg": "^8.21.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "react-native": "^0.80.3",
-    "react-native-purchases": "^8.10.1",
-    "react-native-purchases-ui": "^8.10.1",
     "react-native-web": "^0.21.0",
     "zod": "^4.4.3"
   },
@@ -42,11 +38,6 @@
     "@babel/core": "^7.29.0",
     "@babel/preset-env": "^7.20.0",
     "@babel/runtime": "^7.20.0",
-    "@react-native/babel-preset": "0.74.85",
-    "@react-native-community/cli": "latest",
-    "@react-native/eslint-config": "0.74.85",
-    "@react-native/metro-config": "0.74.85",
-    "@react-native/typescript-config": "0.74.85",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@types/react-test-renderer": "^19.1.0",
