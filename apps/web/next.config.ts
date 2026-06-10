@@ -10,7 +10,7 @@ function createNextConfig(phase: string): NextConfig {
     buildActivity: false,
   },
   distDir: isDevServer
-    ? `node_modules/.cache/next-runtime-dev-${process.pid}`
+    ? 'node_modules/.cache/next-runtime-dev'
     : 'node_modules/.cache/next-runtime',
   outputFileTracingRoot: path.join(__dirname, '../../'),
   async headers() {

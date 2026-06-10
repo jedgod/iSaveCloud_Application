@@ -4,28 +4,9 @@ import {
   clearSessionCookies,
   getAccessTokenFromCookies,
 } from '@/lib/auth-cookies';
+import {allowLocalAuthFallback, getBackendBases} from '@/lib/backend-bases';
 
 const ALLOWED_AUTH_METHODS = new Set(['POST', 'OPTIONS']);
-const PRIMARY_BACKEND_BASE =
-  process.env.INTERNAL_API_BASE_URL ||
-  process.env.NEXT_PRIVATE_API_BASE_URL ||
-  'http://localhost:4000/api';
-const SECONDARY_BACKEND_BASE = 'http://localhost:3801/api';
-const ALLOW_LOCAL_BACKEND_FALLBACK =
-  process.env.NODE_ENV !== 'production' &&
-  process.env.ALLOW_LOCAL_BACKEND_FALLBACK === 'true';
-const ALLOW_LOCAL_DEMO_AUTH =
-  process.env.NODE_ENV !== 'production' &&
-  process.env.NEXT_PUBLIC_ALLOW_DEMO === 'true';
-
-function backendBases(): string[] {
-  return [
-    PRIMARY_BACKEND_BASE,
-    ALLOW_LOCAL_BACKEND_FALLBACK ? SECONDARY_BACKEND_BASE : '',
-  ].filter(
-    (base, index, all) => all.indexOf(base) === index,
-  );
-}
 
 const PROTECTED_ROUTE_MIN_PLAN: Array<
   [prefix: string, minimumPlan: 'free' | 'basic' | 'pro' | 'enterprise']
@@ -83,13 +64,13 @@ function getMinimumPlanForPath(pathname: string) {
 
 async function getEntitlements(accessToken: string) {
   if (accessToken.startsWith('local-token-')) {
-    if (!ALLOW_LOCAL_DEMO_AUTH) {
+    if (!allowLocalAuthFallback()) {
       return null;
     }
     return {plan: {id: 'free'}};
   }
 
-  for (const base of backendBases()) {
+  for (const base of getBackendBases()) {
     try {
       const response = await fetch(
         `${base.replace(/\/$/, '')}/me/entitlements`,

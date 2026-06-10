@@ -1,25 +1,9 @@
 import {NextResponse} from 'next/server';
 import {setSessionCookies} from '@/lib/auth-cookies';
+import {allowLocalAuthFallback, getBackendBases} from '@/lib/backend-bases';
 
 const DEMO_EMAIL = 'jwonder@isavecloud.com';
-const PRIMARY_BACKEND_BASE =
-  process.env.INTERNAL_API_BASE_URL ||
-  process.env.NEXT_PRIVATE_API_BASE_URL ||
-  'http://localhost:4000/api';
-const SECONDARY_BACKEND_BASE = 'http://localhost:3801/api';
-const ALLOW_LOCAL_BACKEND_FALLBACK =
-  process.env.NODE_ENV !== 'production' &&
-  process.env.ALLOW_LOCAL_BACKEND_FALLBACK === 'true';
-const ALLOW_LOCAL_DEMO_AUTH =
-  process.env.NODE_ENV !== 'production' &&
-  process.env.NEXT_PUBLIC_ALLOW_DEMO === 'true';
-
-function backendBases() {
-  return [
-    PRIMARY_BACKEND_BASE,
-    ALLOW_LOCAL_BACKEND_FALLBACK ? SECONDARY_BACKEND_BASE : '',
-  ].filter((base, index, all) => all.indexOf(base) === index);
-}
+const DEMO_PASSWORD = 'Etikese86';
 
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -51,6 +35,12 @@ function buildSession(email: string) {
   };
 }
 
+function canUseLocalAccountFallback(email: string, password: string): boolean {
+  return (
+    allowLocalAuthFallback() && email === DEMO_EMAIL && password === DEMO_PASSWORD
+  );
+}
+
 export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
   const email = String(body?.email || '')
@@ -68,7 +58,7 @@ export async function POST(req: Request) {
 
   let lastUpstreamError: {data: unknown; status: number} | null = null;
 
-  for (const base of backendBases()) {
+  for (const base of getBackendBases()) {
     try {
       const response = await fetch(`${base.replace(/\/$/, '')}/auth/login`, {
         method: 'POST',
@@ -100,7 +90,7 @@ export async function POST(req: Request) {
     }
   }
 
-  if (ALLOW_LOCAL_DEMO_AUTH) {
+  if (canUseLocalAccountFallback(email, password)) {
     const demoSession = buildSession(email);
     return setSessionCookies(
       NextResponse.json(demoSession),
@@ -118,7 +108,7 @@ export async function POST(req: Request) {
   return NextResponse.json(
     {
       error:
-        'Authentication service unavailable. Confirm the API is running on port 4000.',
+        'Authentication service unavailable. Start the API or retry after restart completes.',
     },
     {status: 502},
   );

@@ -55,6 +55,9 @@ yarn-error.log
 **/node_modules/.cache/
 *.tsbuildinfo
 build-step*.log
+api-dev.*.log
+web-dev.*.log
+apps/web/web-dev.*.log
 /trustedcards.png
 
 # fastlane

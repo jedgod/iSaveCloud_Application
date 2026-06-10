@@ -1,21 +1,9 @@
 import {NextRequest, NextResponse} from 'next/server';
 import {getAccessTokenFromCookies} from '@/lib/auth-cookies';
-
-const PRIMARY_BACKEND_BASE =
-  process.env.INTERNAL_API_BASE_URL ||
-  process.env.NEXT_PRIVATE_API_BASE_URL ||
-  'http://localhost:4000/api';
-
-const SECONDARY_BACKEND_BASE = 'http://localhost:3801/api';
-const ALLOW_LOCAL_BACKEND_FALLBACK =
-  process.env.NODE_ENV !== 'production' &&
-  process.env.ALLOW_LOCAL_BACKEND_FALLBACK === 'true';
+import {getBackendBases} from '@/lib/backend-bases';
 
 async function proxy(request: NextRequest, path: string[], method: string) {
-  const bases = [
-    PRIMARY_BACKEND_BASE,
-    ALLOW_LOCAL_BACKEND_FALLBACK ? SECONDARY_BACKEND_BASE : '',
-  ].filter((base, index, all) => all.indexOf(base) === index);
+  const bases = getBackendBases();
   const pathPart = path.join('/');
   let lastError: string | null = null;
 
