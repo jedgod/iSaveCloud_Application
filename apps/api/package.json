@@ -4,20 +4,29 @@
   "private": true,
   "main": "src/index.js",
   "scripts": {
-    "predev": "npm run prisma:generate",
-    "dev": "node --watch src/index.js",
-    "prestart": "npm run prisma:generate",
+    "predev": "node scripts/ensure-prisma-client.cjs",
+    "dev": "node src/index.js",
+    "prestart": "node scripts/ensure-prisma-client.cjs",
     "start": "node src/index.js",
     "prisma:generate": "prisma generate --schema prisma/schema.prisma",
     "prisma:migrate:dev": "prisma migrate dev",
     "prisma:studio": "prisma studio",
+    "seed:login-accounts": "node scripts/seed-login-accounts.js",
+    "accounts:provision-credentials": "node scripts/provision-login-account-credentials.js",
     "seed:recovery-demo": "node scripts/seed-recovery-demo.js",
-    "inject:recovery-live": "node scripts/inject-recovery-live-demo.js"
+    "inject:recovery-live": "node scripts/inject-recovery-live-demo.js",
+    "migrate:mfa-hardening": "node scripts/apply-mfa-hardening.js",
+    "migrate:advanced-auth-security": "node scripts/apply-advanced-auth-security.js",
+    "mfa:cleanup": "node src/jobs/mfa-challenge-cleanup.js",
+    "test:mfa": "jest test/mfa.integration.test.js --runInBand",
+    "test:advanced-auth": "jest test/advanced-auth.integration.test.js --runInBand"
+    ,"test:parity": "jest test/parity-contracts.test.js test/ownership-documents.test.js --runInBand"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1054.0",
     "@aws-sdk/s3-request-presigner": "^3.1054.0",
     "@prisma/client": "^5.22.0",
+    "@simplewebauthn/server": "^13.3.2",
     "archiver": "^8.0.0",
     "cors": "^2.8.6",
     "dotenv": "^16.6.1",
@@ -26,16 +35,22 @@
     "json2csv": "^6.0.0-alpha.2",
     "mammoth": "^1.12.0",
     "mime-types": "^3.0.2",
+    "multer": "^2.2.0",
+    "otplib": "^13.4.1",
     "pdf-lib": "^1.17.1",
+    "pdf-parse": "^2.4.5",
     "pdfkit": "^0.15.2",
     "pg": "^8.21.0",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.3"
   },
   "devDependencies": {
     "@types/archiver": "^7.0.0",
     "@types/cors": "^2.8.19",
     "@types/pdfkit": "^0.17.6",
     "@types/pg": "^8.20.0",
-    "prisma": "^5.22.0"
+    "jest": "^30.4.2",
+    "prisma": "^5.22.0",
+    "supertest": "^7.2.2"
   }
 }

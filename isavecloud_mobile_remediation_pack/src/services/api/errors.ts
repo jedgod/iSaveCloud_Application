@@ -1,0 +1,2 @@
+export class ApiError extends Error{constructor(message:string,public status:number){super(message)}}
+export function publicErrorMessage(s:number){if(s===401)return 'Your session expired. Please sign in again.';if(s===403)return 'You do not have permission.';if(s===429)return 'Too many requests. Try again shortly.';if(s>=500)return 'The service is temporarily unavailable.';return 'The request could not be completed.'}

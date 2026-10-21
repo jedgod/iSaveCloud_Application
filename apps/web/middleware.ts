@@ -1,8 +1,12 @@
 import {NextResponse} from 'next/server';
 import type {NextRequest} from 'next/server';
 import {
+  ACCESS_TOKEN_COOKIE,
+  REFRESH_TOKEN_COOKIE,
+  SESSION_ID_COOKIE,
   clearSessionCookies,
   getAccessTokenFromCookies,
+  setSessionCookies,
 } from '@/lib/auth-cookies';
 import {allowLocalAuthFallback, getBackendBases} from '@/lib/backend-bases';
 
@@ -12,16 +16,21 @@ const PROTECTED_ROUTE_MIN_PLAN: Array<
   [prefix: string, minimumPlan: 'free' | 'basic' | 'pro' | 'enterprise']
 > = [
   ['/dashboard', 'free'],
+  ['/protection', 'free'],
   ['/billing', 'free'],
   ['/devices', 'free'],
   ['/files', 'free'],
   ['/recovery', 'free'],
   ['/settings', 'free'],
-  ['/vault', 'basic'],
+  ['/vault', 'free'],
   ['/register-device', 'free'],
-  ['/backup', 'basic'],
-  ['/sharing', 'pro'],
-  ['/admin', 'enterprise'],
+  ['/backup', 'free'],
+  ['/sharing', 'free'],
+  ['/activity', 'free'],
+  ['/support', 'free'],
+  ['/recovery-device', 'free'],
+  ['/database', 'free'],
+  ['/admin', 'free'],
 ];
 
 const PLAN_RANK = {
@@ -67,7 +76,7 @@ async function getEntitlements(accessToken: string) {
     if (!allowLocalAuthFallback()) {
       return null;
     }
-    return {plan: {id: 'free'}};
+      return {plan: {id: 'free'}, user: {role: 'user'}};
   }
 
   for (const base of getBackendBases()) {
@@ -88,8 +97,58 @@ async function getEntitlements(accessToken: string) {
 
       return response.json() as Promise<{
         plan?: {id?: string};
+        user?: {role?: string};
         trial?: {expired?: boolean};
       }>;
+    } catch {
+      continue;
+    }
+  }
+
+  return null;
+}
+
+function sessionIdFromToken(token: string): string {
+  try {
+    const encoded = token.split('.')[0];
+    if (!encoded) return '';
+    const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+    const payload = JSON.parse(atob(padded)) as {sid?: string};
+    return String(payload.sid || '');
+  } catch {
+    return '';
+  }
+}
+
+async function refreshSession(request: NextRequest) {
+  const refreshToken =
+    request.cookies.get(REFRESH_TOKEN_COOKIE)?.value || '';
+  const expiredAccessToken =
+    request.cookies.get(ACCESS_TOKEN_COOKIE)?.value ||
+    getAccessTokenFromCookies(request.cookies) ||
+    '';
+  const sessionId =
+    request.cookies.get(SESSION_ID_COOKIE)?.value ||
+    sessionIdFromToken(expiredAccessToken);
+
+  if (!refreshToken || !sessionId) return null;
+
+  for (const base of getBackendBases()) {
+    try {
+      const response = await fetch(`${base.replace(/\/$/, '')}/auth/refresh`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({sessionId, refreshToken}),
+        cache: 'no-store',
+      });
+      if (!response.ok) continue;
+      return (await response.json()) as {
+        accessToken?: string;
+        token?: string;
+        refreshToken?: string;
+        sessionId?: string;
+      };
     } catch {
       continue;
     }
@@ -202,6 +261,14 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
 
     const entitlements = await getEntitlements(accessToken).catch(() => null);
     if (!entitlements?.plan?.id) {
+      const refreshed = await refreshSession(request);
+      if (refreshed?.accessToken || refreshed?.token) {
+        return setSessionCookies(
+          NextResponse.redirect(request.nextUrl),
+          refreshed,
+          true,
+        );
+      }
       return clearSessionCookies(
         NextResponse.redirect(buildLoginRedirect(request)),
       );
@@ -229,6 +296,19 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
       return NextResponse.redirect(dashboardUrl);
     }
 
+    if (pathname === '/database' || pathname.startsWith('/database/')) {
+      return NextResponse.redirect(new URL('/admin/database', request.url));
+    }
+
+    if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+      const role = String(entitlements.user?.role || '').toUpperCase();
+      if (!['SUPER_ADMIN', 'DATABASE_ADMIN'].includes(role)) {
+        return NextResponse.redirect(
+          new URL('/dashboard?adminAccess=denied', request.url),
+        );
+      }
+    }
+
     return NextResponse.next();
   }
 
@@ -239,6 +319,7 @@ export const config = {
   matcher: [
     '/api/auth/:path*',
     '/dashboard/:path*',
+    '/protection/:path*',
     '/billing/:path*',
     '/devices/:path*',
     '/files/:path*',
@@ -248,6 +329,10 @@ export const config = {
     '/register-device/:path*',
     '/backup/:path*',
     '/sharing/:path*',
+    '/activity/:path*',
+    '/support/:path*',
+    '/database/:path*',
+    '/recovery-device/:path*',
     '/admin/:path*',
   ],
 };

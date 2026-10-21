@@ -1,98 +1,240 @@
 # iSaveCloudApp_FS_NATIVE
 
-Workspace for iSaveCloud web, API, and mobile surfaces.
+Workspace for the iSaveCloud web application, API, and native mobile app.
 
-## Current Local Dev Topology
+## Local development services
 
-- Web app (Next.js): `apps/web` on `http://localhost:3800`
-- API server (Express): `apps/api` on `http://localhost:4000` (or `3801` fallback)
-- Database: PostgreSQL (default local DB `isavecloud`)
+| Service | Location | Default address |
+| --- | --- | --- |
+| Web application | `apps/web` | `http://localhost:3800` |
+| Express API | `apps/api` | `http://localhost:4101` |
+| Expo/Metro | `apps/mobile/iSaveCloudApp` | `http://localhost:8081` |
+| PostgreSQL | Local PostgreSQL installation | Database from `apps/api/.env` |
 
-## Quick Start (Windows PowerShell)
+The web and mobile applications both require the API to be running before sign-in will work.
 
-1. Install dependencies from workspace root:
+## Prerequisites
+
+- Node.js 20 or newer
+- npm
+- PostgreSQL with the database and credentials configured in `apps/api/.env`
+- Android Studio/SDK and USB debugging for a physical Android device
+- Xcode for a native iOS build
+
+Install workspace dependencies once from the repository root:
 
 ```powershell
+Set-Location C:\Users\cj_wo\OneDrive\Desktop\iSaveCloudApp_FS_NATIVE
 npm install
 ```
 
-2. Start API (recommended explicit env):
+Generate the Prisma client after installing dependencies or changing the Prisma schema:
 
 ```powershell
-$env:PORT='4000'
-$env:DATABASE_URL='postgresql://isavecloud:Etikese1986@localhost:5432/isavecloud'
-npm.cmd --prefix .\apps\api start
+npm --workspace @isavecloud/api run prisma:generate
 ```
 
-3. Start web app in another terminal:
+Normal API startup skips regeneration when the generated client already exists. This avoids Windows/OneDrive `EPERM` errors caused by replacing a Prisma engine file while it is in use.
+
+## Launch the web application
+
+Use two PowerShell terminals from the repository root.
+
+### Terminal 1: start the API
 
 ```powershell
-npm.cmd --prefix .\apps\web run dev
+npm run api:start
 ```
 
-4. Open:
+Confirm the API is ready:
+
+```powershell
+Invoke-RestMethod http://localhost:4101/health
+```
+
+The response should contain `"ok": true`.
+
+### Terminal 2: start Next.js
+
+```powershell
+npm run web
+```
+
+Open the login page on the development computer:
 
 ```text
 http://localhost:3800/login
 ```
 
-## Backend Notes
+The root address, `http://localhost:3800`, redirects to `/login`.
 
-- Web auth/api proxy supports backend failover between `3801` and `4000`.
-- API startup includes DB compatibility bootstrap in `apps/api/src/db.js`.
-- If Prisma prompts for destructive changes, review carefully before accepting.
+To open the web application from a phone on the same Wi-Fi network, use the computer's IPv4 address instead of `localhost`. For the current development computer:
 
-## Verified Auth + Plan Flow
-
-The following flow is currently validated in local runtime:
-
-1. Register account
-2. Verify email
-3. Login
-4. Entitlements return `free`
-5. Dashboard loads
-6. Free plan route policy enforces upgrades:
-   - `/backup` -> upgrade `basic`
-   - `/sharing` -> upgrade `pro`
-   - `/vault` -> upgrade `basic`
-   - `/admin` -> upgrade `enterprise`
-7. Device hard limit enforcement (API):
-   - first device create: `201`
-   - second device create on free: `402 Device limit reached`
-
-## Key Paths
-
-- Web middleware and route policy: `apps/web/middleware.ts`
-- Web API catch-all proxy: `apps/web/app/api/[...path]/route.ts`
-- Auth cookie helpers: `apps/web/lib/auth-cookies.ts`
-- API auth routes: `apps/api/src/routes/auth.js`
-- API entitlements: `apps/api/src/routes/me.js`
-- API device limits: `apps/api/src/routes/devices.js`
-- API billing routes: `apps/api/src/routes/billing.js`
-
-## Mobile App
-
-Mobile app package exists under `apps/mobile/iSaveCloudApp`.
-
-Typical startup:
-
-```powershell
-Set-Location .\apps\mobile\iSaveCloudApp
-npm run start
+```text
+http://10.0.0.176:3800/login
 ```
 
-Then run target:
+The phone and computer must be on the same network, and Windows Firewall must allow Node.js on the private network.
+
+## Launch the mobile application on the Galaxy A03
+
+The physical Android development build uses `127.0.0.1:4101` through the USB `adb reverse` tunnel. Emulators retain Expo/Android host discovery. Do not set a physical phone to `10.0.2.2`; that hostname only refers to the host computer from an Android emulator.
+
+1. Connect the Galaxy A03 by USB and enable USB debugging.
+2. Start the API in the first terminal:
+
+```powershell
+npm run api:start
+```
+
+3. In a second terminal, start the Galaxy launcher:
+
+```powershell
+npm run mobile:galaxy
+```
+
+The launcher starts Metro on port `8081` and applies both required USB routes:
+
+```text
+tcp:8081 -> tcp:8081  (Metro)
+tcp:4101 -> tcp:4101  (API)
+```
+
+4. Open the installed **iSaveCloud** development build on the phone.
+
+If the native development build is not installed yet, keep the API running and use another terminal:
 
 ```powershell
 npm run android
 ```
 
+Expo Go is not sufficient for this project because current Expo Go versions do not include Android remote-push support from `expo-notifications`. Use the installed iSaveCloud development build.
+
+### Android emulator
+
+Start the API, then run:
+
+```powershell
+npm run android
+```
+
+When Expo does not provide a development host, the mobile client automatically uses Android emulator host `10.0.2.2` with API port `4101`.
+
+### iOS
+
+On macOS, start the API and then run:
+
 ```powershell
 npm run ios
 ```
 
-## Troubleshooting
+For a physical iPhone, set `EXPO_PUBLIC_API_BASE_URL` to an HTTPS development/staging API or to the computer's reachable LAN address.
 
-- If web login/API calls return `502`, confirm API is running on `4000` or `3801`.
-- If routes redirect to `/login` after login, verify auth cookies are present and API is reachable.
-- If DB/schema issues appear (for example missing `devices`), ensure API startup ran with valid `DATABASE_URL` and check `apps/api/src/db.js` bootstrap logs.
+## Environment configuration
+
+API settings are stored in:
+
+```text
+apps/api/.env
+```
+
+The local API currently uses:
+
+```dotenv
+PORT=4101
+```
+
+Mobile settings are stored in:
+
+```text
+apps/mobile/iSaveCloudApp/.env
+```
+
+The local mobile configuration should use a port without a hard-coded host. Physical Android builds then use the USB loopback tunnel, while emulators use their development host:
+
+```dotenv
+EXPO_PUBLIC_ENVIRONMENT=development
+EXPO_PUBLIC_API_PORT=4101
+```
+
+Use `EXPO_PUBLIC_API_BASE_URL` only when an explicit staging or production endpoint is required. Restart Metro after changing any `EXPO_PUBLIC_*` value.
+
+The web backend setting is stored in `apps/web/.env.local` and currently points to:
+
+```dotenv
+NEXT_PUBLIC_API_URL=http://localhost:4101/api
+```
+
+Browser requests use the Next.js `/api` proxy, so the API address is resolved by the development computer rather than by the phone's browser.
+
+## Troubleshooting sign-in
+
+### Mobile reports a network error
+
+Confirm the API and Metro ports are listening:
+
+```powershell
+netstat -ano | Select-String ':4101|:8081'
+```
+
+Confirm the Galaxy USB routes:
+
+```powershell
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" reverse --list
+```
+
+If either route is missing:
+
+```powershell
+$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+& $adb reverse tcp:8081 tcp:8081
+& $adb reverse tcp:4101 tcp:4101
+```
+
+Restart Metro after editing the mobile `.env` file. A physical Android device must not use `10.0.2.2`.
+
+### Web page appears blank
+
+1. Open `http://localhost:3800/login` directly.
+2. Confirm the web terminal reports `Ready` and a successful `/login` request.
+3. Confirm the API health endpoint returns 200 on port 4101.
+4. Hard-refresh the browser after the first Next.js compilation.
+5. From another device, use the computer's IPv4 address, not `localhost`.
+
+### Web sign-in returns 502 or a network error
+
+Start the API and verify:
+
+```powershell
+Invoke-RestMethod http://localhost:4101/health
+```
+
+The web proxy checks the configured port 4101 first and retains local fallbacks for ports 4000 and 3801.
+
+### API fails with `EADDRINUSE`
+
+Another API process is already running on port 4101. Verify the existing health endpoint before starting a duplicate process.
+
+### Prisma reports `EPERM`
+
+Stop running API processes before manually regenerating Prisma. Ordinary `npm run api:start` uses the existing generated client and does not replace the engine binary.
+
+## Useful validation commands
+
+```powershell
+npm --workspace @isavecloud/mobile run typecheck
+npm run web:build
+npm test
+```
+
+Run `npm run web:build` only when a separate development server does not need to remain on port 3800, because the web port guard clears that port before building.
+
+## Key paths
+
+- Mobile API resolution: `apps/mobile/iSaveCloudApp/src/services/api.ts`
+- Galaxy launcher: `scripts/mobile-galaxy-launch.ps1`
+- Web API proxy: `apps/web/app/api/[...path]/route.ts`
+- Web authentication helpers: `apps/web/lib/auth.ts`
+- API authentication routes: `apps/api/src/routes/auth.js`
+- API startup: `apps/api/src/index.js`
+- Prisma startup guard: `apps/api/scripts/ensure-prisma-client.cjs`

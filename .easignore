@@ -1,0 +1,33 @@
+# Prevent EAS upload issues from transient OneDrive/temporary content
+# and keep cloud build archives smaller/stable.
+
+# Node and build caches
+node_modules/
+**/node_modules/
+.expo/
+**/.expo/
+.next/
+**/.next/
+dist/
+coverage/
+
+# Temporary workspace folders/files at repo root
+/tmp_feature_check/
+/tmp_*/
+/*.err.log
+/*.out.log
+
+# Large reference packs and diagnostics not needed for mobile build
+/iSaveCloud*.txt
+/ultra_iSaveCloudApp-07_31_2026.txt
+/Web-Mobile-App_launcher.txt
+/isavecloud-*-pack/
+/iSaveCloud_*/
+/isavecloud_*/
+/iSaveCloud/
+/iSaveCloud-n/
+/iSaveCloud-n1/
+
+# IDE/VCS noise
+.vscode/
+.git/

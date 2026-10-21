@@ -1,0 +1,2 @@
+import * as LocalAuthentication from 'expo-local-authentication';
+export async function requireBiometric(reason:string){if(!await LocalAuthentication.hasHardwareAsync()||!await LocalAuthentication.isEnrolledAsync()) throw new Error('Biometric authentication is unavailable.'); const r=await LocalAuthentication.authenticateAsync({promptMessage:reason,disableDeviceFallback:false}); if(!r.success) throw new Error('Identity confirmation was not completed.');}

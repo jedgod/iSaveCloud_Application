@@ -1,0 +1,1557 @@
+==============================================================================================================
+FILE: BUSINESS_RULES.md
+==============================================================================================================
+# Paid backup business rules
+
+## Storage accounting
+
+Used storage includes only:
+- successfully uploaded objects,
+- verified object size,
+- active retained snapshots.
+
+Reserved storage includes:
+- active upload reservations,
+- not yet committed uploads.
+
+Available storage:
+
+total allowance - used storage - reserved storage
+
+## Upload behavior
+
+- Reject upload reservation if projected usage exceeds the plan.
+- Return HTTP 402 or 409 with a clear quota error.
+- Do not partially accept a file that cannot fit.
+- Allow partial snapshot completion only for files with valid reservations.
+- Emergency backup does not bypass quota.
+
+## Upgrade behavior
+
+- Apply increased quota only after billing provider confirmation.
+- Refresh entitlement after purchase.
+- Retry previously blocked backups only after the new entitlement is active.
+
+## Downgrade behavior
+
+- Do not delete user data immediately.
+- Mark account over quota when current usage exceeds the new limit.
+- Block new backup uploads.
+- Allow download/restore during the configured grace period.
+- Prompt the user to delete backups or upgrade.
+- Apply retention/deletion only according to disclosed policy.
+
+## Cancellation behavior
+
+Recommended:
+- retain restore access until paid period end,
+- block new backups after entitlement expiration,
+- provide a grace period,
+- notify before deletion,
+- log all retention actions.
+
+## Deletion behavior
+
+- Delete object storage first.
+- Confirm deletion.
+- Decrement used bytes.
+- Remove database records.
+- Record audit event.
+
+## Source of truth
+
+The server entitlement and storage ledger are authoritative.
+The mobile and web clients must never calculate or grant quota independently.
+
+
+==============================================================================================================
+FILE: INTEGRATION_PATCH.md
+==============================================================================================================
+# Integration patch
+
+## Existing backup manifest flow
+
+Before accepting a manifest or generating upload URLs:
+
+1. Read the authenticated user.
+2. Calculate snapshot total bytes.
+3. Fetch current quota.
+4. Reject manifest when total projected bytes exceed quota.
+5. For each file, create a storage reservation.
+6. Return upload URL only after reservation succeeds.
+7. Commit the reservation after object verification.
+8. Release reservation after failure or timeout.
+
+## Route registration
+
+```ts
+app.use('/v1/storage', quotaRouter);
+app.use('/v1/webhooks/revenuecat', revenueCatWebhookRouter);
+```
+
+## UI additions
+
+Add:
+- `/settings/storage`
+- Storage usage card on Backup Center
+- Upgrade button
+- Quota warning
+- Over-quota banner
+- Subscription status
+- Pending upload reservation indicator
+
+## Backup button rule
+
+Disable the backup action when:
+
+```ts
+usage.entitlementStatus !== 'ACTIVE'
+|| usage.availableBytes <= 0
+|| usage.overQuota
+```
+
+## Emergency backup rule
+
+Show:
+
+"Emergency backup requires available purchased cloud storage.
+Upgrade or delete older backups before retrying."
+
+
+==============================================================================================================
+FILE: README.md
+==============================================================================================================
+# iSaveCloud Paid Backup Quota Pack
+
+This pack adds paid backup storage and strict quota enforcement.
+
+## Core behavior
+
+- Every user has a backup plan.
+- Each plan includes a fixed storage allowance.
+- Backup storage usage is calculated from verified cloud objects.
+- New backup uploads are rejected when quota would be exceeded.
+- Reserved bytes prevent concurrent uploads from overspending quota.
+- Failed or abandoned uploads release reservations.
+- Deleted backups reduce used storage after object deletion completes.
+- Upgrading a plan increases the quota.
+- Downgrading below current usage blocks new uploads until usage is reduced.
+- Restore access is controlled by entitlement and account status.
+- Emergency backup is still subject to available purchased storage.
+- The UI shows used, reserved, available, and total storage.
+- The server remains the source of truth for billing and quota.
+
+## Example plans
+
+- Free: 3 GB
+- Basic: 10 GB
+- Pro: 20 GB
+- Enterprise: 110 GB
+
+Prices and product IDs must be configured in Apple App Store Connect,
+Google Play Console, and RevenueCat or another billing provider.
+
+
+==============================================================================================================
+FILE: apps/api/prisma/schema.prisma
+==============================================================================================================
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum BillingPlan {
+  FREE
+  BASIC
+  PRO
+  ENTERPRISE
+}
+
+enum EntitlementStatus {
+  ACTIVE
+  GRACE_PERIOD
+  PAST_DUE
+  EXPIRED
+  CANCELLED
+}
+
+enum StorageReservationStatus {
+  ACTIVE
+  COMMITTED
+  RELEASED
+  EXPIRED
+}
+
+model User {
+  id                  String               @id @default(uuid())
+  email               String               @unique
+  entitlement         BackupEntitlement?
+  storageLedger       BackupStorageLedger?
+  storageReservations StorageReservation[]
+  createdAt           DateTime             @default(now())
+}
+
+model BackupEntitlement {
+  id                 String            @id @default(uuid())
+  userId             String            @unique
+  plan               BillingPlan       @default(FREE)
+  status             EntitlementStatus @default(ACTIVE)
+  storageLimitBytes  BigInt
+  provider           String
+  providerCustomerId String?
+  providerProductId  String?
+  currentPeriodEnd   DateTime?
+  cancelAtPeriodEnd  Boolean           @default(false)
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+}
+
+model BackupStorageLedger {
+  id             String   @id @default(uuid())
+  userId         String   @unique
+  usedBytes      BigInt   @default(0)
+  reservedBytes  BigInt   @default(0)
+  fileCount      Int      @default(0)
+  snapshotCount  Int      @default(0)
+  lastCalculated DateTime?
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model StorageReservation {
+  id          String                   @id @default(uuid())
+  userId      String
+  snapshotId  String
+  bytes       BigInt
+  status      StorageReservationStatus @default(ACTIVE)
+  expiresAt   DateTime
+  committedAt DateTime?
+  releasedAt  DateTime?
+  user        User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime                 @default(now())
+  updatedAt   DateTime                 @updatedAt
+
+  @@index([userId, status])
+  @@index([snapshotId])
+}
+
+model BackupSnapshot {
+  id             String   @id @default(uuid())
+  userId         String
+  status         String
+  totalBytes     BigInt   @default(0)
+  storageCounted Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([userId, status])
+}
+
+model BackupFile {
+  id          String   @id @default(uuid())
+  snapshotId  String
+  userId      String
+  sizeBytes   BigInt
+  objectKey   String   @unique
+  status      String
+  counted     Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId, status])
+  @@index([snapshotId])
+}
+
+
+==============================================================================================================
+FILE: apps/api/src/backup/quota-aware-upload.service.ts
+==============================================================================================================
+import { prisma } from '../lib/prisma';
+import {
+  createUploadUrl,
+  verifyObject
+} from '../storage/object-storage';
+import {
+  BackupQuotaService
+} from '../storage/quota.service';
+
+export class QuotaAwareUploadService {
+  private readonly quota =
+    new BackupQuotaService();
+
+  async prepareUpload(input: {
+    userId: string;
+    snapshotId: string;
+    backupFileId: string;
+  }) {
+    const file =
+      await prisma.backupFile.findFirst({
+        where: {
+          id: input.backupFileId,
+          snapshotId:
+            input.snapshotId,
+          userId:
+            input.userId
+        }
+      });
+
+    if (!file) {
+      throw new Error(
+        'Backup file was not found.'
+      );
+    }
+
+    const reservation =
+      await this.quota.reserve({
+        userId:
+          input.userId,
+        snapshotId:
+          input.snapshotId,
+        bytes:
+          file.sizeBytes
+      });
+
+    try {
+      const uploadUrl =
+        await createUploadUrl({
+          objectKey:
+            file.objectKey,
+          contentType:
+            'application/octet-stream',
+          contentLength:
+            Number(
+              file.sizeBytes
+            ),
+          contentHash:
+            file.objectKey
+        });
+
+      await prisma.backupFile.update({
+        where: {
+          id: file.id
+        },
+        data: {
+          status: 'UPLOADING'
+        }
+      });
+
+      return {
+        uploadUrl,
+        reservationId:
+          reservation.id
+      };
+    } catch (error) {
+      await this.quota.release(
+        reservation.id
+      );
+      throw error;
+    }
+  }
+
+  async verifyAndCommit(input: {
+    userId: string;
+    backupFileId: string;
+    reservationId: string;
+    expectedHash: string;
+  }) {
+    const file =
+      await prisma.backupFile.findFirst({
+        where: {
+          id: input.backupFileId,
+          userId:
+            input.userId
+        }
+      });
+
+    if (!file) {
+      throw new Error(
+        'Backup file was not found.'
+      );
+    }
+
+    const verified =
+      await verifyObject({
+        objectKey:
+          file.objectKey,
+        expectedBytes:
+          Number(
+            file.sizeBytes
+          ),
+        expectedHash:
+          input.expectedHash
+      });
+
+    if (!verified) {
+      await this.quota.release(
+        input.reservationId
+      );
+
+      await prisma.backupFile.update({
+        where: {
+          id: file.id
+        },
+        data: {
+          status: 'FAILED'
+        }
+      });
+
+      throw new Error(
+        'Uploaded object failed verification.'
+      );
+    }
+
+    await this.quota.commit(
+      input.reservationId
+    );
+
+    await prisma.backupFile.update({
+      where: {
+        id: file.id
+      },
+      data: {
+        status: 'VERIFIED',
+        counted: true
+      }
+    });
+  }
+}
+
+
+==============================================================================================================
+FILE: apps/api/src/billing/plan-catalog.ts
+==============================================================================================================
+export const PLAN_CATALOG = {
+  FREE: {
+    storageLimitBytes: 3_000_000_000,
+    productIds: {
+      ios: null,
+      android: null
+    }
+  },
+  BASIC: {
+    storageLimitBytes: 10_000_000_000,
+    productIds: {
+      ios: 'isavecloud_basic_monthly',
+      android: 'isavecloud_basic_monthly'
+    }
+  },
+  PRO: {
+    storageLimitBytes: 20_000_000_000,
+    productIds: {
+      ios: 'isavecloud_pro_monthly',
+      android: 'isavecloud_pro_monthly'
+    }
+  },
+  ENTERPRISE: {
+    storageLimitBytes: 110_000_000_000,
+    productIds: {
+      ios: 'isavecloud_enterprise_monthly',
+      android: 'isavecloud_enterprise_monthly'
+    }
+  }
+} as const;
+
+export type BillingPlan =
+  keyof typeof PLAN_CATALOG;
+
+export function planForProductId(
+  productId: string
+): BillingPlan | null {
+  for (const [plan, config] of Object.entries(
+    PLAN_CATALOG
+  )) {
+    if (
+      config.productIds.ios === productId ||
+      config.productIds.android === productId
+    ) {
+      return plan as BillingPlan;
+    }
+  }
+
+  return null;
+}
+
+
+==============================================================================================================
+FILE: apps/api/src/billing/revenuecat-webhook.routes.ts
+==============================================================================================================
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+import {
+  PLAN_CATALOG,
+  planForProductId
+} from './plan-catalog';
+
+export const revenueCatWebhookRouter =
+  Router();
+
+revenueCatWebhookRouter.post(
+  '/',
+  async (req, res) => {
+    const auth =
+      req.header('authorization');
+
+    if (
+      auth !==
+      `Bearer ${process.env.REVENUECAT_WEBHOOK_AUTH}`
+    ) {
+      res.status(401).json({
+        code:
+          'INVALID_WEBHOOK_AUTH'
+      });
+      return;
+    }
+
+    const event = z.object({
+      event: z.object({
+        type: z.string(),
+        app_user_id:
+          z.string(),
+        product_id:
+          z.string().optional(),
+        expiration_at_ms:
+          z.number().nullable().optional()
+      })
+    }).parse(req.body).event;
+
+    const userId =
+      event.app_user_id;
+
+    const plan =
+      event.product_id
+        ? planForProductId(
+            event.product_id
+          )
+        : null;
+
+    const status =
+      event.type ===
+        'EXPIRATION'
+        ? 'EXPIRED'
+        : event.type ===
+            'CANCELLATION'
+          ? 'CANCELLED'
+          : 'ACTIVE';
+
+    const effectivePlan =
+      plan ?? 'FREE';
+
+    const catalog =
+      PLAN_CATALOG[
+        effectivePlan
+      ];
+
+    await prisma.backupEntitlement.upsert({
+      where: {
+        userId
+      },
+      create: {
+        userId,
+        plan:
+          effectivePlan,
+        status,
+        storageLimitBytes:
+          BigInt(
+            catalog.storageLimitBytes
+          ),
+        provider:
+          'REVENUECAT',
+        providerCustomerId:
+          userId,
+        providerProductId:
+          event.product_id,
+        currentPeriodEnd:
+          event.expiration_at_ms
+            ? new Date(
+                event.expiration_at_ms
+              )
+            : undefined
+      },
+      update: {
+        plan:
+          effectivePlan,
+        status,
+        storageLimitBytes:
+          BigInt(
+            catalog.storageLimitBytes
+          ),
+        providerProductId:
+          event.product_id,
+        currentPeriodEnd:
+          event.expiration_at_ms
+            ? new Date(
+                event.expiration_at_ms
+              )
+            : undefined
+      }
+    });
+
+    res.json({
+      accepted: true
+    });
+  }
+);
+
+
+==============================================================================================================
+FILE: apps/api/src/storage/quota.routes.ts
+==============================================================================================================
+import { Router } from 'express';
+import { z } from 'zod';
+import { BackupQuotaService } from './quota.service';
+
+export const quotaRouter = Router();
+const service =
+  new BackupQuotaService();
+
+quotaRouter.get(
+  '/usage',
+  async (req, res) => {
+    const userId =
+      req.header('x-user-id');
+
+    if (!userId) {
+      res.status(401).json({
+        code: 'UNAUTHENTICATED',
+        message:
+          'Authentication required.'
+      });
+      return;
+    }
+
+    const usage =
+      await service.getUsage(
+        userId
+      );
+
+    res.json({
+      plan: usage.plan,
+      entitlementStatus:
+        usage.entitlementStatus,
+      totalBytes:
+        Number(
+          usage.totalBytes
+        ),
+      usedBytes:
+        Number(
+          usage.usedBytes
+        ),
+      reservedBytes:
+        Number(
+          usage.reservedBytes
+        ),
+      availableBytes:
+        Number(
+          usage.availableBytes
+        ),
+      overQuota:
+        usage.overQuota
+    });
+  }
+);
+
+quotaRouter.post(
+  '/reserve',
+  async (req, res) => {
+    const userId =
+      req.header('x-user-id');
+
+    if (!userId) {
+      res.status(401).json({
+        code: 'UNAUTHENTICATED',
+        message:
+          'Authentication required.'
+      });
+      return;
+    }
+
+    const input = z.object({
+      snapshotId:
+        z.string().uuid(),
+      bytes:
+        z.number()
+          .int()
+          .positive()
+    }).parse(req.body);
+
+    try {
+      const reservation =
+        await service.reserve({
+          userId,
+          snapshotId:
+            input.snapshotId,
+          bytes:
+            BigInt(
+              input.bytes
+            )
+        });
+
+      res.status(201).json({
+        reservationId:
+          reservation.id,
+        bytes:
+          Number(
+            reservation.bytes
+          ),
+        expiresAt:
+          reservation.expiresAt
+      });
+    } catch (error) {
+      res.status(402).json({
+        code:
+          'BACKUP_QUOTA_EXCEEDED',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Backup quota is unavailable.'
+      });
+    }
+  }
+);
+
+
+==============================================================================================================
+FILE: apps/api/src/storage/quota.service.ts
+==============================================================================================================
+import { prisma } from '../lib/prisma';
+
+export class BackupQuotaService {
+  async getUsage(userId: string) {
+    const [entitlement, ledger] =
+      await Promise.all([
+        prisma.backupEntitlement.findUnique({
+          where: { userId }
+        }),
+        prisma.backupStorageLedger.upsert({
+          where: { userId },
+          create: { userId },
+          update: {}
+        })
+      ]);
+
+    if (!entitlement) {
+      throw new Error(
+        'Backup entitlement was not found.'
+      );
+    }
+
+    const total =
+      entitlement.storageLimitBytes;
+
+    const committed =
+      ledger.usedBytes;
+
+    const reserved =
+      ledger.reservedBytes;
+
+    const available =
+      total - committed - reserved;
+
+    return {
+      plan: entitlement.plan,
+      entitlementStatus:
+        entitlement.status,
+      totalBytes: total,
+      usedBytes: committed,
+      reservedBytes: reserved,
+      availableBytes:
+        available > BigInt(0)
+          ? available
+          : BigInt(0),
+      overQuota:
+        committed > total
+    };
+  }
+
+  async reserve(input: {
+    userId: string;
+    snapshotId: string;
+    bytes: bigint;
+    ttlMinutes?: number;
+  }) {
+    if (input.bytes <= BigInt(0)) {
+      throw new Error(
+        'Reservation size must be positive.'
+      );
+    }
+
+    return prisma.$transaction(
+      async tx => {
+        const entitlement =
+          await tx.backupEntitlement.findUnique({
+            where: {
+              userId: input.userId
+            }
+          });
+
+        if (
+          !entitlement ||
+          ![
+            'ACTIVE',
+            'GRACE_PERIOD'
+          ].includes(
+            entitlement.status
+          )
+        ) {
+          throw new Error(
+            'An active backup subscription is required.'
+          );
+        }
+
+        const ledger =
+          await tx.backupStorageLedger.upsert({
+            where: {
+              userId: input.userId
+            },
+            create: {
+              userId: input.userId
+            },
+            update: {}
+          });
+
+        const projected =
+          ledger.usedBytes +
+          ledger.reservedBytes +
+          input.bytes;
+
+        if (
+          projected >
+          entitlement.storageLimitBytes
+        ) {
+          const available =
+            entitlement.storageLimitBytes -
+            ledger.usedBytes -
+            ledger.reservedBytes;
+
+          throw new Error(
+            `Backup quota exceeded. Available bytes: ${
+              available > BigInt(0)
+                ? available
+                : BigInt(0)
+            }.`
+          );
+        }
+
+        const reservation =
+          await tx.storageReservation.create({
+            data: {
+              userId: input.userId,
+              snapshotId:
+                input.snapshotId,
+              bytes: input.bytes,
+              expiresAt: new Date(
+                Date.now() +
+                (input.ttlMinutes ?? 60) *
+                  60 *
+                  1000
+              )
+            }
+          });
+
+        await tx.backupStorageLedger.update({
+          where: {
+            userId: input.userId
+          },
+          data: {
+            reservedBytes: {
+              increment: input.bytes
+            }
+          }
+        });
+
+        return reservation;
+      },
+      {
+        isolationLevel:
+          'Serializable'
+      }
+    );
+  }
+
+  async commit(
+    reservationId: string
+  ) {
+    return prisma.$transaction(
+      async tx => {
+        const reservation =
+          await tx.storageReservation.findUnique({
+            where: {
+              id: reservationId
+            }
+          });
+
+        if (
+          !reservation ||
+          reservation.status !==
+            'ACTIVE'
+        ) {
+          throw new Error(
+            'Active reservation was not found.'
+          );
+        }
+
+        await tx.storageReservation.update({
+          where: {
+            id: reservation.id
+          },
+          data: {
+            status: 'COMMITTED',
+            committedAt:
+              new Date()
+          }
+        });
+
+        await tx.backupStorageLedger.update({
+          where: {
+            userId:
+              reservation.userId
+          },
+          data: {
+            reservedBytes: {
+              decrement:
+                reservation.bytes
+            },
+            usedBytes: {
+              increment:
+                reservation.bytes
+            },
+            fileCount: {
+              increment: 1
+            }
+          }
+        });
+      },
+      {
+        isolationLevel:
+          'Serializable'
+      }
+    );
+  }
+
+  async release(
+    reservationId: string
+  ) {
+    return prisma.$transaction(
+      async tx => {
+        const reservation =
+          await tx.storageReservation.findUnique({
+            where: {
+              id: reservationId
+            }
+          });
+
+        if (
+          !reservation ||
+          reservation.status !==
+            'ACTIVE'
+        ) {
+          return;
+        }
+
+        await tx.storageReservation.update({
+          where: {
+            id: reservation.id
+          },
+          data: {
+            status: 'RELEASED',
+            releasedAt:
+              new Date()
+          }
+        });
+
+        await tx.backupStorageLedger.update({
+          where: {
+            userId:
+              reservation.userId
+          },
+          data: {
+            reservedBytes: {
+              decrement:
+                reservation.bytes
+            }
+          }
+        });
+      },
+      {
+        isolationLevel:
+          'Serializable'
+      }
+    );
+  }
+
+  async removeCommittedUsage(input: {
+    userId: string;
+    bytes: bigint;
+    files?: number;
+  }) {
+    await prisma.backupStorageLedger.update({
+      where: {
+        userId: input.userId
+      },
+      data: {
+        usedBytes: {
+          decrement: input.bytes
+        },
+        fileCount: {
+          decrement:
+            input.files ?? 1
+        }
+      }
+    });
+  }
+}
+
+
+==============================================================================================================
+FILE: apps/api/src/storage/retention-cleanup.worker.ts
+==============================================================================================================
+import { prisma } from '../lib/prisma';
+import {
+  deleteObject
+} from './object-storage';
+import {
+  BackupQuotaService
+} from './quota.service';
+
+const quota =
+  new BackupQuotaService();
+
+export async function deleteSnapshotAndReleaseQuota(
+  snapshotId: string
+): Promise<void> {
+  const snapshot =
+    await prisma.backupSnapshot.findUnique({
+      where: {
+        id: snapshotId
+      }
+    });
+
+  if (!snapshot) return;
+
+  const files =
+    await prisma.backupFile.findMany({
+      where: {
+        snapshotId
+      }
+    });
+
+  let releasedBytes =
+    BigInt(0);
+
+  let releasedFiles = 0;
+
+  for (const file of files) {
+    await deleteObject(
+      file.objectKey
+    );
+
+    if (
+      file.counted &&
+      file.status ===
+        'VERIFIED'
+    ) {
+      releasedBytes +=
+        file.sizeBytes;
+      releasedFiles += 1;
+    }
+  }
+
+  await prisma.$transaction([
+    prisma.backupFile.deleteMany({
+      where: {
+        snapshotId
+      }
+    }),
+    prisma.backupSnapshot.delete({
+      where: {
+        id:
+          snapshotId
+      }
+    })
+  ]);
+
+  if (
+    releasedBytes >
+    BigInt(0)
+  ) {
+    await quota.removeCommittedUsage({
+      userId:
+        snapshot.userId,
+      bytes:
+        releasedBytes,
+      files:
+        releasedFiles
+    });
+  }
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/screens/StoragePlanScreen.tsx
+==============================================================================================================
+import React, {
+  useEffect,
+  useState
+} from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  Text,
+  View
+} from 'react-native';
+import {
+  storageQuotaService,
+  StorageUsage
+} from '../services/storageQuota.service';
+
+function formatBytes(
+  bytes: number
+): string {
+  if (bytes < 1_000_000_000) {
+    return `${(
+      bytes /
+      1_000_000
+    ).toFixed(1)} MB`;
+  }
+
+  return `${(
+    bytes /
+    1_000_000_000
+  ).toFixed(1)} GB`;
+}
+
+export function StoragePlanScreen():
+React.JSX.Element {
+  const [
+    usage,
+    setUsage
+  ] =
+    useState<
+      StorageUsage | null
+    >(null);
+
+  const [
+    loading,
+    setLoading
+  ] =
+    useState(true);
+
+  useEffect(() => {
+    storageQuotaService
+      .usage()
+      .then(setUsage)
+      .finally(() =>
+        setLoading(false)
+      );
+  }, []);
+
+  if (loading) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          alignItems:
+            'center',
+          justifyContent:
+            'center'
+        }}
+      >
+        <ActivityIndicator />
+      </View>
+    );
+  }
+
+  if (!usage) {
+    return (
+      <View
+        style={{
+          padding: 20
+        }}
+      >
+        <Text>
+          Storage usage is unavailable.
+        </Text>
+      </View>
+    );
+  }
+
+  const percent =
+    usage.totalBytes > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (
+              usage.usedBytes /
+              usage.totalBytes
+            ) *
+              100
+          )
+        )
+      : 0;
+
+  return (
+    <ScrollView
+      contentContainerStyle={{
+        padding: 20,
+        gap: 18
+      }}
+    >
+      <Text
+        style={{
+          fontSize: 28,
+          fontWeight: '800'
+        }}
+      >
+        Backup storage
+      </Text>
+
+      <View
+        style={{
+          borderWidth: 1,
+          borderColor:
+            '#CBD5E1',
+          borderRadius: 16,
+          padding: 18
+        }}
+      >
+        <Text
+          style={{
+            fontSize: 18,
+            fontWeight: '800'
+          }}
+        >
+          {usage.plan} plan
+        </Text>
+
+        <Text
+          style={{
+            marginTop: 8,
+            color: '#475569'
+          }}
+        >
+          {formatBytes(
+            usage.usedBytes
+          )}{' '}
+          used of{' '}
+          {formatBytes(
+            usage.totalBytes
+          )}
+        </Text>
+
+        <View
+          style={{
+            height: 10,
+            marginTop: 14,
+            borderRadius: 999,
+            overflow: 'hidden',
+            backgroundColor:
+              '#E2E8F0'
+          }}
+        >
+          <View
+            style={{
+              width:
+                `${percent}%`,
+              height: '100%',
+              backgroundColor:
+                usage.overQuota
+                  ? '#B42318'
+                  : '#155EEF'
+            }}
+          />
+        </View>
+
+        <Text
+          style={{
+            marginTop: 12,
+            color: '#64748B'
+          }}
+        >
+          Available:{' '}
+          {formatBytes(
+            usage.availableBytes
+          )}
+        </Text>
+
+        {usage.reservedBytes >
+        0 ? (
+          <Text
+            style={{
+              marginTop: 4,
+              color: '#64748B'
+            }}
+          >
+            Pending uploads:{' '}
+            {formatBytes(
+              usage.reservedBytes
+            )}
+          </Text>
+        ) : null}
+      </View>
+
+      <Pressable
+        style={{
+          padding: 15,
+          borderRadius: 12,
+          backgroundColor:
+            '#155EEF'
+        }}
+      >
+        <Text
+          style={{
+            textAlign:
+              'center',
+            color: 'white',
+            fontWeight: '800'
+          }}
+        >
+          Upgrade storage
+        </Text>
+      </Pressable>
+
+      <Text
+        style={{
+          color: '#64748B',
+          lineHeight: 21
+        }}
+      >
+        New backups stop when the purchased
+        storage limit is reached. Existing
+        verified backups remain available
+        according to the subscription and
+        retention policy.
+      </Text>
+    </ScrollView>
+  );
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/services/storageQuota.service.ts
+==============================================================================================================
+import { z } from 'zod';
+import {
+  apiRequest
+} from './api/client';
+
+const usageSchema =
+  z.object({
+    plan: z.enum([
+      'FREE',
+      'BASIC',
+      'PRO',
+      'ENTERPRISE'
+    ]),
+    entitlementStatus:
+      z.enum([
+        'ACTIVE',
+        'GRACE_PERIOD',
+        'PAST_DUE',
+        'EXPIRED',
+        'CANCELLED'
+      ]),
+    totalBytes:
+      z.number(),
+    usedBytes:
+      z.number(),
+    reservedBytes:
+      z.number(),
+    availableBytes:
+      z.number(),
+    overQuota:
+      z.boolean()
+  });
+
+export type StorageUsage =
+  z.infer<
+    typeof usageSchema
+  >;
+
+export const storageQuotaService = {
+  async usage():
+  Promise<StorageUsage> {
+    return apiRequest(
+      '/v1/storage/usage',
+      {
+        schema:
+          usageSchema
+      }
+    );
+  }
+};
+
+
+==============================================================================================================
+FILE: apps/web/app/settings/storage/page.tsx
+==============================================================================================================
+'use client';
+
+import React, {
+  useEffect,
+  useState
+} from 'react';
+
+type Usage = {
+  plan: string;
+  entitlementStatus: string;
+  totalBytes: number;
+  usedBytes: number;
+  reservedBytes: number;
+  availableBytes: number;
+  overQuota: boolean;
+};
+
+function gb(
+  value: number
+): string {
+  return `${(
+    value /
+    1_000_000_000
+  ).toFixed(2)} GB`;
+}
+
+export default function StorageSettingsPage():
+React.JSX.Element {
+  const [
+    usage,
+    setUsage
+  ] =
+    useState<
+      Usage | null
+    >(null);
+
+  useEffect(() => {
+    fetch(
+      '/api/storage/usage',
+      {
+        credentials:
+          'include'
+      }
+    )
+      .then(response =>
+        response.json()
+      )
+      .then(setUsage);
+  }, []);
+
+  const percent =
+    usage &&
+    usage.totalBytes > 0
+      ? Math.min(
+          100,
+          (
+            usage.usedBytes /
+            usage.totalBytes
+          ) *
+            100
+        )
+      : 0;
+
+  return (
+    <main className="min-h-screen bg-slate-50 p-6 text-slate-950">
+      <section className="mx-auto max-w-3xl rounded-3xl border bg-white p-8 shadow-sm">
+        <p className="text-sm font-semibold uppercase tracking-wide text-blue-700">
+          iSaveCloud
+        </p>
+
+        <h1 className="mt-2 text-3xl font-black">
+          Backup storage
+        </h1>
+
+        {!usage ? (
+          <p className="mt-6 text-slate-500">
+            Loading storage usage…
+          </p>
+        ) : (
+          <>
+            <div className="mt-8 rounded-2xl border p-6">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="text-sm text-slate-500">
+                    Current plan
+                  </p>
+                  <p className="mt-1 text-2xl font-black">
+                    {usage.plan}
+                  </p>
+                </div>
+
+                <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-semibold">
+                  {usage.entitlementStatus}
+                </span>
+              </div>
+
+              <div className="mt-6 h-3 overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className={`h-full ${
+                    usage.overQuota
+                      ? 'bg-red-700'
+                      : 'bg-blue-700'
+                  }`}
+                  style={{
+                    width:
+                      `${percent}%`
+                  }}
+                />
+              </div>
+
+              <div className="mt-5 grid gap-4 sm:grid-cols-3">
+                <div>
+                  <p className="text-sm text-slate-500">
+                    Used
+                  </p>
+                  <p className="font-bold">
+                    {gb(
+                      usage.usedBytes
+                    )}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-sm text-slate-500">
+                    Reserved
+                  </p>
+                  <p className="font-bold">
+                    {gb(
+                      usage.reservedBytes
+                    )}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-sm text-slate-500">
+                    Available
+                  </p>
+                  <p className="font-bold">
+                    {gb(
+                      usage.availableBytes
+                    )}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="mt-6 w-full rounded-xl bg-blue-700 px-4 py-3 font-bold text-white"
+            >
+              Upgrade backup storage
+            </button>
+
+            <p className="mt-4 text-sm leading-6 text-slate-600">
+              Emergency backup, scheduled backup, and manual backup all use the purchased storage allowance.
+            </p>
+          </>
+        )}
+      </section>
+    </main>
+  );
+}
+

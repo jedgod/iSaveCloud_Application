@@ -1,0 +1,324 @@
+iSaveCloud — TOTP MFA Implementation Solution
+=============================================
+
+RECOMMENDATION
+--------------
+Implement TOTP authenticator-app MFA first, with one-time recovery codes.
+Do not start with SMS yet.
+
+Why TOTP:
+- No SMS provider, delivery callbacks, fraud controls, or cost monitoring are required.
+- It works offline after enrollment.
+- It is less exposed to SIM-swap risk.
+- It fits the current token-based login architecture.
+- It makes the existing MFA screen reachable without replacing App.tsx navigation.
+
+Correct login flow
+------------------
+Password login
+    ↓
+Is MFA enabled?
+    ├── No  → issue access token + refresh token
+    └── Yes → issue short-lived MFA challenge only
+                  ↓
+             Verify TOTP or recovery code
+                  ↓
+             issue access token + refresh token
+
+Never issue normal session tokens before MFA succeeds.
+
+Backend dependencies
+--------------------
+npm install otplib qrcode
+npm install --save-dev @types/qrcode
+
+Recommended PostgreSQL tables
+-----------------------------
+
+CREATE TABLE IF NOT EXISTS user_mfa_settings (
+    user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    method VARCHAR(20) NOT NULL DEFAULT 'TOTP',
+    totp_secret_ciphertext TEXT,
+    totp_secret_iv TEXT,
+    totp_secret_tag TEXT,
+    enrolled_at TIMESTAMPTZ,
+    last_verified_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS user_mfa_recovery_codes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    used_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS auth_mfa_challenges (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    challenge_hash TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    consumed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+Environment variables
+---------------------
+MFA_ISSUER=iSaveCloud
+MFA_ENCRYPTION_KEY=<32-byte-base64-key>
+MFA_CHALLENGE_TTL_SECONDS=300
+MFA_MAX_ATTEMPTS=5
+
+Generate a key:
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+
+Required backend routes
+-----------------------
+POST /auth/mfa/enroll/start
+POST /auth/mfa/enroll/confirm
+POST /auth/mfa/verify
+POST /auth/mfa/recovery-codes/regenerate
+POST /auth/mfa/disable
+
+Enrollment flow
+---------------
+1. User opens Account > Security > Two-Step Verification.
+2. Require recent password or biometric confirmation.
+3. POST /auth/mfa/enroll/start.
+4. Backend generates a TOTP secret.
+5. Encrypt the secret with AES-256-GCM before saving it.
+6. Return otpauthUrl, QR image data, and manual key.
+7. User scans the QR code in an authenticator app.
+8. User enters a 6-digit code.
+9. POST /auth/mfa/enroll/confirm.
+10. Backend verifies the code.
+11. Backend enables MFA.
+12. Backend generates 10 recovery codes.
+13. Store only hashes of recovery codes.
+14. Show recovery codes once.
+
+Login route modification
+------------------------
+After password verification:
+
+const mfa = await db.query(
+  `SELECT enabled FROM user_mfa_settings WHERE user_id = $1`,
+  [user.id]
+);
+
+if (mfa.rows[0]?.enabled) {
+  const challengeToken = crypto.randomBytes(32).toString("base64url");
+  const challengeHash = crypto
+    .createHash("sha256")
+    .update(challengeToken)
+    .digest("hex");
+
+  await db.query(
+    `INSERT INTO auth_mfa_challenges
+      (user_id, challenge_hash, expires_at)
+     VALUES ($1, $2, NOW() + INTERVAL '5 minutes')`,
+    [user.id, challengeHash]
+  );
+
+  return res.json({
+    requiresMfa: true,
+    challengeToken,
+    challengeExpiresInSeconds: 300,
+    allowedMethods: ["TOTP", "RECOVERY_CODE"]
+  });
+}
+
+// Only here should the normal session be created.
+return res.json({
+  requiresMfa: false,
+  ...await issueSessionTokens(user, req)
+});
+
+Important:
+The MFA-required response must not contain an access token or refresh token.
+
+MFA verification logic
+----------------------
+POST /auth/mfa/verify
+
+Request:
+{
+  "challengeToken": "...",
+  "code": "123456"
+}
+
+The backend must:
+1. Hash challengeToken and locate the challenge.
+2. Reject expired, consumed, or over-attempt challenges.
+3. Decrypt the user's TOTP secret.
+4. Verify the 6-digit code with otplib.
+5. Alternatively verify an unused recovery-code hash.
+6. Mark the challenge consumed.
+7. Mark a recovery code used when applicable.
+8. Issue normal access and refresh tokens.
+9. Write an audit event.
+
+Frontend AuthScreen.tsx state machine
+------------------------------------
+
+type AuthState =
+  | { name: "LOGIN" }
+  | { name: "CREATE_ACCOUNT" }
+  | { name: "VERIFY_ACCOUNT"; registrationId: string }
+  | { name: "FORGOT_PASSWORD" }
+  | { name: "RESET_PASSWORD"; resetToken: string }
+  | {
+      name: "MFA";
+      challengeToken: string;
+      expiresInSeconds: number;
+      allowedMethods: Array<"TOTP" | "RECOVERY_CODE">;
+    };
+
+Update the login handler
+------------------------
+
+const response = await login(values);
+
+if (response.requiresMfa) {
+  setAuthState({
+    name: "MFA",
+    challengeToken: response.challengeToken,
+    expiresInSeconds: response.challengeExpiresInSeconds,
+    allowedMethods: response.allowedMethods
+  });
+  return;
+}
+
+await saveSession(response);
+onAuthenticated(response.user);
+
+Do not save the MFA challenge token to SecureStore or AsyncStorage.
+Keep it only in AuthScreen component memory.
+
+MFA screen behavior
+-------------------
+The existing MFA screen should support:
+- 6-digit TOTP input
+- recovery-code mode
+- countdown until challenge expiry
+- cancel back to Login
+- generic verification errors
+- loading state
+- no dashboard transition until verification succeeds
+
+Example submit handler
+----------------------
+
+async function submitMfa() {
+  setLoading(true);
+  setError(null);
+
+  try {
+    const session = await api.verifyMfa({
+      challengeToken: authState.challengeToken,
+      code: useRecoveryCode
+        ? code.trim().toUpperCase()
+        : code.replace(/\D/g, "")
+    });
+
+    await saveSession(session);
+    onAuthenticated(session.user);
+  } catch (error) {
+    setError(error instanceof Error
+      ? error.message
+      : "Verification failed.");
+  } finally {
+    setLoading(false);
+  }
+}
+
+App.tsx gating
+--------------
+Authentication and onboarding must remain separate.
+
+Correct sequence:
+
+Password
+    ↓
+MFA when enabled
+    ↓
+Session issued
+    ↓
+GET /onboarding/status
+    ├── incomplete → Onboarding
+    └── complete   → Dashboard
+
+The dashboard must never render before MFA succeeds.
+
+Password-reset behavior
+-----------------------
+Resetting a password should:
+- revoke active refresh-token families;
+- keep MFA enabled;
+- require password + MFA on the next login;
+- generate a security alert;
+- write an audit event.
+
+A password-reset token must not become a complete authenticated session.
+
+Security requirements
+---------------------
+- Encrypt TOTP secrets at rest with AES-256-GCM.
+- Store recovery codes only as hashes.
+- Expire challenges after five minutes.
+- Allow no more than five verification attempts.
+- Consume each challenge after one success.
+- Consume each recovery code after one use.
+- Rate-limit enrollment and verification routes.
+- Do not log TOTP secrets, codes, recovery codes, or challenge tokens.
+- Require recent authentication to enable, disable, or regenerate MFA.
+- Audit enrollment, success, failure, recovery-code use, regeneration, and disablement.
+
+Recommended audit events
+------------------------
+MFA_ENROLLMENT_STARTED
+MFA_ENABLED
+MFA_CHALLENGE_CREATED
+MFA_VERIFICATION_SUCCEEDED
+MFA_VERIFICATION_FAILED
+MFA_RECOVERY_CODE_USED
+MFA_RECOVERY_CODES_REGENERATED
+MFA_DISABLED
+
+Testing checklist
+-----------------
+[ ] Login without MFA returns a normal session.
+[ ] Login with MFA returns only a challenge.
+[ ] Correct TOTP issues a session.
+[ ] Incorrect TOTP does not issue a session.
+[ ] Expired challenge is rejected.
+[ ] Consumed challenge is rejected.
+[ ] Attempt limit is enforced.
+[ ] Recovery code works once.
+[ ] Used recovery code is rejected.
+[ ] Password reset preserves MFA.
+[ ] App stays outside Dashboard until MFA succeeds.
+[ ] Expo Go still boots with the existing App.tsx navigation.
+[ ] TypeScript checks pass.
+[ ] Live Postgres integration is tested.
+
+Phase 2 after TOTP is stable
+----------------------------
+- Trusted-device approval
+- biometric step-up authentication
+- passkeys for the web platform
+- optional SMS fallback through a real provider
+- push approval from another trusted iSaveCloud device
+- risk-based MFA for suspicious logins
+
+Final decision
+--------------
+Implement TOTP plus one-time recovery codes now.
+
+This makes the existing MFA screen reachable, preserves the current App.tsx
+state machine, avoids introducing an unbuilt SMS/email dependency, and gives
+both the mobile and web platforms a standards-based second factor.

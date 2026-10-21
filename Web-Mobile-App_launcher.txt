@@ -1,0 +1,193 @@
+iSaveCloud Web and Mobile Application Launcher (PM2, No Docker)
+================================================================
+
+Workspace:
+C:\Users\cj_wo\OneDrive\Desktop\iSaveCloudApp_FS_NATIVE
+
+Ports:
+- API: http://localhost:4000
+- Web: http://localhost:3800
+- Metro: http://localhost:8081
+
+Use separate Windows PowerShell terminals. Keep the web and Metro terminals
+open while using the applications.
+
+1. ONE-TIME PREPARATION
+-----------------------
+
+In File Explorer, right-click the workspace folder and select:
+  OneDrive > Always keep on this device
+
+Then open PowerShell:
+
+  Set-Location 'C:\Users\cj_wo\OneDrive\Desktop\iSaveCloudApp_FS_NATIVE'
+  node --version
+  npm --version
+  npm install
+
+Use Node.js 18 or newer. If OneDrive continues to cause EPERM, TAR, or Gradle
+errors, copy the repository to a non-synchronized path such as C:\dev.
+
+For production web or Android release builds, a non-OneDrive checkout is
+required. The current synchronized path has returned EINVAL/readlink and stalled
+Gradle while accessing generated dependency files.
+
+Configure apps\api\.env before real encrypted uploads. Required production
+values include database/session settings, object-storage credentials, and the
+backup command signing keys. Never commit this file.
+
+2. START THE API WITH PM2
+-------------------------
+
+Terminal 1, from the workspace root:
+
+  npm run pm2:status
+
+If isavecloud-api is missing, stopped, or offline:
+
+  npm run pm2:start
+  npm run pm2:save
+
+If it is online and source code or apps\api\.env changed:
+
+  npm run pm2:restart
+  npm run pm2:save
+
+Verify:
+
+  curl.exe http://localhost:4000/health
+
+Expected JSON includes:
+  "ok": true
+  "service": "isavecloud-backup-restore-api"
+  "version": "6.0.0"
+
+Useful commands:
+
+  npm run pm2:status
+  npm run pm2:logs
+
+Ctrl+C exits the PM2 log viewer; it does not stop the API.
+
+3. START THE WEB APP
+--------------------
+
+Terminal 2:
+
+  Set-Location 'C:\Users\cj_wo\OneDrive\Desktop\iSaveCloudApp_FS_NATIVE'
+  npm run web
+
+"No listeners on 3800" means the port is available. Wait until Next.js prints
+"Ready", then open:
+
+  http://localhost:3800/login
+
+Register a normal account or sign in. Protected feature pages intentionally
+redirect an unauthenticated browser to /login?redirectTo=...
+
+Main upgraded pages:
+
+  http://localhost:3800/protection
+  http://localhost:3800/devices
+  http://localhost:3800/recovery
+  http://localhost:3800/backup
+  http://localhost:3800/files
+  http://localhost:3800/activity
+  http://localhost:3800/sharing
+  http://localhost:3800/vault
+  http://localhost:3800/support
+  http://localhost:3800/settings
+  http://localhost:3800/database
+
+If an old or empty page appears:
+
+1. Confirm Terminal 2 says Ready and has no compile error.
+2. Press Ctrl+F5 for a hard refresh.
+3. Stop web with Ctrl+C and run npm run web again.
+4. Confirm port ownership with: netstat -ano | findstr :3800
+5. Sign in again if redirected to /login.
+
+Pages are visible to authenticated accounts. Paid operations still require the
+appropriate server entitlement.
+
+4. MOBILE ENVIRONMENT
+---------------------
+
+The mobile environment file is:
+  apps\mobile\iSaveCloudApp\.env
+
+Android Studio emulator configuration:
+
+  EXPO_PUBLIC_ENVIRONMENT=development
+  EXPO_PUBLIC_API_BASE_URL=http://10.0.2.2:4000/api
+  EXPO_PUBLIC_REQUEST_TIMEOUT_MS=20000
+  EXPO_PUBLIC_ENABLE_BACKGROUND_LOCATION=false
+  EXPO_PUBLIC_ENABLE_BACKUP=true
+  EXPO_PUBLIC_ENABLE_BILLING=true
+
+For a physical Android device, replace 10.0.2.2 with the computer's LAN IPv4
+address, permit port 4000 through the private Windows firewall, and keep the
+phone and computer on the same network.
+
+An alternative for a USB-connected Android device is:
+
+  adb reverse tcp:4000 tcp:4000
+
+When using adb reverse, set the mobile API URL to:
+
+  EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:4000/api
+
+Restart Metro/native build whenever .env changes.
+
+5. START THE ANDROID MOBILE APP
+-------------------------------
+
+Install Android Studio, its SDK, platform tools, and an emulator. Start the
+emulator first. The AES-256-GCM module is native, so use a development/native
+build; Expo Go cannot load this custom module.
+
+Terminal 3:
+
+  Set-Location 'C:\Users\cj_wo\OneDrive\Desktop\iSaveCloudApp_FS_NATIVE'
+  $env:JAVA_HOME='C:\Program Files\Android\Android Studio\jbr'
+  $env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk"
+  $env:Path="$env:ANDROID_HOME\platform-tools;$env:ANDROID_HOME\emulator;$env:Path"
+  adb devices
+  npm run android
+
+If the native app is already installed and only Metro must restart:
+
+  npm --workspace @isavecloud/mobile run start -- --clear
+
+Keep Metro running. Open iSaveCloud on the emulator/device, then register or
+sign in with a normal account. Backup and billing flags are enabled.
+
+6. IOS MOBILE APP
+-----------------
+
+iOS native builds cannot be produced on Windows. On macOS with Xcode installed:
+
+  npm install
+  npm --workspace @isavecloud/mobile run ios
+
+Test the native encryption module on a real iPhone before production release.
+
+7. NORMAL DAILY LAUNCH
+----------------------
+
+1. npm run pm2:status
+2. npm run pm2:restart only when API source/.env changed
+3. npm run web in a dedicated terminal
+4. Start the Android emulator/device
+5. npm run android, or restart Metro with --clear for JavaScript-only changes
+6. Open http://localhost:3800/login and hard-refresh after web updates
+
+8. STOPPING
+------------
+
+- Web: Ctrl+C in its PowerShell terminal.
+- Metro: Ctrl+C in its PowerShell terminal.
+- Keep API available across reboots through PM2's saved process list.
+- To stop only the API intentionally: pm2 stop isavecloud-api
+
+No Docker commands are required or used by this launch process.

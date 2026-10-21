@@ -1,8 +1,5 @@
-﻿//apps/web/app/page.tsx
-import React from 'react';
-import {APP_NAME} from '@isavecloud/shared';
-import {createCardTitle} from '@isavecloud/ui';
+import {redirect} from 'next/navigation';
 
-export default function Placeholder(): React.JSX.Element {
-  return <div>{createCardTitle(APP_NAME, 'Web Dashboard')}</div>;
+export default function HomePage(): never {
+  redirect('/login');
 }

@@ -1,0 +1,7 @@
+package com.isavecloud.mobile.deviceagent.policy
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
+import android.os.UserManager
+data class FormatProtectionResult(val deviceOwner:Boolean,val factoryResetBlocked:Boolean,val safeBootBlocked:Boolean,val addUserBlocked:Boolean)
+class FormatProtectionManager(context:Context,private val admin:ComponentName){private val dpm=context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager;fun isDeviceOwner()=dpm.isDeviceOwnerApp(admin.packageName);fun activate():FormatProtectionResult{check(isDeviceOwner()){ "iSaveCloud must be provisioned as Device Owner." };dpm.addUserRestriction(admin,UserManager.DISALLOW_FACTORY_RESET);dpm.addUserRestriction(admin,UserManager.DISALLOW_SAFE_BOOT);dpm.addUserRestriction(admin,UserManager.DISALLOW_ADD_USER);return currentStatus()};fun deactivate():FormatProtectionResult{check(isDeviceOwner()){ "Only the active Device Owner can remove this policy." };dpm.clearUserRestriction(admin,UserManager.DISALLOW_FACTORY_RESET);dpm.clearUserRestriction(admin,UserManager.DISALLOW_SAFE_BOOT);dpm.clearUserRestriction(admin,UserManager.DISALLOW_ADD_USER);return currentStatus()};fun currentStatus():FormatProtectionResult{if(!isDeviceOwner())return FormatProtectionResult(false,false,false,false);val r=dpm.getUserRestrictions(admin);return FormatProtectionResult(true,r.getBoolean(UserManager.DISALLOW_FACTORY_RESET),r.getBoolean(UserManager.DISALLOW_SAFE_BOOT),r.getBoolean(UserManager.DISALLOW_ADD_USER))}}

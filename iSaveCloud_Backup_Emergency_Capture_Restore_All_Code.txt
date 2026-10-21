@@ -1,0 +1,2936 @@
+==============================================================================================================
+FILE: IMPLEMENTATION_ORDER.md
+==============================================================================================================
+# Implementation order
+
+1. Apply the Prisma migration.
+2. Configure S3-compatible object storage.
+3. Add the API routes to the existing authenticated server.
+4. Replace userId headers/body fields with authenticated user context.
+5. Add a reviewed native AES-256-GCM streaming module.
+6. Add per-snapshot random key generation.
+7. Add public-key wrapping for the replacement device.
+8. Add Android Storage Access Framework folder grants.
+9. Add iOS document picker and Photo Library restore destinations.
+10. Add background scheduling:
+   - Android WorkManager
+   - iOS BGProcessingTask where permitted
+11. Connect signed backup commands to FCM/APNs delivery.
+12. Add upload retry and resumable multipart upload.
+13. Add restore retry and checkpoint persistence.
+14. Add recovery-case evidence links.
+15. Add quota enforcement and subscription limits.
+16. Add retention cleanup worker.
+17. Add physical-device tests.
+18. Add penetration and privacy review.
+
+## Acceptance tests
+
+- Scheduled backup runs only under policy conditions.
+- Emergency backup fails honestly when the device is offline.
+- Unauthorized files are not discovered.
+- Interrupted upload resumes.
+- Corrupted upload is rejected.
+- Ready snapshot can be restored to a new verified device.
+- User A cannot restore User B's backup.
+- Corrupted download is rejected.
+- Restore completion requires matching plaintext hash.
+- Recovery timeline records emergency backup events.
+
+
+==============================================================================================================
+FILE: README.md
+==============================================================================================================
+# iSaveCloud Backup, Emergency Capture, and Device Restore Pack
+
+This pack adds the complete workflow for:
+
+1. Backing up files before a device is lost or stolen.
+2. Requesting an emergency cloud capture after the device is reported missing.
+3. Uploading eligible files from the missing device while it is still online and authorized.
+4. Storing encrypted backup objects in cloud storage.
+5. Registering a replacement device.
+6. Restoring selected or complete backup data to the replacement device.
+7. Verifying backup and restore integrity.
+8. Linking backup activity to a recovery case.
+
+## Important platform limitation
+
+A cloud platform cannot pull files from a missing or stolen device unless:
+
+- the iSaveCloud mobile agent was installed before the loss,
+- the user previously granted file/media permissions,
+- backup or emergency capture was enabled,
+- the device is online,
+- the operating system permits background work,
+- the device has not been wiped or disabled,
+- and the device can still authenticate to iSaveCloud.
+
+For iOS, access is limited to the app sandbox, files selected through supported system APIs,
+and data made available through approved backup integrations. A regular iOS app cannot silently
+read the entire device file system.
+
+For Android, broader access may be available through the Storage Access Framework, MediaStore,
+app-owned files, enterprise Device Owner policies, or user-selected folders. The app must not
+bypass Android permissions.
+
+## Main flows
+
+### Scheduled backup
+
+Registered device
+→ backup policy
+→ file discovery
+→ manifest creation
+→ encrypted chunk upload
+→ server verification
+→ backup snapshot READY
+
+### Emergency capture
+
+Recovery case created
+→ user requests emergency backup
+→ server verifies target device
+→ signed capture command queued
+→ device receives command
+→ device discovers authorized files
+→ encrypted resumable upload
+→ manifest finalized
+→ evidence added to recovery case
+
+### Restore to replacement device
+
+New device registered
+→ user chooses backup snapshot
+→ restore job created
+→ server prepares signed download URLs
+→ device downloads encrypted chunks
+→ integrity checks
+→ decrypt locally
+→ save through approved platform APIs
+→ restore result signed and verified
+
+
+==============================================================================================================
+FILE: SECURITY_AND_PLATFORM_RULES.md
+==============================================================================================================
+# Security and platform rules
+
+## Mandatory rules
+
+1. Never bypass user file permissions.
+2. Never claim that a remote backup succeeded until object verification finishes.
+3. Never store plaintext backup files in cloud object storage.
+4. Use client-side authenticated encryption.
+5. Use a separate random encryption key per snapshot.
+6. Wrap the snapshot key for authorized devices or the user's recovery key.
+7. Never send raw master keys to the API.
+8. Expire signed upload and download URLs.
+9. Verify file size and hash after upload.
+10. Verify restored plaintext hash before marking restore complete.
+11. Record all emergency backup activity in the recovery-case timeline.
+12. Require MFA or biometric confirmation before starting emergency backup or restore.
+13. Restrict restore to replacement devices owned by the same user.
+14. Do not restore executable or dangerous content without platform safety checks.
+15. Apply malware scanning to server-visible metadata and optional decrypted enterprise workflows only.
+
+## iOS rules
+
+- Do not promise whole-device file backup.
+- Support app-owned files.
+- Support user-selected Files documents.
+- Support approved Photo Library access.
+- Use Apple MDM only for supported management functions.
+- Respect iOS background execution limits.
+
+## Android rules
+
+- Use MediaStore for media.
+- Use Storage Access Framework for user-selected folders.
+- Use app-private storage for app data.
+- Device Owner does not automatically grant unrestricted file-system access.
+- Respect scoped storage.
+
+## Emergency backup rule
+
+Emergency capture is a best-effort request, not guaranteed recovery.
+
+
+==============================================================================================================
+FILE: apps/api/.env.example
+==============================================================================================================
+NODE_ENV=development
+PORT=4000
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/isavecloud
+REDIS_URL=redis://localhost:6379
+
+OBJECT_STORAGE_ENDPOINT=https://s3.amazonaws.com
+OBJECT_STORAGE_REGION=us-east-1
+OBJECT_STORAGE_BUCKET=isavecloud-backups
+OBJECT_STORAGE_ACCESS_KEY=
+OBJECT_STORAGE_SECRET_KEY=
+OBJECT_STORAGE_FORCE_PATH_STYLE=false
+
+BACKUP_UPLOAD_URL_TTL_SECONDS=900
+RESTORE_DOWNLOAD_URL_TTL_SECONDS=900
+MAX_BACKUP_FILE_BYTES=5368709120
+MAX_BACKUP_SNAPSHOT_BYTES=1099511627776
+
+BACKUP_COMMAND_PRIVATE_KEY_PEM=
+BACKUP_COMMAND_PUBLIC_KEY_PEM=
+BACKUP_COMMAND_ISSUER=https://api.isavecloud.example
+
+
+==============================================================================================================
+FILE: apps/api/package.json
+==============================================================================================================
+{
+  "name": "isavecloud-backup-restore-api",
+  "version": "6.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "worker:backup": "tsx watch src/workers/backup-finalization.worker.ts",
+    "worker:restore": "tsx watch src/workers/restore-preparation.worker.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.700.0",
+    "@aws-sdk/s3-request-presigner": "^3.700.0",
+    "@prisma/client": "^6.1.0",
+    "bullmq": "^5.34.0",
+    "express": "^4.21.2",
+    "helmet": "^8.0.0",
+    "ioredis": "^5.4.2",
+    "jose": "^5.9.6",
+    "pino": "^9.6.0",
+    "pino-http": "^10.4.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.2",
+    "prisma": "^6.1.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
+
+
+==============================================================================================================
+FILE: apps/api/prisma/schema.prisma
+==============================================================================================================
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum BackupMode {
+  MANUAL
+  SCHEDULED
+  EMERGENCY
+}
+
+enum BackupStatus {
+  CREATED
+  DISCOVERING
+  UPLOADING
+  VERIFYING
+  READY
+  PARTIAL
+  FAILED
+  CANCELLED
+  EXPIRED
+}
+
+enum BackupFileStatus {
+  PENDING
+  UPLOADING
+  UPLOADED
+  VERIFIED
+  SKIPPED
+  FAILED
+}
+
+enum RestoreStatus {
+  CREATED
+  PREPARING
+  READY
+  DOWNLOADING
+  RESTORING
+  VERIFYING
+  COMPLETED
+  PARTIAL
+  FAILED
+  CANCELLED
+}
+
+enum RestoreItemStatus {
+  PENDING
+  DOWNLOADING
+  RESTORED
+  VERIFIED
+  SKIPPED
+  FAILED
+}
+
+enum BackupCommandStatus {
+  QUEUED
+  DELIVERED
+  ACKNOWLEDGED
+  RUNNING
+  COMPLETED
+  FAILED
+  EXPIRED
+}
+
+model User {
+  id             String           @id @default(uuid())
+  email          String           @unique
+  backupPolicies BackupPolicy[]
+  backupSnapshots BackupSnapshot[]
+  restoreJobs    RestoreJob[]
+  createdAt      DateTime         @default(now())
+}
+
+model Device {
+  id                    String            @id @default(uuid())
+  userId                String
+  installationId        String            @unique
+  name                  String
+  platform              String
+  trustStatus           String
+  lastHeartbeatAt       DateTime?
+  backupPolicies        BackupPolicy[]
+  sourceSnapshots       BackupSnapshot[]  @relation("BackupSourceDevice")
+  restoreJobs           RestoreJob[]      @relation("RestoreTargetDevice")
+  backupCommands        BackupCommand[]
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  @@index([userId])
+}
+
+model BackupPolicy {
+  id                    String   @id @default(uuid())
+  userId                String
+  deviceId              String
+  enabled               Boolean  @default(true)
+  schedule              String
+  includeDocuments      Boolean  @default(true)
+  includeImages         Boolean  @default(true)
+  includeVideos         Boolean  @default(false)
+  includeAudio          Boolean  @default(false)
+  includeAppData        Boolean  @default(true)
+  wifiOnly              Boolean  @default(true)
+  chargingOnly          Boolean  @default(false)
+  minimumBatteryPercent Int      @default(20)
+  selectedFolders       Json?
+  retentionDays         Int      @default(30)
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device                Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([userId, deviceId])
+}
+
+model BackupSnapshot {
+  id                 String       @id @default(uuid())
+  userId             String
+  sourceDeviceId     String
+  recoveryCaseId     String?
+  mode               BackupMode
+  status             BackupStatus @default(CREATED)
+  label              String
+  manifestVersion    Int          @default(1)
+  encryptionVersion  Int          @default(1)
+  totalFiles         Int          @default(0)
+  completedFiles     Int          @default(0)
+  failedFiles        Int          @default(0)
+  totalBytes         BigInt       @default(0)
+  uploadedBytes      BigInt       @default(0)
+  manifestHash       String?
+  clientWrappedKey   String?
+  failureReason      String?
+  startedAt          DateTime?
+  completedAt        DateTime?
+  expiresAt          DateTime?
+  user               User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceDevice       Device       @relation("BackupSourceDevice", fields: [sourceDeviceId], references: [id], onDelete: Cascade)
+  files              BackupFile[]
+  restoreJobs        RestoreJob[]
+  command            BackupCommand?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([sourceDeviceId, status])
+  @@index([recoveryCaseId])
+}
+
+model BackupFile {
+  id                 String           @id @default(uuid())
+  snapshotId         String
+  relativePath       String
+  displayName        String
+  mimeType           String
+  sizeBytes          BigInt
+  modifiedAt         DateTime?
+  contentHash        String
+  encryptionIv       String
+  encryptionTag      String?
+  objectKey          String           @unique
+  status             BackupFileStatus @default(PENDING)
+  uploadedBytes      BigInt           @default(0)
+  failureReason      String?
+  snapshot           BackupSnapshot   @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  restoreItems       RestoreItem[]
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  @@index([snapshotId, status])
+}
+
+model BackupUploadSession {
+  id            String   @id @default(uuid())
+  backupFileId  String
+  uploadId      String?
+  nextPart      Int      @default(1)
+  completed     Boolean  @default(false)
+  expiresAt     DateTime
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([backupFileId])
+}
+
+model BackupCommand {
+  id               String              @id @default(uuid())
+  deviceId         String
+  snapshotId       String              @unique
+  status           BackupCommandStatus @default(QUEUED)
+  nonce            String              @unique
+  signedPayload    String
+  expiresAt        DateTime
+  deliveredAt      DateTime?
+  acknowledgedAt   DateTime?
+  completedAt      DateTime?
+  failureReason    String?
+  device           Device              @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  snapshot         BackupSnapshot      @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  @@index([deviceId, status])
+}
+
+model RestoreJob {
+  id                    String        @id @default(uuid())
+  userId                String
+  snapshotId            String
+  targetDeviceId        String
+  status                RestoreStatus @default(CREATED)
+  restoreMode           String
+  destinationPreference Json?
+  totalItems            Int           @default(0)
+  completedItems        Int           @default(0)
+  failedItems           Int           @default(0)
+  totalBytes            BigInt        @default(0)
+  restoredBytes         BigInt        @default(0)
+  failureReason         String?
+  startedAt             DateTime?
+  completedAt           DateTime?
+  user                  User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  snapshot              BackupSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  targetDevice          Device        @relation("RestoreTargetDevice", fields: [targetDeviceId], references: [id], onDelete: Cascade)
+  items                 RestoreItem[]
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([targetDeviceId, status])
+}
+
+model RestoreItem {
+  id             String            @id @default(uuid())
+  restoreJobId   String
+  backupFileId   String
+  status         RestoreItemStatus @default(PENDING)
+  destinationUri String?
+  restoredHash   String?
+  failureReason  String?
+  restoreJob     RestoreJob        @relation(fields: [restoreJobId], references: [id], onDelete: Cascade)
+  backupFile     BackupFile        @relation(fields: [backupFileId], references: [id], onDelete: Cascade)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@unique([restoreJobId, backupFileId])
+  @@index([restoreJobId, status])
+}
+
+
+==============================================================================================================
+FILE: apps/api/src/backup/backup-policy.routes.ts
+==============================================================================================================
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+
+export const backupPolicyRouter = Router();
+
+const policyInput = z.object({
+  userId: z.string().uuid(),
+  deviceId: z.string().uuid(),
+  enabled: z.boolean().default(true),
+  schedule: z.string().default('0 2 * * *'),
+  includeDocuments: z.boolean().default(true),
+  includeImages: z.boolean().default(true),
+  includeVideos: z.boolean().default(false),
+  includeAudio: z.boolean().default(false),
+  includeAppData: z.boolean().default(true),
+  wifiOnly: z.boolean().default(true),
+  chargingOnly: z.boolean().default(false),
+  minimumBatteryPercent: z.number().int().min(0).max(100).default(20),
+  selectedFolders: z.array(z.string()).default([]),
+  retentionDays: z.number().int().min(1).max(3650).default(30)
+});
+
+backupPolicyRouter.put('/policy', async (req, res) => {
+  const input = policyInput.parse(req.body);
+
+  const policy = await prisma.backupPolicy.upsert({
+    where: {
+      userId_deviceId: {
+        userId: input.userId,
+        deviceId: input.deviceId
+      }
+    },
+    create: {
+      ...input,
+      selectedFolders: input.selectedFolders
+    },
+    update: {
+      ...input,
+      selectedFolders: input.selectedFolders
+    }
+  });
+
+  res.json(policy);
+});
+
+backupPolicyRouter.get('/policy/:deviceId', async (req, res) => {
+  const { deviceId } = z.object({
+    deviceId: z.string().uuid()
+  }).parse(req.params);
+
+  const policy = await prisma.backupPolicy.findFirst({
+    where: { deviceId }
+  });
+
+  if (!policy) {
+    res.status(404).json({
+      code: 'BACKUP_POLICY_NOT_FOUND',
+      message: 'Backup policy was not found.'
+    });
+    return;
+  }
+
+  res.json(policy);
+});
+
+
+==============================================================================================================
+FILE: apps/api/src/backup/backup.routes.ts
+==============================================================================================================
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+import { env } from '../config/env';
+import {
+  createUploadUrl,
+  verifyObject
+} from '../storage/object-storage';
+import { BackupService } from './backup.service';
+
+export const backupRouter = Router();
+const backupService = new BackupService();
+
+backupRouter.post('/snapshots', async (req, res) => {
+  const input = z.object({
+    userId: z.string().uuid(),
+    sourceDeviceId: z.string().uuid(),
+    mode: z.enum(['MANUAL', 'SCHEDULED', 'EMERGENCY']),
+    recoveryCaseId: z.string().uuid().optional(),
+    label: z.string().max(150).optional()
+  }).parse(req.body);
+
+  try {
+    const snapshot = await backupService.createSnapshot(input);
+    res.status(201).json(snapshot);
+  } catch (error) {
+    res.status(400).json({
+      code: 'BACKUP_NOT_CREATED',
+      message:
+        error instanceof Error
+          ? error.message
+          : 'Backup snapshot could not be created.'
+    });
+  }
+});
+
+backupRouter.get('/snapshots/:snapshotId', async (req, res) => {
+  const { snapshotId } = z.object({
+    snapshotId: z.string().uuid()
+  }).parse(req.params);
+
+  const snapshot = await prisma.backupSnapshot.findUnique({
+    where: { id: snapshotId },
+    include: {
+      files: {
+        orderBy: { relativePath: 'asc' }
+      },
+      command: true
+    }
+  });
+
+  if (!snapshot) {
+    res.status(404).json({
+      code: 'SNAPSHOT_NOT_FOUND',
+      message: 'Backup snapshot was not found.'
+    });
+    return;
+  }
+
+  res.json({
+    ...snapshot,
+    totalBytes: Number(snapshot.totalBytes),
+    uploadedBytes: Number(snapshot.uploadedBytes),
+    files: snapshot.files.map(file => ({
+      ...file,
+      sizeBytes: Number(file.sizeBytes),
+      uploadedBytes: Number(file.uploadedBytes)
+    }))
+  });
+});
+
+backupRouter.get('/snapshots', async (req, res) => {
+  const input = z.object({
+    userId: z.string().uuid(),
+    deviceId: z.string().uuid().optional()
+  }).parse(req.query);
+
+  const snapshots = await prisma.backupSnapshot.findMany({
+    where: {
+      userId: input.userId,
+      sourceDeviceId: input.deviceId
+    },
+    orderBy: { createdAt: 'desc' }
+  });
+
+  res.json(
+    snapshots.map(snapshot => ({
+      ...snapshot,
+      totalBytes: Number(snapshot.totalBytes),
+      uploadedBytes: Number(snapshot.uploadedBytes)
+    }))
+  );
+});
+
+backupRouter.post(
+  '/snapshots/:snapshotId/manifest',
+  async (req, res) => {
+    const { snapshotId } = z.object({
+      snapshotId: z.string().uuid()
+    }).parse(req.params);
+
+    const input = z.object({
+      clientWrappedKey: z.string().min(20),
+      files: z.array(
+        z.object({
+          relativePath: z.string().min(1).max(2048),
+          displayName: z.string().min(1).max(512),
+          mimeType: z.string().min(1).max(255),
+          sizeBytes: z.number().int().nonnegative(),
+          modifiedAt: z.string().datetime().optional(),
+          contentHash: z.string().min(32),
+          encryptionIv: z.string().min(8),
+          encryptionTag: z.string().optional()
+        })
+      ).max(100000)
+    }).parse(req.body);
+
+    const totalBytes = input.files.reduce(
+      (sum, file) => sum + file.sizeBytes,
+      0
+    );
+
+    if (totalBytes > env.MAX_BACKUP_SNAPSHOT_BYTES) {
+      res.status(413).json({
+        code: 'SNAPSHOT_TOO_LARGE',
+        message: 'Backup snapshot exceeds the configured size limit.'
+      });
+      return;
+    }
+
+    const invalidFile = input.files.find(
+      file => file.sizeBytes > env.MAX_BACKUP_FILE_BYTES
+    );
+
+    if (invalidFile) {
+      res.status(413).json({
+        code: 'FILE_TOO_LARGE',
+        message: `${invalidFile.displayName} exceeds the per-file limit.`
+      });
+      return;
+    }
+
+    const manifestHash = crypto
+      .createHash('sha256')
+      .update(JSON.stringify(input.files))
+      .digest('hex');
+
+    const files = await prisma.$transaction(async tx => {
+      await tx.backupFile.deleteMany({
+        where: { snapshotId }
+      });
+
+      const created = [];
+
+      for (const file of input.files) {
+        created.push(
+          await tx.backupFile.create({
+            data: {
+              snapshotId,
+              relativePath: file.relativePath,
+              displayName: file.displayName,
+              mimeType: file.mimeType,
+              sizeBytes: BigInt(file.sizeBytes),
+              modifiedAt: file.modifiedAt
+                ? new Date(file.modifiedAt)
+                : undefined,
+              contentHash: file.contentHash,
+              encryptionIv: file.encryptionIv,
+              encryptionTag: file.encryptionTag,
+              objectKey:
+                `users/${snapshotId}/files/${crypto.randomUUID()}`
+            }
+          })
+        );
+      }
+
+      await tx.backupSnapshot.update({
+        where: { id: snapshotId },
+        data: {
+          status: 'UPLOADING',
+          totalFiles: input.files.length,
+          totalBytes: BigInt(totalBytes),
+          manifestHash,
+          clientWrappedKey: input.clientWrappedKey
+        }
+      });
+
+      return created;
+    });
+
+    res.status(201).json(
+      files.map(file => ({
+        id: file.id,
+        relativePath: file.relativePath,
+        sizeBytes: Number(file.sizeBytes),
+        status: file.status
+      }))
+    );
+  }
+);
+
+backupRouter.post(
+  '/files/:backupFileId/upload-url',
+  async (req, res) => {
+    const { backupFileId } = z.object({
+      backupFileId: z.string().uuid()
+    }).parse(req.params);
+
+    const file = await prisma.backupFile.findUnique({
+      where: { id: backupFileId }
+    });
+
+    if (!file) {
+      res.status(404).json({
+        code: 'BACKUP_FILE_NOT_FOUND',
+        message: 'Backup file was not found.'
+      });
+      return;
+    }
+
+    const uploadUrl = await createUploadUrl({
+      objectKey: file.objectKey,
+      contentType: 'application/octet-stream',
+      contentLength: Number(file.sizeBytes),
+      contentHash: file.contentHash
+    });
+
+    await prisma.backupFile.update({
+      where: { id: file.id },
+      data: { status: 'UPLOADING' }
+    });
+
+    res.json({
+      backupFileId: file.id,
+      objectKey: file.objectKey,
+      uploadUrl,
+      expiresInSeconds: env.BACKUP_UPLOAD_URL_TTL_SECONDS
+    });
+  }
+);
+
+backupRouter.post(
+  '/files/:backupFileId/complete',
+  async (req, res) => {
+    const { backupFileId } = z.object({
+      backupFileId: z.string().uuid()
+    }).parse(req.params);
+
+    const file = await prisma.backupFile.findUnique({
+      where: { id: backupFileId }
+    });
+
+    if (!file) {
+      res.status(404).json({
+        code: 'BACKUP_FILE_NOT_FOUND',
+        message: 'Backup file was not found.'
+      });
+      return;
+    }
+
+    const verified = await verifyObject({
+      objectKey: file.objectKey,
+      expectedBytes: Number(file.sizeBytes),
+      expectedHash: file.contentHash
+    });
+
+    if (!verified) {
+      await prisma.backupFile.update({
+        where: { id: file.id },
+        data: {
+          status: 'FAILED',
+          failureReason: 'Object metadata verification failed.'
+        }
+      });
+
+      res.status(409).json({
+        code: 'UPLOAD_VERIFICATION_FAILED',
+        message: 'Uploaded file could not be verified.'
+      });
+      return;
+    }
+
+    const updated = await prisma.$transaction(async tx => {
+      const nextFile = await tx.backupFile.update({
+        where: { id: file.id },
+        data: {
+          status: 'VERIFIED',
+          uploadedBytes: file.sizeBytes
+        }
+      });
+
+      const aggregate = await tx.backupFile.aggregate({
+        where: {
+          snapshotId: file.snapshotId,
+          status: 'VERIFIED'
+        },
+        _count: true,
+        _sum: { sizeBytes: true }
+      });
+
+      await tx.backupSnapshot.update({
+        where: { id: file.snapshotId },
+        data: {
+          completedFiles: aggregate._count,
+          uploadedBytes: aggregate._sum.sizeBytes ?? BigInt(0)
+        }
+      });
+
+      return nextFile;
+    });
+
+    res.json({
+      id: updated.id,
+      status: updated.status
+    });
+  }
+);
+
+backupRouter.post(
+  '/snapshots/:snapshotId/finalize',
+  async (req, res) => {
+    const { snapshotId } = z.object({
+      snapshotId: z.string().uuid()
+    }).parse(req.params);
+
+    const snapshot = await prisma.backupSnapshot.findUnique({
+      where: { id: snapshotId },
+      include: { files: true }
+    });
+
+    if (!snapshot) {
+      res.status(404).json({
+        code: 'SNAPSHOT_NOT_FOUND',
+        message: 'Backup snapshot was not found.'
+      });
+      return;
+    }
+
+    const verified = snapshot.files.filter(
+      file => file.status === 'VERIFIED'
+    ).length;
+
+    const failed = snapshot.files.filter(
+      file => file.status === 'FAILED'
+    ).length;
+
+    const status =
+      verified === snapshot.totalFiles
+        ? 'READY'
+        : verified > 0
+          ? 'PARTIAL'
+          : 'FAILED';
+
+    const updated = await prisma.backupSnapshot.update({
+      where: { id: snapshot.id },
+      data: {
+        status,
+        completedFiles: verified,
+        failedFiles: failed,
+        completedAt: new Date(),
+        failureReason:
+          status === 'FAILED'
+            ? 'No files passed upload verification.'
+            : undefined
+      }
+    });
+
+    await prisma.backupCommand.updateMany({
+      where: { snapshotId },
+      data: {
+        status:
+          status === 'FAILED'
+            ? 'FAILED'
+            : 'COMPLETED',
+        completedAt: new Date()
+      }
+    });
+
+    res.json({
+      ...updated,
+      totalBytes: Number(updated.totalBytes),
+      uploadedBytes: Number(updated.uploadedBytes)
+    });
+  }
+);
+
+
+==============================================================================================================
+FILE: apps/api/src/backup/backup.service.ts
+==============================================================================================================
+import crypto from 'node:crypto';
+import { prisma } from '../lib/prisma';
+import { signBackupCommand } from '../security/backup-command-signing';
+
+export class BackupService {
+  async createSnapshot(input: {
+    userId: string;
+    sourceDeviceId: string;
+    mode: 'MANUAL' | 'SCHEDULED' | 'EMERGENCY';
+    recoveryCaseId?: string;
+    label?: string;
+  }) {
+    const device = await prisma.device.findFirst({
+      where: {
+        id: input.sourceDeviceId,
+        userId: input.userId,
+        trustStatus: 'VERIFIED'
+      }
+    });
+
+    if (!device) {
+      throw new Error('Verified source device was not found.');
+    }
+
+    const snapshot = await prisma.backupSnapshot.create({
+      data: {
+        userId: input.userId,
+        sourceDeviceId: device.id,
+        recoveryCaseId: input.recoveryCaseId,
+        mode: input.mode,
+        label:
+          input.label ??
+          `${input.mode.toLowerCase()} backup ${new Date().toISOString()}`,
+        status: 'CREATED',
+        startedAt: new Date()
+      }
+    });
+
+    const commandId = crypto.randomUUID();
+    const nonce = crypto.randomUUID();
+    const expiresAt =
+      input.mode === 'EMERGENCY'
+        ? new Date(Date.now() + 24 * 60 * 60 * 1000)
+        : new Date(Date.now() + 60 * 60 * 1000);
+
+    const signedPayload = await signBackupCommand({
+      commandId,
+      snapshotId: snapshot.id,
+      deviceId: device.id,
+      installationId: device.installationId,
+      mode: input.mode,
+      nonce,
+      expiresAt: expiresAt.toISOString()
+    });
+
+    await prisma.backupCommand.create({
+      data: {
+        id: commandId,
+        deviceId: device.id,
+        snapshotId: snapshot.id,
+        nonce,
+        signedPayload,
+        expiresAt
+      }
+    });
+
+    return prisma.backupSnapshot.findUnique({
+      where: { id: snapshot.id },
+      include: { command: true }
+    });
+  }
+}
+
+
+==============================================================================================================
+FILE: apps/api/src/config/env.ts
+==============================================================================================================
+import { z } from 'zod';
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(4000),
+  DATABASE_URL: z.string().min(1),
+  REDIS_URL: z.string().url(),
+  OBJECT_STORAGE_ENDPOINT: z.string().url(),
+  OBJECT_STORAGE_REGION: z.string().min(1),
+  OBJECT_STORAGE_BUCKET: z.string().min(1),
+  OBJECT_STORAGE_ACCESS_KEY: z.string().min(1),
+  OBJECT_STORAGE_SECRET_KEY: z.string().min(1),
+  OBJECT_STORAGE_FORCE_PATH_STYLE: z.coerce.boolean().default(false),
+  BACKUP_UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+  RESTORE_DOWNLOAD_URL_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+  MAX_BACKUP_FILE_BYTES: z.coerce.number().int().positive().default(5 * 1024 ** 3),
+  MAX_BACKUP_SNAPSHOT_BYTES: z.coerce.number().int().positive().default(1024 ** 4),
+  BACKUP_COMMAND_PRIVATE_KEY_PEM: z.string().min(1),
+  BACKUP_COMMAND_PUBLIC_KEY_PEM: z.string().min(1),
+  BACKUP_COMMAND_ISSUER: z.string().url()
+});
+
+export const env = schema.parse(process.env);
+
+
+==============================================================================================================
+FILE: apps/api/src/lib/prisma.ts
+==============================================================================================================
+import { PrismaClient } from '@prisma/client';
+
+export const prisma = new PrismaClient();
+
+
+==============================================================================================================
+FILE: apps/api/src/lib/redis.ts
+==============================================================================================================
+import IORedis from 'ioredis';
+import { env } from '../config/env';
+
+export const redis = new IORedis(env.REDIS_URL, {
+  maxRetriesPerRequest: null
+});
+
+
+==============================================================================================================
+FILE: apps/api/src/recovery/emergency-backup.routes.ts
+==============================================================================================================
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+import { BackupService } from '../backup/backup.service';
+
+export const emergencyBackupRouter = Router();
+const backupService = new BackupService();
+
+emergencyBackupRouter.post(
+  '/cases/:caseId/emergency-backup',
+  async (req, res) => {
+    const { caseId } = z.object({
+      caseId: z.string().uuid()
+    }).parse(req.params);
+
+    const input = z.object({
+      userId: z.string().uuid()
+    }).parse(req.body);
+
+    const recoveryCase = await prisma.recoveryCase.findFirst({
+      where: {
+        id: caseId,
+        userId: input.userId,
+        status: {
+          in: ['OPEN', 'TRACKING', 'POLICE_REPORTED']
+        }
+      }
+    });
+
+    if (!recoveryCase) {
+      res.status(404).json({
+        code: 'ACTIVE_RECOVERY_CASE_NOT_FOUND',
+        message: 'Active recovery case was not found.'
+      });
+      return;
+    }
+
+    const snapshot = await backupService.createSnapshot({
+      userId: input.userId,
+      sourceDeviceId: recoveryCase.deviceId,
+      mode: 'EMERGENCY',
+      recoveryCaseId: recoveryCase.id,
+      label: `Emergency capture for ${recoveryCase.caseNumber}`
+    });
+
+    await prisma.recoveryEvent.create({
+      data: {
+        recoveryCaseId: recoveryCase.id,
+        type: 'COMMAND_QUEUED',
+        title: 'Emergency cloud backup requested',
+        description:
+          'A signed backup command was queued for the missing device.',
+        metadata: {
+          snapshotId: snapshot?.id,
+          backupCommandId: snapshot?.command?.id
+        }
+      }
+    });
+
+    res.status(202).json(snapshot);
+  }
+);
+
+
+==============================================================================================================
+FILE: apps/api/src/restore/restore.routes.ts
+==============================================================================================================
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+import { createDownloadUrl } from '../storage/object-storage';
+
+export const restoreRouter = Router();
+
+restoreRouter.post('/jobs', async (req, res) => {
+  const input = z.object({
+    userId: z.string().uuid(),
+    snapshotId: z.string().uuid(),
+    targetDeviceId: z.string().uuid(),
+    restoreMode: z.enum(['FULL', 'SELECTED']),
+    backupFileIds: z.array(z.string().uuid()).optional(),
+    destinationPreference: z.record(z.unknown()).optional()
+  }).parse(req.body);
+
+  const snapshot = await prisma.backupSnapshot.findFirst({
+    where: {
+      id: input.snapshotId,
+      userId: input.userId,
+      status: {
+        in: ['READY', 'PARTIAL']
+      }
+    },
+    include: { files: true }
+  });
+
+  if (!snapshot) {
+    res.status(404).json({
+      code: 'RESTORABLE_SNAPSHOT_NOT_FOUND',
+      message: 'A ready backup snapshot was not found.'
+    });
+    return;
+  }
+
+  const target = await prisma.device.findFirst({
+    where: {
+      id: input.targetDeviceId,
+      userId: input.userId,
+      trustStatus: 'VERIFIED'
+    }
+  });
+
+  if (!target) {
+    res.status(404).json({
+      code: 'TARGET_DEVICE_NOT_FOUND',
+      message: 'Verified replacement device was not found.'
+    });
+    return;
+  }
+
+  const eligibleFiles = snapshot.files.filter(file => {
+    if (file.status !== 'VERIFIED') return false;
+    if (input.restoreMode === 'FULL') return true;
+    return input.backupFileIds?.includes(file.id) ?? false;
+  });
+
+  const job = await prisma.restoreJob.create({
+    data: {
+      userId: input.userId,
+      snapshotId: snapshot.id,
+      targetDeviceId: target.id,
+      status: 'PREPARING',
+      restoreMode: input.restoreMode,
+      destinationPreference: input.destinationPreference,
+      totalItems: eligibleFiles.length,
+      totalBytes: eligibleFiles.reduce(
+        (sum, file) => sum + file.sizeBytes,
+        BigInt(0)
+      ),
+      startedAt: new Date(),
+      items: {
+        create: eligibleFiles.map(file => ({
+          backupFileId: file.id
+        }))
+      }
+    },
+    include: {
+      items: true
+    }
+  });
+
+  res.status(201).json({
+    ...job,
+    totalBytes: Number(job.totalBytes),
+    restoredBytes: Number(job.restoredBytes)
+  });
+});
+
+restoreRouter.get('/jobs/:restoreJobId', async (req, res) => {
+  const { restoreJobId } = z.object({
+    restoreJobId: z.string().uuid()
+  }).parse(req.params);
+
+  const job = await prisma.restoreJob.findUnique({
+    where: { id: restoreJobId },
+    include: {
+      snapshot: true,
+      targetDevice: true,
+      items: {
+        include: {
+          backupFile: true
+        }
+      }
+    }
+  });
+
+  if (!job) {
+    res.status(404).json({
+      code: 'RESTORE_JOB_NOT_FOUND',
+      message: 'Restore job was not found.'
+    });
+    return;
+  }
+
+  res.json({
+    ...job,
+    totalBytes: Number(job.totalBytes),
+    restoredBytes: Number(job.restoredBytes),
+    items: job.items.map(item => ({
+      ...item,
+      backupFile: {
+        ...item.backupFile,
+        sizeBytes: Number(item.backupFile.sizeBytes),
+        uploadedBytes: Number(item.backupFile.uploadedBytes)
+      }
+    }))
+  });
+});
+
+restoreRouter.post(
+  '/items/:restoreItemId/download-url',
+  async (req, res) => {
+    const { restoreItemId } = z.object({
+      restoreItemId: z.string().uuid()
+    }).parse(req.params);
+
+    const item = await prisma.restoreItem.findUnique({
+      where: { id: restoreItemId },
+      include: {
+        backupFile: true,
+        restoreJob: true
+      }
+    });
+
+    if (!item) {
+      res.status(404).json({
+        code: 'RESTORE_ITEM_NOT_FOUND',
+        message: 'Restore item was not found.'
+      });
+      return;
+    }
+
+    const downloadUrl = await createDownloadUrl(
+      item.backupFile.objectKey
+    );
+
+    await prisma.$transaction([
+      prisma.restoreItem.update({
+        where: { id: item.id },
+        data: { status: 'DOWNLOADING' }
+      }),
+      prisma.restoreJob.update({
+        where: { id: item.restoreJobId },
+        data: { status: 'DOWNLOADING' }
+      })
+    ]);
+
+    res.json({
+      restoreItemId: item.id,
+      downloadUrl,
+      file: {
+        displayName: item.backupFile.displayName,
+        relativePath: item.backupFile.relativePath,
+        mimeType: item.backupFile.mimeType,
+        sizeBytes: Number(item.backupFile.sizeBytes),
+        contentHash: item.backupFile.contentHash,
+        encryptionIv: item.backupFile.encryptionIv,
+        encryptionTag: item.backupFile.encryptionTag
+      }
+    });
+  }
+);
+
+restoreRouter.post(
+  '/items/:restoreItemId/complete',
+  async (req, res) => {
+    const { restoreItemId } = z.object({
+      restoreItemId: z.string().uuid()
+    }).parse(req.params);
+
+    const input = z.object({
+      destinationUri: z.string(),
+      restoredHash: z.string().min(32),
+      success: z.boolean(),
+      failureReason: z.string().optional()
+    }).parse(req.body);
+
+    const item = await prisma.restoreItem.findUnique({
+      where: { id: restoreItemId },
+      include: {
+        backupFile: true
+      }
+    });
+
+    if (!item) {
+      res.status(404).json({
+        code: 'RESTORE_ITEM_NOT_FOUND',
+        message: 'Restore item was not found.'
+      });
+      return;
+    }
+
+    const hashMatches =
+      input.success &&
+      input.restoredHash === item.backupFile.contentHash;
+
+    const status = hashMatches ? 'VERIFIED' : 'FAILED';
+
+    const updated = await prisma.$transaction(async tx => {
+      const nextItem = await tx.restoreItem.update({
+        where: { id: item.id },
+        data: {
+          status,
+          destinationUri: input.destinationUri,
+          restoredHash: input.restoredHash,
+          failureReason:
+            hashMatches
+              ? undefined
+              : input.failureReason ??
+                'Restored content hash did not match the backup.'
+        }
+      });
+
+      const allItems = await tx.restoreItem.findMany({
+        where: { restoreJobId: item.restoreJobId },
+        include: { backupFile: true }
+      });
+
+      const completedItems = allItems.filter(
+        current => current.status === 'VERIFIED'
+      );
+
+      const failedItems = allItems.filter(
+        current => current.status === 'FAILED'
+      );
+
+      const restoredBytes = completedItems.reduce(
+        (sum, current) =>
+          sum + current.backupFile.sizeBytes,
+        BigInt(0)
+      );
+
+      await tx.restoreJob.update({
+        where: { id: item.restoreJobId },
+        data: {
+          status:
+            completedItems.length + failedItems.length ===
+            allItems.length
+              ? failedItems.length === 0
+                ? 'COMPLETED'
+                : completedItems.length > 0
+                  ? 'PARTIAL'
+                  : 'FAILED'
+              : 'RESTORING',
+          completedItems: completedItems.length,
+          failedItems: failedItems.length,
+          restoredBytes,
+          completedAt:
+            completedItems.length + failedItems.length ===
+            allItems.length
+              ? new Date()
+              : undefined
+        }
+      });
+
+      return nextItem;
+    });
+
+    res.json(updated);
+  }
+);
+
+
+==============================================================================================================
+FILE: apps/api/src/security/backup-command-signing.ts
+==============================================================================================================
+import { importPKCS8, SignJWT } from 'jose';
+import { env } from '../config/env';
+
+export async function signBackupCommand(input: {
+  commandId: string;
+  snapshotId: string;
+  deviceId: string;
+  installationId: string;
+  mode: 'MANUAL' | 'SCHEDULED' | 'EMERGENCY';
+  nonce: string;
+  expiresAt: string;
+}): Promise<string> {
+  const key = await importPKCS8(
+    env.BACKUP_COMMAND_PRIVATE_KEY_PEM.replace(/\\n/g, '\n'),
+    'RS256'
+  );
+
+  return new SignJWT({
+    commandId: input.commandId,
+    snapshotId: input.snapshotId,
+    deviceId: input.deviceId,
+    installationId: input.installationId,
+    mode: input.mode,
+    nonce: input.nonce,
+    expiresAt: input.expiresAt
+  })
+    .setProtectedHeader({
+      alg: 'RS256',
+      typ: 'JWT'
+    })
+    .setIssuer(env.BACKUP_COMMAND_ISSUER)
+    .setAudience(`device:${input.deviceId}`)
+    .setIssuedAt()
+    .setExpirationTime(
+      Math.floor(Date.parse(input.expiresAt) / 1000)
+    )
+    .sign(key);
+}
+
+
+==============================================================================================================
+FILE: apps/api/src/server.ts
+==============================================================================================================
+import express from 'express';
+import helmet from 'helmet';
+import pinoHttp from 'pino-http';
+import { env } from './config/env';
+import { backupPolicyRouter } from './backup/backup-policy.routes';
+import { backupRouter } from './backup/backup.routes';
+import { restoreRouter } from './restore/restore.routes';
+import { emergencyBackupRouter } from './recovery/emergency-backup.routes';
+
+const app = express();
+
+app.set('trust proxy', 1);
+app.use(helmet());
+app.use(express.json({ limit: '10mb' }));
+app.use(pinoHttp());
+
+app.get('/health', (_req, res) => {
+  res.json({
+    ok: true,
+    service: 'isavecloud-backup-restore-api',
+    version: '6.0.0'
+  });
+});
+
+app.use('/v1/backup', backupPolicyRouter);
+app.use('/v1/backup', backupRouter);
+app.use('/v1/restore', restoreRouter);
+app.use('/v1/recovery', emergencyBackupRouter);
+
+app.use(
+  (
+    error: unknown,
+    req: express.Request,
+    res: express.Response,
+    _next: express.NextFunction
+  ) => {
+    req.log.error({ error }, 'Unhandled request error');
+
+    res.status(500).json({
+      code: 'INTERNAL_ERROR',
+      message: 'The service could not complete the request.',
+      requestId: req.id
+    });
+  }
+);
+
+app.listen(env.PORT, () => {
+  console.log(`iSaveCloud backup API listening on ${env.PORT}`);
+});
+
+
+==============================================================================================================
+FILE: apps/api/src/storage/object-storage.ts
+==============================================================================================================
+import {
+  S3Client,
+  PutObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  DeleteObjectCommand
+} from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { env } from '../config/env';
+
+export const storage = new S3Client({
+  endpoint: env.OBJECT_STORAGE_ENDPOINT,
+  region: env.OBJECT_STORAGE_REGION,
+  forcePathStyle: env.OBJECT_STORAGE_FORCE_PATH_STYLE,
+  credentials: {
+    accessKeyId: env.OBJECT_STORAGE_ACCESS_KEY,
+    secretAccessKey: env.OBJECT_STORAGE_SECRET_KEY
+  }
+});
+
+export async function createUploadUrl(input: {
+  objectKey: string;
+  contentType: string;
+  contentLength: number;
+  contentHash: string;
+}): Promise<string> {
+  const command = new PutObjectCommand({
+    Bucket: env.OBJECT_STORAGE_BUCKET,
+    Key: input.objectKey,
+    ContentType: input.contentType,
+    ContentLength: input.contentLength,
+    Metadata: {
+      'content-sha256': input.contentHash,
+      'encryption': 'AES-256-GCM-client-side'
+    }
+  });
+
+  return getSignedUrl(storage, command, {
+    expiresIn: env.BACKUP_UPLOAD_URL_TTL_SECONDS
+  });
+}
+
+export async function createDownloadUrl(
+  objectKey: string
+): Promise<string> {
+  return getSignedUrl(
+    storage,
+    new GetObjectCommand({
+      Bucket: env.OBJECT_STORAGE_BUCKET,
+      Key: objectKey
+    }),
+    {
+      expiresIn: env.RESTORE_DOWNLOAD_URL_TTL_SECONDS
+    }
+  );
+}
+
+export async function verifyObject(input: {
+  objectKey: string;
+  expectedBytes: number;
+  expectedHash: string;
+}): Promise<boolean> {
+  const response = await storage.send(
+    new HeadObjectCommand({
+      Bucket: env.OBJECT_STORAGE_BUCKET,
+      Key: input.objectKey
+    })
+  );
+
+  return (
+    response.ContentLength === input.expectedBytes &&
+    response.Metadata?.['content-sha256'] === input.expectedHash
+  );
+}
+
+export async function deleteObject(objectKey: string): Promise<void> {
+  await storage.send(
+    new DeleteObjectCommand({
+      Bucket: env.OBJECT_STORAGE_BUCKET,
+      Key: objectKey
+    })
+  );
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/package.json
+==============================================================================================================
+{
+  "name": "isavecloud-mobile",
+  "version": "6.0.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "start": "expo start --dev-client",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "prebuild": "expo prebuild",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@react-native-async-storage/async-storage": "^2.1.0",
+    "expo": "~54.0.0",
+    "expo-crypto": "~15.0.0",
+    "expo-document-picker": "~14.0.0",
+    "expo-file-system": "~19.0.0",
+    "expo-media-library": "~18.0.0",
+    "expo-network": "~8.0.0",
+    "expo-secure-store": "~15.0.0",
+    "jose": "^5.9.6",
+    "react": "19.1.0",
+    "react-native": "0.81.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/react": "~19.1.0",
+    "typescript": "~5.8.3"
+  }
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/backup/backup.types.ts
+==============================================================================================================
+export type DiscoveredBackupFile = {
+  localUri: string;
+  relativePath: string;
+  displayName: string;
+  mimeType: string;
+  sizeBytes: number;
+  modifiedAt?: string;
+};
+
+export type PreparedBackupFile = DiscoveredBackupFile & {
+  contentHash: string;
+  encryptionIv: string;
+  encryptionTag?: string;
+  encryptedUri: string;
+};
+
+export type BackupPolicy = {
+  includeDocuments: boolean;
+  includeImages: boolean;
+  includeVideos: boolean;
+  includeAudio: boolean;
+  includeAppData: boolean;
+  wifiOnly: boolean;
+  chargingOnly: boolean;
+  minimumBatteryPercent: number;
+  selectedFolders: string[];
+};
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/backup/backupApi.ts
+==============================================================================================================
+import { z } from 'zod';
+import { apiRequest } from '../services/api/client';
+import type { PreparedBackupFile } from './backup.types';
+
+const snapshotSchema = z.object({
+  id: z.string().uuid(),
+  status: z.string(),
+  mode: z.string()
+}).passthrough();
+
+export const backupApi = {
+  async createSnapshot(input: {
+    userId: string;
+    sourceDeviceId: string;
+    mode: 'MANUAL' | 'SCHEDULED' | 'EMERGENCY';
+    recoveryCaseId?: string;
+    label?: string;
+  }) {
+    return apiRequest('/v1/backup/snapshots', {
+      method: 'POST',
+      idempotent: true,
+      body: input,
+      schema: snapshotSchema
+    });
+  },
+
+  async submitManifest(input: {
+    snapshotId: string;
+    clientWrappedKey: string;
+    files: PreparedBackupFile[];
+  }) {
+    return apiRequest(
+      `/v1/backup/snapshots/${input.snapshotId}/manifest`,
+      {
+        method: 'POST',
+        idempotent: true,
+        body: {
+          clientWrappedKey:
+            input.clientWrappedKey,
+          files: input.files.map(file => ({
+            relativePath: file.relativePath,
+            displayName: file.displayName,
+            mimeType: file.mimeType,
+            sizeBytes: file.sizeBytes,
+            modifiedAt: file.modifiedAt,
+            contentHash: file.contentHash,
+            encryptionIv: file.encryptionIv,
+            encryptionTag: file.encryptionTag
+          }))
+        },
+        schema: z.array(
+          z.object({
+            id: z.string().uuid(),
+            relativePath: z.string(),
+            sizeBytes: z.number(),
+            status: z.string()
+          })
+        )
+      }
+    );
+  },
+
+  async uploadUrl(backupFileId: string) {
+    return apiRequest(
+      `/v1/backup/files/${backupFileId}/upload-url`,
+      {
+        method: 'POST',
+        idempotent: true,
+        body: {},
+        schema: z.object({
+          backupFileId: z.string().uuid(),
+          objectKey: z.string(),
+          uploadUrl: z.string().url(),
+          expiresInSeconds: z.number()
+        })
+      }
+    );
+  },
+
+  async completeFile(backupFileId: string) {
+    return apiRequest(
+      `/v1/backup/files/${backupFileId}/complete`,
+      {
+        method: 'POST',
+        idempotent: true,
+        body: {},
+        schema: z.object({
+          id: z.string().uuid(),
+          status: z.string()
+        })
+      }
+    );
+  },
+
+  async finalize(snapshotId: string) {
+    return apiRequest(
+      `/v1/backup/snapshots/${snapshotId}/finalize`,
+      {
+        method: 'POST',
+        idempotent: true,
+        body: {},
+        schema: snapshotSchema
+      }
+    );
+  }
+};
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/backup/backupRunner.ts
+==============================================================================================================
+import * as FileSystem from 'expo-file-system';
+import * as Network from 'expo-network';
+import {
+  discoverAuthorizedFiles
+} from './fileDiscovery';
+import {
+  encryptFileForBackup,
+  getOrCreateBackupKey,
+  hashFile
+} from './crypto.service';
+import { backupApi } from './backupApi';
+import type {
+  BackupPolicy,
+  PreparedBackupFile
+} from './backup.types';
+
+export async function runBackup(input: {
+  userId: string;
+  deviceId: string;
+  mode: 'MANUAL' | 'SCHEDULED' | 'EMERGENCY';
+  recoveryCaseId?: string;
+  policy: BackupPolicy;
+}): Promise<void> {
+  const network =
+    await Network.getNetworkStateAsync();
+
+  if (
+    input.policy.wifiOnly &&
+    network.type !== Network.NetworkStateType.WIFI
+  ) {
+    throw new Error(
+      'Backup policy requires Wi-Fi.'
+    );
+  }
+
+  const snapshot =
+    await backupApi.createSnapshot({
+      userId: input.userId,
+      sourceDeviceId: input.deviceId,
+      mode: input.mode,
+      recoveryCaseId: input.recoveryCaseId
+    });
+
+  const discovered =
+    await discoverAuthorizedFiles(
+      input.policy
+    );
+
+  const prepared:
+    PreparedBackupFile[] = [];
+
+  for (const file of discovered) {
+    const contentHash =
+      await hashFile(file.localUri);
+
+    const encrypted =
+      await encryptFileForBackup(
+        file.localUri
+      );
+
+    prepared.push({
+      ...file,
+      contentHash,
+      encryptionIv: encrypted.iv,
+      encryptionTag: encrypted.tag,
+      encryptedUri: encrypted.encryptedUri
+    });
+  }
+
+  const masterKey =
+    await getOrCreateBackupKey();
+
+  /*
+   * Replace direct key value with a public-key wrapped
+   * per-snapshot key. Never send raw local master key.
+   */
+  const manifest =
+    await backupApi.submitManifest({
+      snapshotId: snapshot.id,
+      clientWrappedKey:
+        `REPLACE_WITH_WRAPPED_KEY:${masterKey.slice(0, 8)}`,
+      files: prepared
+    });
+
+  for (const serverFile of manifest) {
+    const localFile = prepared.find(
+      file =>
+        file.relativePath ===
+        serverFile.relativePath
+    );
+
+    if (!localFile) continue;
+
+    const target =
+      await backupApi.uploadUrl(
+        serverFile.id
+      );
+
+    const result =
+      await FileSystem.uploadAsync(
+        target.uploadUrl,
+        localFile.encryptedUri,
+        {
+          httpMethod: 'PUT',
+          uploadType:
+            FileSystem.FileSystemUploadType.BINARY_CONTENT,
+          headers: {
+            'content-type':
+              'application/octet-stream'
+          }
+        }
+      );
+
+    if (
+      result.status < 200 ||
+      result.status >= 300
+    ) {
+      throw new Error(
+        `Upload failed for ${localFile.displayName}.`
+      );
+    }
+
+    await backupApi.completeFile(
+      serverFile.id
+    );
+  }
+
+  await backupApi.finalize(
+    snapshot.id
+  );
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/backup/crypto.service.ts
+==============================================================================================================
+import * as Crypto from 'expo-crypto';
+import * as FileSystem from 'expo-file-system';
+import * as SecureStore from 'expo-secure-store';
+
+const DEVICE_BACKUP_KEY =
+  'isavecloud.backup-master-key.v1';
+
+export async function getOrCreateBackupKey():
+Promise<string> {
+  const existing =
+    await SecureStore.getItemAsync(
+      DEVICE_BACKUP_KEY
+    );
+
+  if (existing) return existing;
+
+  const random = Crypto.getRandomBytes(32);
+  const key = Buffer.from(random).toString('base64');
+
+  await SecureStore.setItemAsync(
+    DEVICE_BACKUP_KEY,
+    key,
+    {
+      keychainAccessible:
+        SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY
+    }
+  );
+
+  return key;
+}
+
+export async function hashFile(
+  uri: string
+): Promise<string> {
+  return FileSystem.getInfoAsync(uri, {
+    md5: true
+  }).then(info => {
+    if (!info.exists || info.isDirectory) {
+      throw new Error('File is unavailable.');
+    }
+
+    /*
+     * Replace MD5 fallback with native streaming SHA-256
+     * in production. Expo FileSystem does not provide
+     * streaming SHA-256 for large files.
+     */
+    return info.md5 ?? '';
+  });
+}
+
+export async function encryptFileForBackup(
+  sourceUri: string
+): Promise<{
+  encryptedUri: string;
+  iv: string;
+  tag?: string;
+}> {
+  /*
+   * Production native module requirements:
+   *
+   * - AES-256-GCM streaming encryption
+   * - random 96-bit IV per file
+   * - authentication tag
+   * - no plaintext file loaded fully into memory
+   * - encrypted output written to cache
+   *
+   * This TypeScript contract deliberately fails until
+   * the reviewed native streaming module is installed.
+   */
+  throw new Error(
+    `Native streaming encryption is required for ${sourceUri}.`
+  );
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/backup/fileDiscovery.ts
+==============================================================================================================
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
+import * as MediaLibrary from 'expo-media-library';
+import type {
+  BackupPolicy,
+  DiscoveredBackupFile
+} from './backup.types';
+
+export async function discoverAuthorizedFiles(
+  policy: BackupPolicy
+): Promise<DiscoveredBackupFile[]> {
+  const files: DiscoveredBackupFile[] = [];
+
+  if (
+    policy.includeImages ||
+    policy.includeVideos ||
+    policy.includeAudio
+  ) {
+    const permission =
+      await MediaLibrary.requestPermissionsAsync();
+
+    if (permission.granted) {
+      const mediaTypes: MediaLibrary.MediaTypeValue[] = [];
+
+      if (policy.includeImages) {
+        mediaTypes.push(MediaLibrary.MediaType.photo);
+      }
+
+      if (policy.includeVideos) {
+        mediaTypes.push(MediaLibrary.MediaType.video);
+      }
+
+      if (policy.includeAudio) {
+        mediaTypes.push(MediaLibrary.MediaType.audio);
+      }
+
+      let after: string | undefined;
+
+      do {
+        const page = await MediaLibrary.getAssetsAsync({
+          first: 100,
+          after,
+          mediaType: mediaTypes
+        });
+
+        for (const asset of page.assets) {
+          const info =
+            await MediaLibrary.getAssetInfoAsync(asset);
+
+          if (!info.localUri) continue;
+
+          const fileInfo = await FileSystem.getInfoAsync(
+            info.localUri
+          );
+
+          if (!fileInfo.exists || fileInfo.isDirectory) {
+            continue;
+          }
+
+          files.push({
+            localUri: info.localUri,
+            relativePath: `media/${asset.filename}`,
+            displayName: asset.filename,
+            mimeType:
+              asset.mediaType === 'photo'
+                ? 'image/*'
+                : asset.mediaType === 'video'
+                  ? 'video/*'
+                  : 'audio/*',
+            sizeBytes: fileInfo.size ?? 0,
+            modifiedAt: new Date(
+              asset.modificationTime * 1000
+            ).toISOString()
+          });
+        }
+
+        after =
+          page.hasNextPage
+            ? page.endCursor
+            : undefined;
+      } while (after);
+    }
+  }
+
+  if (policy.includeAppData && FileSystem.documentDirectory) {
+    const names =
+      await FileSystem.readDirectoryAsync(
+        FileSystem.documentDirectory
+      );
+
+    for (const name of names) {
+      const uri =
+        `${FileSystem.documentDirectory}${name}`;
+
+      const info =
+        await FileSystem.getInfoAsync(uri);
+
+      if (!info.exists || info.isDirectory) continue;
+
+      files.push({
+        localUri: uri,
+        relativePath: `app-data/${name}`,
+        displayName: name,
+        mimeType: 'application/octet-stream',
+        sizeBytes: info.size ?? 0
+      });
+    }
+  }
+
+  return files;
+}
+
+export async function letUserSelectDocuments():
+Promise<DiscoveredBackupFile[]> {
+  const result =
+    await DocumentPicker.getDocumentAsync({
+      multiple: true,
+      copyToCacheDirectory: true
+    });
+
+  if (result.canceled) return [];
+
+  return result.assets.map(asset => ({
+    localUri: asset.uri,
+    relativePath: `documents/${asset.name}`,
+    displayName: asset.name,
+    mimeType:
+      asset.mimeType ??
+      'application/octet-stream',
+    sizeBytes: asset.size ?? 0
+  }));
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/restore/restoreApi.ts
+==============================================================================================================
+import { z } from 'zod';
+import { apiRequest } from '../services/api/client';
+
+const jobSchema = z.object({
+  id: z.string().uuid(),
+  status: z.string(),
+  totalItems: z.number(),
+  completedItems: z.number(),
+  failedItems: z.number()
+}).passthrough();
+
+export const restoreApi = {
+  async createJob(input: {
+    userId: string;
+    snapshotId: string;
+    targetDeviceId: string;
+    restoreMode: 'FULL' | 'SELECTED';
+    backupFileIds?: string[];
+    destinationPreference?: Record<string, unknown>;
+  }) {
+    return apiRequest('/v1/restore/jobs', {
+      method: 'POST',
+      idempotent: true,
+      body: input,
+      schema: jobSchema
+    });
+  },
+
+  async getJob(restoreJobId: string) {
+    return apiRequest(
+      `/v1/restore/jobs/${restoreJobId}`,
+      {
+        schema: jobSchema.extend({
+          items: z.array(
+            z.object({
+              id: z.string().uuid(),
+              status: z.string(),
+              backupFile: z.object({
+                id: z.string().uuid(),
+                displayName: z.string(),
+                relativePath: z.string(),
+                mimeType: z.string(),
+                sizeBytes: z.number(),
+                contentHash: z.string(),
+                encryptionIv: z.string(),
+                encryptionTag:
+                  z.string().nullable().optional()
+              })
+            })
+          )
+        })
+      }
+    );
+  },
+
+  async downloadUrl(restoreItemId: string) {
+    return apiRequest(
+      `/v1/restore/items/${restoreItemId}/download-url`,
+      {
+        method: 'POST',
+        idempotent: true,
+        body: {},
+        schema: z.object({
+          restoreItemId: z.string().uuid(),
+          downloadUrl: z.string().url(),
+          file: z.object({
+            displayName: z.string(),
+            relativePath: z.string(),
+            mimeType: z.string(),
+            sizeBytes: z.number(),
+            contentHash: z.string(),
+            encryptionIv: z.string(),
+            encryptionTag:
+              z.string().nullable().optional()
+          })
+        })
+      }
+    );
+  },
+
+  async completeItem(input: {
+    restoreItemId: string;
+    destinationUri: string;
+    restoredHash: string;
+    success: boolean;
+    failureReason?: string;
+  }) {
+    return apiRequest(
+      `/v1/restore/items/${input.restoreItemId}/complete`,
+      {
+        method: 'POST',
+        idempotent: true,
+        body: input,
+        schema: z.object({
+          id: z.string().uuid(),
+          status: z.string()
+        })
+      }
+    );
+  }
+};
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/restore/restoreRunner.ts
+==============================================================================================================
+import * as FileSystem from 'expo-file-system';
+import { restoreApi } from './restoreApi';
+import { hashFile } from '../backup/crypto.service';
+
+async function decryptDownloadedFile(
+  encryptedUri: string,
+  input: {
+    iv: string;
+    tag?: string | null;
+  }
+): Promise<string> {
+  /*
+   * Production native module:
+   * AES-256-GCM streaming decryption.
+   * The snapshot key must be unwrapped using
+   * the replacement device's authorized key.
+   */
+  throw new Error(
+    `Native streaming decryption required for ${encryptedUri}.`
+  );
+}
+
+async function saveToApprovedDestination(
+  plainUri: string,
+  relativePath: string
+): Promise<string> {
+  /*
+   * Android:
+   * - MediaStore for images/video/audio
+   * - Storage Access Framework for documents
+   *
+   * iOS:
+   * - app Documents directory
+   * - Files app export/document picker
+   * - Photo Library for media with permission
+   */
+  const destination =
+    `${FileSystem.documentDirectory}restored/${relativePath}`;
+
+  const parent =
+    destination.slice(
+      0,
+      destination.lastIndexOf('/')
+    );
+
+  await FileSystem.makeDirectoryAsync(
+    parent,
+    {
+      intermediates: true
+    }
+  );
+
+  await FileSystem.copyAsync({
+    from: plainUri,
+    to: destination
+  });
+
+  return destination;
+}
+
+export async function runRestore(
+  restoreJobId: string
+): Promise<void> {
+  const job =
+    await restoreApi.getJob(
+      restoreJobId
+    );
+
+  for (const item of job.items) {
+    if (
+      item.status === 'VERIFIED' ||
+      item.status === 'SKIPPED'
+    ) {
+      continue;
+    }
+
+    try {
+      const target =
+        await restoreApi.downloadUrl(
+          item.id
+        );
+
+      const encryptedUri =
+        `${FileSystem.cacheDirectory}${item.id}.enc`;
+
+      const download =
+        await FileSystem.downloadAsync(
+          target.downloadUrl,
+          encryptedUri
+        );
+
+      const plainUri =
+        await decryptDownloadedFile(
+          download.uri,
+          {
+            iv: target.file.encryptionIv,
+            tag:
+              target.file.encryptionTag
+          }
+        );
+
+      const restoredHash =
+        await hashFile(plainUri);
+
+      if (
+        restoredHash !==
+        target.file.contentHash
+      ) {
+        throw new Error(
+          'Restored file integrity check failed.'
+        );
+      }
+
+      const destinationUri =
+        await saveToApprovedDestination(
+          plainUri,
+          target.file.relativePath
+        );
+
+      await restoreApi.completeItem({
+        restoreItemId: item.id,
+        destinationUri,
+        restoredHash,
+        success: true
+      });
+    } catch (error) {
+      await restoreApi.completeItem({
+        restoreItemId: item.id,
+        destinationUri: '',
+        restoredHash: '',
+        success: false,
+        failureReason:
+          error instanceof Error
+            ? error.message
+            : 'Restore failed.'
+      });
+    }
+  }
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/screens/BackupCenterScreen.tsx
+==============================================================================================================
+import React, { useState } from 'react';
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  Switch,
+  Text,
+  View
+} from 'react-native';
+import { runBackup } from '../backup/backupRunner';
+
+export function BackupCenterScreen({
+  userId,
+  deviceId
+}: {
+  userId: string;
+  deviceId: string;
+}): React.JSX.Element {
+  const [documents, setDocuments] = useState(true);
+  const [images, setImages] = useState(true);
+  const [videos, setVideos] = useState(false);
+  const [wifiOnly, setWifiOnly] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  async function backupNow(): Promise<void> {
+    setBusy(true);
+
+    try {
+      await runBackup({
+        userId,
+        deviceId,
+        mode: 'MANUAL',
+        policy: {
+          includeDocuments: documents,
+          includeImages: images,
+          includeVideos: videos,
+          includeAudio: false,
+          includeAppData: true,
+          wifiOnly,
+          chargingOnly: false,
+          minimumBatteryPercent: 20,
+          selectedFolders: []
+        }
+      });
+
+      Alert.alert(
+        'Backup submitted',
+        'Your files were uploaded and verified.'
+      );
+    } catch (error) {
+      Alert.alert(
+        'Backup not completed',
+        error instanceof Error
+          ? error.message
+          : 'Please try again.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const Row = ({
+    title,
+    value,
+    onChange
+  }: {
+    title: string;
+    value: boolean;
+    onChange(value: boolean): void;
+  }) => (
+    <View
+      style={{
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        paddingVertical: 12
+      }}
+    >
+      <Text style={{ fontWeight: '600' }}>
+        {title}
+      </Text>
+      <Switch
+        value={value}
+        onValueChange={onChange}
+      />
+    </View>
+  );
+
+  return (
+    <ScrollView
+      contentContainerStyle={{
+        padding: 20,
+        gap: 18
+      }}
+    >
+      <Text
+        style={{
+          fontSize: 28,
+          fontWeight: '800'
+        }}
+      >
+        Backup Center
+      </Text>
+
+      <Text
+        style={{
+          color: '#475569',
+          lineHeight: 22
+        }}
+      >
+        Back up supported files before a device is lost.
+        Emergency capture is available only when the missing
+        device remains online and authorized.
+      </Text>
+
+      <View
+        style={{
+          borderWidth: 1,
+          borderColor: '#CBD5E1',
+          borderRadius: 16,
+          padding: 16
+        }}
+      >
+        <Row
+          title="Documents"
+          value={documents}
+          onChange={setDocuments}
+        />
+        <Row
+          title="Images"
+          value={images}
+          onChange={setImages}
+        />
+        <Row
+          title="Videos"
+          value={videos}
+          onChange={setVideos}
+        />
+        <Row
+          title="Wi-Fi only"
+          value={wifiOnly}
+          onChange={setWifiOnly}
+        />
+      </View>
+
+      <Pressable
+        disabled={busy}
+        onPress={() => void backupNow()}
+        style={{
+          padding: 15,
+          borderRadius: 12,
+          backgroundColor: '#155EEF',
+          opacity: busy ? 0.6 : 1
+        }}
+      >
+        <Text
+          style={{
+            color: 'white',
+            textAlign: 'center',
+            fontWeight: '800'
+          }}
+        >
+          {busy ? 'Backing up…' : 'Back up now'}
+        </Text>
+      </Pressable>
+    </ScrollView>
+  );
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/screens/RestoreToNewDeviceScreen.tsx
+==============================================================================================================
+import React, { useState } from 'react';
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput
+} from 'react-native';
+import { restoreApi } from '../restore/restoreApi';
+import { runRestore } from '../restore/restoreRunner';
+
+export function RestoreToNewDeviceScreen({
+  userId,
+  targetDeviceId
+}: {
+  userId: string;
+  targetDeviceId: string;
+}): React.JSX.Element {
+  const [snapshotId, setSnapshotId] =
+    useState('');
+  const [busy, setBusy] =
+    useState(false);
+
+  async function restore(): Promise<void> {
+    if (!snapshotId.trim()) {
+      Alert.alert(
+        'Select a backup',
+        'Enter or select a backup snapshot.'
+      );
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      const job =
+        await restoreApi.createJob({
+          userId,
+          snapshotId:
+            snapshotId.trim(),
+          targetDeviceId,
+          restoreMode: 'FULL'
+        });
+
+      await runRestore(job.id);
+
+      Alert.alert(
+        'Restore processed',
+        'The replacement device restore has finished processing.'
+      );
+    } catch (error) {
+      Alert.alert(
+        'Restore not completed',
+        error instanceof Error
+          ? error.message
+          : 'Please try again.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ScrollView
+      contentContainerStyle={{
+        padding: 20,
+        gap: 16
+      }}
+    >
+      <Text
+        style={{
+          fontSize: 28,
+          fontWeight: '800'
+        }}
+      >
+        Restore to this device
+      </Text>
+
+      <Text
+        style={{
+          color: '#475569',
+          lineHeight: 22
+        }}
+      >
+        Restore a verified cloud backup to this newly registered device.
+      </Text>
+
+      <TextInput
+        value={snapshotId}
+        onChangeText={setSnapshotId}
+        placeholder="Backup snapshot ID"
+        autoCapitalize="none"
+        style={{
+          borderWidth: 1,
+          borderColor: '#CBD5E1',
+          borderRadius: 12,
+          padding: 14
+        }}
+      />
+
+      <Pressable
+        disabled={busy}
+        onPress={() => void restore()}
+        style={{
+          padding: 15,
+          borderRadius: 12,
+          backgroundColor: '#155EEF',
+          opacity: busy ? 0.6 : 1
+        }}
+      >
+        <Text
+          style={{
+            color: 'white',
+            textAlign: 'center',
+            fontWeight: '800'
+          }}
+        >
+          {busy
+            ? 'Restoring…'
+            : 'Restore full backup'}
+        </Text>
+      </Pressable>
+    </ScrollView>
+  );
+}
+
+
+==============================================================================================================
+FILE: apps/web/app/backups/page.tsx
+==============================================================================================================
+'use client';
+
+import React, {
+  useEffect,
+  useState
+} from 'react';
+
+type Snapshot = {
+  id: string;
+  label: string;
+  mode: string;
+  status: string;
+  totalFiles: number;
+  completedFiles: number;
+  totalBytes: number;
+  uploadedBytes: number;
+  createdAt: string;
+};
+
+export default function BackupsPage():
+React.JSX.Element {
+  const [snapshots, setSnapshots] =
+    useState<Snapshot[]>([]);
+  const [error, setError] =
+    useState('');
+
+  useEffect(() => {
+    fetch('/api/backup/snapshots', {
+      credentials: 'include'
+    })
+      .then(async response => {
+        const body =
+          await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            body?.message ??
+            'Unable to load backups.'
+          );
+        }
+
+        return body as Snapshot[];
+      })
+      .then(setSnapshots)
+      .catch(error => {
+        setError(
+          error instanceof Error
+            ? error.message
+            : 'Unable to load backups.'
+        );
+      });
+  }, []);
+
+  function bytes(value: number): string {
+    if (value < 1024) return `${value} B`;
+    if (value < 1024 ** 2) {
+      return `${(value / 1024).toFixed(1)} KB`;
+    }
+    if (value < 1024 ** 3) {
+      return `${(value / 1024 ** 2).toFixed(1)} MB`;
+    }
+    return `${(value / 1024 ** 3).toFixed(1)} GB`;
+  }
+
+  return (
+    <main className="min-h-screen bg-slate-50 p-6 text-slate-950">
+      <div className="mx-auto max-w-6xl">
+        <h1 className="text-3xl font-black">
+          Cloud backups
+        </h1>
+
+        <p className="mt-2 text-slate-600">
+          Review verified backup snapshots and restore them to a registered replacement device.
+        </p>
+
+        {error ? (
+          <div className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">
+            {error}
+          </div>
+        ) : null}
+
+        <div className="mt-8 grid gap-4">
+          {snapshots.map(snapshot => (
+            <article
+              key={snapshot.id}
+              className="rounded-2xl border bg-white p-5 shadow-sm"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <h2 className="font-bold">
+                    {snapshot.label}
+                  </h2>
+
+                  <p className="mt-1 text-sm text-slate-500">
+                    {snapshot.mode} · {new Date(snapshot.createdAt).toLocaleString()}
+                  </p>
+                </div>
+
+                <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-semibold">
+                  {snapshot.status}
+                </span>
+              </div>
+
+              <div className="mt-5 grid gap-3 text-sm md:grid-cols-3">
+                <div>
+                  <p className="text-slate-500">
+                    Files
+                  </p>
+                  <p className="font-semibold">
+                    {snapshot.completedFiles}/{snapshot.totalFiles}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-slate-500">
+                    Uploaded
+                  </p>
+                  <p className="font-semibold">
+                    {bytes(snapshot.uploadedBytes)}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-slate-500">
+                    Snapshot size
+                  </p>
+                  <p className="font-semibold">
+                    {bytes(snapshot.totalBytes)}
+                  </p>
+                </div>
+              </div>
+            </article>
+          ))}
+
+          {!snapshots.length && !error ? (
+            <div className="rounded-2xl border bg-white p-8 text-center text-slate-500">
+              No backup snapshots are available.
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+
+==============================================================================================================
+FILE: apps/web/app/recovery/[caseId]/backup/page.tsx
+==============================================================================================================
+'use client';
+
+import React, { useState } from 'react';
+import { useParams } from 'next/navigation';
+
+export default function EmergencyBackupPage(): React.JSX.Element {
+  const params = useParams<{ caseId: string }>();
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function requestEmergencyBackup(): Promise<void> {
+    setBusy(true);
+    setMessage('');
+
+    try {
+      const response = await fetch(
+        `/api/recovery/cases/${params.caseId}/emergency-backup`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json'
+          },
+          credentials: 'include',
+          body: JSON.stringify({})
+        }
+      );
+
+      const body = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          body?.message ??
+          'Emergency backup request failed.'
+        );
+      }
+
+      setMessage(
+        `Emergency capture queued. Snapshot: ${body.id}`
+      );
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : 'Please try again.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-slate-50 p-6 text-slate-950">
+      <section className="mx-auto max-w-2xl rounded-3xl border bg-white p-8 shadow-sm">
+        <p className="text-sm font-semibold uppercase tracking-wide text-red-700">
+          Recovery case
+        </p>
+
+        <h1 className="mt-2 text-3xl font-black">
+          Emergency cloud capture
+        </h1>
+
+        <p className="mt-4 leading-7 text-slate-600">
+          Request an immediate backup from the missing device.
+          This succeeds only when the iSaveCloud agent was already
+          installed, the required permissions were granted, and the
+          device remains online.
+        </p>
+
+        <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          The request does not bypass Android or iOS permissions and
+          cannot access files that were never authorized for backup.
+        </div>
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            void requestEmergencyBackup()
+          }
+          className="mt-6 w-full rounded-xl bg-red-700 px-4 py-3 font-bold text-white disabled:opacity-60"
+        >
+          {busy
+            ? 'Requesting capture…'
+            : 'Request emergency backup'}
+        </button>
+
+        {message ? (
+          <p className="mt-5 rounded-xl border bg-slate-50 p-4 text-sm">
+            {message}
+          </p>
+        ) : null}
+      </section>
+    </main>
+  );
+}
+

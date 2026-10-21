@@ -1,18 +1,45 @@
 {
   "name": "@isavecloud/mobile",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.1.0",
   "main": "index.js",
   "dependencies": {
+    "@expo/vector-icons": "^15.0.2",
+    "@hookform/resolvers": "^5.6.0",
     "@isavecloud/shared": "0.1.0",
+    "@isavecloud/shared-contracts": "1.0.0",
     "@isavecloud/ui": "0.1.0",
     "expo": "56.0.9",
+    "expo-application": "~56.0.3",
+    "expo-battery": "~56.0.4",
+    "expo-clipboard": "~56.0.4",
+    "expo-crypto": "~56.0.4",
+    "expo-device": "~56.0.4",
+    "expo-document-picker": "~56.0.4",
+    "expo-file-system": "~56.0.8",
+    "expo-image-picker": "~56.0.22",
+    "expo-linear-gradient": "~56.0.4",
+    "expo-local-authentication": "~56.0.4",
+    "expo-localization": "~56.0.6",
+    "expo-location": "~56.0.16",
+    "expo-modules-core": "~56.0.15",
+    "expo-network": "~56.0.5",
+    "expo-notifications": "~56.0.22",
+    "expo-secure-store": "~56.0.4",
+    "expo-sqlite": "~56.0.4",
+    "expo-task-manager": "~56.0.17",
     "react": "19.2.3",
-    "react-native": "0.85.3"
+    "react-hook-form": "^7.84.0",
+    "react-native": "0.85.3",
+    "react-native-maps": "1.27.2",
+    "react-test-renderer": "19.2.3",
+    "zod": "^4.4.3"
   },
   "scripts": {
-    "start": "expo start",
+    "start": "set EXPO_NO_METRO_WORKSPACE_ROOT=1&& expo start --port 8081 --clear",
     "android": "expo run:android",
-    "ios": "expo run:ios"
+    "ios": "expo run:ios",
+    "typecheck": "tsc --noEmit",
+    "test": "jest --runInBand"
   }
 }

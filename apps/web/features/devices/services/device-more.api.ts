@@ -10,6 +10,11 @@ export type OwnershipProofResponse = {
 };
 
 export const deviceMoreApi = {
+  lock: (id: string, payload = {}) =>
+    deviceRequest(`/devices/${id}/lock`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   details: (id: string) => deviceRequest(`/devices/${id}/details`),
   rename: (id: string, name: string) =>
     deviceRequest(`/devices/${id}/rename`, {
@@ -39,6 +44,11 @@ export const deviceMoreApi = {
     deviceRequest(`/devices/${id}/play-siren`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  securityScan: (id: string, scanMode = 'FULL') =>
+    deviceRequest(`/devices/${id}/security-scan`, {
+      method: 'POST',
+      body: JSON.stringify({scanMode}),
     }),
   secureFreeze: (id: string, payload = {}) =>
     deviceRequest(`/devices/${id}/secure-freeze`, {

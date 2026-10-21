@@ -2,18 +2,29 @@ const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
 const path = require('path');
-
 dotenv.config();
-dotenv.config({ path: path.resolve(__dirname, '../.env'), override: process.env.NODE_ENV !== 'production' });
-dotenv.config({ path: path.resolve(__dirname, '../../../.env'), override: false });
-
+dotenv.config({
+  path: path.resolve(__dirname, '../.env'),
+  override: process.env.NODE_ENV !== 'production',
+});
+dotenv.config({
+  path: path.resolve(__dirname, '../../../.env'),
+  override: false,
+});
 const healthRoutes = require('./routes/health');
 const dbRoutes = require('./routes/db');
 const authRoutes = require('./routes/auth');
+const mfaRoutes = require('./routes/mfa');
+const passkeyRoutes = require('./routes/passkeys');
+const trustedDeviceRoutes = require('./routes/trusted-devices');
+const pushMfaRoutes = require('./routes/push-mfa');
 const meRoutes = require('./routes/me');
 const deviceRoutes = require('./routes/devices');
+const onboardingRoutes = require('./routes/onboarding');
+const dashboardRoutes = require('./routes/dashboard');
 const recoveryRoutes = require('./routes/recovery.routes');
 const policeReportRoutes = require('./routes/police-report.routes');
+const backupUpgradeRoutes = require('./routes/backup-upgrade');
 const backupRoutes = require('./routes/backups');
 const secureSharingRoutes = require('./routes/secure-sharing');
 const secureFilesRoutes = require('./routes/secure-files');
@@ -21,10 +32,240 @@ const clientTelemetryRoutes = require('./routes/client-telemetry');
 const billingRoutes = require('./routes/billing');
 const ocrRoutes = require('./routes/ocr');
 const registrationUploadRoutes = require('./routes/registration-uploads');
-const { serveSecureFileContent } = secureFilesRoutes;
-const { serveSecureFilePreview } = secureFilesRoutes;
-const { initializeDatabase, pool } = require('./db');
-const { enforceActiveTrialForWrites } = require('./lib/trial-access');
+const ownershipDocumentRoutes = require('./routes/ownership-documents');
+const mobileModulesRoutes = require('./routes/mobile-modules');
+const parityRoutes = require('./routes/parity');
+const runtimeInfoRoutes = require('./routes/runtime-info');
+const {eventsRouter} = require('./routes/events');
+const formatProtectionRoutes = require('./routes/format-protection');
+const secureCommandRoutes = require('./routes/secure-commands');
+deviceRoutes.stack.unshift(...secureCommandRoutes.stack);
+const productionReadinessRoutes = require('./routes/production-readiness');
+deviceRoutes.stack.unshift(...productionReadinessRoutes.stack);
+const {serveSecureFileContent, serveSecureFilePreview} = secureFilesRoutes;
+const {initializeDatabase} = require('./db');
+const {enforceActiveTrialForWrites} = require('./lib/trial-access');
+
+function buildAllowedOrigins() {
+  const configured = String(process.env.CORS_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(value => value.trim())
+    .filter(Boolean);
+
+  return new Set([
+    ...configured,
+    'http://localhost:3800',
+    'http://127.0.0.1:3800',
+    'http://localhost:4100',
+    'http://127.0.0.1:4100',
+  ]);
+}
+
+function securityHeaders(_req, res, next) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  next();
+}
+
+function createRateLimiter({
+  windowMs,
+  max,
+  keyFn,
+  match,
+}) {
+  const buckets = new Map();
+  return (req, res, next) => {
+    if (typeof match === 'function' && !match(req)) {
+      return next();
+    }
+
+    const key = `${keyFn(req)}:${req.path}`;
+    const now = Date.now();
+    const current = buckets.get(key) || {count: 0, resetAt: now + windowMs};
+
+    if (now > current.resetAt) {
+      current.count = 0;
+      current.resetAt = now + windowMs;
+    }
+
+    current.count += 1;
+    buckets.set(key, current);
+
+    if (current.count > max) {
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.ceil((current.resetAt - now) / 1000),
+      );
+      res.setHeader('Retry-After', String(retryAfterSeconds));
+      return res.status(429).json({error: 'Too many requests. Try again shortly.'});
+    }
+
+    return next();
+  };
+}
+
+function sanitizeErrorMessage(statusCode, message) {
+  if (statusCode >= 500) {
+    return 'Internal server error';
+  }
+  const text = String(message || 'Request failed').trim();
+  return text || 'Request failed';
+}
+
+function buildApp() {
+  const app = express();
+  const allowedOrigins = buildAllowedOrigins();
+  const authPaths = new Set([
+    '/api/auth/login',
+    '/api/auth/register',
+    '/api/auth/refresh',
+    '/api/v1/auth/login',
+    '/api/v1/auth/register',
+    '/api/v1/auth/refresh',
+    '/api/auth/mfa/enroll/start',
+    '/api/auth/mfa/enroll/confirm',
+    '/api/auth/mfa/verify',
+    '/api/auth/mfa/recovery-codes/regenerate',
+    '/api/auth/mfa/disable',
+    '/api/auth/reauthenticate',
+    '/api/auth/passkeys/register/options',
+    '/api/auth/passkeys/register/verify',
+    '/api/auth/passkeys/authenticate/options',
+    '/api/auth/passkeys/authenticate/verify',
+    '/api/auth/trusted-devices/register',
+    '/api/auth/trusted-devices/approval/request',
+    '/api/auth/push-mfa/challenge',
+    '/api/v1/auth/mfa/enroll/start',
+    '/api/v1/auth/mfa/enroll/confirm',
+    '/api/v1/auth/mfa/verify',
+    '/api/v1/auth/mfa/recovery-codes/regenerate',
+    '/api/v1/auth/mfa/disable',
+    '/api/v1/auth/reauthenticate',
+    '/api/v1/auth/passkeys/register/options',
+    '/api/v1/auth/passkeys/register/verify',
+    '/api/v1/auth/passkeys/authenticate/options',
+    '/api/v1/auth/passkeys/authenticate/verify',
+    '/api/v1/auth/trusted-devices/register',
+    '/api/v1/auth/trusted-devices/approval/request',
+    '/api/v1/auth/push-mfa/challenge',
+  ]);
+
+  app.set('trust proxy', 1);
+  app.use(securityHeaders);
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (!origin) {
+          return callback(null, true);
+        }
+        if (allowedOrigins.has(origin)) {
+          return callback(null, true);
+        }
+        return callback(new Error('CORS origin denied'));
+      },
+      credentials: true,
+      methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'Idempotency-Key',
+      ],
+    }),
+  );
+  app.use(express.json({limit: process.env.JSON_BODY_LIMIT || '10mb'}));
+
+  app.use(
+    createRateLimiter({
+      windowMs: 60_000,
+      max: Math.max(5, Number(process.env.AUTH_RATE_LIMIT_MAX || 20)),
+      keyFn: req => String(req.headers['x-forwarded-for'] || req.ip || 'unknown'),
+      match: req => authPaths.has(req.path),
+    }),
+  );
+
+  app.use(
+    createRateLimiter({
+      windowMs: 60_000,
+      max: Math.max(3, Number(process.env.OCR_RATE_LIMIT_MAX || 15)),
+      keyFn: req => String(req.headers['x-forwarded-for'] || req.ip || 'unknown'),
+      match: req => req.path.includes('/ocr/extract-id'),
+    }),
+  );
+
+  app.use('/', healthRoutes);
+  app.use('/', dbRoutes);
+  app.use('/api/v1', runtimeInfoRoutes);
+  app.use('/api/v1', eventsRouter);
+  app.use('/api', runtimeInfoRoutes);
+  app.use('/api', eventsRouter);
+  app.use('/api/v1', authRoutes);
+  app.use('/api/v1', mfaRoutes);
+  app.use('/api/v1', passkeyRoutes);
+  app.use('/api/v1', trustedDeviceRoutes);
+  app.use('/api/v1', pushMfaRoutes);
+  app.use('/api/v1', enforceActiveTrialForWrites());
+  app.use('/api/v1', formatProtectionRoutes);
+  app.use('/api/v1', dbRoutes);
+  app.use('/api/v1', meRoutes);
+  app.use('/api/v1', deviceRoutes);
+  app.use('/api/v1', onboardingRoutes);
+  app.use('/api/v1', dashboardRoutes);
+  app.use('/api/v1', recoveryRoutes);
+  app.use('/api/v1', policeReportRoutes);
+  app.use('/api/v1', backupUpgradeRoutes);
+  app.use('/api/v1', backupRoutes);
+  app.use('/api/v1', secureSharingRoutes);
+  app.use('/api/v1', secureFilesRoutes);
+  app.use('/api/v1', clientTelemetryRoutes);
+  app.use('/api/v1', billingRoutes);
+  app.use('/api/v1', ocrRoutes);
+  app.use('/api/v1', registrationUploadRoutes);
+  app.use('/api/v1', ownershipDocumentRoutes);
+  app.use('/api/v1', mobileModulesRoutes);
+  app.use('/api/v1', parityRoutes);
+  app.use('/api', dbRoutes);
+  app.use('/api', authRoutes);
+  app.use('/api', mfaRoutes);
+  app.use('/api', passkeyRoutes);
+  app.use('/api', trustedDeviceRoutes);
+  app.use('/api', pushMfaRoutes);
+  app.use('/api', enforceActiveTrialForWrites());
+  app.use('/api', formatProtectionRoutes);
+  app.use('/api', deviceRoutes);
+  app.use('/api', onboardingRoutes);
+  app.use('/api', dashboardRoutes);
+  app.use('/api', meRoutes);
+  app.use('/api', recoveryRoutes);
+  app.use('/api', policeReportRoutes);
+  app.use('/api', backupUpgradeRoutes);
+  app.use('/api', backupRoutes);
+  app.use('/api', secureSharingRoutes);
+  app.use('/api', secureFilesRoutes);
+  app.use('/api', clientTelemetryRoutes);
+  app.use('/api', billingRoutes);
+  app.use('/api', ocrRoutes);
+  app.use('/api', registrationUploadRoutes);
+  app.use('/api', ownershipDocumentRoutes);
+  app.use('/api', mobileModulesRoutes);
+  app.use('/api', parityRoutes);
+  app.get('/secure-files/:id/content', serveSecureFileContent);
+  app.get('/secure-files/:id/preview', serveSecureFilePreview);
+  app.use((err, _req, res, _next) => {
+    const statusCode = Number(err?.statusCode || err?.status || 500);
+    if (statusCode >= 500) {
+      console.error('Unhandled API error:', err);
+    }
+    res.status(statusCode).json({
+      error: sanitizeErrorMessage(statusCode, err?.message),
+    });
+  });
+
+  return app;
+}
 
 async function start() {
   try {
@@ -33,50 +274,17 @@ async function start() {
     console.warn(`Database initialization skipped: ${error.message || error}`);
   }
 
-  const app = express();
+  const app = buildApp();
   const port = Number(process.env.PORT) || 4000;
+  app.listen(port, () => console.log(`API listening on port ${port}`));
+  return app;
+}
 
-  app.use(cors());
-  app.use(express.json({ limit: '15mb' }));
-
-  app.use('/', healthRoutes);
-  app.use('/', dbRoutes);
-  app.use('/api', enforceActiveTrialForWrites());
-  app.use('/api', deviceRoutes);
-  app.use('/api', authRoutes);
-  app.use('/api', meRoutes);
-  app.use('/api', recoveryRoutes);
-  app.use('/api', policeReportRoutes);
-  app.use('/api', backupRoutes);
-  app.use('/api', secureSharingRoutes);
-  app.use('/api', secureFilesRoutes);
-  app.use('/api', clientTelemetryRoutes);
-  app.use('/api', billingRoutes);
-  app.use('/api', ocrRoutes);
-  app.use('/api', registrationUploadRoutes);
-  app.get('/secure-files/:id/content', serveSecureFileContent);
-  app.get('/secure-files/:id/preview', serveSecureFilePreview);
-  app.use('/api/v1', enforceActiveTrialForWrites());
-  app.use('/api/v1', dbRoutes);
-  app.use('/api/v1', authRoutes);
-  app.use('/api/v1', meRoutes);
-  app.use('/api/v1', deviceRoutes);
-  app.use('/api/v1', recoveryRoutes);
-  app.use('/api/v1', policeReportRoutes);
-  app.use('/api/v1', backupRoutes);
-  app.use('/api/v1', secureSharingRoutes);
-  app.use('/api/v1', secureFilesRoutes);
-  app.use('/api/v1', clientTelemetryRoutes);
-  app.use('/api/v1', billingRoutes);
-  app.use('/api/v1', ocrRoutes);
-  app.use('/api/v1', registrationUploadRoutes);
-
-  app.listen(port, () => {
-    console.log(`API listening on port ${port}`);
+if (require.main === module) {
+  start().catch(error => {
+    console.error('Failed to start API server', error);
+    process.exit(1);
   });
 }
 
-start().catch(error => {
-  console.error('Failed to start API server', error);
-  process.exit(1);
-});
+module.exports = { buildApp, start };

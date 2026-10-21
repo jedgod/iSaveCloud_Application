@@ -1,6 +1,7 @@
 export type AuthSession = {
-  accessToken: string;
+  accessToken?: string;
   refreshToken?: string;
+  sessionId?: string;
   user: {
     id: string;
     userId: string;
@@ -28,12 +29,18 @@ export type RegisterPayload = {
 
 const SESSION_KEY = 'isavecloud.session.v1';
 
+type StoredAuthSession = Omit<AuthSession, 'accessToken' | 'refreshToken'>;
+
 export const authSessionStore = {
   save(session: AuthSession, remember = true): void {
     const storage = remember ? window.localStorage : window.sessionStorage;
-    storage.setItem(SESSION_KEY, JSON.stringify(session));
+    const persisted: StoredAuthSession = {
+      user: session.user,
+      sessionId: session.sessionId,
+    };
+    storage.setItem(SESSION_KEY, JSON.stringify(persisted));
   },
-  read(): AuthSession | null {
+  read(): StoredAuthSession | null {
     const raw =
       window.localStorage.getItem(SESSION_KEY) ??
       window.sessionStorage.getItem(SESSION_KEY);
@@ -41,7 +48,7 @@ export const authSessionStore = {
       return null;
     }
     try {
-      return JSON.parse(raw) as AuthSession;
+      return JSON.parse(raw) as StoredAuthSession;
     } catch {
       return null;
     }
@@ -71,20 +78,7 @@ export async function loginWithPassword(
   email: string,
   password: string,
 ): Promise<AuthSession> {
-  try {
-    return await postJson<AuthSession>('/api/auth/login', {email, password});
-  } catch (error) {
-    // Only fall back to the local demo session when explicitly opted in.
-    // Set NEXT_PUBLIC_ALLOW_DEMO=true in .env.local to enable this during
-    // local development. Never set it in staging or production.
-    if (
-      process.env.NODE_ENV === 'production' ||
-      process.env.NEXT_PUBLIC_ALLOW_DEMO !== 'true'
-    ) {
-      throw error;
-    }
-    return createDemoSession(email, 'ISC-DEMO-USER');
-  }
+  return postJson<AuthSession>('/api/auth/login', {email, password});
 }
 
 export async function registerAccount(
@@ -95,21 +89,7 @@ export async function registerAccount(
       'Accept the iSaveCloud security and privacy terms to continue.',
     );
   }
-  try {
-    return await postJson<AuthSession>('/api/auth/register', payload);
-  } catch (error) {
-    if (
-      process.env.NODE_ENV === 'production' ||
-      process.env.NEXT_PUBLIC_ALLOW_DEMO !== 'true'
-    ) {
-      throw error;
-    }
-    return createDemoSession(
-      payload.email,
-      payload.userId,
-      `${payload.firstName} ${payload.lastName}`,
-    );
-  }
+  return postJson<AuthSession>('/api/auth/register', payload);
 }
 
 export function generateUserId(): string {
@@ -122,21 +102,3 @@ export function generateUserId(): string {
   return `ISAVE-${year}-${segment}`;
 }
 
-function createDemoSession(
-  email: string,
-  userId: string,
-  fullName = 'iSaveCloud User',
-): AuthSession {
-  return {
-    accessToken: `dev-token-${Date.now()}`,
-    refreshToken: `dev-refresh-${Date.now()}`,
-    user: {
-      id: `usr_${Date.now()}`,
-      userId,
-      fullName,
-      email,
-      plan: 'FREE',
-      mfaEnabled: true,
-    },
-  };
-}

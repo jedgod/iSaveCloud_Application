@@ -2,7 +2,6 @@
 
 import {ReactNode, useEffect, useState} from 'react';
 import {usePathname, useRouter} from 'next/navigation';
-import {sessionStore} from '../lib/auth';
 
 type ProtectedRouteProps = {
   children: ReactNode;
@@ -16,13 +15,36 @@ export function ProtectedRoute({
   const [isAuthorized, setIsAuthorized] = useState(false);
 
   useEffect(() => {
-    const token = sessionStore.getAccessToken();
-    if (!token) {
+    let cancelled = false;
+
+    const checkSession = async () => {
+      try {
+        const response = await fetch('/api/me/entitlements', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (cancelled) {
+          return;
+        }
+        if (response.ok) {
+          setIsAuthorized(true);
+          return;
+        }
+      } catch {
+        if (cancelled) {
+          return;
+        }
+      }
+
       const nextPath = pathname || '/dashboard';
       router.replace(`/login?next=${encodeURIComponent(nextPath)}`);
-      return;
-    }
-    setIsAuthorized(true);
+    };
+
+    void checkSession();
+
+    return () => {
+      cancelled = true;
+    };
   }, [pathname, router]);
 
   if (!isAuthorized) {

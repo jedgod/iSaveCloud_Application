@@ -3,8 +3,6 @@ const path = require('node:path');
 
 const distDir = path.join(process.cwd(), 'node_modules', '.cache', 'next-runtime');
 const serverDir = path.join(distDir, 'server');
-const cacheRoot = path.dirname(distDir);
-const staleDevRuntimePattern = /^next-runtime-dev-\d+$/;
 
 try {
   fs.mkdirSync(serverDir, { recursive: true });
@@ -19,24 +17,9 @@ try {
     }
   }
 
-  if (fs.existsSync(cacheRoot)) {
-    for (const entry of fs.readdirSync(cacheRoot, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !staleDevRuntimePattern.test(entry.name)) {
-        continue;
-      }
-
-      try {
-        fs.rmSync(path.join(cacheRoot, entry.name), {
-          recursive: true,
-          force: true,
-          maxRetries: 2,
-          retryDelay: 100,
-        });
-      } catch {
-        // Non-fatal: a still-running dev process may own this folder.
-      }
-    }
-  }
+  // Development builds use PID-scoped next-runtime-dev-* directories. Never
+  // remove them here: a previous launcher may still own one, and deleting its
+  // webpack packs or trace file crashes that active Next.js process.
 
   process.stdout.write(`Next FS guard ready: ${distDir}\n`);
 } catch (error) {

@@ -1,9 +1,12 @@
 const express = require('express');
 const { PrismaClient } = require('@prisma/client');
 const { createHash, randomBytes } = require('crypto');
+const { requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
 const prisma = new PrismaClient();
+router.use('/secure-sharing', requireAuth);
+function ownerId(req) { return String(req.user?.id || req.user?.user_id || ''); }
 
 function resolveWebBaseUrl() {
   const configured =
@@ -42,11 +45,12 @@ async function markExpiredShares() {
   });
 }
 
-router.get('/secure-sharing', async (_req, res) => {
+router.get('/secure-sharing', async (req, res) => {
   try {
     await markExpiredShares();
 
     const shares = await prisma.secureShare.findMany({
+      where: { createdById: ownerId(req) },
       orderBy: { createdAt: 'desc' },
       include: {
         events: {
@@ -70,7 +74,7 @@ router.post('/secure-sharing', async (req, res) => {
     expiresAt.setHours(expiresAt.getHours() + Number(body.expiresInHours ?? 48));
 
     const passcode = body.passcode || randomBytes(3).toString('hex').toUpperCase();
-    const userId = String(req.headers['x-user-id'] || 'local-user');
+    const userId = ownerId(req);
 
     const share = await prisma.secureShare.create({
       data: {
@@ -112,7 +116,7 @@ router.patch('/secure-sharing/:id/revoke', async (req, res) => {
   try {
     const { id } = req.params;
 
-    const share = await prisma.secureShare.findUnique({ where: { id } });
+    const share = await prisma.secureShare.findFirst({ where: { id, createdById: ownerId(req) } });
     if (!share) {
       return res.status(404).json({ error: 'Share not found' });
     }
@@ -141,7 +145,7 @@ router.patch('/secure-sharing/:id/extend', async (req, res) => {
     const { id } = req.params;
     const hours = Number(req.body?.hours ?? 48);
 
-    const share = await prisma.secureShare.findUnique({ where: { id } });
+    const share = await prisma.secureShare.findFirst({ where: { id, createdById: ownerId(req) } });
     if (!share) {
       return res.status(404).json({ error: 'Share not found' });
     }
@@ -179,10 +183,10 @@ router.get('/secure-sharing/live', async (req, res) => {
     try {
       await markExpiredShares();
       const [active, expired, revoked, total] = await Promise.all([
-        prisma.secureShare.count({ where: { status: 'ACTIVE' } }),
-        prisma.secureShare.count({ where: { status: 'EXPIRED' } }),
-        prisma.secureShare.count({ where: { status: 'REVOKED' } }),
-        prisma.secureShare.count(),
+        prisma.secureShare.count({ where: { status: 'ACTIVE', createdById: ownerId(req) } }),
+        prisma.secureShare.count({ where: { status: 'EXPIRED', createdById: ownerId(req) } }),
+        prisma.secureShare.count({ where: { status: 'REVOKED', createdById: ownerId(req) } }),
+        prisma.secureShare.count({ where: { createdById: ownerId(req) } }),
       ]);
 
       const payload = {

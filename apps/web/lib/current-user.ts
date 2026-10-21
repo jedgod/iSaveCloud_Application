@@ -4,11 +4,13 @@ import {sessionStore} from '@/lib/auth';
 export type CurrentUser = {
   fullName: string;
   email: string;
+  role: string;
 };
 
 const FALLBACK_USER: CurrentUser = {
   fullName: '',
   email: '',
+  role: 'user',
 };
 
 export function getCurrentUser(): CurrentUser {
@@ -21,6 +23,7 @@ export function getCurrentUser(): CurrentUser {
     return {
       fullName: authUser.name.trim(),
       email: authUser.email.trim(),
+      role: authUser.role || 'user',
     };
   }
 
@@ -35,5 +38,6 @@ export function getCurrentUser(): CurrentUser {
   return {
     fullName: name,
     email,
+    role: 'user',
   };
 }

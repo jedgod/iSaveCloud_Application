@@ -1,4 +1,3 @@
-import {authSessionStore} from './auth-client';
 import {sessionStore} from './auth';
 import {
   getPlanDefinition,
@@ -45,41 +44,18 @@ const PLAN_RANK: Record<SubscriptionPlanLevel, number> = {
   enterprise: 3,
 };
 
-function getToken() {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  return authSessionStore.read()?.accessToken || sessionStore.getAccessToken();
-}
-
 function getLocalUserPlan(): SubscriptionPlanLevel {
-  if (typeof window === 'undefined') {
+  const user = sessionStore.getUser();
+  if (!user) {
     return 'free';
   }
 
-  const raw =
-    localStorage.getItem('isavecloud.user') ||
-    sessionStorage.getItem('isavecloud.user');
-  if (!raw) {
-    return 'free';
-  }
-
-  try {
-    const user = JSON.parse(raw) as {
-      plan?: string;
-      planId?: string;
-      tier?: string;
-    };
-    return normalizePlanId(user.plan || user.planId || user.tier || null);
-  } catch {
-    return 'free';
-  }
+  return normalizePlanId(user.plan || user.planId || user.tier || null);
 }
 
 export async function getEntitlements(): Promise<EntitlementsResponse> {
-  const token = getToken();
   const response = await fetch('/api/me/entitlements', {
-    headers: token ? {Authorization: `Bearer ${token}`} : {},
+    credentials: 'same-origin',
     cache: 'no-store',
   });
 

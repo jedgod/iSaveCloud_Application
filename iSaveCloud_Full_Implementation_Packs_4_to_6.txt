@@ -1,0 +1,2834 @@
+================================================================================
+iSaveCloud — Mobile/Web Synchronization Parity
+FULL IMPLEMENTATION PACKS 4–6
+================================================================================
+
+PACK 4 — apps/mobile/iSaveCloudApp synchronization implementation
+PACK 5 — PostgreSQL migrations, indexes, constraints, triggers, and views
+PACK 6 — Integration and parity test suite
+
+Target stack
+------------
+- Expo React Native + TypeScript
+- Existing App.tsx state-driven navigation
+- Node.js + Express API
+- PostgreSQL
+- Jest + Supertest
+- Shared contracts package from Packs 1–3:
+  @isavecloud/shared-contracts
+
+CANONICAL RUNTIME APPS
+----------------------
+- apps/mobile/iSaveCloudApp
+- apps/web
+- apps/api
+
+================================================================================
+PACK 4 — MOBILE IMPLEMENTATION
+================================================================================
+
+INSTALL
+-------
+
+cd apps/mobile/iSaveCloudApp
+
+npx expo install expo-secure-store expo-network expo-file-system
+npx expo install expo-battery expo-device expo-application
+npx expo install expo-notifications expo-localization
+npx expo install @react-native-async-storage/async-storage
+npm install @isavecloud/shared-contracts
+npm install zustand
+npm install zod
+
+RECOMMENDED STRUCTURE
+---------------------
+
+apps/mobile/iSaveCloudApp/
+├── src/
+│   ├── api/
+│   │   ├── api.client.ts
+│   │   ├── devices.api.ts
+│   │   ├── ownership.api.ts
+│   │   ├── profile.api.ts
+│   │   ├── backup.api.ts
+│   │   └── audit.api.ts
+│   ├── sync/
+│   │   ├── sync.types.ts
+│   │   ├── sync.storage.ts
+│   │   ├── sync.processor.ts
+│   │   ├── sync.scheduler.ts
+│   │   └── sync.handlers.ts
+│   ├── services/
+│   │   ├── deviceHeartbeat.service.ts
+│   │   ├── runtime.service.ts
+│   │   └── session.service.ts
+│   ├── store/
+│   │   ├── device.store.ts
+│   │   └── sync.store.ts
+│   ├── hooks/
+│   │   ├── useDeviceHeartbeat.ts
+│   │   └── useSyncQueue.ts
+│   ├── screens/
+│   │   ├── DeviceDetailsScreen.tsx
+│   │   ├── OwnershipRecordsScreen.tsx
+│   │   └── ProfileScreen.tsx
+│   └── components/
+│       ├── RegistrationMetadataCard.tsx
+│       ├── OwnershipDocumentCard.tsx
+│       └── SyncStatusBanner.tsx
+└── App.tsx
+
+================================================================================
+FILE: src/api/api.client.ts
+================================================================================
+
+import * as SecureStore from "expo-secure-store";
+
+const API_URL =
+  process.env.EXPO_PUBLIC_API_URL ??
+  "http://127.0.0.1:4000";
+
+async function getAccessToken() {
+  return SecureStore.getItemAsync(
+    "isavecloud.accessToken",
+  );
+}
+
+async function request<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const accessToken =
+    await getAccessToken();
+
+  const bodyIsFormData =
+    typeof FormData !== "undefined" &&
+    init.body instanceof FormData;
+
+  const response = await fetch(
+    `${API_URL}${path}`,
+    {
+      ...init,
+      headers: {
+        Accept: "application/json",
+        ...(bodyIsFormData
+          ? {}
+          : {
+              "Content-Type":
+                "application/json",
+            }),
+        ...(accessToken
+          ? {
+              Authorization:
+                `Bearer ${accessToken}`,
+            }
+          : {}),
+        ...(init.headers || {}),
+      },
+    },
+  );
+
+  const text =
+    await response.text();
+
+  let result: unknown = null;
+
+  try {
+    result = text
+      ? JSON.parse(text)
+      : null;
+  } catch {
+    result = text;
+  }
+
+  if (!response.ok) {
+    const message =
+      typeof result === "object" &&
+      result &&
+      "message" in result
+        ? String(
+            (result as {
+              message?: unknown;
+            }).message,
+          )
+        : "The request failed.";
+
+    throw new Error(message);
+  }
+
+  return result as T;
+}
+
+export const apiClient = {
+  get<T>(path: string) {
+    return request<T>(path);
+  },
+
+  post<T>(
+    path: string,
+    body?: unknown,
+  ) {
+    return request<T>(path, {
+      method: "POST",
+      body:
+        body instanceof FormData
+          ? body
+          : JSON.stringify(body ?? {}),
+    });
+  },
+
+  patch<T>(
+    path: string,
+    body: unknown,
+  ) {
+    return request<T>(path, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  },
+};
+
+================================================================================
+FILE: src/api/devices.api.ts
+================================================================================
+
+import type {
+  DeviceDetails,
+  DeviceSummary,
+} from "@isavecloud/shared-contracts";
+import { apiClient } from "./api.client";
+
+export function listDevices():
+Promise<DeviceSummary[]> {
+  return apiClient.get(
+    "/api/v1/devices",
+  );
+}
+
+export function getDevice(
+  deviceId: string,
+): Promise<DeviceDetails> {
+  return apiClient.get(
+    `/api/v1/devices/${encodeURIComponent(
+      deviceId,
+    )}`,
+  );
+}
+
+================================================================================
+FILE: src/api/ownership.api.ts
+================================================================================
+
+import type {
+  OwnershipDocument,
+  OwnershipDownloadUrl,
+  OwnershipEvidenceEvent,
+} from "@isavecloud/shared-contracts";
+import { apiClient } from "./api.client";
+
+export function listOwnershipDocuments(
+  deviceId: string,
+): Promise<OwnershipDocument[]> {
+  return apiClient.get(
+    `/api/v1/devices/${encodeURIComponent(
+      deviceId,
+    )}/ownership-documents`,
+  );
+}
+
+export function getOwnershipTimeline(
+  deviceId: string,
+): Promise<OwnershipEvidenceEvent[]> {
+  return apiClient.get(
+    `/api/v1/devices/${encodeURIComponent(
+      deviceId,
+    )}/ownership-evidence`,
+  );
+}
+
+export function getOwnershipDownloadUrl(
+  documentId: string,
+): Promise<OwnershipDownloadUrl> {
+  return apiClient.get(
+    `/api/v1/ownership-documents/${encodeURIComponent(
+      documentId,
+    )}/download-url`,
+  );
+}
+
+================================================================================
+FILE: src/api/profile.api.ts
+================================================================================
+
+import type {
+  RegistrationProfile,
+  UpdateRegistrationProfileInput,
+} from "@isavecloud/shared-contracts";
+import { apiClient } from "./api.client";
+
+export function getRegistrationProfile():
+Promise<RegistrationProfile> {
+  return apiClient.get(
+    "/api/v1/account/registration-profile",
+  );
+}
+
+export function updateRegistrationProfile(
+  input: UpdateRegistrationProfileInput,
+): Promise<RegistrationProfile> {
+  return apiClient.patch(
+    "/api/v1/account/registration-profile",
+    input,
+  );
+}
+
+================================================================================
+FILE: src/sync/sync.types.ts
+================================================================================
+
+export type LocationUploadPayload = {
+  deviceId: string;
+  latitude: number;
+  longitude: number;
+  accuracy: number | null;
+  recordedAt: string;
+};
+
+export type BackupChunkPayload = {
+  backupId: string;
+  chunkIndex: number;
+  totalChunks: number;
+  fileUri: string;
+  checksum: string;
+};
+
+export type AuditEventPayload = {
+  action: string;
+  deviceId: string | null;
+  metadata: Record<string, unknown>;
+  occurredAt: string;
+};
+
+export type SyncJob =
+  | {
+      id: string;
+      type: "location-upload";
+      payload: LocationUploadPayload;
+      attempts: number;
+      createdAt: string;
+      nextAttemptAt: string;
+    }
+  | {
+      id: string;
+      type: "backup-chunk";
+      payload: BackupChunkPayload;
+      attempts: number;
+      createdAt: string;
+      nextAttemptAt: string;
+    }
+  | {
+      id: string;
+      type: "audit-event";
+      payload: AuditEventPayload;
+      attempts: number;
+      createdAt: string;
+      nextAttemptAt: string;
+    };
+
+export type SyncQueueState = {
+  pending: SyncJob[];
+  processing: boolean;
+  lastProcessedAt: string | null;
+  lastError: string | null;
+};
+
+================================================================================
+FILE: src/sync/sync.storage.ts
+================================================================================
+
+import AsyncStorage from
+  "@react-native-async-storage/async-storage";
+import type {
+  SyncJob,
+} from "./sync.types";
+
+const KEY =
+  "isavecloud.syncQueue.v1";
+
+export async function loadQueue():
+Promise<SyncJob[]> {
+  const raw =
+    await AsyncStorage.getItem(KEY);
+
+  if (!raw) return [];
+
+  try {
+    const parsed =
+      JSON.parse(raw);
+
+    return Array.isArray(parsed)
+      ? parsed
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveQueue(
+  jobs: SyncJob[],
+) {
+  await AsyncStorage.setItem(
+    KEY,
+    JSON.stringify(jobs),
+  );
+}
+
+export async function clearQueue() {
+  await AsyncStorage.removeItem(KEY);
+}
+
+================================================================================
+FILE: src/sync/sync.handlers.ts
+================================================================================
+
+import { apiClient } from "../api/api.client";
+import type {
+  AuditEventPayload,
+  BackupChunkPayload,
+  LocationUploadPayload,
+} from "./sync.types";
+
+export async function uploadQueuedLocation(
+  payload: LocationUploadPayload,
+) {
+  return apiClient.post(
+    `/api/v1/devices/${encodeURIComponent(
+      payload.deviceId,
+    )}/locations`,
+    payload,
+  );
+}
+
+export async function uploadBackupChunk(
+  payload: BackupChunkPayload,
+) {
+  const formData =
+    new FormData();
+
+  formData.append(
+    "metadata",
+    JSON.stringify({
+      chunkIndex:
+        payload.chunkIndex,
+      totalChunks:
+        payload.totalChunks,
+      checksum:
+        payload.checksum,
+    }),
+  );
+
+  formData.append(
+    "chunk",
+    {
+      uri: payload.fileUri,
+      name:
+        `backup-${payload.backupId}-${payload.chunkIndex}.bin`,
+      type:
+        "application/octet-stream",
+    } as any,
+  );
+
+  return apiClient.post(
+    `/api/v1/backups/${encodeURIComponent(
+      payload.backupId,
+    )}/chunks`,
+    formData,
+  );
+}
+
+export async function submitAuditEvent(
+  payload: AuditEventPayload,
+) {
+  return apiClient.post(
+    "/api/v1/mobile-audit-events",
+    payload,
+  );
+}
+
+================================================================================
+FILE: src/sync/sync.processor.ts
+================================================================================
+
+import * as Crypto from "expo-crypto";
+import type {
+  SyncJob,
+} from "./sync.types";
+import {
+  loadQueue,
+  saveQueue,
+} from "./sync.storage";
+import {
+  submitAuditEvent,
+  uploadBackupChunk,
+  uploadQueuedLocation,
+} from "./sync.handlers";
+
+const MAX_ATTEMPTS = 8;
+
+function nextDelayMs(
+  attempts: number,
+) {
+  const base =
+    Math.min(
+      60_000,
+      1_000 *
+        2 ** attempts,
+    );
+
+  const jitter =
+    Math.floor(
+      Math.random() * 1_000,
+    );
+
+  return base + jitter;
+}
+
+export async function enqueueSyncJob(
+  input: Omit<
+    SyncJob,
+    | "id"
+    | "attempts"
+    | "createdAt"
+    | "nextAttemptAt"
+  >,
+) {
+  const queue =
+    await loadQueue();
+
+  const now =
+    new Date().toISOString();
+
+  const job = {
+    ...input,
+    id:
+      Crypto.randomUUID(),
+    attempts: 0,
+    createdAt: now,
+    nextAttemptAt: now,
+  } as SyncJob;
+
+  await saveQueue([
+    ...queue,
+    job,
+  ]);
+
+  return job;
+}
+
+async function executeJob(
+  job: SyncJob,
+) {
+  switch (job.type) {
+    case "location-upload":
+      return uploadQueuedLocation(
+        job.payload,
+      );
+
+    case "backup-chunk":
+      return uploadBackupChunk(
+        job.payload,
+      );
+
+    case "audit-event":
+      return submitAuditEvent(
+        job.payload,
+      );
+
+    default: {
+      const exhaustive: never =
+        job;
+
+      throw new Error(
+        `Unsupported sync job: ${JSON.stringify(
+          exhaustive,
+        )}`,
+      );
+    }
+  }
+}
+
+export async function processQueue() {
+  const queue =
+    await loadQueue();
+
+  const now =
+    Date.now();
+
+  const remaining: SyncJob[] = [];
+
+  for (const job of queue) {
+    const nextAttempt =
+      new Date(
+        job.nextAttemptAt,
+      ).getTime();
+
+    if (nextAttempt > now) {
+      remaining.push(job);
+      continue;
+    }
+
+    try {
+      await executeJob(job);
+    } catch (error) {
+      const attempts =
+        job.attempts + 1;
+
+      if (
+        attempts >= MAX_ATTEMPTS
+      ) {
+        console.warn(
+          "[sync] dropping failed job",
+          job.id,
+          error,
+        );
+
+        continue;
+      }
+
+      remaining.push({
+        ...job,
+        attempts,
+        nextAttemptAt:
+          new Date(
+            Date.now() +
+              nextDelayMs(
+                attempts,
+              ),
+          ).toISOString(),
+      });
+    }
+  }
+
+  await saveQueue(remaining);
+
+  return {
+    processed:
+      queue.length -
+      remaining.length,
+    remaining:
+      remaining.length,
+  };
+}
+
+================================================================================
+FILE: src/sync/sync.scheduler.ts
+================================================================================
+
+import * as Network from
+  "expo-network";
+import {
+  AppState,
+  type AppStateStatus,
+} from "react-native";
+import {
+  processQueue,
+} from "./sync.processor";
+
+let timer:
+  | ReturnType<
+      typeof setInterval
+    >
+  | null = null;
+
+let appState:
+  AppStateStatus =
+    AppState.currentState;
+
+async function processWhenOnline() {
+  const state =
+    await Network.getNetworkStateAsync();
+
+  if (
+    !state.isConnected ||
+    state.isInternetReachable === false
+  ) {
+    return;
+  }
+
+  await processQueue();
+}
+
+export function startSyncScheduler() {
+  if (timer) return;
+
+  timer =
+    setInterval(() => {
+      void processWhenOnline();
+    }, 30_000);
+
+  AppState.addEventListener(
+    "change",
+    (nextState) => {
+      appState = nextState;
+
+      if (appState === "active") {
+        void processWhenOnline();
+      }
+    },
+  );
+
+  void processWhenOnline();
+}
+
+export function stopSyncScheduler() {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+}
+
+================================================================================
+FILE: src/services/deviceHeartbeat.service.ts
+================================================================================
+
+import * as Application from
+  "expo-application";
+import * as Battery from
+  "expo-battery";
+import * as Device from
+  "expo-device";
+import * as FileSystem from
+  "expo-file-system";
+import * as Network from
+  "expo-network";
+import * as Notifications from
+  "expo-notifications";
+import { apiClient } from
+  "../api/api.client";
+
+export async function sendDeviceHeartbeat(
+  deviceId: string,
+) {
+  const [
+    battery,
+    batteryState,
+    network,
+    notificationPermissions,
+  ] = await Promise.all([
+    Battery.getBatteryLevelAsync()
+      .catch(() => -1),
+    Battery.getBatteryStateAsync()
+      .catch(
+        () =>
+          Battery.BatteryState.UNKNOWN,
+      ),
+    Network.getNetworkStateAsync()
+      .catch(() => null),
+    Notifications.getPermissionsAsync()
+      .catch(() => null),
+  ]);
+
+  const charging =
+    batteryState ===
+      Battery.BatteryState.CHARGING ||
+    batteryState ===
+      Battery.BatteryState.FULL;
+
+  return apiClient.post(
+    `/api/v1/devices/${encodeURIComponent(
+      deviceId,
+    )}/heartbeat`,
+    {
+      batteryLevel:
+        battery >= 0
+          ? Math.round(
+              battery * 100,
+            )
+          : null,
+      charging,
+      storageTotalBytes:
+        FileSystem.totalDiskCapacity ??
+        null,
+      storageAvailableBytes:
+        FileSystem.freeDiskStorage ??
+        null,
+      networkType:
+        network?.type ?? null,
+      appVersion:
+        Application
+          .nativeApplicationVersion ??
+        null,
+      osVersion:
+        Device.osVersion ??
+        null,
+      notificationStatus:
+        notificationPermissions
+          ?.granted
+          ? "ENABLED"
+          : "DISABLED",
+      backupStatus:
+        "UNKNOWN",
+      recordedAt:
+        new Date().toISOString(),
+    },
+  );
+}
+
+================================================================================
+FILE: src/hooks/useDeviceHeartbeat.ts
+================================================================================
+
+import {
+  useEffect,
+} from "react";
+import {
+  AppState,
+} from "react-native";
+import {
+  sendDeviceHeartbeat,
+} from "../services/deviceHeartbeat.service";
+
+export function useDeviceHeartbeat(
+  deviceId: string | null,
+) {
+  useEffect(() => {
+    if (!deviceId) return;
+
+    let timer:
+      | ReturnType<
+          typeof setInterval
+        >
+      | null = null;
+
+    const send = () => {
+      void sendDeviceHeartbeat(
+        deviceId,
+      ).catch((error) => {
+        console.warn(
+          "[heartbeat]",
+          error,
+        );
+      });
+    };
+
+    const start = () => {
+      if (timer) return;
+
+      send();
+
+      timer =
+        setInterval(
+          send,
+          60_000,
+        );
+    };
+
+    const stop = () => {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    start();
+
+    const subscription =
+      AppState.addEventListener(
+        "change",
+        (state) => {
+          if (state === "active") {
+            start();
+          } else {
+            stop();
+          }
+        },
+      );
+
+    return () => {
+      stop();
+      subscription.remove();
+    };
+  }, [deviceId]);
+}
+
+================================================================================
+FILE: src/services/runtime.service.ts
+================================================================================
+
+import type {
+  RuntimeInfo,
+} from "@isavecloud/shared-contracts";
+
+const API_URL =
+  process.env.EXPO_PUBLIC_API_URL!;
+
+export async function verifyMobileRuntime():
+Promise<RuntimeInfo> {
+  const response =
+    await fetch(
+      `${API_URL}/api/v1/runtime-info`,
+    );
+
+  if (!response.ok) {
+    throw new Error(
+      "Unable to verify the iSaveCloud API environment.",
+    );
+  }
+
+  const runtime:
+    RuntimeInfo =
+      await response.json();
+
+  const expectedEnvironment =
+    process.env
+      .EXPO_PUBLIC_EXPECTED_ENVIRONMENT;
+
+  const expectedContract =
+    process.env
+      .EXPO_PUBLIC_CONTRACT_VERSION;
+
+  if (
+    expectedEnvironment &&
+    runtime.environment !==
+      expectedEnvironment
+  ) {
+    throw new Error(
+      `Wrong API environment: expected ${expectedEnvironment}, received ${runtime.environment}.`,
+    );
+  }
+
+  if (
+    expectedContract &&
+    runtime.contractVersion !==
+      expectedContract
+  ) {
+    throw new Error(
+      `Contract mismatch: expected ${expectedContract}, received ${runtime.contractVersion}.`,
+    );
+  }
+
+  return runtime;
+}
+
+================================================================================
+FILE: src/store/device.store.ts
+================================================================================
+
+import {
+  create,
+} from "zustand";
+import type {
+  DeviceDetails,
+  DeviceSummary,
+} from "@isavecloud/shared-contracts";
+import {
+  getDevice,
+  listDevices,
+} from "../api/devices.api";
+
+type DeviceStore = {
+  devices: DeviceSummary[];
+  selectedDevice:
+    | DeviceDetails
+    | null;
+  loading: boolean;
+  error:
+    | string
+    | null;
+
+  refreshDevices:
+    () => Promise<void>;
+
+  loadDevice:
+    (
+      deviceId: string,
+    ) => Promise<void>;
+
+  clearSelectedDevice:
+    () => void;
+};
+
+export const useDeviceStore =
+  create<DeviceStore>(
+    (set) => ({
+      devices: [],
+      selectedDevice: null,
+      loading: false,
+      error: null,
+
+      async refreshDevices() {
+        set({
+          loading: true,
+          error: null,
+        });
+
+        try {
+          const devices =
+            await listDevices();
+
+          set({
+            devices,
+            loading: false,
+          });
+        } catch (error) {
+          set({
+            loading: false,
+            error:
+              error instanceof Error
+                ? error.message
+                : "Unable to load devices.",
+          });
+        }
+      },
+
+      async loadDevice(
+        deviceId,
+      ) {
+        set({
+          loading: true,
+          error: null,
+        });
+
+        try {
+          const selectedDevice =
+            await getDevice(
+              deviceId,
+            );
+
+          set({
+            selectedDevice,
+            loading: false,
+          });
+        } catch (error) {
+          set({
+            loading: false,
+            error:
+              error instanceof Error
+                ? error.message
+                : "Unable to load device.",
+          });
+        }
+      },
+
+      clearSelectedDevice() {
+        set({
+          selectedDevice: null,
+        });
+      },
+    }),
+  );
+
+================================================================================
+FILE: src/components/RegistrationMetadataCard.tsx
+================================================================================
+
+import React from "react";
+import {
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import type {
+  DeviceRegistrationMetadata,
+} from "@isavecloud/shared-contracts";
+
+export function RegistrationMetadataCard({
+  metadata,
+}: {
+  metadata:
+    | DeviceRegistrationMetadata
+    | null;
+}) {
+  if (!metadata) {
+    return (
+      <View style={styles.card}>
+        <Text style={styles.title}>
+          Registration Details
+        </Text>
+
+        <Text style={styles.muted}>
+          Registration metadata is
+          unavailable.
+        </Text>
+      </View>
+    );
+  }
+
+  const rows = [
+    [
+      "Status",
+      metadata.registrationStatus
+        .replace(/_/g, " "),
+    ],
+    [
+      "Ownership score",
+      metadata.ownershipScore == null
+        ? "Unavailable"
+        : `${metadata.ownershipScore}%`,
+    ],
+    [
+      "Ownership type",
+      metadata.ownershipType ??
+        "Unavailable",
+    ],
+    [
+      "Purchase country",
+      metadata.purchaseCountry ??
+        "Unavailable",
+    ],
+    [
+      "Serial number",
+      metadata.serialNumberMasked ??
+        "Not provided",
+    ],
+    [
+      "IMEI 1",
+      metadata.imei1Masked ??
+        "Not provided",
+    ],
+  ];
+
+  return (
+    <View style={styles.card}>
+      <Text style={styles.title}>
+        Registration Details
+      </Text>
+
+      {rows.map(
+        ([label, value]) => (
+          <View
+            key={label}
+            style={styles.row}
+          >
+            <Text style={styles.label}>
+              {label}
+            </Text>
+
+            <Text style={styles.value}>
+              {value}
+            </Text>
+          </View>
+        ),
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    padding: 18,
+    borderRadius: 22,
+    backgroundColor: "#FFFFFF",
+  },
+  title: {
+    color: "#17355E",
+    fontSize: 18,
+    fontWeight: "900",
+  },
+  muted: {
+    marginTop: 10,
+    color: "#718097",
+  },
+  row: {
+    marginTop: 14,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  label: {
+    color: "#718097",
+    fontSize: 13,
+  },
+  value: {
+    flex: 1,
+    color: "#17355E",
+    fontSize: 13,
+    fontWeight: "800",
+    textAlign: "right",
+  },
+});
+
+================================================================================
+FILE: src/screens/DeviceDetailsScreen.tsx
+================================================================================
+
+import React, {
+  useEffect,
+} from "react";
+import {
+  ActivityIndicator,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  RegistrationMetadataCard,
+} from "../components/RegistrationMetadataCard";
+import {
+  useDeviceStore,
+} from "../store/device.store";
+import {
+  useDeviceHeartbeat,
+} from "../hooks/useDeviceHeartbeat";
+
+type Props = {
+  deviceId: string;
+  onBack: () => void;
+  onOpenOwnership: (
+    deviceId: string,
+  ) => void;
+};
+
+export function DeviceDetailsScreen({
+  deviceId,
+  onBack,
+  onOpenOwnership,
+}: Props) {
+  const {
+    selectedDevice,
+    loading,
+    error,
+    loadDevice,
+  } = useDeviceStore();
+
+  useDeviceHeartbeat(deviceId);
+
+  useEffect(() => {
+    void loadDevice(deviceId);
+  }, [
+    deviceId,
+    loadDevice,
+  ]);
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.center}>
+        <ActivityIndicator
+          size="large"
+          color="#2878FF"
+        />
+      </SafeAreaView>
+    );
+  }
+
+  if (
+    error ||
+    !selectedDevice
+  ) {
+    return (
+      <SafeAreaView style={styles.center}>
+        <Text style={styles.error}>
+          {error ||
+            "Device not found."}
+        </Text>
+
+        <Pressable
+          onPress={onBack}
+          style={styles.button}
+        >
+          <Text style={styles.buttonText}>
+            Go Back
+          </Text>
+        </Pressable>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.root}>
+      <ScrollView
+        contentContainerStyle={
+          styles.content
+        }
+      >
+        <Pressable
+          onPress={onBack}
+        >
+          <Text style={styles.link}>
+            Back
+          </Text>
+        </Pressable>
+
+        <Text style={styles.heading}>
+          {selectedDevice.displayName}
+        </Text>
+
+        <Text style={styles.subheading}>
+          {
+            selectedDevice.uniqueDeviceId
+          }
+        </Text>
+
+        <RegistrationMetadataCard
+          metadata={
+            selectedDevice
+              .registrationMetadata
+          }
+        />
+
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>
+            Device Status
+          </Text>
+
+          <Text style={styles.info}>
+            Status:{" "}
+            {selectedDevice.status}
+          </Text>
+
+          <Text style={styles.info}>
+            Battery:{" "}
+            {selectedDevice
+              .batteryLevel == null
+              ? "Unavailable"
+              : `${selectedDevice.batteryLevel}%`}
+          </Text>
+
+          <Text style={styles.info}>
+            Network:{" "}
+            {selectedDevice.networkType ??
+              "Unavailable"}
+          </Text>
+        </View>
+
+        <Pressable
+          onPress={() =>
+            onOpenOwnership(deviceId)
+          }
+          style={styles.button}
+        >
+          <Text style={styles.buttonText}>
+            View Ownership Records
+          </Text>
+        </Pressable>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: "#F2F6FC",
+  },
+  center: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+  },
+  content: {
+    padding: 20,
+    gap: 16,
+  },
+  heading: {
+    color: "#17355E",
+    fontSize: 26,
+    fontWeight: "900",
+  },
+  subheading: {
+    color: "#718097",
+    fontSize: 13,
+  },
+  card: {
+    padding: 18,
+    borderRadius: 22,
+    backgroundColor: "#FFFFFF",
+  },
+  cardTitle: {
+    color: "#17355E",
+    fontSize: 18,
+    fontWeight: "900",
+  },
+  info: {
+    marginTop: 10,
+    color: "#5F7088",
+  },
+  link: {
+    color: "#2878FF",
+    fontWeight: "800",
+  },
+  button: {
+    minHeight: 54,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#2878FF",
+  },
+  buttonText: {
+    color: "#FFFFFF",
+    fontWeight: "900",
+  },
+  error: {
+    color: "#B3261E",
+    textAlign: "center",
+  },
+});
+
+================================================================================
+FILE: App.tsx INTEGRATION
+================================================================================
+
+import {
+  useEffect,
+} from "react";
+import {
+  startSyncScheduler,
+  stopSyncScheduler,
+} from "./src/sync/sync.scheduler";
+import {
+  verifyMobileRuntime,
+} from "./src/services/runtime.service";
+
+useEffect(() => {
+  void verifyMobileRuntime()
+    .catch((error) => {
+      console.error(
+        "[runtime]",
+        error,
+      );
+    });
+
+  startSyncScheduler();
+
+  return () => {
+    stopSyncScheduler();
+  };
+}, []);
+
+Add screens:
+- DEVICE_DETAILS
+- OWNERSHIP_RECORDS
+- PROFILE
+
+Keep existing state-driven navigation.
+
+================================================================================
+PACK 5 — DATABASE IMPLEMENTATION
+================================================================================
+
+FILE: apps/api/db/migrations/20260802_parity_complete.sql
+================================================================================
+
+BEGIN;
+
+ALTER TABLE devices
+  ADD COLUMN IF NOT EXISTS ownership_type TEXT,
+  ADD COLUMN IF NOT EXISTS purchase_date DATE,
+  ADD COLUMN IF NOT EXISTS purchase_country TEXT,
+  ADD COLUMN IF NOT EXISTS carrier TEXT,
+  ADD COLUMN IF NOT EXISTS device_color TEXT,
+  ADD COLUMN IF NOT EXISTS purchased_capacity TEXT,
+  ADD COLUMN IF NOT EXISTS ownership_score INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS ownership_verified_at TIMESTAMP(3),
+  ADD COLUMN IF NOT EXISTS registration_certificate_available BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS installation_id_hash TEXT,
+  ADD COLUMN IF NOT EXISTS serial_number_hash TEXT,
+  ADD COLUMN IF NOT EXISTS imei_hash TEXT,
+  ADD COLUMN IF NOT EXISTS imei2_hash TEXT,
+  ADD COLUMN IF NOT EXISTS eid_hash TEXT,
+  ADD COLUMN IF NOT EXISTS iccid_hash TEXT;
+
+ALTER TABLE devices
+DROP CONSTRAINT IF EXISTS devices_ownership_type_check;
+
+ALTER TABLE devices
+ADD CONSTRAINT devices_ownership_type_check
+CHECK (
+  ownership_type IS NULL OR
+  ownership_type IN (
+    'PERSONAL',
+    'BUSINESS',
+    'FAMILY'
+  )
+);
+
+ALTER TABLE devices
+DROP CONSTRAINT IF EXISTS devices_ownership_score_check;
+
+ALTER TABLE devices
+ADD CONSTRAINT devices_ownership_score_check
+CHECK (
+  ownership_score >= 0
+  AND ownership_score <= 100
+);
+
+ALTER TABLE ownership_documents
+  ADD COLUMN IF NOT EXISTS extraction_status TEXT NOT NULL DEFAULT 'NOT_STARTED',
+  ADD COLUMN IF NOT EXISTS reviewed_by TEXT,
+  ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMP(3);
+
+ALTER TABLE ownership_documents
+DROP CONSTRAINT IF EXISTS ownership_extraction_status_check;
+
+ALTER TABLE ownership_documents
+ADD CONSTRAINT ownership_extraction_status_check
+CHECK (
+  extraction_status IN (
+    'NOT_STARTED',
+    'PROCESSING',
+    'EXTRACTED',
+    'FAILED'
+  )
+);
+
+ALTER TABLE ownership_documents
+DROP CONSTRAINT IF EXISTS ownership_verification_status_check;
+
+ALTER TABLE ownership_documents
+ADD CONSTRAINT ownership_verification_status_check
+CHECK (
+  verification_status IN (
+    'UPLOADED',
+    'PROCESSING',
+    'PENDING_REVIEW',
+    'VERIFIED',
+    'REJECTED',
+    'NEEDS_MORE_INFORMATION'
+  )
+);
+
+CREATE TABLE IF NOT EXISTS mobile_audit_events (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT REFERENCES devices(id) ON DELETE SET NULL,
+    action TEXT NOT NULL,
+    metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    occurred_at TIMESTAMP(3) NOT NULL,
+    received_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+    source_event_id TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mobile_audit_source_event
+ON mobile_audit_events(user_id, source_event_id)
+WHERE source_event_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS backup_chunks (
+    id TEXT PRIMARY KEY,
+    backup_id TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT REFERENCES devices(id) ON DELETE SET NULL,
+    chunk_index INTEGER NOT NULL,
+    total_chunks INTEGER NOT NULL,
+    checksum TEXT NOT NULL,
+    object_storage_key TEXT NOT NULL,
+    size_bytes BIGINT,
+    uploaded_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_backup_chunk_unique
+ON backup_chunks(backup_id, chunk_index);
+
+CREATE INDEX IF NOT EXISTS idx_devices_user_status
+ON devices(user_id, registration_status);
+
+CREATE INDEX IF NOT EXISTS idx_devices_installation_hash
+ON devices(installation_id_hash)
+WHERE installation_id_hash IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_devices_serial_hash
+ON devices(serial_number_hash)
+WHERE serial_number_hash IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_devices_imei_hash
+ON devices(imei_hash)
+WHERE imei_hash IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_ownership_documents_device
+ON ownership_documents(device_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_ownership_documents_status
+ON ownership_documents(
+  verification_status,
+  created_at DESC
+);
+
+CREATE INDEX IF NOT EXISTS idx_ownership_events_device
+ON ownership_verification_events(
+  device_id,
+  created_at DESC
+);
+
+CREATE INDEX IF NOT EXISTS idx_device_heartbeats_latest
+ON device_heartbeats(
+  device_id,
+  recorded_at DESC
+);
+
+COMMIT;
+
+================================================================================
+DATABASE VIEW: latest_device_heartbeat
+================================================================================
+
+CREATE OR REPLACE VIEW latest_device_heartbeat AS
+SELECT DISTINCT ON (device_id)
+  device_id,
+  user_id,
+  battery_level,
+  charging,
+  storage_total_bytes,
+  storage_available_bytes,
+  network_type,
+  app_version,
+  os_version,
+  notification_status,
+  backup_status,
+  recorded_at,
+  received_at
+FROM device_heartbeats
+ORDER BY
+  device_id,
+  recorded_at DESC;
+
+================================================================================
+DATABASE VIEW: device_ownership_summary
+================================================================================
+
+CREATE OR REPLACE VIEW device_ownership_summary AS
+SELECT
+  d.id AS device_id,
+  d.user_id,
+  d.registration_status,
+  d.ownership_score,
+  COUNT(od.id)::int AS document_count,
+  COUNT(od.id) FILTER (
+    WHERE od.verification_status = 'VERIFIED'
+  )::int AS verified_document_count,
+  COUNT(od.id) FILTER (
+    WHERE od.verification_status = 'PENDING_REVIEW'
+  )::int AS pending_document_count,
+  MAX(od.created_at) AS last_document_uploaded_at
+FROM devices d
+LEFT JOIN ownership_documents od
+  ON od.device_id = d.id
+GROUP BY
+  d.id,
+  d.user_id,
+  d.registration_status,
+  d.ownership_score;
+
+================================================================================
+DATABASE TRIGGER: prevent invalid verified document
+================================================================================
+
+CREATE OR REPLACE FUNCTION enforce_document_verification()
+RETURNS TRIGGER AS $$
+BEGIN
+  IF NEW.verification_status = 'VERIFIED'
+     AND NEW.reviewed_at IS NULL THEN
+    RAISE EXCEPTION
+      'VERIFIED ownership documents require reviewed_at';
+  END IF;
+
+  IF NEW.verification_status = 'VERIFIED'
+     AND NEW.reviewed_by IS NULL THEN
+    RAISE EXCEPTION
+      'VERIFIED ownership documents require reviewed_by';
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_enforce_document_verification
+ON ownership_documents;
+
+CREATE TRIGGER trg_enforce_document_verification
+BEFORE INSERT OR UPDATE
+ON ownership_documents
+FOR EACH ROW
+EXECUTE FUNCTION enforce_document_verification();
+
+================================================================================
+DATABASE TRIGGER: ownership event audit
+================================================================================
+
+CREATE OR REPLACE FUNCTION audit_ownership_status_change()
+RETURNS TRIGGER AS $$
+BEGIN
+  IF OLD.verification_status IS DISTINCT FROM
+     NEW.verification_status THEN
+
+    INSERT INTO ownership_verification_events (
+      id,
+      user_id,
+      device_id,
+      document_id,
+      event_type,
+      metadata_json,
+      created_at
+    )
+    VALUES (
+      gen_random_uuid()::text,
+      NEW.user_id,
+      NEW.device_id,
+      NEW.id,
+      'OWNERSHIP_DOCUMENT_STATUS_CHANGED',
+      jsonb_build_object(
+        'from', OLD.verification_status,
+        'to', NEW.verification_status
+      ),
+      NOW()
+    );
+
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_audit_ownership_status_change
+ON ownership_documents;
+
+CREATE TRIGGER trg_audit_ownership_status_change
+AFTER UPDATE
+ON ownership_documents
+FOR EACH ROW
+EXECUTE FUNCTION audit_ownership_status_change();
+
+================================================================================
+API ROUTE: mobile audit events
+FILE: apps/api/src/routes/mobile-audit-events.js
+================================================================================
+
+const express = require("express");
+const {
+  randomUUID,
+} = require("crypto");
+const { db } = require("../db");
+const {
+  requireAuth,
+} = require("../middleware/requireAuth");
+
+const router = express.Router();
+
+router.post(
+  "/mobile-audit-events",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const {
+        action,
+        deviceId,
+        metadata,
+        occurredAt,
+        sourceEventId,
+      } = req.body;
+
+      if (
+        !action ||
+        !occurredAt
+      ) {
+        return res.status(400).json({
+          message:
+            "action and occurredAt are required.",
+        });
+      }
+
+      const result = await db.query(
+        `
+        INSERT INTO mobile_audit_events (
+          id,
+          user_id,
+          device_id,
+          action,
+          metadata_json,
+          occurred_at,
+          source_event_id
+        )
+        VALUES (
+          $1,$2,$3,$4,$5::jsonb,$6,$7
+        )
+        ON CONFLICT (
+          user_id,
+          source_event_id
+        )
+        WHERE source_event_id IS NOT NULL
+        DO NOTHING
+        RETURNING id
+        `,
+        [
+          randomUUID(),
+          req.user.id,
+          deviceId || null,
+          action,
+          JSON.stringify(
+            metadata || {},
+          ),
+          occurredAt,
+          sourceEventId || null,
+        ],
+      );
+
+      res.status(
+        result.rowCount
+          ? 201
+          : 200,
+      ).json({
+        accepted: true,
+        duplicate:
+          !result.rowCount,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports = router;
+
+================================================================================
+API ROUTE: backup chunk upload
+FILE: apps/api/src/routes/backup-chunks.js
+================================================================================
+
+const express = require("express");
+const multer = require("multer");
+const crypto = require("crypto");
+const {
+  randomUUID,
+} = require("crypto");
+const { db } = require("../db");
+const {
+  requireAuth,
+} = require("../middleware/requireAuth");
+
+const router = express.Router();
+
+const upload = multer({
+  storage:
+    multer.memoryStorage(),
+  limits: {
+    fileSize:
+      25 * 1024 * 1024,
+  },
+});
+
+function sha256(buffer) {
+  return crypto
+    .createHash("sha256")
+    .update(buffer)
+    .digest("hex");
+}
+
+router.post(
+  "/backups/:backupId/chunks",
+  requireAuth,
+  upload.single("chunk"),
+  async (req, res, next) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({
+          message:
+            "Backup chunk is required.",
+        });
+      }
+
+      let metadata;
+
+      try {
+        metadata =
+          JSON.parse(
+            req.body.metadata,
+          );
+      } catch {
+        return res.status(400).json({
+          message:
+            "Backup chunk metadata is invalid.",
+        });
+      }
+
+      const actualChecksum =
+        sha256(req.file.buffer);
+
+      if (
+        actualChecksum !==
+        metadata.checksum
+      ) {
+        return res.status(400).json({
+          message:
+            "Backup chunk checksum mismatch.",
+        });
+      }
+
+      const objectKey = [
+        "backup-chunks",
+        req.user.id,
+        req.params.backupId,
+        String(
+          metadata.chunkIndex,
+        ),
+      ].join("/");
+
+      await req.app.locals.objectStorage
+        .putObject({
+          key: objectKey,
+          body: req.file.buffer,
+          contentType:
+            "application/octet-stream",
+          private: true,
+        });
+
+      const result = await db.query(
+        `
+        INSERT INTO backup_chunks (
+          id,
+          backup_id,
+          user_id,
+          chunk_index,
+          total_chunks,
+          checksum,
+          object_storage_key,
+          size_bytes
+        )
+        VALUES (
+          $1,$2,$3,$4,$5,$6,$7,$8
+        )
+        ON CONFLICT (
+          backup_id,
+          chunk_index
+        )
+        DO UPDATE SET
+          checksum =
+            EXCLUDED.checksum,
+          object_storage_key =
+            EXCLUDED.object_storage_key,
+          size_bytes =
+            EXCLUDED.size_bytes,
+          uploaded_at = NOW()
+        RETURNING id
+        `,
+        [
+          randomUUID(),
+          req.params.backupId,
+          req.user.id,
+          metadata.chunkIndex,
+          metadata.totalChunks,
+          metadata.checksum,
+          objectKey,
+          req.file.size,
+        ],
+      );
+
+      res.status(201).json({
+        id:
+          result.rows[0].id,
+        uploaded: true,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports = router;
+
+================================================================================
+PACK 6 — TEST SUITE
+================================================================================
+
+INSTALL
+-------
+
+cd apps/api
+
+npm install --save-dev jest supertest
+npm install --save-dev @types/jest @types/supertest
+
+PACKAGE SCRIPTS
+---------------
+
+{
+  "scripts": {
+    "test:parity":
+      "NODE_ENV=test jest test/parity --runInBand",
+    "test:db":
+      "NODE_ENV=test jest test/database --runInBand",
+    "test:all":
+      "NODE_ENV=test jest --runInBand"
+  }
+}
+
+FILE: apps/api/jest.config.cjs
+================================================================================
+
+module.exports = {
+  testEnvironment:
+    "node",
+  clearMocks: true,
+  restoreMocks: true,
+  testTimeout: 30000,
+  testMatch: [
+    "**/test/**/*.test.js"
+  ],
+};
+
+================================================================================
+FILE: apps/api/test/helpers/test-db.js
+================================================================================
+
+const {
+  Pool,
+} = require("pg");
+
+const connectionString =
+  process.env.TEST_DATABASE_URL;
+
+if (
+  !connectionString ||
+  !connectionString
+    .toLowerCase()
+    .includes("test")
+) {
+  throw new Error(
+    "TEST_DATABASE_URL must point to a dedicated test database.",
+  );
+}
+
+const pool = new Pool({
+  connectionString,
+});
+
+async function resetTestDatabase() {
+  await pool.query(`
+    TRUNCATE TABLE
+      backup_chunks,
+      mobile_audit_events,
+      ownership_verification_events,
+      ownership_document_metadata,
+      ownership_documents,
+      device_heartbeats,
+      devices,
+      registration_profile,
+      auth_sessions,
+      users
+    RESTART IDENTITY CASCADE
+  `);
+}
+
+async function closeTestDatabase() {
+  await pool.end();
+}
+
+module.exports = {
+  testDb: pool,
+  resetTestDatabase,
+  closeTestDatabase,
+};
+
+================================================================================
+FILE: apps/api/test/helpers/test-users.js
+================================================================================
+
+const {
+  randomUUID,
+} = require("crypto");
+const bcrypt =
+  require("bcryptjs");
+const {
+  testDb,
+} = require("./test-db");
+
+async function createTestUser(
+  overrides = {},
+) {
+  const id =
+    randomUUID();
+
+  const email =
+    overrides.email ||
+    `${id}@example.test`;
+
+  const password =
+    overrides.password ||
+    "StrongPassword!123";
+
+  const hash =
+    await bcrypt.hash(
+      password,
+      10,
+    );
+
+  await testDb.query(
+    `
+    INSERT INTO users (
+      id,
+      email,
+      password_hash,
+      email_verified,
+      phone_verified
+    )
+    VALUES (
+      $1,$2,$3,TRUE,TRUE
+    )
+    `,
+    [
+      id,
+      email,
+      hash,
+    ],
+  );
+
+  await testDb.query(
+    `
+    INSERT INTO registration_profile (
+      user_id,
+      first_name,
+      last_name,
+      country,
+      created_at,
+      updated_at
+    )
+    VALUES (
+      $1,'Test','User','US',NOW(),NOW()
+    )
+    `,
+    [id],
+  );
+
+  return {
+    id,
+    email,
+    password,
+  };
+}
+
+module.exports = {
+  createTestUser,
+};
+
+================================================================================
+FILE: apps/api/test/parity/device-parity.integration.test.js
+================================================================================
+
+const request =
+  require("supertest");
+const {
+  buildApp,
+} = require("../../src/index");
+const {
+  resetTestDatabase,
+  closeTestDatabase,
+  testDb,
+} = require("../helpers/test-db");
+const {
+  createTestUser,
+} = require("../helpers/test-users");
+
+describe(
+  "mobile/web device parity",
+  () => {
+    const app =
+      buildApp();
+
+    beforeEach(
+      resetTestDatabase,
+    );
+
+    afterAll(
+      closeTestDatabase,
+    );
+
+    test(
+      "mobile-created device appears in web reader",
+      async () => {
+        const user =
+          await createTestUser();
+
+        const token =
+          await createAccessTokenForTestUser(
+            user.id,
+          );
+
+        const registration =
+          await request(app)
+            .post(
+              "/api/v1/devices/register-mobile",
+            )
+            .set(
+              "Authorization",
+              `Bearer ${token}`,
+            )
+            .send({
+              displayName:
+                "Parity Phone",
+              platform:
+                "android",
+              ownershipType:
+                "PERSONAL",
+              ownershipConfirmed:
+                true,
+              saveAsDraft:
+                true,
+              autoDetected: {
+                installationId:
+                  "installation-1",
+                deviceFingerprint:
+                  "fingerprint-1",
+              },
+            });
+
+        expect(
+          registration.status,
+        ).toBe(201);
+
+        const list =
+          await request(app)
+            .get(
+              "/api/v1/devices",
+            )
+            .set(
+              "Authorization",
+              `Bearer ${token}`,
+            );
+
+        expect(
+          list.status,
+        ).toBe(200);
+
+        const reflected =
+          list.body.find(
+            (item) =>
+              item.id ===
+              registration.body.id,
+          );
+
+        expect(
+          reflected,
+        ).toBeDefined();
+
+        expect(
+          reflected
+            .registrationMetadata,
+        ).toBeDefined();
+      },
+    );
+
+    test(
+      "device identifiers are masked",
+      async () => {
+        const user =
+          await createTestUser();
+
+        const token =
+          await createAccessTokenForTestUser(
+            user.id,
+          );
+
+        const result =
+          await testDb.query(
+            `
+            INSERT INTO devices (
+              id,
+              user_id,
+              unique_device_id,
+              display_name,
+              platform,
+              registration_status
+            )
+            VALUES (
+              'device-1',
+              $1,
+              'ISC-D-TEST',
+              'Test Phone',
+              'android',
+              'VERIFIED'
+            )
+            RETURNING id
+            `,
+            [user.id],
+          );
+
+        const response =
+          await request(app)
+            .get(
+              `/api/v1/devices/${result.rows[0].id}`,
+            )
+            .set(
+              "Authorization",
+              `Bearer ${token}`,
+            );
+
+        expect(
+          response.status,
+        ).toBe(200);
+
+        expect(
+          response.body
+            .registrationMetadata
+            .serialNumberMasked,
+        ).not.toMatch(
+          /^[A-Z0-9]{6,}$/,
+        );
+      },
+    );
+  },
+);
+
+================================================================================
+FILE: apps/api/test/parity/ownership-parity.integration.test.js
+================================================================================
+
+const request =
+  require("supertest");
+const {
+  buildApp,
+} = require("../../src/index");
+const {
+  resetTestDatabase,
+  closeTestDatabase,
+  testDb,
+} = require("../helpers/test-db");
+const {
+  createTestUser,
+} = require("../helpers/test-users");
+const {
+  randomUUID,
+} = require("crypto");
+
+describe(
+  "ownership parity",
+  () => {
+    const app =
+      buildApp();
+
+    beforeEach(
+      resetTestDatabase,
+    );
+
+    afterAll(
+      closeTestDatabase,
+    );
+
+    test(
+      "PENDING_REVIEW document remains pending on web reader",
+      async () => {
+        const user =
+          await createTestUser();
+
+        const token =
+          await createAccessTokenForTestUser(
+            user.id,
+          );
+
+        const deviceId =
+          randomUUID();
+
+        await testDb.query(
+          `
+          INSERT INTO devices (
+            id,
+            user_id,
+            unique_device_id,
+            display_name,
+            platform,
+            registration_status
+          )
+          VALUES (
+            $1,$2,$3,$4,$5,$6
+          )
+          `,
+          [
+            deviceId,
+            user.id,
+            "ISC-D-TEST",
+            "Test Device",
+            "ios",
+            "UNDER_REVIEW",
+          ],
+        );
+
+        const documentId =
+          randomUUID();
+
+        await testDb.query(
+          `
+          INSERT INTO ownership_documents (
+            id,
+            user_id,
+            device_id,
+            document_type,
+            source_type,
+            original_name,
+            mime_type,
+            object_storage_key,
+            sha256_hash,
+            extraction_status,
+            verification_status
+          )
+          VALUES (
+            $1,$2,$3,
+            'RECEIPT',
+            'DOCUMENT_PICKER',
+            'receipt.pdf',
+            'application/pdf',
+            'private/key',
+            'hash-value',
+            'EXTRACTED',
+            'PENDING_REVIEW'
+          )
+          `,
+          [
+            documentId,
+            user.id,
+            deviceId,
+          ],
+        );
+
+        await testDb.query(
+          `
+          INSERT INTO ownership_document_metadata (
+            document_id,
+            user_confirmed,
+            extraction_confidence
+          )
+          VALUES (
+            $1,
+            TRUE,
+            0.85
+          )
+          `,
+          [documentId],
+        );
+
+        const response =
+          await request(app)
+            .get(
+              `/api/v1/devices/${deviceId}/ownership-documents`,
+            )
+            .set(
+              "Authorization",
+              `Bearer ${token}`,
+            );
+
+        expect(
+          response.status,
+        ).toBe(200);
+
+        expect(
+          response.body[0]
+            .verificationStatus,
+        ).toBe(
+          "PENDING_REVIEW",
+        );
+      },
+    );
+
+    test(
+      "another user cannot read ownership records",
+      async () => {
+        const owner =
+          await createTestUser();
+
+        const outsider =
+          await createTestUser();
+
+        const outsiderToken =
+          await createAccessTokenForTestUser(
+            outsider.id,
+          );
+
+        const deviceId =
+          randomUUID();
+
+        await testDb.query(
+          `
+          INSERT INTO devices (
+            id,
+            user_id,
+            unique_device_id,
+            display_name,
+            platform,
+            registration_status
+          )
+          VALUES (
+            $1,$2,$3,$4,$5,$6
+          )
+          `,
+          [
+            deviceId,
+            owner.id,
+            "ISC-D-OWNER",
+            "Owner Device",
+            "android",
+            "VERIFIED",
+          ],
+        );
+
+        const response =
+          await request(app)
+            .get(
+              `/api/v1/devices/${deviceId}/ownership-documents`,
+            )
+            .set(
+              "Authorization",
+              `Bearer ${outsiderToken}`,
+            );
+
+        expect(
+          [403, 404],
+        ).toContain(
+          response.status,
+        );
+      },
+    );
+  },
+);
+
+================================================================================
+FILE: apps/api/test/parity/profile-parity.integration.test.js
+================================================================================
+
+const request =
+  require("supertest");
+const {
+  buildApp,
+} = require("../../src/index");
+const {
+  resetTestDatabase,
+  closeTestDatabase,
+} = require("../helpers/test-db");
+const {
+  createTestUser,
+} = require("../helpers/test-users");
+
+describe(
+  "profile parity",
+  () => {
+    const app =
+      buildApp();
+
+    beforeEach(
+      resetTestDatabase,
+    );
+
+    afterAll(
+      closeTestDatabase,
+    );
+
+    test(
+      "mobile profile updates are reflected by web reader",
+      async () => {
+        const user =
+          await createTestUser();
+
+        const token =
+          await createAccessTokenForTestUser(
+            user.id,
+          );
+
+        const update =
+          await request(app)
+            .patch(
+              "/api/v1/account/registration-profile",
+            )
+            .set(
+              "Authorization",
+              `Bearer ${token}`,
+            )
+            .send({
+              city:
+                "Bowie",
+              stateOrProvince:
+                "Maryland",
+              preferredLanguage:
+                "English",
+              timeZone:
+                "America/New_York",
+            });
+
+        expect(
+          update.status,
+        ).toBe(200);
+
+        const read =
+          await request(app)
+            .get(
+              "/api/v1/account/registration-profile",
+            )
+            .set(
+              "Authorization",
+              `Bearer ${token}`,
+            );
+
+        expect(
+          read.status,
+        ).toBe(200);
+
+        expect(
+          read.body.city,
+        ).toBe("Bowie");
+
+        expect(
+          read.body
+            .stateOrProvince,
+        ).toBe("Maryland");
+      },
+    );
+  },
+);
+
+================================================================================
+FILE: apps/api/test/database/document-verification-trigger.test.js
+================================================================================
+
+const {
+  resetTestDatabase,
+  closeTestDatabase,
+  testDb,
+} = require("../helpers/test-db");
+const {
+  createTestUser,
+} = require("../helpers/test-users");
+const {
+  randomUUID,
+} = require("crypto");
+
+describe(
+  "ownership verification database constraints",
+  () => {
+    beforeEach(
+      resetTestDatabase,
+    );
+
+    afterAll(
+      closeTestDatabase,
+    );
+
+    test(
+      "cannot mark document VERIFIED without reviewer and reviewed_at",
+      async () => {
+        const user =
+          await createTestUser();
+
+        const deviceId =
+          randomUUID();
+
+        await testDb.query(
+          `
+          INSERT INTO devices (
+            id,
+            user_id,
+            unique_device_id,
+            display_name,
+            platform,
+            registration_status
+          )
+          VALUES (
+            $1,$2,$3,$4,$5,$6
+          )
+          `,
+          [
+            deviceId,
+            user.id,
+            "ISC-D-TRIGGER",
+            "Trigger Device",
+            "android",
+            "UNDER_REVIEW",
+          ],
+        );
+
+        await expect(
+          testDb.query(
+            `
+            INSERT INTO ownership_documents (
+              id,
+              user_id,
+              device_id,
+              document_type,
+              source_type,
+              original_name,
+              mime_type,
+              object_storage_key,
+              sha256_hash,
+              extraction_status,
+              verification_status
+            )
+            VALUES (
+              $1,$2,$3,
+              'RECEIPT',
+              'DOCUMENT_PICKER',
+              'receipt.pdf',
+              'application/pdf',
+              'private/key',
+              'hash',
+              'EXTRACTED',
+              'VERIFIED'
+            )
+            `,
+            [
+              randomUUID(),
+              user.id,
+              deviceId,
+            ],
+          ),
+        ).rejects.toThrow(
+          /require reviewed_at/i,
+        );
+      },
+    );
+  },
+);
+
+================================================================================
+FILE: apps/api/test/parity/offline-jobs.integration.test.js
+================================================================================
+
+const request =
+  require("supertest");
+const {
+  buildApp,
+} = require("../../src/index");
+const {
+  resetTestDatabase,
+  closeTestDatabase,
+} = require("../helpers/test-db");
+const {
+  createTestUser,
+} = require("../helpers/test-users");
+
+describe(
+  "offline replay endpoints",
+  () => {
+    const app =
+      buildApp();
+
+    beforeEach(
+      resetTestDatabase,
+    );
+
+    afterAll(
+      closeTestDatabase,
+    );
+
+    test(
+      "mobile audit event is idempotent",
+      async () => {
+        const user =
+          await createTestUser();
+
+        const token =
+          await createAccessTokenForTestUser(
+            user.id,
+          );
+
+        const payload = {
+          action:
+            "OFFLINE_TEST_EVENT",
+          deviceId:
+            null,
+          metadata: {
+            source:
+              "offline-queue",
+          },
+          occurredAt:
+            new Date().toISOString(),
+          sourceEventId:
+            "event-123",
+        };
+
+        const first =
+          await request(app)
+            .post(
+              "/api/v1/mobile-audit-events",
+            )
+            .set(
+              "Authorization",
+              `Bearer ${token}`,
+            )
+            .send(payload);
+
+        const second =
+          await request(app)
+            .post(
+              "/api/v1/mobile-audit-events",
+            )
+            .set(
+              "Authorization",
+              `Bearer ${token}`,
+            )
+            .send(payload);
+
+        expect(
+          first.status,
+        ).toBe(201);
+
+        expect(
+          second.status,
+        ).toBe(200);
+
+        expect(
+          second.body.duplicate,
+        ).toBe(true);
+      },
+    );
+  },
+);
+
+================================================================================
+PACK 6 TEST CHECKLIST
+================================================================================
+
+CONTRACTS
+---------
+[ ] Shared contracts build.
+[ ] API response matches contract.
+[ ] Web and mobile import the same types.
+
+DEVICES
+-------
+[ ] Mobile-created device appears on web.
+[ ] registrationMetadata appears.
+[ ] Masked identifiers never expose raw values.
+[ ] Cross-account read is blocked.
+
+OWNERSHIP
+---------
+[ ] Uploaded document appears on web.
+[ ] OCR confirmation remains PENDING_REVIEW.
+[ ] VERIFIED requires reviewer.
+[ ] Download URL is owner-scoped.
+[ ] Download is audited.
+
+PROFILE
+-------
+[ ] Mobile profile updates appear on web.
+[ ] Verification flags remain read-only.
+
+OFFLINE
+-------
+[ ] Location replay works.
+[ ] Backup chunk replay works.
+[ ] Audit replay works.
+[ ] Audit replay is idempotent.
+[ ] Failed jobs back off.
+[ ] Jobs stop after maximum attempts.
+
+DATABASE
+--------
+[ ] Constraints apply.
+[ ] Triggers apply.
+[ ] Views return expected rows.
+[ ] Indexes exist.
+[ ] Test database guard works.
+
+================================================================================
+FINAL RESULT
+================================================================================
+
+After Packs 4–6:
+
+- Mobile supports device/profile/ownership parity.
+- Offline location, backup, and audit queues are implemented.
+- Device heartbeat is active only while app is foregrounded.
+- PostgreSQL enforces ownership verification rules.
+- Ownership documents cannot become VERIFIED without review metadata.
+- Web/mobile/API contracts are tested end to end.
+- Cross-account ownership access is blocked.
+- Mobile replay endpoints are idempotent.
+- Runtime environment mismatches can be detected.
+================================================================================

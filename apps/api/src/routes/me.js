@@ -29,6 +29,7 @@ router.get('/me/entitlements', requireAuth, async (req, res) => {
       id: user.id,
       email: user.email,
       fullName: user.full_name,
+      role: user.role || 'user',
     },
     plan: {
       id: normalizedPlan,

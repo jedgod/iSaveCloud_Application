@@ -8,13 +8,44 @@ function createNextConfig(phase: string): NextConfig {
   return {
   devIndicators: {
     buildActivity: false,
+    buildActivityPosition: 'bottom-right',
   },
   distDir: isDevServer
-    ? 'node_modules/.cache/next-runtime-dev'
+    ? `node_modules/.cache/next-runtime-dev-${process.pid}`
     : 'node_modules/.cache/next-runtime',
   outputFileTracingRoot: path.join(__dirname, '../../'),
   async headers() {
+    const scriptSource = isDevServer
+      ? "script-src 'self' 'unsafe-inline' 'unsafe-eval';"
+      : "script-src 'self' 'unsafe-inline';";
+
     return [
+      {
+        source: '/:path*',
+        headers: [
+          {
+            key: 'X-Content-Type-Options',
+            value: 'nosniff',
+          },
+          {
+            key: 'X-Frame-Options',
+            value: 'DENY',
+          },
+          {
+            key: 'Referrer-Policy',
+            value: 'strict-origin-when-cross-origin',
+          },
+          {
+            key: 'Permissions-Policy',
+            value: 'camera=(), microphone=(), geolocation=()',
+          },
+          {
+            key: 'Content-Security-Policy',
+            value:
+              `default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data: blob: https:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; ${scriptSource} connect-src 'self' https: wss:;`,
+          },
+        ],
+      },
       {
         source: '/api/auth/:path*',
         headers: [

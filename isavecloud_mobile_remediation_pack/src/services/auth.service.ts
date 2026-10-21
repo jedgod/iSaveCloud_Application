@@ -1,0 +1,3 @@
+import {z} from 'zod';import {apiRequest} from './api/client';import {SessionSchema} from '@/types/auth';import {tokenVault} from '@/security/tokenVault';
+export async function login(email:string,password:string){const s=await apiRequest('/v1/auth/login',{method:'POST',authenticated:false,body:{email,password},schema:SessionSchema});await tokenVault.save(s)}
+export async function logout(){const s=await tokenVault.load();try{if(s)await apiRequest('/v1/auth/logout',{method:'POST',body:{sessionId:s.sessionId,refreshToken:s.refreshToken},schema:z.undefined(),retryAfterRefresh:false})}finally{await tokenVault.clear()}}

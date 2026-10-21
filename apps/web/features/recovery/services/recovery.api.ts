@@ -1,4 +1,9 @@
-import {buildLiveApiUrl, liveRequest} from '@/lib/live-api-client';
+import {
+  buildLiveApiUrl,
+  buildLiveEventStreamUrl,
+  getCurrentUserId,
+  liveRequest,
+} from '@/lib/live-api-client';
 import {emitModuleSync} from '@/lib/module-sync-bus';
 
 export const recoveryApi = {
@@ -55,6 +60,11 @@ export const recoveryApi = {
 
   listCaseLocations: (caseId: string) =>
     liveRequest<any[]>(`/recovery/cases/${caseId}/locations`),
+
+  locationStreamUrl: () =>
+    buildLiveEventStreamUrl('/devices/location/stream', {
+      userId: getCurrentUserId(),
+    }),
 
   activateLostMode: async (
     caseId: string,

@@ -1,6 +1,8 @@
 const express = require('express');
+const {requireAuth} = require('../middleware/auth');
 
 const router = express.Router();
+router.use(requireAuth);
 
 const IMAGE_MIME_TYPES = new Set([
   'image/png',

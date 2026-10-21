@@ -1,0 +1,1 @@
+import {z} from 'zod';import {apiRequest} from '@/services/api/client';export const EntitlementsSchema=z.object({plan:z.enum(['free','basic','pro','enterprise']),active:z.boolean(),expiresAt:z.string().datetime().nullable(),permissions:z.array(z.string())});export const fetchEntitlements=()=>apiRequest('/v1/billing/entitlements',{schema:EntitlementsSchema});

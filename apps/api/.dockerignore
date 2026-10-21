@@ -1,0 +1,9 @@
+secrets/
+storage/
+node_modules/
+.git/
+*.log
+npm-debug.log*
+.env
+.env.*
+!.env.example

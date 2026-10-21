@@ -469,6 +469,7 @@ model SecureShareEvent {
 
 model SecureFile {
   id          String            @id @default(cuid())
+  userId      String            @default("local-user")
   name        String
   folder      String
   mimeType    String
@@ -488,10 +489,13 @@ model SecureFile {
   updatedAt   DateTime          @updatedAt
 
   activities  FileActivityLog[]
+
+  @@index([userId, status, updatedAt])
 }
 
 model FileActivityLog {
   id        String      @id @default(cuid())
+  userId    String      @default("local-user")
   fileId    String?
   actorName String
   action    String
@@ -502,6 +506,8 @@ model FileActivityLog {
   createdAt DateTime    @default(now())
 
   file      SecureFile? @relation(fields: [fileId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
 }
 
 model User {
@@ -514,4 +520,75 @@ model User {
   createdAt       DateTime         @default(now())
 
   @@map("users")
+}
+
+model BackupStorageLedger {
+  userId           String    @id @map("user_id")
+  usedBytes        BigInt    @default(0) @map("used_bytes")
+  reservedBytes    BigInt    @default(0) @map("reserved_bytes")
+  fileCount        Int       @default(0) @map("file_count")
+  snapshotCount    Int       @default(0) @map("snapshot_count")
+  lastCalculatedAt DateTime? @map("last_calculated_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @default(now()) @map("updated_at")
+
+  @@map("backup_storage_ledgers")
+}
+
+model StorageReservation {
+  id          String    @id
+  userId      String    @map("user_id")
+  backupId    String    @map("backup_id")
+  bytes       BigInt
+  status      String    @default("ACTIVE")
+  expiresAt   DateTime  @map("expires_at")
+  committedAt DateTime? @map("committed_at")
+  releasedAt  DateTime? @map("released_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @default(now()) @map("updated_at")
+
+  @@index([userId, status])
+  @@index([backupId])
+  @@map("storage_reservations")
+}
+
+model BackupFile {
+  id                  String   @id
+  backupId            String   @map("backup_id")
+  userId              String   @map("user_id")
+  relativePath        String   @map("relative_path")
+  mimeType            String   @map("mime_type")
+  sizeBytes           BigInt   @map("size_bytes")
+  plaintextSizeBytes  BigInt?  @map("plaintext_size_bytes")
+  encryptedSizeBytes  BigInt?  @map("encrypted_size_bytes")
+  plaintextHash       String   @map("plaintext_hash")
+  ciphertextHash      String   @map("ciphertext_hash")
+  encryptionFormat    String?  @map("encryption_format")
+  encryptionChunkSize Int?     @map("encryption_chunk_size")
+  noncePrefixBase64   String?  @map("nonce_prefix_base64")
+  encryptionIv        String?  @map("encryption_iv")
+  encryptionTag       String?  @map("encryption_tag")
+  objectKey           String   @unique @map("object_key")
+  status              String   @default("PENDING")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @default(now()) @map("updated_at")
+
+  @@index([backupId, status])
+  @@map("backup_files")
+}
+
+model BackupPolicy {
+  userId                String   @map("user_id")
+  deviceId              String   @map("device_id")
+  enabled               Boolean  @default(true)
+  schedule              String   @default("0 2 * * *")
+  wifiOnly              Boolean  @default(true) @map("wifi_only")
+  chargingOnly          Boolean  @default(false) @map("charging_only")
+  minimumBatteryPercent Int      @default(20) @map("minimum_battery_percent")
+  selectedFolders       Json     @default("[]") @map("selected_folders")
+  retentionDays         Int      @default(30) @map("retention_days")
+  updatedAt             DateTime @default(now()) @map("updated_at")
+
+  @@id([userId, deviceId])
+  @@map("backup_policies")
 }

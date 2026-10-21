@@ -1,12 +1,35 @@
 const { Router } = require('express');
 const crypto = require('crypto');
 const EventEmitter = require('events');
+const fs = require('fs');
+const path = require('path');
+const multer = require('multer');
 const { pool } = require('../db');
 const { resolveUserId } = require('../lib/request-user');
-const { verifyAccessToken } = require('../middleware/auth');
+const { maskIdentifier } = require('../lib/identifier-mask');
+const { requireAuth, verifyAccessToken } = require('../middleware/auth');
+const { publishUserEvent } = require('./events');
+const {
+  ensureOwnershipDocumentSchema,
+  insertVerificationEvent,
+  persistIdentifierEvidence,
+  persistOwnershipDocument,
+  registrationStatusForEvidence,
+} = require('../services/ownership-documents');
 
 const router = Router();
+router.use(requireAuth);
 let compatibilityEnsured = false;
+const mobileProofDirectory = path.resolve(process.cwd(), 'storage', 'device-registration-proofs');
+fs.mkdirSync(mobileProofDirectory, { recursive: true });
+const mobileProofUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, callback) => callback(null, mobileProofDirectory),
+    filename: (_req, file, callback) => callback(null, `${crypto.randomUUID()}${path.extname(file.originalname).toLowerCase()}`),
+  }),
+  limits: { fileSize: 15 * 1024 * 1024, files: 5 },
+  fileFilter: (_req, file, callback) => callback(null, file.mimetype.startsWith('image/') || file.mimetype === 'application/pdf'),
+});
 
 // In-memory pub/sub for SSE location updates
 const locationEmitter = new EventEmitter();
@@ -15,19 +38,94 @@ locationEmitter.setMaxListeners(500);
 const DEVICE_TYPES = new Set(['PHONE', 'TABLET', 'LAPTOP', 'DESKTOP', 'OTHER']);
 const COMMAND_TYPES = new Set([
   'SYNC_NOW',
+  'LOCATE_DEVICE',
+  'REMOTE_LOCATE',
   'REMOTE_LOCK',
+  'LOCK_DEVICE',
   'PREVENT_WIPE',
   'ALLOW_WIPE',
   'GENERATE_REPORT',
+  'GENERATE_RECOVERY_CASE',
   'ENABLE_MONITORING',
   'DISABLE_MONITORING',
   'LOST_MODE',
+  'PLAY_ALARM',
+  'REMOTE_WIPE',
+  'BACKUP_DEVICE',
+  'NOTIFY_CONTACTS',
   'REVOKE_DEVICE',
 ]);
 const COMMAND_STATUSES = new Set(['QUEUED', 'SENT', 'ACKNOWLEDGED', 'RUNNING', 'COMPLETED', 'FAILED', 'EXPIRED']);
+const BLOCKED_SAME_DEVICE_COMMANDS = new Set([
+  'LOCK_DEVICE',
+  'REMOTE_LOCK',
+  'LOST_MODE',
+  'PLAY_ALARM',
+  'REMOTE_LOCATE',
+  'LOCATE_DEVICE',
+  'REMOTE_WIPE',
+]);
+const SECURITY_EVENT_TYPES = new Set([
+  'SIM_CHANGED',
+  'NETWORK_CHANGED',
+  'TAMPER_DETECTED',
+  'BATTERY_LOW',
+  'LOCATION_UPDATED',
+  'BACKUP_COMPLETED',
+  'DEVICE_REGISTERED',
+  'ROOT_DETECTED',
+  'AGENT_DISABLED',
+]);
 
 function getUserId(req) {
+  if (req.auth?.userId) {
+    return String(req.auth.userId);
+  }
   return resolveUserId(req);
+}
+
+function matchesVerificationCode(providedCode, expectedCode) {
+  const provided = Buffer.from(String(providedCode || ''), 'utf8');
+  const expected = Buffer.from(String(expectedCode || ''), 'utf8');
+  return (
+    provided.length > 0 &&
+    provided.length === expected.length &&
+    crypto.timingSafeEqual(provided, expected)
+  );
+}
+
+function requireConfiguredVerificationCode(req, res, envName, providedCode) {
+  const expectedCode = String(process.env[envName] || '').trim();
+  if (!expectedCode) {
+    res.status(503).json({ error: `${envName} is not configured` });
+    return false;
+  }
+  if (!matchesVerificationCode(providedCode, expectedCode)) {
+    res.status(403).json({ error: 'Invalid verification code' });
+    return false;
+  }
+  return true;
+}
+
+function getCurrentDeviceId(req) {
+  const fromBody = String(req.body?.currentDeviceId || '').trim();
+  if (fromBody) return fromBody;
+  return String(typeof req.header === 'function' ? req.header('x-current-device-id') : req.headers?.['x-current-device-id'] || '').trim();
+}
+
+function isBlockedSameDeviceCommand({ commandType, currentDeviceId, targetDeviceId }) {
+  return (
+    Boolean(currentDeviceId)
+    && String(currentDeviceId) === String(targetDeviceId)
+    && BLOCKED_SAME_DEVICE_COMMANDS.has(commandType)
+  );
+}
+
+function sendSameDeviceBlocked(res) {
+  res.status(403).json({
+    error: 'COMMAND_BLOCKED_SAME_DEVICE',
+    message: 'Remote security commands cannot be executed against the same mobile device.',
+  });
 }
 
 function normalizePlanId(planId) {
@@ -110,6 +208,36 @@ function protectIdentifierForDemo(value) {
   return text ? Buffer.from(text, 'utf8').toString('base64') : null;
 }
 
+function encryptRestrictedIdentifier(value) {
+  const text = emptyToNull(value);
+  if (!text) return null;
+  const secret = process.env.DEVICE_IDENTIFIER_ENCRYPTION_KEY || process.env.JWT_SECRET;
+  if (!secret) throw new Error('DEVICE_IDENTIFIER_ENCRYPTION_KEY is required');
+  const key = crypto.createHash('sha256').update(secret).digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
+  return [iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), encrypted.toString('base64url')].join('.');
+}
+
+function decryptRestrictedIdentifier(value) {
+  const parts = String(value || '').split('.');
+  if (parts.length !== 3) return null;
+  const secret = process.env.DEVICE_IDENTIFIER_ENCRYPTION_KEY || process.env.JWT_SECRET;
+  if (!secret) return null;
+  try {
+    const key = crypto.createHash('sha256').update(secret).digest();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(parts[0], 'base64url'));
+    decipher.setAuthTag(Buffer.from(parts[1], 'base64url'));
+    return Buffer.concat([
+      decipher.update(Buffer.from(parts[2], 'base64url')),
+      decipher.final(),
+    ]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
 function normalizeCatalogDevice(row) {
   if (!row) return null;
   return {
@@ -126,6 +254,7 @@ function normalizeCatalogDevice(row) {
 }
 
 function mapDevice(row) {
+  const metadata = row.registration_metadata || {};
   return {
     id: row.id,
     userId: row.userId,
@@ -142,6 +271,26 @@ function mapDevice(row) {
     osVersion: row.os_version || undefined,
     storageCapacity: row.storage_capacity || undefined,
     color: row.color || undefined,
+    registrationMetadata: {
+      registrationStatus: metadata.registrationStatus || 'DRAFT',
+      ownershipScore: metadata.ownershipScore == null ? null : Number(metadata.ownershipScore),
+      ownershipType: metadata.ownershipType || null,
+      purchaseDate: metadata.purchaseDate || null,
+      purchaseCountry: metadata.purchaseCountry || null,
+      carrier: metadata.carrier || null,
+      deviceColor: metadata.deviceColor || row.color || null,
+      purchasedCapacity: metadata.purchasedCapacity || row.storage_capacity || null,
+      serialNumberMasked: maskIdentifier(
+        row.serialNumber || decryptRestrictedIdentifier(metadata.serialNumberEncrypted),
+      ),
+      imei1Masked: maskIdentifier(row.imei || decryptRestrictedIdentifier(metadata.imei1Encrypted)),
+      imei2Masked: maskIdentifier(decryptRestrictedIdentifier(metadata.imei2Encrypted)),
+      eidMasked: maskIdentifier(decryptRestrictedIdentifier(metadata.eidEncrypted)),
+      iccidMasked: maskIdentifier(decryptRestrictedIdentifier(metadata.iccidEncrypted)),
+      ownershipVerifiedAt: metadata.ownershipVerifiedAt || null,
+      registrationCertificateAvailable: Boolean(metadata.registrationCertificateAvailable),
+    },
+    secureDeviceId: `ISC-${String(row.id).replace(/-/g, '').slice(-8).toUpperCase()}`,
     deviceImageUrl: row.device_image_url || undefined,
     customImageUrl: row.custom_image_url || undefined,
     trustStatus: row.trust_status || undefined,
@@ -293,6 +442,54 @@ async function ensureLocateSchema(client) {
   `);
 }
 
+async function ensureDeviceSecurityEventSchema(client) {
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS device_security_events (
+      id TEXT PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "deviceId" TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+      event_type TEXT NOT NULL,
+      severity TEXT NOT NULL DEFAULT 'INFO',
+      metadata JSONB,
+      "createdAt" TIMESTAMP NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  await client.query(`
+    CREATE INDEX IF NOT EXISTS idx_device_security_events_device_time
+      ON device_security_events("deviceId", "createdAt" DESC)
+  `);
+
+  await client.query(`
+    CREATE INDEX IF NOT EXISTS idx_device_security_events_user_time
+      ON device_security_events("userId", "createdAt" DESC)
+  `);
+}
+
+async function ensureDeviceStorageEventSchema(client) {
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS device_storage_events (
+      id TEXT PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "deviceId" TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+      data_type TEXT NOT NULL,
+      size_bytes BIGINT NOT NULL DEFAULT 0,
+      metadata JSONB DEFAULT '{}',
+      "createdAt" TIMESTAMP NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  await client.query(`
+    CREATE INDEX IF NOT EXISTS idx_device_storage_events_device_time
+      ON device_storage_events("deviceId", "createdAt" DESC)
+  `);
+
+  await client.query(`
+    CREATE INDEX IF NOT EXISTS idx_device_storage_events_user_time
+      ON device_storage_events("userId", "createdAt" DESC)
+  `);
+}
+
 async function ensureMoreActionsSchema(client) {
   await client.query(`
     CREATE TABLE IF NOT EXISTS ownership_proofs (
@@ -349,6 +546,7 @@ async function ensureLockSchema(client) {
 async function ensureCompatibility(client) {
   if (compatibilityEnsured) return;
   await client.query('DROP TRIGGER IF EXISTS devices_set_updated_at ON devices');
+  await client.query("ALTER TABLE devices ADD COLUMN IF NOT EXISTS registration_metadata JSONB NOT NULL DEFAULT '{}'::jsonb");
   compatibilityEnsured = true;
 }
 
@@ -470,7 +668,11 @@ router.post('/devices', async (req, res) => {
   const color = emptyToNull(req.body?.color);
   const deviceImageUrl = emptyToNull(req.body?.deviceImageUrl);
   const customImageUrl = emptyToNull(req.body?.customImageUrl);
-  const trustStatus = emptyToNull(req.body?.trustStatus) || 'pending';
+  const isIosAutoManual = registrationSource === 'ios_auto_manual';
+  const receiptUrl = emptyToNull(req.body?.receiptUrl);
+  const ownershipConfirmed = req.body?.ownershipConfirmed === true;
+  // Trust is assigned only by a verified server-side enrollment workflow.
+  const trustStatus = 'pending';
 
   if (!name) {
     res.status(400).json({ error: 'Device name is required' });
@@ -482,8 +684,24 @@ router.post('/devices', async (req, res) => {
     return;
   }
 
+  if (isIosAutoManual && !ownershipConfirmed) {
+    res.status(400).json({ error: 'Device ownership confirmation is required' });
+    return;
+  }
+
+  if (isIosAutoManual && !serialNumber && !imei && !receiptUrl) {
+    res.status(400).json({ error: 'Provide a serial number, IMEI, or purchase receipt' });
+    return;
+  }
+
+  if (imei && !/^\d{15}$/.test(imei)) {
+    res.status(400).json({ error: 'IMEI must contain exactly 15 digits' });
+    return;
+  }
+
   const client = await pool.connect();
   try {
+    await ensureCompatibility(client);
     await client.query('BEGIN');
     const userId = getUserId(req);
     const planHint = await ensureUserForDeviceRegistration(client, req, userId);
@@ -511,14 +729,14 @@ router.post('/devices', async (req, res) => {
           "storageTotalGb", registration_source, brand, model_number,
           serial_number_encrypted, imei_encrypted, imei_hash, os_family,
           os_version, storage_capacity, color, device_image_url, custom_image_url,
-          trust_status, "updatedAt"
+          trust_status, registration_metadata, "updatedAt"
         )
         VALUES (
           $1, $2, $3, $4, $5, $6, $7,
           $8, $9, $10, $11,
           $12, $13, $14, $15,
           $16, $17, $18, $19, $20,
-          $21, NOW()
+          $21, $22::jsonb, NOW()
         )
         RETURNING *
       `,
@@ -544,6 +762,41 @@ router.post('/devices', async (req, res) => {
         deviceImageUrl,
         customImageUrl,
         trustStatus,
+        JSON.stringify({
+          platform: isIosAutoManual ? 'ios' : null,
+          modelIdentifier: emptyToNull(req.body?.modelNumber),
+          vendorIdentifierProtected: protectIdentifierForDemo(req.body?.vendorIdentifier),
+          vendorIdentifierHash: hashIdentifier(req.body?.vendorIdentifier),
+          installationId: emptyToNull(req.body?.installationId),
+          appVersion: emptyToNull(req.body?.appVersion),
+          buildNumber: emptyToNull(req.body?.buildNumber),
+          language: emptyToNull(req.body?.language),
+          region: emptyToNull(req.body?.region),
+          timeZone: emptyToNull(req.body?.timeZone),
+          deviceFingerprint: emptyToNull(req.body?.deviceFingerprint),
+          detectedAt: emptyToNull(req.body?.detectedAt),
+          imei2Protected: protectIdentifierForDemo(req.body?.imei2),
+          imei2Hash: hashIdentifier(req.body?.imei2),
+          eidProtected: protectIdentifierForDemo(req.body?.eid),
+          eidHash: hashIdentifier(req.body?.eid),
+          iccidProtected: protectIdentifierForDemo(req.body?.iccid),
+          iccidHash: hashIdentifier(req.body?.iccid),
+          carrier: emptyToNull(req.body?.carrier),
+          purchaseDate: emptyToNull(req.body?.purchaseDate),
+          purchaseCountry: emptyToNull(req.body?.purchaseCountry),
+          purchasedCapacity: emptyToNull(req.body?.purchasedCapacity),
+          appleCare: emptyToNull(req.body?.appleCare),
+          purchasePrice: emptyToNull(req.body?.purchasePrice),
+          notes: emptyToNull(req.body?.notes),
+          ownershipProof: {
+            receiptUrl,
+            invoiceUrl: emptyToNull(req.body?.invoiceUrl),
+            warrantyCardUrl: emptyToNull(req.body?.warrantyCardUrl),
+            devicePhotoUrl: emptyToNull(req.body?.devicePhotoUrl),
+          },
+          ownershipConfirmed,
+          registeredAt: new Date().toISOString(),
+        }),
       ]
     );
 
@@ -563,6 +816,226 @@ router.post('/devices', async (req, res) => {
     client.release();
   }
 });
+
+router.post(
+  '/devices/register-mobile',
+  mobileProofUpload.fields([
+    { name: 'receipt', maxCount: 1 },
+    { name: 'invoice', maxCount: 1 },
+    { name: 'warranty', maxCount: 1 },
+    { name: 'devicePhoto', maxCount: 1 },
+    { name: 'deviceBoxPhoto', maxCount: 1 },
+  ]),
+  async (req, res) => {
+    let metadata;
+    try {
+      metadata = JSON.parse(String(req.body?.metadata || '{}'));
+    } catch {
+      res.status(400).json({ error: 'Registration metadata must be valid JSON' });
+      return;
+    }
+
+    const platform = String(metadata.platform || metadata.osFamily || '').toLowerCase();
+    if (!platform.includes('ios') && !platform.includes('android')) {
+      res.status(400).json({ error: 'Platform must be Android or iOS' });
+      return;
+    }
+    if (metadata.ownershipConfirmed !== true) {
+      res.status(400).json({ error: 'Device ownership confirmation is required' });
+      return;
+    }
+
+    const files = req.files || {};
+    const firstFile = name => Array.isArray(files[name]) ? files[name][0] : null;
+    const proofPaths = {
+      receipt: firstFile('receipt')?.path || null,
+      invoice: firstFile('invoice')?.path || null,
+      warranty: firstFile('warranty')?.path || null,
+      devicePhoto: firstFile('devicePhoto')?.path || null,
+      deviceBoxPhoto: firstFile('deviceBoxPhoto')?.path || null,
+    };
+    const hasIdentifierProof = [metadata.serialNumber, metadata.imei, metadata.imei2].some(value => emptyToNull(value));
+    const hasDocumentProof = Boolean(proofPaths.receipt || proofPaths.invoice || proofPaths.warranty || proofPaths.deviceBoxPhoto);
+    const hasProof = hasIdentifierProof || hasDocumentProof;
+    const registrationStatus = registrationStatusForEvidence({hasEvidence: hasProof});
+    const installationId = emptyToNull(metadata.installationId);
+    const fingerprint = emptyToNull(metadata.deviceFingerprint);
+    const deviceId = createId();
+    const registeredAt = new Date().toISOString();
+    const deviceType = String(metadata.deviceType || 'PHONE').toUpperCase();
+
+    if (!DEVICE_TYPES.has(deviceType)) {
+      res.status(400).json({ error: 'Invalid device type' });
+      return;
+    }
+
+    const client = await pool.connect();
+    try {
+      await ensureCompatibility(client);
+      await client.query('BEGIN');
+      await ensureOwnershipDocumentSchema(client);
+      const userId = getUserId(req);
+      const planHint = await ensureUserForDeviceRegistration(client, req, userId);
+      const userLimits = await loadUserLimits(client, userId, planHint);
+
+      const duplicate = await client.query(
+        `SELECT id FROM devices WHERE "userId" = $1 AND (
+          ($2::text IS NOT NULL AND registration_metadata->>'installationId' = $2) OR
+          ($3::text IS NOT NULL AND registration_metadata->>'deviceFingerprint' = $3)
+        ) LIMIT 1`,
+        [userId, installationId, fingerprint],
+      );
+      if (duplicate.rowCount > 0) {
+        await client.query('ROLLBACK');
+        res.status(409).json({ error: 'This mobile installation is already registered', deviceId: duplicate.rows[0].id });
+        return;
+      }
+
+      if (userLimits.maxDevices != null) {
+        const count = await client.query('SELECT COUNT(*)::int AS count FROM devices WHERE "userId" = $1', [userId]);
+        if (Number(count.rows[0]?.count || 0) >= userLimits.maxDevices) {
+          await client.query('ROLLBACK');
+          res.status(402).json({ error: 'Device limit reached', upgradeRequired: true, currentPlan: userLimits.planId });
+          return;
+        }
+      }
+
+      const registrationMetadata = {
+        platform: platform.includes('ios') ? 'ios' : 'android',
+        manufacturer: emptyToNull(metadata.manufacturer),
+        modelIdentifier: emptyToNull(metadata.modelNumber),
+        apiLevel: metadata.apiLevel == null ? null : Number(metadata.apiLevel),
+        vendorIdentifierEncrypted: encryptRestrictedIdentifier(metadata.vendorIdentifier),
+        installationId,
+        deviceFingerprint: fingerprint,
+        appIdentifier: emptyToNull(metadata.appIdentifier),
+        appVersion: emptyToNull(metadata.appVersion),
+        buildNumber: emptyToNull(metadata.buildNumber),
+        language: emptyToNull(metadata.language),
+        region: emptyToNull(metadata.region),
+        timeZone: emptyToNull(metadata.timeZone),
+        batteryLevel: metadata.batteryLevel ?? null,
+        batteryState: emptyToNull(metadata.batteryState),
+        isCharging: metadata.isCharging ?? null,
+        totalStorageBytes: metadata.totalStorageBytes ?? null,
+        availableStorageBytes: metadata.availableStorageBytes ?? null,
+        networkType: emptyToNull(metadata.networkType),
+        isInternetConnected: metadata.isInternetConnected ?? null,
+        notificationsEnabled: metadata.notificationsEnabled === true,
+        pushTokenEncrypted: encryptRestrictedIdentifier(metadata.pushToken),
+        serialNumberEncrypted: encryptRestrictedIdentifier(metadata.serialNumber),
+        imei1Encrypted: encryptRestrictedIdentifier(metadata.imei),
+        imei2Encrypted: encryptRestrictedIdentifier(metadata.imei2),
+        eidEncrypted: encryptRestrictedIdentifier(metadata.eid),
+        iccidEncrypted: encryptRestrictedIdentifier(metadata.iccid),
+        carrier: emptyToNull(metadata.carrier),
+        purchaseDate: emptyToNull(metadata.purchaseDate),
+        purchaseCountry: emptyToNull(metadata.purchaseCountry),
+        deviceColor: emptyToNull(metadata.color),
+        purchasedCapacity: emptyToNull(metadata.purchasedCapacity),
+        notes: emptyToNull(metadata.notes),
+        ownershipDocumentCount: Array.isArray(metadata.ownershipDocuments) ? metadata.ownershipDocuments.length : 0,
+        registrationStatus,
+        ownershipScore: null,
+        ownershipType: emptyToNull(metadata.ownershipType),
+        ownershipVerifiedAt: null,
+        registrationCertificateAvailable: false,
+        ownershipConfirmed: true,
+        detectedAt: emptyToNull(metadata.detectedAt),
+        registeredAt,
+      };
+
+      const created = await client.query(
+        `INSERT INTO devices (
+          id, "userId", name, type, model, "serialNumber", imei, "storageTotalGb",
+          registration_source, brand, model_number, serial_number_encrypted,
+          imei_encrypted, imei_hash, os_family, os_version, storage_capacity,
+          color, device_image_url, trust_status, registration_metadata, "updatedAt"
+        ) VALUES (
+          $1, $2, $3, $4, $5, NULL, NULL, $6,
+          'mobile_auto_manual', $7, $8, $9, $10, $11, $12, $13, $14,
+          $15, $16, $17, $18::jsonb, NOW()
+        ) RETURNING *`,
+        [
+          deviceId, userId, String(metadata.deviceName || 'My Device').trim(), deviceType,
+          emptyToNull(metadata.model), Number.parseInt(metadata.purchasedCapacity || metadata.storageCapacity, 10) || 128,
+          emptyToNull(metadata.brand), emptyToNull(metadata.modelNumber),
+          encryptRestrictedIdentifier(metadata.serialNumber), encryptRestrictedIdentifier(metadata.imei),
+          hashIdentifier(metadata.imei), emptyToNull(metadata.osFamily), emptyToNull(metadata.osVersion),
+          emptyToNull(metadata.purchasedCapacity || metadata.storageCapacity), emptyToNull(metadata.color),
+          emptyToNull(metadata.deviceImageUrl), 'pending_verification',
+          JSON.stringify(registrationMetadata),
+        ],
+      );
+
+      const ownershipDrafts = Array.isArray(metadata.ownershipDocuments) ? metadata.ownershipDocuments : [];
+      await insertVerificationEvent(client, {
+        deviceId,
+        eventType: 'DEVICE_REGISTRATION_STARTED',
+        userId,
+      });
+      await persistIdentifierEvidence(client, {
+        deviceId,
+        identifiers: {
+          EID: metadata.eid,
+          ICCID: metadata.iccid,
+          IMEI_1: metadata.imei,
+          IMEI_2: metadata.imei2,
+          SERIAL_NUMBER: metadata.serialNumber,
+        },
+        userId,
+      });
+      const ownershipFiles = [
+        {file: firstFile('receipt'), type: 'PURCHASE_RECEIPT'},
+        {file: firstFile('invoice'), type: 'INVOICE'},
+        {file: firstFile('warranty'), type: 'WARRANTY_CARD'},
+        {file: firstFile('deviceBoxPhoto'), type: 'DEVICE_BOX'},
+        {file: firstFile('devicePhoto'), type: 'DEVICE_PHOTO'},
+      ].filter(item => item.file);
+      for (const item of ownershipFiles) {
+        const draft = ownershipDrafts.find(value => value?.type === item.type);
+        await persistOwnershipDocument(client, {
+          deviceId,
+          document: {
+            metadata: draft?.metadata || {},
+            skipConfirmation: !draft,
+            source: draft?.source || 'FILES',
+            type: item.type,
+          },
+          file: item.file,
+          userId,
+          deviceIdentifiers: [metadata.serialNumber, metadata.imei, metadata.imei2],
+        });
+      }
+
+      await insertAuditLog(client, {
+        userId,
+        deviceId,
+        action: 'MOBILE_DEVICE_REGISTERED',
+        metadata: { platform: registrationMetadata.platform, registrationStatus, hasProof },
+      });
+      await client.query('COMMIT');
+      publishUserEvent(userId, 'device.created', {deviceId});
+      res.status(201).json({
+        ...mapDevice(created.rows[0]),
+        uniqueDeviceId: `ISC-D-${new Date().toISOString().slice(0, 7).replace('-', '')}-${deviceId.replace(/-/g, '').slice(-6).toUpperCase()}`,
+        displayName: created.rows[0].name,
+        registrationStatus,
+        registeredAt,
+      });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      res.status(error.statusCode || 500).json({ error: error.message || 'Unable to register mobile device' });
+    } finally {
+      for (const fileList of Object.values(req.files || {})) {
+        for (const file of fileList) {
+          if (file.path && fs.existsSync(file.path)) fs.unlinkSync(file.path);
+        }
+      }
+      client.release();
+    }
+  },
+);
 
 router.patch('/devices/:deviceId/rename', async (req, res) => {
   const nextName = String(req.body?.name || '').trim();
@@ -665,6 +1138,13 @@ router.post('/devices/:deviceId/lock', async (req, res) => {
     if (!device) {
       await client.query('ROLLBACK');
       res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+
+    const currentDeviceId = getCurrentDeviceId(req);
+    if (isBlockedSameDeviceCommand({ commandType: 'REMOTE_LOCK', currentDeviceId, targetDeviceId: device.id })) {
+      await client.query('ROLLBACK');
+      sendSameDeviceBlocked(res);
       return;
     }
 
@@ -1023,6 +1503,9 @@ router.post('/devices/:deviceId/wipe', async (req, res) => {
     res.status(400).json({ error: 'verificationCode is required' });
     return;
   }
+  if (!requireConfiguredVerificationCode(req, res, 'DEVICE_WIPE_VERIFICATION_CODE', verificationCode)) {
+    return;
+  }
 
   const client = await pool.connect();
   try {
@@ -1182,6 +1665,9 @@ router.delete('/devices/:deviceId/delete-permanently', async (req, res) => {
     res.status(400).json({ error: 'verificationCode is required' });
     return;
   }
+  if (!requireConfiguredVerificationCode(req, res, 'DEVICE_DELETE_VERIFICATION_CODE', verificationCode)) {
+    return;
+  }
 
   const client = await pool.connect();
   try {
@@ -1268,6 +1754,13 @@ router.post('/devices/:deviceId/locate', async (req, res) => {
     if (!device) {
       await client.query('ROLLBACK');
       res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+
+    const currentDeviceId = getCurrentDeviceId(req);
+    if (isBlockedSameDeviceCommand({ commandType: 'LOCATE_DEVICE', currentDeviceId, targetDeviceId: device.id })) {
+      await client.query('ROLLBACK');
+      sendSameDeviceBlocked(res);
       return;
     }
 
@@ -1680,8 +2173,370 @@ router.post('/device-agent/location-heartbeat', async (req, res) => {
   }
 });
 
+async function queueProtectionCommand(req, res, { command, action, reason, payload = {} }) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const device = await loadDevice(client, req.params.deviceId, getUserId(req));
+    if (!device) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Device not found' });
+    }
+
+    const queued = await enqueueDeviceCommand(client, {
+      userId: device.userId,
+      deviceId: device.id,
+      command,
+      reason,
+      payload: { source: 'PROTECTION_CENTER', ...payload },
+    });
+    await insertAuditLog(client, {
+      userId: device.userId,
+      deviceId: device.id,
+      commandId: queued.id,
+      action,
+      metadata: { source: 'PROTECTION_CENTER', ...payload },
+    });
+    await client.query('COMMIT');
+    return res.status(202).json({ ok: true, command: mapCommand(queued) });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    return res.status(500).json({ error: error.message || 'Unable to queue protection command' });
+  } finally {
+    client.release();
+  }
+}
+
+router.post('/devices/:deviceId/security-scan', (req, res) =>
+  queueProtectionCommand(req, res, {
+    command: 'SECURITY_SCAN',
+    action: 'DEVICE_SECURITY_SCAN_QUEUED',
+    reason: 'Security scan requested from Protection Center',
+    payload: { scanMode: String(req.body?.scanMode || 'FULL').toUpperCase() },
+  })
+);
+
+router.post('/devices/:deviceId/update-os', (req, res) =>
+  queueProtectionCommand(req, res, {
+    command: 'UPDATE_OS',
+    action: 'DEVICE_OS_UPDATE_QUEUED',
+    reason: 'Operating-system update requested from Protection Center',
+    payload: { installMode: String(req.body?.installMode || 'WHEN_READY').toUpperCase() },
+  })
+);
+
+router.post('/mobile/location/heartbeat', async (req, res) => {
+  const deviceId = String(req.body?.deviceId || '').trim();
+  const lat = Number(req.body?.latitude ?? req.body?.lat);
+  const lng = Number(req.body?.longitude ?? req.body?.lng);
+
+  if (!deviceId || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+    res.status(400).json({ error: 'deviceId, latitude, and longitude are required' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await ensureCompatibility(client);
+    await ensureLocateSchema(client);
+    await client.query('BEGIN');
+
+    const userId = getUserId(req);
+    const device = await loadDevice(client, deviceId, userId);
+    if (!device) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+
+    const inserted = await client.query(
+      `
+        INSERT INTO device_locations (
+          id, "userId", "deviceId", lat, lng, address, accuracy,
+          battery, "networkType", source, "recordedAt"
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'MOBILE_REALTIME', NOW())
+        RETURNING *
+      `,
+      [
+        createId(),
+        userId,
+        device.id,
+        lat,
+        lng,
+        req.body?.address ? String(req.body.address) : null,
+        typeof req.body?.accuracy === 'number' ? req.body.accuracy : null,
+        typeof req.body?.battery === 'number' ? req.body.battery : null,
+        req.body?.networkType ? String(req.body.networkType) : null,
+      ]
+    );
+
+    await client.query(
+      `
+        UPDATE devices
+        SET status = 'ONLINE',
+            "lastSyncAt" = NOW()
+        WHERE id = $1
+      `,
+      [device.id]
+    );
+
+    await insertAuditLog(client, {
+      userId,
+      deviceId: device.id,
+      action: 'MOBILE_LOCATION_HEARTBEAT_RECEIVED',
+      metadata: {
+        lat,
+        lng,
+        accuracy: req.body?.accuracy ?? null,
+      },
+    });
+
+    await client.query('COMMIT');
+
+    locationEmitter.emit('location', {
+      deviceId: device.id,
+      userId,
+      lat,
+      lng,
+      updatedAt: new Date().toISOString(),
+    });
+
+    res.status(201).json({
+      ok: true,
+      location: mapLocation(inserted.rows[0]),
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    res.status(500).json({ error: error.message || 'Unable to ingest mobile location heartbeat' });
+  } finally {
+    client.release();
+  }
+});
+
+router.post('/device-agent/sim-change', async (req, res) => {
+  const deviceId = String(req.body?.deviceId || '').trim();
+  if (!deviceId) {
+    res.status(400).json({ error: 'deviceId is required' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await ensureCompatibility(client);
+    await ensureDeviceSecurityEventSchema(client);
+    await client.query('BEGIN');
+
+    const userId = getUserId(req);
+    const device = await loadDevice(client, deviceId, userId);
+    if (!device) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+
+    const metadata = {
+      oldSim: req.body?.oldSim ?? null,
+      newSim: req.body?.newSim ?? null,
+      carrier: req.body?.carrier ?? null,
+      phoneNumber: req.body?.phoneNumber ?? null,
+      detectedAt: new Date().toISOString(),
+    };
+
+    const inserted = await client.query(
+      `
+        INSERT INTO device_security_events (
+          id,
+          "userId",
+          "deviceId",
+          event_type,
+          severity,
+          metadata,
+          "createdAt"
+        )
+        VALUES ($1, $2, $3, 'SIM_CHANGED', 'HIGH', $4::jsonb, NOW())
+        RETURNING *
+      `,
+      [createId(), userId, device.id, JSON.stringify(metadata)]
+    );
+
+    await insertAuditLog(client, {
+      userId,
+      deviceId: device.id,
+      action: 'DEVICE_SIM_CHANGED',
+      severity: 'HIGH',
+      metadata,
+    });
+
+    await client.query('COMMIT');
+    res.status(201).json({ ok: true, event: inserted.rows[0] });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    res.status(500).json({ error: error.message || 'Unable to record SIM change event' });
+  } finally {
+    client.release();
+  }
+});
+
+router.post('/device-agent/security-event', async (req, res) => {
+  const deviceId = String(req.body?.deviceId || '').trim();
+  const eventType = String(req.body?.eventType || '').trim().toUpperCase();
+  if (!deviceId || !SECURITY_EVENT_TYPES.has(eventType)) {
+    res.status(400).json({ error: 'deviceId and a valid eventType are required' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await ensureCompatibility(client);
+    await ensureDeviceSecurityEventSchema(client);
+    await client.query('BEGIN');
+
+    const userId = getUserId(req);
+    const device = await loadDevice(client, deviceId, userId);
+    if (!device) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+
+    const severity = eventType === 'NETWORK_CHANGED' ? 'INFO' : 'HIGH';
+    const metadata = {
+      ...(req.body?.metadata && typeof req.body.metadata === 'object' ? req.body.metadata : {}),
+      detectedAt: new Date().toISOString(),
+    };
+
+    const inserted = await client.query(
+      `
+        INSERT INTO device_security_events (
+          id,
+          "userId",
+          "deviceId",
+          event_type,
+          severity,
+          metadata,
+          "createdAt"
+        )
+        VALUES ($1, $2, $3, $4, $5, $6::jsonb, NOW())
+        RETURNING *
+      `,
+      [createId(), userId, device.id, eventType, severity, JSON.stringify(metadata)]
+    );
+
+    await insertAuditLog(client, {
+      userId,
+      deviceId: device.id,
+      action: `DEVICE_${eventType}`,
+      severity,
+      metadata,
+    });
+
+    await client.query('COMMIT');
+    res.status(201).json({ ok: true, event: inserted.rows[0] });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    res.status(500).json({ error: error.message || 'Unable to record device security event' });
+  } finally {
+    client.release();
+  }
+});
+
+router.post('/mobile/devices/:deviceId/store-data', async (req, res) => {
+  const currentDeviceId = getCurrentDeviceId(req);
+  const deviceId = String(req.params.deviceId || '').trim();
+
+  if (!currentDeviceId || currentDeviceId !== deviceId) {
+    res.status(403).json({
+      error: 'INVALID_SOURCE_DEVICE',
+      message: 'A mobile device can only upload its own local data here.',
+    });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await ensureCompatibility(client);
+    await ensureDeviceSecurityEventSchema(client);
+    await ensureDeviceStorageEventSchema(client);
+    await client.query('BEGIN');
+
+    const userId = getUserId(req);
+    const device = await loadDevice(client, deviceId, userId);
+    if (!device) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+
+    const dataType = String(req.body?.dataType || 'MOBILE_STATUS_SNAPSHOT').trim().toUpperCase();
+    const sizeBytes = Number.isFinite(Number(req.body?.sizeBytes)) ? Math.max(0, Number(req.body.sizeBytes)) : 0;
+    const metadata = req.body?.metadata && typeof req.body.metadata === 'object' ? req.body.metadata : {};
+
+    const storageEvent = await client.query(
+      `
+        INSERT INTO device_storage_events (
+          id,
+          "userId",
+          "deviceId",
+          data_type,
+          size_bytes,
+          metadata,
+          "createdAt"
+        )
+        VALUES ($1, $2, $3, $4, $5, $6::jsonb, NOW())
+        RETURNING *
+      `,
+      [createId(), userId, device.id, dataType, sizeBytes, JSON.stringify(metadata)]
+    );
+
+    const securityMetadata = {
+      dataType,
+      sizeBytes,
+      source: metadata.source || 'iSaveCloud Mobile',
+      detectedAt: new Date().toISOString(),
+    };
+
+    await client.query(
+      `
+        INSERT INTO device_security_events (
+          id,
+          "userId",
+          "deviceId",
+          event_type,
+          severity,
+          metadata,
+          "createdAt"
+        )
+        VALUES ($1, $2, $3, 'BACKUP_COMPLETED', 'INFO', $4::jsonb, NOW())
+      `,
+      [createId(), userId, device.id, JSON.stringify(securityMetadata)]
+    );
+
+    await insertAuditLog(client, {
+      userId,
+      deviceId: device.id,
+      action: 'DEVICE_DATA_STORED',
+      severity: 'INFO',
+      metadata: securityMetadata,
+    });
+
+    await client.query('COMMIT');
+    res.status(201).json({
+      ok: true,
+      storageEvent: storageEvent.rows[0],
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    res.status(500).json({ error: error.message || 'Unable to store mobile device data' });
+  } finally {
+    client.release();
+  }
+});
+
 router.post('/devices/:deviceId/commands', async (req, res) => {
-  const commandType = String(req.body?.command || '').trim().toUpperCase();
+  return res.status(410).json({error:'Legacy command issuance is disabled. Use the verified secure-command route.'});
+  /* istanbul ignore next -- retained temporarily for migration reference */
+  const commandType = String(req.body?.commandType || req.body?.command || '').trim().toUpperCase();
   const reason = String(req.body?.reason || '').trim() || null;
 
   if (!COMMAND_TYPES.has(commandType)) {
@@ -1699,6 +2554,13 @@ router.post('/devices/:deviceId/commands', async (req, res) => {
       return;
     }
 
+    const currentDeviceId = getCurrentDeviceId(req);
+    if (isBlockedSameDeviceCommand({ commandType, currentDeviceId, targetDeviceId: device.id })) {
+      await client.query('ROLLBACK');
+      sendSameDeviceBlocked(res);
+      return;
+    }
+
     const commandId = createId();
     const issued = await client.query(
       `
@@ -1709,7 +2571,7 @@ router.post('/devices/:deviceId/commands', async (req, res) => {
       [commandId, device.userId, device.id, commandType, reason, JSON.stringify(req.body?.payload || {})]
     );
 
-    if (commandType === 'REMOTE_LOCK' || commandType === 'LOST_MODE') {
+    if (commandType === 'REMOTE_LOCK' || commandType === 'LOCK_DEVICE' || commandType === 'LOST_MODE') {
       await client.query(`UPDATE devices SET status = 'LOCKED' WHERE id = $1`, [device.id]);
     }
     if (commandType === 'ENABLE_MONITORING') {
@@ -1761,6 +2623,50 @@ router.get('/devices/:deviceId/audit-logs', async (req, res) => {
     }
   } catch (error) {
     res.status(500).json({ error: error.message || 'Unable to load audit logs' });
+  }
+});
+
+router.get('/devices/:deviceId/security-events', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await ensureDeviceSecurityEventSchema(client);
+    const device = await loadDevice(client, req.params.deviceId, getUserId(req));
+    if (!device) {
+      res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+
+    const result = await client.query(
+      'SELECT * FROM device_security_events WHERE "deviceId" = $1 ORDER BY "createdAt" DESC LIMIT 100',
+      [device.id]
+    );
+    res.json(result.rows);
+  } catch (error) {
+    res.status(500).json({ error: error.message || 'Unable to load security events' });
+  } finally {
+    client.release();
+  }
+});
+
+router.get('/devices/:deviceId/storage-events', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await ensureDeviceStorageEventSchema(client);
+    const device = await loadDevice(client, req.params.deviceId, getUserId(req));
+    if (!device) {
+      res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+
+    const result = await client.query(
+      'SELECT * FROM device_storage_events WHERE "deviceId" = $1 ORDER BY "createdAt" DESC LIMIT 100',
+      [device.id]
+    );
+    res.json(result.rows);
+  } catch (error) {
+    res.status(500).json({ error: error.message || 'Unable to load storage events' });
+  } finally {
+    client.release();
   }
 });
 
@@ -1953,6 +2859,8 @@ router.get('/devices/location/stream', async (req, res) => {
 });
 
 router.post('/device-agent/command-status', async (req, res) => {
+  return res.status(410).json({error:'Unsigned command status updates are disabled.'});
+  /* istanbul ignore next -- retained temporarily for migration reference */
   const commandId = String(req.body?.commandId || '').trim();
   const status = String(req.body?.status || '').trim().toUpperCase();
 
@@ -2005,6 +2913,8 @@ router.post('/device-agent/command-status', async (req, res) => {
 });
 
 router.post('/device-agent/lock-status', async (req, res) => {
+  return res.status(410).json({error:'Unsigned lock status updates are disabled.'});
+  /* istanbul ignore next -- retained temporarily for migration reference */
   const commandId = String(req.body?.commandId || '').trim();
   const status = String(req.body?.status || '').trim().toUpperCase();
 

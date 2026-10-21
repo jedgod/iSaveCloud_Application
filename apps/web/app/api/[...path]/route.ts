@@ -15,7 +15,7 @@ async function proxy(request: NextRequest, path: string[], method: string) {
   const authorizationHeader =
     request.headers.get('authorization') ||
     (cookieAccessToken ? `Bearer ${cookieAccessToken}` : '');
-  const forwardedUserId = request.headers.get('x-user-id') || '';
+  const idempotencyKey = request.headers.get('idempotency-key') || '';
 
   for (const base of bases) {
     const target = `${base.replace(/\/$/, '')}/${pathPart}`;
@@ -31,8 +31,8 @@ async function proxy(request: NextRequest, path: string[], method: string) {
         outboundHeaders.authorization = authorizationHeader;
       }
 
-      if (forwardedUserId) {
-        outboundHeaders['x-user-id'] = forwardedUserId;
+      if (idempotencyKey) {
+        outboundHeaders['idempotency-key'] = idempotencyKey;
       }
 
       const response = await fetch(target, {
@@ -82,7 +82,7 @@ async function proxy(request: NextRequest, path: string[], method: string) {
   }
 
   return NextResponse.json(
-    {error: lastError || 'Proxy failed', targets: bases},
+    {error: lastError || 'Proxy failed'},
     {status: 502},
   );
 }

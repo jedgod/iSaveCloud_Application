@@ -1,0 +1,110 @@
+iSaveCloud — Verified MFA Production Integration Summary
+=========================================================
+
+STATUS
+------
+The MFA production hardening has been integrated and verified against a live PostgreSQL database.
+
+VERIFIED POSTGRESQL IMPLEMENTATION
+----------------------------------
+- Dedicated 'isavecloud_test' database created.
+- Production 'isavecloud' database protected from destructive tests.
+- Test runner refuses to run unless DATABASE_URL contains "test".
+- Migration: db/migrations/20260801_mfa_hardening.sql
+- Migration command: npm run migrate:mfa-hardening
+- Migration verified via information_schema.
+
+IMPLEMENTED COMPONENTS
+----------------------
+1. mfa-crypto.js
+   - AES-256-GCM encryption
+   - Versioned keys (MFA_ENCRYPTION_KEY_V{n})
+   - Automatic key rotation
+
+2. mfa-store.js
+   - SELECT ... FOR UPDATE challenge locking
+   - Atomic recovery-code consumption
+   - Challenge invalidation on re-login
+   - Cleanup helpers
+
+3. recent-auth.js
+   - Step-up authentication
+   - auth_sessions timestamps
+   - Protects disable/regenerate endpoints
+
+4. mfa.js
+   - Fully transactional verification
+   - BEGIN / COMMIT / ROLLBACK
+   - Replay protection
+
+5. auth.js
+   - Invalidates previous MFA challenges
+   - Password reset preserves MFA
+   - Audit events
+   - Session revocation
+
+6. Cleanup Job
+   src/jobs/mfa-challenge-cleanup.js
+   Command: npm run mfa:cleanup
+
+7. index.js
+   - Refactored into buildApp() and start()
+   - Supports Supertest without double-binding ports
+
+INTEGRATION TESTS
+-----------------
+Frameworks:
+- Jest
+- Supertest
+
+Verified:
+- Correct MFA login
+- Invalid TOTP
+- Expired challenge
+- Consumed challenge
+- Attempt-limit lockout
+- Concurrent replay blocking
+- Recovery-code single use
+- Audit visibility
+- Safe status endpoint
+- Challenge invalidation on re-login
+- Password reset preserves MFA
+- Session revocation
+- Key rotation
+
+Result:
+13 / 13 tests passed.
+
+REAL ENVIRONMENT FIXES
+----------------------
+- Resolved otplib ESM dependency issues.
+- Prevented dotenv from overwriting test DATABASE_URL.
+
+NOT IMPLEMENTED
+---------------
+- Mobile UI for recent-authentication before disabling MFA or regenerating recovery codes.
+- Production scheduler for cleanup (cron/systemd/Kubernetes scheduler).
+
+DEPLOYMENT CHECKLIST
+--------------------
+[OK] Dedicated test database
+[OK] Migration applied
+[OK] Replay protection
+[OK] Transactional verification
+[OK] Recovery-code protection
+[OK] Cleanup job
+[OK] Audit events
+[OK] Live PostgreSQL verification
+[OK] Automated integration tests
+[OK] 13 tests passing
+
+NEXT WORK
+---------
+1. Mobile Security Settings UI
+2. Scheduled cleanup deployment
+3. WebAuthn / Passkeys
+4. Trusted-device approval
+5. Risk-based authentication
+6. Push-based MFA approval between trusted devices
+
+The MFA subsystem is production-oriented, transaction-safe, database-verified, and ready for deployment after operational scheduling and UI completion.

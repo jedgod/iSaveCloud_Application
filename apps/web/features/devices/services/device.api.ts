@@ -20,10 +20,13 @@ export const deviceApi = {
       method: 'DELETE',
     }),
 
-  command: (deviceId: string, payload: unknown) =>
+  command: (deviceId: string, payload: any) =>
     deviceRequest<any>(`/devices/${deviceId}/commands`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...payload,
+        commandType: payload?.commandType || payload?.command,
+      }),
     }),
 
   updateSettings: (deviceId: string, payload: unknown) =>
@@ -38,6 +41,10 @@ export const deviceApi = {
     deviceRequest<any[]>(`/devices/${deviceId}/audit-logs`),
   heartbeats: (deviceId: string) =>
     deviceRequest<any[]>(`/devices/${deviceId}/heartbeats`),
+  securityEvents: (deviceId: string) =>
+    deviceRequest<any[]>(`/devices/${deviceId}/security-events`),
+  storageEvents: (deviceId: string) =>
+    deviceRequest<any[]>(`/devices/${deviceId}/storage-events`),
 
   latestLocations: (userId: string) =>
     deviceRequest<

@@ -99,3 +99,11 @@ textarea {
 .leaflet-control-zoom a {
   color: #0f172a;
 }
+
+/* Hide Next.js development badge from the application interface. */
+[data-nextjs-toast],
+[data-next-badge-root],
+nextjs-portal {
+  display: none !important;
+}
+

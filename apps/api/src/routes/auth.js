@@ -1,12 +1,21 @@
 const { Router } = require('express');
 const crypto = require('crypto');
 const { pool } = require('../db');
-const { signAccessToken } = require('../middleware/auth');
+const { requireAuth, signAccessToken } = require('../middleware/auth');
 const { TRIAL_DAYS, addTrialDays, getTrialStatus } = require('../lib/trial-access');
+const mfaStore = require('../lib/mfa-store');
+const {markStepUp} = require('../lib/recent-auth');
+const riskEngine = require('../lib/risk-engine');
+const pushMfa = require('../lib/push-mfa');
 
 const router = Router();
-const DEMO_EMAIL = 'jwonder@isavecloud.com';
-const DEMO_PASSWORD = 'Etikese86';
+const DEMO_EMAIL = String(process.env.DEMO_EMAIL || '').trim().toLowerCase();
+const DEMO_PASSWORD = String(process.env.DEMO_PASSWORD || '');
+const DEMO_AUTH_ENABLED =
+  process.env.NODE_ENV !== 'production' &&
+  process.env.ENABLE_DEMO_AUTH === 'true' &&
+  DEMO_EMAIL.length > 3 &&
+  DEMO_PASSWORD.length >= 12;
 
 let cachedUsersColumns = null;
 let cachedUsersMeta = null;
@@ -21,6 +30,18 @@ function isValidEmail(email) {
 
 function createToken() {
   return crypto.randomBytes(32).toString('base64url');
+}
+
+function hashRefreshToken(token) {
+  const pepper=process.env.REFRESH_TOKEN_PEPPER||process.env.JWT_SECRET;
+  if(!pepper&&process.env.NODE_ENV==='production')throw new Error('REFRESH_TOKEN_PEPPER is required in production');
+  return crypto.createHmac('sha256',pepper||'isavecloud-local-refresh-pepper').update(String(token)).digest('hex');
+}
+
+async function ensureSessionSchema() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS auth_sessions (id TEXT PRIMARY KEY,"userId" TEXT NOT NULL,refresh_token_hash TEXT NOT NULL,refresh_token_family_id TEXT NOT NULL,refresh_token_version INTEGER NOT NULL DEFAULT 1,expires_at TIMESTAMP(3) NOT NULL,revoked_at TIMESTAMP(3),reuse_detected_at TIMESTAMP(3),user_agent TEXT,ip_address TEXT,last_used_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions("userId",revoked_at)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_auth_sessions_family ON auth_sessions(refresh_token_family_id)`);
 }
 
 async function getUsersColumns() {
@@ -132,6 +153,17 @@ async function ensureAuthColumns() {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      token TEXT UNIQUE NOT NULL,
+      expires_at TIMESTAMP NOT NULL,
+      used_at TIMESTAMP,
+      created_at TIMESTAMP DEFAULT now()
+    )
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS subscriptions (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
@@ -205,6 +237,22 @@ async function ensureAuthColumns() {
 
   if (!columns.has('card_on_file')) {
     statements.push('ALTER TABLE users ADD COLUMN card_on_file BOOLEAN DEFAULT false');
+  }
+
+  if (!columns.has('mobile_number')) {
+    statements.push('ALTER TABLE users ADD COLUMN mobile_number TEXT');
+  }
+
+  if (!columns.has('phone_verified')) {
+    statements.push('ALTER TABLE users ADD COLUMN phone_verified BOOLEAN DEFAULT false');
+  }
+
+  if (!columns.has('registration_profile')) {
+    statements.push("ALTER TABLE users ADD COLUMN registration_profile JSONB NOT NULL DEFAULT '{}'::jsonb");
+  }
+
+  if (!columns.has('legal_consents')) {
+    statements.push("ALTER TABLE users ADD COLUMN legal_consents JSONB NOT NULL DEFAULT '{}'::jsonb");
   }
 
   if (statements.length > 0) {
@@ -303,29 +351,36 @@ function resolvePlan(user) {
 }
 
 function isDemoLogin(email, password) {
-  return email === DEMO_EMAIL && password === DEMO_PASSWORD;
+  return DEMO_AUTH_ENABLED && email === DEMO_EMAIL && password === DEMO_PASSWORD;
 }
 
 function buildDemoUser(overrides = {}) {
+  const plan = ['free', 'basic', 'pro', 'enterprise'].includes(
+    String(process.env.DEMO_PLAN || '').toLowerCase(),
+  )
+    ? String(process.env.DEMO_PLAN).toLowerCase()
+    : 'free';
+  const tier = plan === 'enterprise' ? 'ENTERPRISE' : plan === 'pro' ? 'PRO' : plan === 'basic' ? 'BASIC' : 'FREE';
   return {
     ...overrides,
-    id: overrides.id || 'local-demo-user',
+    id: 'local-demo-user',
     user_id: overrides.user_id || overrides.userId || 'ISAVE-2026-DEMO',
     name: overrides.name || overrides.full_name || 'Jerry Wonder',
     full_name: overrides.full_name || overrides.name || 'Jerry Wonder',
     email: DEMO_EMAIL,
     role: overrides.role || 'user',
-    plan: overrides.plan || 'free',
-    plan_id: overrides.plan_id || 'free',
-    tier: overrides.tier || 'FREE',
-    plan_name: overrides.plan_name || 'Free',
+    plan,
+    plan_id: plan,
+    tier,
+    plan_name: plan.charAt(0).toUpperCase() + plan.slice(1),
     trial_started_at: overrides.trial_started_at || overrides.trial_start || new Date().toISOString(),
     trial_expires_at:
       overrides.trial_expires_at ||
       overrides.trial_end ||
       new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString(),
-    subscription_status: overrides.subscription_status || 'trialing',
-    card_on_file: overrides.card_on_file ?? false,
+    subscription_status: 'active',
+    card_on_file: true,
+    is_demo: true,
   };
 }
 
@@ -374,10 +429,88 @@ function toAuthResponse(user) {
   };
 }
 
+async function issueAuthResponse(user, req) {
+  await ensureSessionSchema();
+  const sessionId = crypto.randomUUID();
+  const refreshToken = createToken();
+  const familyId = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  await pool.query(`INSERT INTO auth_sessions(id,"userId",refresh_token_hash,refresh_token_family_id,expires_at,user_agent,ip_address) VALUES($1,$2,$3,$4,$5,$6,$7)`,[sessionId,String(user.id),hashRefreshToken(refreshToken),familyId,expiresAt,String(req.headers['user-agent']||''),req.ip||null]);
+  const base = toAuthResponse(user);
+  const accessToken = signAccessToken({sub:user.id,email:user.email,planId:resolvePlan(user),tier:normalizeTier(user),sid:sessionId,demo:Boolean(user.is_demo)});
+  return {...base,token:accessToken,accessToken,accessTokenExpiresAt:new Date(Date.now()+15*60*1000).toISOString(),refreshToken,refreshTokenExpiresAt:expiresAt.toISOString(),sessionId};
+}
+
+async function loadAuthUserById(userId) {
+  await ensureAuthColumns();
+  const usersColumns = await getUsersColumns();
+  const nameColumn = await getUserNameColumn();
+  const passwordColumn = await getPasswordColumn();
+
+  const roleSelect = usersColumns.has('role') ? 'u.role' : 'NULL::text AS role';
+  const emailVerifiedSelect = usersColumns.has('email_verified') ? 'u.email_verified' : 'true AS email_verified';
+  const planSelect = usersColumns.has('plan') ? "COALESCE(u.plan, 'free') AS plan" : "'free' AS plan";
+  const planIdSelect = usersColumns.has('plan_id') ? "COALESCE(u.plan_id, u.plan, 'free') AS plan_id" : "COALESCE(u.plan, 'free') AS plan_id";
+  const trialEndSelect = usersColumns.has('trial_end') ? 'u.trial_end' : 'NULL::timestamp AS trial_end';
+  const trialExpiresAtSelect = usersColumns.has('trial_expires_at') ? 'u.trial_expires_at' : 'NULL::timestamp AS trial_expires_at';
+  const trialStartedAtSelect = usersColumns.has('trial_started_at') ? 'u.trial_started_at' : 'NULL::timestamp AS trial_started_at';
+  const storageLimitSelect = usersColumns.has('storage_limit_gb') ? 'u.storage_limit_gb' : '3::int AS storage_limit_gb';
+  const maxDevicesSelect = usersColumns.has('max_devices') ? 'u.max_devices' : '1::int AS max_devices';
+  const subscriptionStatusSelect = usersColumns.has('subscription_status') ? "COALESCE(u.subscription_status, 'active') AS subscription_status" : "'active' AS subscription_status";
+
+  const result = await pool.query(
+    `
+      SELECT
+        u.id,
+        u.email,
+        u.${nameColumn} AS name,
+        ${roleSelect},
+        u.${passwordColumn} AS password_hash,
+        ${emailVerifiedSelect},
+        ${planSelect},
+        ${planIdSelect},
+        ${trialStartedAtSelect},
+        ${trialEndSelect},
+        ${trialExpiresAtSelect},
+        ${storageLimitSelect},
+        ${maxDevicesSelect},
+        ${subscriptionStatusSelect},
+        p.tier,
+        p.name AS plan_name,
+        p.storage_gb,
+        p.device_limit,
+        p.recovery_case_limit,
+        p.evidence_export_level
+      FROM users u
+      LEFT JOIN plans p ON p.id = COALESCE(u.plan_id, u.plan)
+      WHERE u.id::text = $1
+    `,
+    [String(userId)]
+  );
+
+  return result.rows[0] || null;
+}
+
 router.post('/auth/register', async (req, res) => {
   const email = normalizeEmail(req.body?.email);
-  const fullName = String(req.body?.fullName || req.body?.name || [req.body?.firstName, req.body?.lastName].filter(Boolean).join(' ')).trim();
+  const firstName = String(req.body?.firstName || '').trim();
+  const lastName = String(req.body?.lastName || '').trim();
+  const fullName = String(req.body?.fullName || req.body?.name || [firstName, lastName].filter(Boolean).join(' ')).trim();
   const password = String(req.body?.password || '');
+  const dateOfBirth = String(req.body?.dateOfBirth || '').trim();
+  const country = String(req.body?.country || '').trim();
+  const stateProvince = String(req.body?.stateProvince || '').trim();
+  const city = String(req.body?.city || '').trim();
+  const preferredLanguage = String(req.body?.preferredLanguage || '').trim();
+  const timeZone = String(req.body?.timeZone || '').trim();
+  const countryCode = String(req.body?.countryCode || '').trim();
+  const mobileNumber = String(req.body?.mobileNumber || '').trim();
+  const isExpandedRegistration = req.body?.registrationVersion === '2026-08';
+
+  if (isExpandedRegistration && (!firstName || !lastName)) {
+    res.status(400).json({error: 'First name and last name are required'});
+    return;
+  }
 
   if (!fullName || fullName.length < 2) {
     res.status(400).json({error: 'Name must be at least 2 characters long'});
@@ -389,8 +522,41 @@ router.post('/auth/register', async (req, res) => {
     return;
   }
 
-  if (password.length < 8) {
-    res.status(400).json({error: 'Password must be at least 8 characters long'});
+  if (isExpandedRegistration && (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth) || Number.isNaN(Date.parse(`${dateOfBirth}T00:00:00Z`)))) {
+    res.status(400).json({error: 'Enter a valid date of birth using YYYY-MM-DD'});
+    return;
+  }
+
+  if (isExpandedRegistration && ![country, stateProvince, city, preferredLanguage, timeZone].every(Boolean)) {
+    res.status(400).json({error: 'Country, state or province, city, preferred language, and time zone are required'});
+    return;
+  }
+
+  if (isExpandedRegistration && (!/^\+\d{1,4}$/.test(countryCode) || !/^\d{7,15}$/.test(mobileNumber))) {
+    res.status(400).json({error: 'Enter a valid country code and mobile number'});
+    return;
+  }
+
+  if (
+    (isExpandedRegistration && (
+      password.length < 12 ||
+      !/[A-Z]/.test(password) ||
+      !/[a-z]/.test(password) ||
+      !/[0-9]/.test(password) ||
+      !/[^A-Za-z0-9]/.test(password)
+    )) ||
+    (!isExpandedRegistration && password.length < 8)
+  ) {
+    res.status(400).json({
+      error: isExpandedRegistration
+        ? 'Password must be at least 12 characters and include uppercase, lowercase, number, and special characters'
+        : 'Password must be at least 8 characters long',
+    });
+    return;
+  }
+
+  if (isExpandedRegistration && (!req.body?.acceptTerms || !req.body?.acceptPrivacy || !req.body?.acceptRecoveryLimitations || !req.body?.consentEncryptedStorage)) {
+    res.status(400).json({error: 'All required privacy and legal consents must be accepted'});
     return;
   }
 
@@ -420,6 +586,31 @@ router.post('/auth/register', async (req, res) => {
     }
 
     const passwordHash = await hashPassword(password);
+    const acceptedAt = new Date().toISOString();
+    const registrationProfile = {
+      firstName,
+      middleName: String(req.body?.middleName || '').trim() || null,
+      lastName,
+      displayName: String(req.body?.displayName || '').trim() || null,
+      dateOfBirth,
+      gender: String(req.body?.gender || '').trim() || null,
+      country,
+      stateProvince,
+      city,
+      preferredLanguage,
+      timeZone,
+      countryCode,
+      secondaryEmail: normalizeEmail(req.body?.secondaryEmail) || null,
+      secondaryPhone: String(req.body?.secondaryPhone || '').trim() || null,
+      username: String(req.body?.username || '').trim() || null,
+    };
+    const legalConsents = {
+      terms: acceptedAt,
+      privacy: acceptedAt,
+      recoveryLimitations: acceptedAt,
+      encryptedStorage: acceptedAt,
+      productUpdates: req.body?.productUpdates === true ? acceptedAt : null,
+    };
 
     const insertColumns = ['email', nameColumn, passwordColumn];
     const insertValues = [email, fullName, passwordHash];
@@ -432,7 +623,7 @@ router.post('/auth/register', async (req, res) => {
     const trialStartedAt = new Date();
     const trialExpiresAt = addTrialDays(trialStartedAt);
 
-    for (const [column, value] of [
+    const accountValues = [
       ['name', fullName],
       ['full_name', fullName],
       ['email_verified', false],
@@ -446,7 +637,18 @@ router.post('/auth/register', async (req, res) => {
       ['max_devices', 1],
       ['subscription_status', 'trialing'],
       ['card_on_file', false],
-    ]) {
+    ];
+
+    if (isExpandedRegistration) {
+      accountValues.push(
+        ['mobile_number', `${countryCode}${mobileNumber}`],
+        ['phone_verified', false],
+        ['registration_profile', JSON.stringify(registrationProfile)],
+        ['legal_consents', JSON.stringify(legalConsents)]
+      );
+    }
+
+    for (const [column, value] of accountValues) {
       if (usersColumns.has(column) || column === 'full_name') {
         if (!insertColumns.includes(column)) {
           insertColumns.push(column);
@@ -547,6 +749,131 @@ router.get('/auth/verify-email', async (req, res) => {
   }
 });
 
+router.post('/auth/resend-verification', async (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  if (!isValidEmail(email)) {
+    res.status(400).json({ error: 'A valid email is required' });
+    return;
+  }
+
+  try {
+    await ensureAuthColumns();
+    const result = await pool.query('SELECT id, email_verified FROM users WHERE email = $1', [email]);
+    const user = result.rows[0];
+
+    if (!user || user.email_verified) {
+      res.json({ ok: true, message: 'If that account needs verification, a new link has been issued.' });
+      return;
+    }
+
+    const verificationToken = crypto.randomBytes(32).toString('hex');
+    const expiresAt = new Date();
+    expiresAt.setHours(expiresAt.getHours() + 24);
+
+    await pool.query(
+      `INSERT INTO email_verification_tokens (id, user_id, token, expires_at) VALUES ($1, $2, $3, $4)`,
+      [`evt_${crypto.randomUUID()}`, String(user.id), verificationToken, expiresAt]
+    );
+
+    const verificationUrl = `${process.env.PUBLIC_WEB_URL || process.env.WEB_URL || 'http://localhost:3800'}/verify-email?token=${verificationToken}`;
+
+    res.json({ ok: true, message: 'A new verification link was issued.', verificationUrl });
+  } catch (error) {
+    res.status(500).json({ error: error.message || 'Unable to resend verification link' });
+  }
+});
+
+router.post('/auth/forgot-password', async (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  const generic = { ok: true, message: 'If that email exists, a password-reset link has been sent.' };
+
+  if (!isValidEmail(email)) {
+    res.json(generic);
+    return;
+  }
+
+  try {
+    await ensureAuthColumns();
+    const result = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+    const user = result.rows[0];
+
+    if (!user) {
+      res.json(generic);
+      return;
+    }
+
+    const resetToken = crypto.randomBytes(32).toString('hex');
+    const expiresAt = new Date();
+    expiresAt.setMinutes(expiresAt.getMinutes() + 30);
+
+    await pool.query(
+      `INSERT INTO password_reset_tokens (id, user_id, token, expires_at) VALUES ($1, $2, $3, $4)`,
+      [`prt_${crypto.randomUUID()}`, String(user.id), resetToken, expiresAt]
+    );
+
+    const resetUrl = `${process.env.PUBLIC_WEB_URL || process.env.WEB_URL || 'http://localhost:3800'}/reset-password?token=${resetToken}`;
+
+    res.json(
+      process.env.NODE_ENV === 'production' ? generic : { ...generic, resetUrl }
+    );
+  } catch (error) {
+    res.status(500).json({ error: error.message || 'Unable to process password reset' });
+  }
+});
+
+router.post('/auth/reset-password', async (req, res) => {
+  const token = String(req.body?.token || '').trim();
+  const password = String(req.body?.password || '');
+
+  if (!token) {
+    res.status(400).json({ error: 'Reset token is required' });
+    return;
+  }
+
+  if (password.length < 8) {
+    res.status(400).json({ error: 'Password must be at least 8 characters long' });
+    return;
+  }
+
+  try {
+    await ensureAuthColumns();
+    const passwordColumn = await getPasswordColumn();
+    if (!passwordColumn) {
+      res.status(500).json({ error: 'Users table is missing a password column' });
+      return;
+    }
+
+    const result = await pool.query(
+      `SELECT * FROM password_reset_tokens WHERE token = $1 AND used_at IS NULL AND expires_at > now()`,
+      [token]
+    );
+
+    const record = result.rows[0];
+    if (!record) {
+      res.status(400).json({ error: 'Invalid or expired reset token' });
+      return;
+    }
+
+    const passwordHash = await hashPassword(password);
+
+    await pool.query(`UPDATE users SET ${passwordColumn} = $1 WHERE id::text = $2`, [passwordHash, String(record.user_id)]);
+    await pool.query(`UPDATE password_reset_tokens SET used_at = now() WHERE id = $1`, [record.id]);
+
+    try {
+      await ensureSessionSchema();
+      await pool.query(`UPDATE auth_sessions SET revoked_at = NOW() WHERE "userId" = $1 AND revoked_at IS NULL`, [String(record.user_id)]);
+    } catch {
+      // Session revocation is best-effort; the password change itself already succeeded.
+    }
+
+    await mfaStore.writeAuditEvent(pool, record.user_id, 'PASSWORD_RESET_COMPLETED', 'WARNING', {allSessionsRevoked: true});
+
+    res.json({ ok: true, message: 'Password updated. You can now sign in with your new password.' });
+  } catch (error) {
+    res.status(500).json({ error: error.message || 'Unable to reset password' });
+  }
+});
+
 router.post('/auth/login', async (req, res) => {
   const email = normalizeEmail(req.body?.email);
   const password = String(req.body?.password || '');
@@ -609,7 +936,7 @@ router.post('/auth/login', async (req, res) => {
 
     if (result.rowCount === 0) {
       if (isDemoLogin(email, password)) {
-        res.status(200).json(toAuthResponse(buildDemoUser()));
+        res.status(200).json({requiresMfa: false, ...await issueAuthResponse(buildDemoUser(), req)});
         return;
       }
 
@@ -637,7 +964,7 @@ router.post('/auth/login', async (req, res) => {
     const validPassword = await verifyPassword(password, user.password_hash);
     if (!validPassword) {
       if (isDemoLogin(email, password)) {
-        res.status(200).json(toAuthResponse(buildDemoUser(user)));
+        res.status(200).json({requiresMfa: false, ...await issueAuthResponse(buildDemoUser(user), req)});
         return;
       }
 
@@ -736,10 +1063,148 @@ router.post('/auth/login', async (req, res) => {
       user.evidence_export_level = 'Basic';
     }
 
-    res.status(200).json(toAuthResponse(user));
+    const deviceFingerprintHash = req.body?.deviceFingerprintHash
+      ? crypto.createHash('sha256').update(String(req.body.deviceFingerprintHash)).digest('hex')
+      : null;
+
+    const risk = await riskEngine.assessLoginRisk(pool, {
+      userId: user.id,
+      ipAddress: req.ip,
+      countryCode: req.get('x-country-code') || null,
+      deviceFingerprintHash,
+      failedAttempts: 0,
+      impossibleTravel: false,
+    });
+
+    if (risk.decision === 'BLOCK') {
+      await mfaStore.writeAuditEvent(pool, user.id, 'RISK_LOGIN_BLOCKED', 'CRITICAL', {reasons: risk.reasons});
+      res.status(403).json({code: 'RISK_BLOCKED', message: 'This sign-in was blocked for security reasons.'});
+      return;
+    }
+
+    const mfaSettings = await mfaStore.getMfaSettings(user.id);
+    const pushDevices = await pushMfa.getActivePushDevices(user.id);
+    const hasPush = pushDevices.length > 0;
+    const requiresStepUp = Boolean(mfaSettings?.enabled) || (risk.decision === 'STEP_UP' && hasPush);
+
+    if (requiresStepUp) {
+      const challengeToken = crypto.randomBytes(32).toString('base64url');
+      const ttlSeconds = Number(process.env.MFA_CHALLENGE_TTL_SECONDS || 300);
+
+      await mfaStore.issueChallenge(pool, {
+        userId: user.id,
+        challengeHash: mfaStore.hashValue(challengeToken),
+        ttlSeconds,
+      });
+
+      const allowedMethods = [];
+      if (mfaSettings?.enabled) allowedMethods.push('TOTP', 'RECOVERY_CODE');
+
+      let pushChallengeId;
+      if (hasPush) {
+        const pushChallenge = await pushMfa.createPushChallenge({
+          userId: user.id,
+          requestingDeviceName: req.body?.client?.deviceName || req.get('user-agent') || null,
+          requestingIp: req.ip,
+          requestingCountry: req.get('x-country-code') || null,
+          ttlSeconds,
+        });
+        await pushMfa.dispatchPushApprovalNotifications(user.id, pushChallenge.id);
+        pushChallengeId = pushChallenge.id;
+        allowedMethods.push('PUSH_APPROVAL');
+      }
+
+      await mfaStore.writeAuditEvent(pool, user.id, 'MFA_CHALLENGE_CREATED', 'INFO', {
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent') || null,
+        riskDecision: risk.decision,
+        riskReasons: risk.reasons,
+      });
+
+      res.status(200).json({
+        requiresMfa: true,
+        challengeToken,
+        challengeExpiresInSeconds: ttlSeconds,
+        allowedMethods,
+        pushChallengeId,
+      });
+      return;
+    }
+
+    if (risk.decision === 'STEP_UP') {
+      // Risk flagged this login, but the account has no TOTP and no active
+      // trusted push device to step up with. We cannot demand a factor that
+      // doesn't exist, so this fails open and relies on audit visibility
+      // plus the user's ability to recover their account manually.
+      await mfaStore.writeAuditEvent(pool, user.id, 'RISK_STEP_UP_UNAVAILABLE', 'WARNING', {reasons: risk.reasons});
+    }
+
+    const session = await issueAuthResponse(user, req);
+    await markStepUp(pool, {sessionId: session.sessionId, method: 'PASSWORD'});
+    res.status(200).json({requiresMfa: false, ...session});
   } catch (error) {
     res.status(500).json({error: error.message || 'Unable to sign in'});
   }
 });
 
+router.post('/auth/refresh', async (req, res) => {
+  const sessionId=String(req.body?.sessionId||''),refreshToken=String(req.body?.refreshToken||'');
+  if(!sessionId||refreshToken.length<20)return res.status(400).json({error:'Session and refresh token are required'});
+  try{await ensureSessionSchema();const result=await pool.query(`SELECT s.*,u.* FROM auth_sessions s JOIN users u ON u.id::text=s."userId" WHERE s.id=$1`,[sessionId]);const session=result.rows[0];if(!session||session.revoked_at||new Date(session.expires_at)<=new Date())return res.status(401).json({error:'Refresh session is invalid'});const actual=Buffer.from(hashRefreshToken(refreshToken),'hex'),expected=Buffer.from(session.refresh_token_hash,'hex');if(actual.length!==expected.length||!crypto.timingSafeEqual(actual,expected)){await pool.query(`UPDATE auth_sessions SET revoked_at=NOW(),reuse_detected_at=NOW() WHERE refresh_token_family_id=$1`,[session.refresh_token_family_id]);return res.status(401).json({error:'Refresh token reuse detected; session family revoked'});}const next=createToken();await pool.query(`UPDATE auth_sessions SET refresh_token_hash=$1,refresh_token_version=refresh_token_version+1,last_used_at=NOW() WHERE id=$2`,[hashRefreshToken(next),sessionId]);const base=toAuthResponse(session),accessToken=signAccessToken({sub:session.id,email:session.email,planId:resolvePlan(session),tier:normalizeTier(session),sid:sessionId});res.json({...base,token:accessToken,accessToken,accessTokenExpiresAt:new Date(Date.now()+15*60*1000).toISOString(),refreshToken:next,refreshTokenExpiresAt:new Date(session.expires_at).toISOString(),sessionId});}catch(error){res.status(500).json({error:'Unable to refresh session'});}
+});
+
+// Refreshes the current session's step-up recency (last_step_up_at) without
+// issuing new tokens, so an already-authenticated user can pass
+// requireRecentAuthentication (e.g. before disabling MFA or regenerating
+// recovery codes) without signing out and back in.
+router.post('/auth/reauthenticate', requireAuth, async (req, res) => {
+  const password = String(req.body?.password || '');
+
+  if (!password) {
+    res.status(400).json({error: 'Confirm your password to continue'});
+    return;
+  }
+
+  if (!req.auth?.sessionId) {
+    res.status(401).json({error: 'An active session is required'});
+    return;
+  }
+
+  try {
+    const passwordColumn = await getPasswordColumn();
+    if (!passwordColumn) {
+      res.status(500).json({error: 'Users table is missing a password column'});
+      return;
+    }
+
+    const result = await pool.query(`SELECT ${passwordColumn} AS password_hash FROM users WHERE id::text = $1`, [req.auth.userId]);
+    const storedHash = result.rows[0]?.password_hash;
+    const valid = storedHash ? await verifyPassword(password, storedHash) : false;
+
+    if (!valid) {
+      res.status(401).json({error: 'Incorrect password'});
+      return;
+    }
+
+    await ensureSessionSchema();
+    await markStepUp(pool, {sessionId: req.auth.sessionId, method: 'PASSWORD'});
+    await mfaStore.writeAuditEvent(pool, req.auth.userId, 'SESSION_STEP_UP_CONFIRMED');
+
+    res.json({ok: true});
+  } catch (error) {
+    res.status(500).json({error: error.message || 'Unable to reauthenticate'});
+  }
+});
+
+router.post('/auth/logout', requireAuth, async (req,res)=>{try{await ensureSessionSchema();if(req.auth?.sessionId)await pool.query(`UPDATE auth_sessions SET revoked_at=NOW() WHERE id=$1 AND "userId"=$2`,[req.auth.sessionId,req.auth.userId]);res.json({ok:true});}catch{res.status(500).json({error:'Unable to revoke session'});}});
+router.get('/auth/sessions',requireAuth,async(req,res)=>{try{await ensureSessionSchema();const result=await pool.query(`SELECT id,expires_at AS "expiresAt",created_at AS "createdAt",last_used_at AS "lastUsedAt",user_agent AS "userAgent",ip_address AS "ipAddress" FROM auth_sessions WHERE "userId"=$1 AND revoked_at IS NULL ORDER BY last_used_at DESC`,[req.auth.userId]);res.json(result.rows);}catch{res.status(500).json({error:'Unable to list sessions'});}});
+router.delete('/auth/sessions/:sessionId',requireAuth,async(req,res)=>{try{await ensureSessionSchema();await pool.query(`UPDATE auth_sessions SET revoked_at=NOW() WHERE id=$1 AND "userId"=$2`,[String(req.params.sessionId),req.auth.userId]);res.json({ok:true});}catch{res.status(500).json({error:'Unable to revoke session'});}});
+
 module.exports = router;
+module.exports.issueAuthResponse = issueAuthResponse;
+module.exports.loadAuthUserById = loadAuthUserById;
+module.exports.verifyPassword = verifyPassword;
+module.exports.hashPassword = hashPassword;
+module.exports.getPasswordColumn = getPasswordColumn;
+module.exports.ensureAuthColumns = ensureAuthColumns;
+module.exports.ensureSessionSchema = ensureSessionSchema;

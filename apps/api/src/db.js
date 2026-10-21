@@ -11,7 +11,7 @@ function getConnectionConfig() {
     host: process.env.PGHOST || 'localhost',
     port: process.env.PGPORT ? Number(process.env.PGPORT) : 5432,
     user: process.env.PGUSER || 'isavecloud',
-    password: process.env.PGPASSWORD || 'Etikese1986',
+    password: process.env.PGPASSWORD,
     database: process.env.PGDATABASE || 'isavecloud',
   };
 }
@@ -169,6 +169,30 @@ async function initializeDatabase() {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS device_security_events (
+      id TEXT PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "deviceId" TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+      event_type TEXT NOT NULL,
+      severity TEXT NOT NULL DEFAULT 'INFO',
+      metadata JSONB,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS device_storage_events (
+      id TEXT PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "deviceId" TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+      data_type TEXT NOT NULL,
+      size_bytes BIGINT NOT NULL DEFAULT 0,
+      metadata JSONB DEFAULT '{}',
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS device_heartbeats (
       id TEXT PRIMARY KEY,
       "deviceId" TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
@@ -241,6 +265,26 @@ async function initializeDatabase() {
   `);
 
   await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_device_security_events_device_time
+      ON device_security_events("deviceId", "createdAt" DESC)
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_device_security_events_user_time
+      ON device_security_events("userId", "createdAt" DESC)
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_device_storage_events_device_time
+      ON device_storage_events("deviceId", "createdAt" DESC)
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_device_storage_events_user_time
+      ON device_storage_events("userId", "createdAt" DESC)
+  `);
+
+  await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_device_heartbeats_device_id
       ON device_heartbeats("deviceId", "createdAt" DESC)
   `);
@@ -267,8 +311,13 @@ async function initializeDatabase() {
   // Some migration histories left recovery_evidence.type as enum BackupType.
   // Recovery writes values like CASE_OPENED/CLOUD_BACKUP_SNAPSHOT, so force TEXT.
   await pool.query(`
-    ALTER TABLE recovery_evidence
-    ALTER COLUMN type TYPE TEXT USING type::text
+    DO $$
+    BEGIN
+      IF to_regclass('public.recovery_evidence') IS NOT NULL THEN
+        ALTER TABLE recovery_evidence
+        ALTER COLUMN type TYPE TEXT USING type::text;
+      END IF;
+    END $$;
   `);
 }
 

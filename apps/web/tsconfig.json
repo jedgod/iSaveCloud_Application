@@ -4,6 +4,9 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@isavecloud/shared-contracts": [
+        "../../packages/shared-contracts/src/index.ts"
       ]
     },
     "target": "ES2017",
@@ -35,8 +38,41 @@
     ".next/types/**/*.ts",
     "next-env.d.ts",
     "nextcache_live_02/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-10896/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-11508/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-14080/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-14372/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-15200/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-17804/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-17952/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-17988/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-18984/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-21168/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-21740/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-22028/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-23572/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-24624/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-26904/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-27652/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-28580/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-29688/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-29712/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-30420/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-31044/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-31556/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-32544/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-39740/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-42700/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-43304/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-4680/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-548/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-6244/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-6692/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-8412/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-9780/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev/types/**/*.ts",
     "node_modules/.cache/next-runtime/types/**/*.ts",
-    "node_modules/.cache/next-runtime-dev/types/**/*.ts"
+    "node_modules/.cache/next-runtime-dev-6576/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

@@ -4,8 +4,10 @@ const fs = require('fs/promises');
 const path = require('path');
 const {pool} = require('../db');
 const {resolveUserId} = require('../lib/request-user');
+const {requireAuth} = require('../middleware/auth');
 
 const router = Router();
+router.use(requireAuth);
 
 const UPLOAD_ROOT =
   process.env.REGISTRATION_UPLOAD_ROOT ||
@@ -90,7 +92,7 @@ async function ensureUploadSchema() {
 router.post('/registration-uploads', async (req, res) => {
   try {
     await ensureUploadSchema();
-    const userId = resolveUserId(req, {body: req.body});
+    const userId = String(req.auth?.userId || resolveUserId(req, {body: req.body}));
     const {
       uploadKind = 'id-document',
       documentType = '',
@@ -157,7 +159,7 @@ router.post('/registration-uploads', async (req, res) => {
 router.post('/registration-uploads/link-device', async (req, res) => {
   try {
     await ensureUploadSchema();
-    const userId = resolveUserId(req, {body: req.body});
+    const userId = String(req.auth?.userId || resolveUserId(req, {body: req.body}));
     const {deviceRegistrationCode, deviceId} = req.body || {};
     if (!deviceRegistrationCode || !deviceId) {
       return res.status(400).json({error: 'deviceRegistrationCode and deviceId are required.'});

@@ -1,0 +1,2505 @@
+
+iSaveCloud Mobile — Storage & Backup Dark Industrial Screen
+============================================================
+
+This implementation recreates the supplied dark Storage & Backup page using
+Expo React Native, TypeScript, expo-linear-gradient, Ionicons, Safe Area, and
+an authenticated API.
+
+INSTALL
+-------
+npx expo install expo-linear-gradient @expo/vector-icons
+npx expo install react-native-safe-area-context expo-secure-store
+
+FILES
+-----
+src/
+  theme/storage.theme.ts
+  types/storage.types.ts
+  services/storage.service.ts
+  screens/StorageBackupScreen.tsx
+App.tsx
+
+===============================================================================
+FILE: src/theme/storage.theme.ts
+===============================================================================
+
+export const storageTheme = {
+  colors: {
+    background: "#020B17",
+    backgroundDeep: "#010712",
+    surface: "#091629",
+    surfaceElevated: "#0D1D33",
+    surfaceMuted: "#172239",
+    border: "#1D3554",
+    borderBright: "#2459B8",
+    primary: "#1D68FF",
+    primaryBright: "#3A86FF",
+    primaryMuted: "#123A78",
+    text: "#FFFFFF",
+    textSecondary: "#B8C5D9",
+    textMuted: "#8392AA",
+    success: "#16D98A",
+    successSoft: "#073B2D",
+    warning: "#FFB000",
+    warningSoft: "#3A2908",
+    danger: "#FF5148",
+    dangerSoft: "#3A1416",
+    purple: "#A34BFF",
+    purpleSoft: "#2D1744",
+    orangeSoft: "#3B2804",
+    cyan: "#23D7F0",
+  },
+  radius: {
+    medium: 18,
+    large: 24,
+  },
+} as const;
+
+===============================================================================
+FILE: src/types/storage.types.ts
+===============================================================================
+
+export type BackupSource = {
+  deviceId: string;
+  deviceName: string;
+  status: "ONLINE" | "OFFLINE" | "UNKNOWN";
+  trustStatus:
+    | "VERIFIED"
+    | "PENDING_VERIFICATION"
+    | "REJECTED"
+    | "SUSPENDED";
+  healthStatus:
+    | "HEALTHY"
+    | "ATTENTION"
+    | "UNKNOWN";
+  batteryLevel: number | null;
+  networkType: string | null;
+  lastSeenAt: string | null;
+  supportsBackup: boolean;
+  isCurrentInstallation: boolean;
+};
+
+export type BackupSnapshot = {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  createdAt: string;
+  sizeBytes: number;
+  status:
+    | "QUEUED"
+    | "RUNNING"
+    | "COMPLETED"
+    | "FAILED";
+};
+
+export type StorageData = {
+  planName: string;
+  planActive: boolean;
+  totalBytes: number;
+  availableBytes: number;
+  usedBytes: number;
+  snapshotCount: number;
+  backupSources: BackupSource[];
+  recentSnapshots: BackupSnapshot[];
+};
+
+export type AppRoute =
+  | "DASHBOARD"
+  | "DEVICES"
+  | "RECOVERY"
+  | "FAMILY"
+  | "MORE"
+  | "SNAPSHOTS"
+  | "BACKUP_DETAILS";
+
+===============================================================================
+FILE: src/services/storage.service.ts
+===============================================================================
+
+import * as SecureStore from "expo-secure-store";
+import type { StorageData } from "../types/storage.types";
+
+const API_URL =
+  process.env.EXPO_PUBLIC_API_URL ??
+  "http://127.0.0.1:4000";
+
+async function getToken(
+  suppliedToken?: string | null,
+) {
+  return (
+    suppliedToken ??
+    (await SecureStore.getItemAsync(
+      "isavecloud.accessToken",
+    ))
+  );
+}
+
+async function request<T>(
+  path: string,
+  accessToken?: string | null,
+  init: RequestInit = {},
+): Promise<T> {
+  const token =
+    await getToken(accessToken);
+
+  if (!token) {
+    throw new Error(
+      "Authentication is required.",
+    );
+  }
+
+  const response = await fetch(
+    `${API_URL}${path}`,
+    {
+      ...init,
+      headers: {
+        Accept: "application/json",
+        "Content-Type":
+          "application/json",
+        Authorization:
+          `Bearer ${token}`,
+        ...(init.headers || {}),
+      },
+    },
+  );
+
+  const text = await response.text();
+
+  let payload: unknown = null;
+
+  try {
+    payload = text
+      ? JSON.parse(text)
+      : null;
+  } catch {
+    payload = text;
+  }
+
+  if (!response.ok) {
+    const message =
+      typeof payload === "object" &&
+      payload &&
+      "message" in payload
+        ? String(
+            (
+              payload as {
+                message?: unknown;
+              }
+            ).message,
+          )
+        : "The request failed.";
+
+    throw new Error(message);
+  }
+
+  return payload as T;
+}
+
+export function loadStorage(
+  accessToken?: string | null,
+): Promise<StorageData> {
+  return request(
+    "/api/v1/storage/mobile-summary",
+    accessToken,
+  );
+}
+
+export function runEncryptedBackup(
+  deviceId: string,
+  accessToken?: string | null,
+) {
+  return request<{
+    accepted: boolean;
+    jobId: string;
+  }>(
+    `/api/v1/devices/${encodeURIComponent(
+      deviceId,
+    )}/backup`,
+    accessToken,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        type:
+          "ENCRYPTED_SNAPSHOT",
+        encryption:
+          "AES-256-GCM",
+      }),
+    },
+  );
+}
+
+export const fallbackStorage: StorageData = {
+  planName: "Pro",
+  planActive: true,
+  totalBytes:
+    20 * 1024 * 1024 * 1024,
+  availableBytes:
+    20 * 1024 * 1024 * 1024,
+  usedBytes: 0,
+  snapshotCount: 0,
+  backupSources: [
+    {
+      deviceId: "device-1",
+      deviceName: "Galaxy A03s",
+      status: "OFFLINE",
+      trustStatus:
+        "PENDING_VERIFICATION",
+      healthStatus: "UNKNOWN",
+      batteryLevel: null,
+      networkType: null,
+      lastSeenAt: null,
+      supportsBackup: true,
+      isCurrentInstallation: false,
+    },
+  ],
+  recentSnapshots: [],
+};
+
+===============================================================================
+FILE: src/screens/StorageBackupScreen.tsx
+===============================================================================
+
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+import {
+  LinearGradient,
+} from "expo-linear-gradient";
+import {
+  Ionicons,
+} from "@expo/vector-icons";
+
+import {
+  storageTheme as theme,
+} from "../theme/storage.theme";
+import type {
+  AppRoute,
+  BackupSnapshot,
+  BackupSource,
+  StorageData,
+} from "../types/storage.types";
+import {
+  fallbackStorage,
+  loadStorage,
+  runEncryptedBackup,
+} from "../services/storage.service";
+
+type Props = {
+  accessToken?: string | null;
+  onBack: () => void;
+  onNavigate?: (
+    route: AppRoute,
+    id?: string,
+  ) => void;
+};
+
+type Tab =
+  | "DASHBOARD"
+  | "DEVICES"
+  | "RECOVERY"
+  | "FAMILY"
+  | "MORE";
+
+export function StorageBackupScreen({
+  accessToken,
+  onBack,
+  onNavigate,
+}: Props) {
+  const insets =
+    useSafeAreaInsets();
+
+  const [data, setData] =
+    useState<StorageData>(
+      fallbackStorage,
+    );
+
+  const [loading, setLoading] =
+    useState(false);
+
+  const [refreshing, setRefreshing] =
+    useState(false);
+
+  const [backupDeviceId, setBackupDeviceId] =
+    useState<string | null>(
+      null,
+    );
+
+  const [activeTab, setActiveTab] =
+    useState<Tab>("MORE");
+
+  const refresh =
+    useCallback(
+      async (manual = false) => {
+        if (!accessToken) {
+          setData(
+            fallbackStorage,
+          );
+          return;
+        }
+
+        manual
+          ? setRefreshing(true)
+          : setLoading(true);
+
+        try {
+          setData(
+            await loadStorage(
+              accessToken,
+            ),
+          );
+        } catch (error) {
+          Alert.alert(
+            "Unable to load storage",
+            error instanceof Error
+              ? error.message
+              : "Please try again.",
+          );
+        } finally {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      },
+      [accessToken],
+    );
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const usagePercent =
+    useMemo(() => {
+      if (data.totalBytes <= 0) {
+        return 0;
+      }
+
+      return Math.min(
+        100,
+        Math.round(
+          (data.usedBytes /
+            data.totalBytes) *
+            100,
+        ),
+      );
+    }, [
+      data.totalBytes,
+      data.usedBytes,
+    ]);
+
+  const remainingPercent =
+    Math.max(
+      0,
+      100 - usagePercent,
+    );
+
+  async function handleBackup(
+    deviceId: string,
+  ) {
+    if (!accessToken) {
+      Alert.alert(
+        "Development preview",
+        "Connect a live authenticated session to start a backup.",
+      );
+      return;
+    }
+
+    setBackupDeviceId(deviceId);
+
+    try {
+      await runEncryptedBackup(
+        deviceId,
+        accessToken,
+      );
+
+      Alert.alert(
+        "Backup requested",
+        "The encrypted snapshot request was accepted and queued.",
+      );
+
+      await refresh(true);
+    } catch (error) {
+      Alert.alert(
+        "Backup failed",
+        error instanceof Error
+          ? error.message
+          : "Please try again.",
+      );
+    } finally {
+      setBackupDeviceId(null);
+    }
+  }
+
+  function changeTab(tab: Tab) {
+    setActiveTab(tab);
+    onNavigate?.(tab);
+  }
+
+  return (
+    <View style={styles.root}>
+      <LinearGradient
+        colors={[
+          theme.colors.background,
+          theme.colors.backgroundDeep,
+        ]}
+        style={StyleSheet.absoluteFill}
+      />
+
+      <SafeAreaView
+        style={styles.safe}
+        edges={[
+          "top",
+          "left",
+          "right",
+        ]}
+      >
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.content,
+            {
+              paddingBottom:
+                insets.bottom + 132,
+            },
+          ]}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() =>
+                void refresh(true)
+              }
+              tintColor={
+                theme.colors.primaryBright
+              }
+            />
+          }
+        >
+          <Pressable
+            onPress={onBack}
+            style={({ pressed }) => [
+              styles.backButton,
+              pressed &&
+                styles.pressed,
+            ]}
+          >
+            <Ionicons
+              name="arrow-back"
+              size={24}
+              color={
+                theme.colors.primaryBright
+              }
+            />
+
+            <Text style={styles.backText}>
+              Back
+            </Text>
+          </Pressable>
+
+          <Text style={styles.heading}>
+            Storage & Backup
+          </Text>
+
+          <Text style={styles.subtitle}>
+            Encrypted snapshots, quota, and device backup commands.
+          </Text>
+
+          <BackupHero />
+
+          <View style={styles.metricRow}>
+            <MetricCard
+              icon="calendar"
+              label="PLAN"
+              value={
+                data.planName.toUpperCase()
+              }
+              iconBackground={
+                theme.colors.primary
+              }
+              badge={
+                data.planActive
+                  ? "Active"
+                  : "Inactive"
+              }
+              badgeColor={
+                data.planActive
+                  ? theme.colors.success
+                  : theme.colors.danger
+              }
+              badgeBackground={
+                data.planActive
+                  ? theme.colors.successSoft
+                  : theme.colors.dangerSoft
+              }
+            />
+
+            <MetricCard
+              icon="server"
+              label="AVAILABLE"
+              value={formatGb(
+                data.availableBytes,
+              )}
+              iconBackground={
+                theme.colors.successSoft
+              }
+              progress={
+                remainingPercent
+              }
+              footer={`${remainingPercent}% remaining`}
+            />
+          </View>
+
+          <View style={styles.metricRow}>
+            <MetricCard
+              icon="pie-chart"
+              label="USED"
+              value={formatUsed(
+                data.usedBytes,
+              )}
+              iconBackground={
+                theme.colors.purpleSoft
+              }
+              progress={
+                usagePercent
+              }
+              footer={`${usagePercent}% used`}
+            />
+
+            <MetricCard
+              icon="camera"
+              label="SNAPSHOTS"
+              value={String(
+                data.snapshotCount,
+              )}
+              iconBackground={
+                theme.colors.orangeSoft
+              }
+              footer={
+                data.snapshotCount === 0
+                  ? "No snapshots yet"
+                  : `${data.snapshotCount} saved`
+              }
+            />
+          </View>
+
+          {data.backupSources.map(
+            (source) => (
+              <BackupSourceCard
+                key={source.deviceId}
+                source={source}
+                busy={
+                  backupDeviceId ===
+                  source.deviceId
+                }
+                onBackup={() =>
+                  void handleBackup(
+                    source.deviceId,
+                  )
+                }
+              />
+            ),
+          )}
+
+          {data.recentSnapshots.length ===
+          0 ? (
+            <EmptySnapshots
+              onViewAll={() =>
+                onNavigate?.(
+                  "SNAPSHOTS",
+                )
+              }
+            />
+          ) : (
+            <SnapshotsList
+              snapshots={
+                data.recentSnapshots
+              }
+              onViewAll={() =>
+                onNavigate?.(
+                  "SNAPSHOTS",
+                )
+              }
+              onOpen={(id) =>
+                onNavigate?.(
+                  "BACKUP_DETAILS",
+                  id,
+                )
+              }
+            />
+          )}
+        </ScrollView>
+
+        <View
+          style={[
+            styles.bottomDock,
+            {
+              paddingBottom:
+                Math.max(
+                  insets.bottom,
+                  8,
+                ),
+            },
+          ]}
+        >
+          <BottomNavigation
+            active={activeTab}
+            onChange={changeTab}
+          />
+        </View>
+
+        {loading ? (
+          <View style={styles.loading}>
+            <ActivityIndicator
+              size="large"
+              color={
+                theme.colors.primaryBright
+              }
+            />
+          </View>
+        ) : null}
+      </SafeAreaView>
+    </View>
+  );
+}
+
+function BackupHero() {
+  return (
+    <LinearGradient
+      colors={[
+        "#072A74",
+        "#071B48",
+        "#06162F",
+      ]}
+      style={styles.hero}
+    >
+      <View style={styles.heroCopy}>
+        <Text style={styles.heroEyebrow}>
+          AES-256-GCM STREAMING
+        </Text>
+
+        <Text style={styles.heroTitle}>
+          Encrypted Backup Center
+        </Text>
+
+        <Text style={styles.heroSubtitle}>
+          Live device, quota, snapshot, and restore readiness from the API.
+        </Text>
+      </View>
+
+      <View style={styles.heroVisual}>
+        <LinearGradient
+          colors={[
+            "#2A80FF",
+            "#0B52E7",
+          ]}
+          style={styles.cloudCircle}
+        >
+          <Ionicons
+            name="cloud"
+            size={76}
+            color="#53A7FF"
+          />
+
+          <View style={styles.heroShield}>
+            <Ionicons
+              name="shield-checkmark"
+              size={50}
+              color="#8BD8FF"
+            />
+          </View>
+        </LinearGradient>
+
+        <View style={styles.platformOuter}>
+          <View style={styles.platformInner} />
+        </View>
+      </View>
+    </LinearGradient>
+  );
+}
+
+function MetricCard({
+  icon,
+  label,
+  value,
+  iconBackground,
+  badge,
+  badgeColor,
+  badgeBackground,
+  progress,
+  footer,
+}: {
+  icon:
+    keyof typeof Ionicons.glyphMap;
+  label: string;
+  value: string;
+  iconBackground: string;
+  badge?: string;
+  badgeColor?: string;
+  badgeBackground?: string;
+  progress?: number;
+  footer?: string;
+}) {
+  return (
+    <View style={styles.metricCard}>
+      <View style={styles.metricTop}>
+        <View
+          style={[
+            styles.metricIcon,
+            {
+              backgroundColor:
+                iconBackground,
+            },
+          ]}
+        >
+          <Ionicons
+            name={icon}
+            size={27}
+            color="#FFFFFF"
+          />
+        </View>
+
+        <View style={styles.metricCopy}>
+          <Text style={styles.metricLabel}>
+            {label}
+          </Text>
+
+          <Text style={styles.metricValue}>
+            {value}
+          </Text>
+        </View>
+
+        {badge ? (
+          <View
+            style={[
+              styles.metricBadge,
+              {
+                backgroundColor:
+                  badgeBackground,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.metricBadgeText,
+                {
+                  color:
+                    badgeColor,
+                },
+              ]}
+            >
+              {badge}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
+      {progress != null ? (
+        <View style={styles.progressTrack}>
+          <View
+            style={[
+              styles.progressFill,
+              {
+                width:
+                  `${Math.max(
+                    0,
+                    Math.min(
+                      100,
+                      progress,
+                    ),
+                  )}%`,
+              },
+            ]}
+          />
+        </View>
+      ) : null}
+
+      {footer ? (
+        <Text style={styles.metricFooter}>
+          {footer}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function BackupSourceCard({
+  source,
+  busy,
+  onBackup,
+}: {
+  source: BackupSource;
+  busy: boolean;
+  onBackup: () => void;
+}) {
+  const disabled =
+    !source.supportsBackup ||
+    busy;
+
+  return (
+    <View style={styles.sourceCard}>
+      <Text style={styles.sourceTitle}>
+        Backup source
+      </Text>
+
+      <View style={styles.deviceRow}>
+        <View style={styles.deviceIcon}>
+          <Ionicons
+            name="phone-portrait"
+            size={34}
+            color={
+              theme.colors.primaryBright
+            }
+          />
+        </View>
+
+        <View style={styles.deviceCopy}>
+          <Text style={styles.deviceName}>
+            {source.deviceName}
+          </Text>
+
+          <Text style={styles.deviceMeta}>
+            Status:{" "}
+            <Text
+              style={{
+                color:
+                  source.status ===
+                  "ONLINE"
+                    ? theme.colors.success
+                    : theme.colors.danger,
+                fontWeight: "900",
+              }}
+            >
+              {source.status}
+            </Text>
+            {"  "}•{"  "}Trust:{" "}
+            <Text
+              style={{
+                color:
+                  source.trustStatus ===
+                  "VERIFIED"
+                    ? theme.colors.success
+                    : theme.colors.warning,
+                fontWeight: "900",
+              }}
+            >
+              {formatTrust(
+                source.trustStatus,
+              )}
+            </Text>
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.telemetryRow}>
+        <Telemetry
+          icon="time-outline"
+          label="Last seen"
+          value={formatLastSeen(
+            source.lastSeenAt,
+          )}
+        />
+
+        <Telemetry
+          icon="battery-half-outline"
+          label="Battery"
+          value={
+            source.batteryLevel == null
+              ? "—"
+              : `${source.batteryLevel}%`
+          }
+        />
+
+        <Telemetry
+          icon="wifi-outline"
+          label="Network"
+          value={
+            source.networkType ??
+            "—"
+          }
+        />
+
+        <Telemetry
+          icon="heart-outline"
+          label="Health"
+          value={formatStatus(
+            source.healthStatus,
+          )}
+        />
+      </View>
+
+      {source.isCurrentInstallation ? (
+        <View style={styles.notice}>
+          <Ionicons
+            name="information-circle"
+            size={21}
+            color={
+              theme.colors.warning
+            }
+          />
+
+          <Text style={styles.noticeText}>
+            This phone may back itself up. Remote lock, erase, factory reset, and Lost Mode remain unavailable for the current installation.
+          </Text>
+        </View>
+      ) : null}
+
+      <Pressable
+        disabled={disabled}
+        onPress={onBackup}
+        style={({ pressed }) => [
+          styles.backupButtonWrap,
+          pressed &&
+            !disabled &&
+            styles.pressed,
+          disabled &&
+            styles.disabled,
+        ]}
+      >
+        <LinearGradient
+          colors={[
+            "#2D7BFF",
+            "#005BFF",
+          ]}
+          style={styles.backupButton}
+        >
+          <View style={styles.backupShield}>
+            <Ionicons
+              name="shield-checkmark"
+              size={26}
+              color="#FFFFFF"
+            />
+          </View>
+
+          <View style={styles.backupCopy}>
+            <Text style={styles.backupTitle}>
+              {busy
+                ? "Starting Backup..."
+                : "Run Encrypted Backup"}
+            </Text>
+
+            <Text style={styles.backupSubtitle}>
+              Secure • Encrypted • Verified
+            </Text>
+          </View>
+
+          <Ionicons
+            name="chevron-forward"
+            size={29}
+            color="#FFFFFF"
+          />
+        </LinearGradient>
+      </Pressable>
+    </View>
+  );
+}
+
+function Telemetry({
+  icon,
+  label,
+  value,
+}: {
+  icon:
+    keyof typeof Ionicons.glyphMap;
+  label: string;
+  value: string;
+}) {
+  return (
+    <View style={styles.telemetry}>
+      <Ionicons
+        name={icon}
+        size={21}
+        color={theme.colors.textMuted}
+      />
+
+      <View style={styles.telemetryCopy}>
+        <Text style={styles.telemetryLabel}>
+          {label}
+        </Text>
+
+        <Text style={styles.telemetryValue}>
+          {value}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+function EmptySnapshots({
+  onViewAll,
+}: {
+  onViewAll: () => void;
+}) {
+  return (
+    <View style={styles.snapshotsCard}>
+      <View style={styles.snapshotsHeader}>
+        <Text style={styles.snapshotsTitle}>
+          Recent snapshots
+        </Text>
+
+        <Pressable
+          onPress={onViewAll}
+        >
+          <Text style={styles.link}>
+            View all
+          </Text>
+        </Pressable>
+      </View>
+
+      <View style={styles.emptySnapshotsRow}>
+        <View style={styles.emptyIcon}>
+          <Ionicons
+            name="camera"
+            size={34}
+            color="#FFFFFF"
+          />
+        </View>
+
+        <View style={styles.emptyCopy}>
+          <Text style={styles.emptyTitle}>
+            No snapshots yet
+          </Text>
+
+          <Text style={styles.emptyText}>
+            Your encrypted snapshots will appear here.
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function SnapshotsList({
+  snapshots,
+  onViewAll,
+  onOpen,
+}: {
+  snapshots: BackupSnapshot[];
+  onViewAll: () => void;
+  onOpen: (id: string) => void;
+}) {
+  return (
+    <View style={styles.snapshotsCard}>
+      <View style={styles.snapshotsHeader}>
+        <Text style={styles.snapshotsTitle}>
+          Recent snapshots
+        </Text>
+
+        <Pressable
+          onPress={onViewAll}
+        >
+          <Text style={styles.link}>
+            View all
+          </Text>
+        </Pressable>
+      </View>
+
+      <View style={styles.snapshotList}>
+        {snapshots.map(
+          (snapshot) => (
+            <Pressable
+              key={snapshot.id}
+              onPress={() =>
+                onOpen(
+                  snapshot.id,
+                )
+              }
+              style={({ pressed }) => [
+                styles.snapshotRow,
+                pressed &&
+                  styles.pressed,
+              ]}
+            >
+              <View style={styles.snapshotIcon}>
+                <Ionicons
+                  name="archive"
+                  size={25}
+                  color={
+                    theme.colors.primaryBright
+                  }
+                />
+              </View>
+
+              <View style={styles.snapshotCopy}>
+                <Text style={styles.snapshotName}>
+                  {snapshot.deviceName}
+                </Text>
+
+                <Text style={styles.snapshotMeta}>
+                  {formatBytes(
+                    snapshot.sizeBytes,
+                  )}
+                  {"  "}•{"  "}
+                  {new Date(
+                    snapshot.createdAt,
+                  ).toLocaleString()}
+                </Text>
+              </View>
+
+              <View style={styles.snapshotStatus}>
+                <Text style={styles.snapshotStatusText}>
+                  {snapshot.status}
+                </Text>
+              </View>
+            </Pressable>
+          ),
+        )}
+      </View>
+    </View>
+  );
+}
+
+function BottomNavigation({
+  active,
+  onChange,
+}: {
+  active: Tab;
+  onChange: (tab: Tab) => void;
+}) {
+  const tabs: Array<{
+    id: Tab;
+    icon:
+      keyof typeof Ionicons.glyphMap;
+    label: string;
+  }> = [
+    {
+      id: "DASHBOARD",
+      icon: "home-outline",
+      label: "Dashboard",
+    },
+    {
+      id: "DEVICES",
+      icon:
+        "phone-portrait-outline",
+      label: "Devices",
+    },
+    {
+      id: "RECOVERY",
+      icon: "locate-outline",
+      label: "Recovery",
+    },
+    {
+      id: "FAMILY",
+      icon: "people-outline",
+      label: "Family",
+    },
+    {
+      id: "MORE",
+      icon: "menu",
+      label: "More",
+    },
+  ];
+
+  return (
+    <View style={styles.nav}>
+      {tabs.map((tab) => {
+        const selected =
+          tab.id === active;
+
+        return (
+          <Pressable
+            key={tab.id}
+            onPress={() =>
+              onChange(tab.id)
+            }
+            style={[
+              styles.navItem,
+              selected &&
+                styles.navItemActive,
+            ]}
+          >
+            <Ionicons
+              name={tab.icon}
+              size={25}
+              color={
+                selected
+                  ? theme.colors
+                      .primaryBright
+                  : theme.colors
+                      .textMuted
+              }
+            />
+
+            <Text
+              style={[
+                styles.navLabel,
+                selected &&
+                  styles.navLabelActive,
+              ]}
+            >
+              {tab.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function formatGb(bytes: number) {
+  return `${(
+    bytes /
+    1024 /
+    1024 /
+    1024
+  ).toFixed(1)} GB`;
+}
+
+function formatUsed(bytes: number) {
+  if (bytes < 1024 * 1024) {
+    return `${Math.round(
+      bytes / 1024,
+    )} KB`;
+  }
+
+  if (
+    bytes <
+    1024 * 1024 * 1024
+  ) {
+    return `${(
+      bytes /
+      1024 /
+      1024
+    ).toFixed(0)} MB`;
+  }
+
+  return formatGb(bytes);
+}
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+
+  if (
+    bytes <
+    1024 * 1024
+  ) {
+    return `${(
+      bytes / 1024
+    ).toFixed(1)} KB`;
+  }
+
+  if (
+    bytes <
+    1024 * 1024 * 1024
+  ) {
+    return `${(
+      bytes /
+      1024 /
+      1024
+    ).toFixed(1)} MB`;
+  }
+
+  return formatGb(bytes);
+}
+
+function formatTrust(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/_/g, " ");
+}
+
+function formatStatus(value: string) {
+  return value
+    .toLowerCase()
+    .replace(
+      /\b\w/g,
+      (character) =>
+        character.toUpperCase(),
+    );
+}
+
+function formatLastSeen(
+  value: string | null,
+) {
+  if (!value) {
+    return "Never";
+  }
+
+  const elapsed =
+    Date.now() -
+    new Date(value).getTime();
+
+  if (elapsed < 60_000) {
+    return "Now";
+  }
+
+  const minutes =
+    Math.floor(
+      elapsed / 60_000,
+    );
+
+  if (minutes < 60) {
+    return `${minutes}m ago`;
+  }
+
+  const hours =
+    Math.floor(
+      minutes / 60,
+    );
+
+  return hours < 24
+    ? `${hours}h ago`
+    : new Date(
+        value,
+      ).toLocaleDateString();
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+
+  safe: {
+    flex: 1,
+  },
+
+  content: {
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    gap: 18,
+  },
+
+  pressed: {
+    opacity: 0.76,
+  },
+
+  disabled: {
+    opacity: 0.5,
+  },
+
+  backButton: {
+    alignSelf: "flex-start",
+    minHeight: 58,
+    paddingHorizontal: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius:
+      theme.radius.medium,
+    borderWidth: 1,
+    borderColor:
+      theme.colors.border,
+    backgroundColor:
+      theme.colors.surface,
+  },
+
+  backText: {
+    marginLeft: 8,
+    color:
+      theme.colors.primaryBright,
+    fontSize: 17,
+    fontWeight: "900",
+  },
+
+  heading: {
+    marginTop: 12,
+    color: theme.colors.text,
+    fontSize: 39,
+    fontWeight: "900",
+    letterSpacing: -1,
+  },
+
+  subtitle: {
+    marginTop: -8,
+    color:
+      theme.colors.textSecondary,
+    fontSize: 17,
+    lineHeight: 25,
+  },
+
+  hero: {
+    minHeight: 258,
+    padding: 26,
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius:
+      theme.radius.large,
+    borderWidth: 1,
+    borderColor:
+      theme.colors.borderBright,
+    overflow: "hidden",
+  },
+
+  heroCopy: {
+    flex: 1,
+    zIndex: 2,
+  },
+
+  heroEyebrow: {
+    color:
+      theme.colors.success,
+    fontSize: 14,
+    fontWeight: "900",
+    letterSpacing: 1.1,
+  },
+
+  heroTitle: {
+    marginTop: 24,
+    color: theme.colors.text,
+    fontSize: 28,
+    fontWeight: "900",
+    lineHeight: 35,
+  },
+
+  heroSubtitle: {
+    marginTop: 16,
+    maxWidth: 360,
+    color:
+      theme.colors.textSecondary,
+    fontSize: 16,
+    lineHeight: 24,
+  },
+
+  heroVisual: {
+    width: 210,
+    height: 200,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  cloudCircle: {
+    width: 150,
+    height: 112,
+    borderRadius: 56,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor:
+      theme.colors.primaryBright,
+    shadowOpacity: 0.7,
+    shadowRadius: 25,
+    shadowOffset: {
+      width: 0,
+      height: 12,
+    },
+    elevation: 14,
+  },
+
+  heroShield: {
+    position: "absolute",
+    bottom: -12,
+    width: 68,
+    height: 68,
+    borderRadius: 21,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      "rgba(26,103,255,0.96)",
+  },
+
+  platformOuter: {
+    position: "absolute",
+    bottom: 8,
+    width: 186,
+    height: 64,
+    borderRadius: 93,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      "rgba(30,104,255,0.23)",
+  },
+
+  platformInner: {
+    width: 156,
+    height: 48,
+    borderRadius: 78,
+    borderWidth: 2,
+    borderColor:
+      theme.colors.cyan,
+    backgroundColor:
+      "rgba(14,52,130,0.65)",
+  },
+
+  metricRow: {
+    flexDirection: "row",
+    gap: 14,
+  },
+
+  metricCard: {
+    flex: 1,
+    minHeight: 176,
+    padding: 22,
+    borderRadius:
+      theme.radius.large,
+    borderWidth: 1,
+    borderColor:
+      theme.colors.border,
+    backgroundColor:
+      theme.colors.surface,
+  },
+
+  metricTop: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+
+  metricIcon: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  metricCopy: {
+    flex: 1,
+    marginLeft: 15,
+  },
+
+  metricLabel: {
+    color:
+      theme.colors.textSecondary,
+    fontSize: 14,
+    fontWeight: "800",
+  },
+
+  metricValue: {
+    marginTop: 12,
+    color: theme.colors.text,
+    fontSize: 27,
+    fontWeight: "900",
+  },
+
+  metricBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+
+  metricBadgeText: {
+    fontSize: 12,
+    fontWeight: "900",
+  },
+
+  progressTrack: {
+    height: 8,
+    marginTop: 22,
+    borderRadius: 999,
+    overflow: "hidden",
+    backgroundColor:
+      theme.colors.surfaceMuted,
+  },
+
+  progressFill: {
+    height: "100%",
+    borderRadius: 999,
+    backgroundColor:
+      theme.colors.success,
+  },
+
+  metricFooter: {
+    marginTop: 10,
+    color:
+      theme.colors.textSecondary,
+    fontSize: 13,
+  },
+
+  sourceCard: {
+    padding: 24,
+    borderRadius:
+      theme.radius.large,
+    borderWidth: 1,
+    borderColor:
+      theme.colors.border,
+    backgroundColor:
+      theme.colors.surface,
+  },
+
+  sourceTitle: {
+    color:
+      theme.colors.primaryBright,
+    fontSize: 24,
+    fontWeight: "900",
+  },
+
+  deviceRow: {
+    marginTop: 24,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+
+  deviceIcon: {
+    width: 82,
+    height: 94,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      theme.colors.primaryMuted,
+  },
+
+  deviceCopy: {
+    flex: 1,
+    marginLeft: 18,
+  },
+
+  deviceName: {
+    color: theme.colors.text,
+    fontSize: 24,
+    fontWeight: "900",
+  },
+
+  deviceMeta: {
+    marginTop: 10,
+    color:
+      theme.colors.textSecondary,
+    fontSize: 14,
+    lineHeight: 21,
+  },
+
+  telemetryRow: {
+    marginTop: 18,
+    flexDirection: "row",
+    gap: 8,
+  },
+
+  telemetry: {
+    flex: 1,
+    minHeight: 88,
+    padding: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 14,
+    backgroundColor:
+      theme.colors.surfaceMuted,
+  },
+
+  telemetryCopy: {
+    flex: 1,
+    marginLeft: 8,
+  },
+
+  telemetryLabel: {
+    color:
+      theme.colors.textSecondary,
+    fontSize: 12,
+  },
+
+  telemetryValue: {
+    marginTop: 4,
+    color: theme.colors.text,
+    fontSize: 13,
+    fontWeight: "800",
+  },
+
+  notice: {
+    marginTop: 18,
+    padding: 14,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    borderRadius: 15,
+    backgroundColor:
+      theme.colors.warningSoft,
+  },
+
+  noticeText: {
+    flex: 1,
+    marginLeft: 10,
+    color:
+      theme.colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 20,
+  },
+
+  backupButtonWrap: {
+    marginTop: 22,
+  },
+
+  backupButton: {
+    minHeight: 90,
+    paddingHorizontal: 18,
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 17,
+  },
+
+  backupShield: {
+    width: 50,
+    height: 50,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      "rgba(255,255,255,0.12)",
+  },
+
+  backupCopy: {
+    flex: 1,
+    marginLeft: 14,
+  },
+
+  backupTitle: {
+    color: theme.colors.text,
+    fontSize: 18,
+    fontWeight: "900",
+  },
+
+  backupSubtitle: {
+    marginTop: 5,
+    color:
+      "rgba(255,255,255,0.82)",
+    fontSize: 13,
+  },
+
+  snapshotsCard: {
+    padding: 24,
+    borderRadius:
+      theme.radius.large,
+    borderWidth: 1,
+    borderColor:
+      theme.colors.border,
+    backgroundColor:
+      theme.colors.surface,
+  },
+
+  snapshotsHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent:
+      "space-between",
+  },
+
+  snapshotsTitle: {
+    color:
+      theme.colors.primaryBright,
+    fontSize: 23,
+    fontWeight: "900",
+  },
+
+  link: {
+    color:
+      theme.colors.primaryBright,
+    fontSize: 14,
+    fontWeight: "900",
+  },
+
+  emptySnapshotsRow: {
+    minHeight: 150,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  emptyIcon: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      theme.colors.primaryMuted,
+  },
+
+  emptyCopy: {
+    marginLeft: 22,
+  },
+
+  emptyTitle: {
+    color: theme.colors.text,
+    fontSize: 18,
+    fontWeight: "900",
+  },
+
+  emptyText: {
+    marginTop: 8,
+    color:
+      theme.colors.textSecondary,
+    fontSize: 14,
+  },
+
+  snapshotList: {
+    marginTop: 18,
+    gap: 12,
+  },
+
+  snapshotRow: {
+    minHeight: 96,
+    padding: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius:
+      theme.radius.medium,
+    borderWidth: 1,
+    borderColor:
+      theme.colors.border,
+    backgroundColor:
+      theme.colors.surfaceElevated,
+  },
+
+  snapshotIcon: {
+    width: 50,
+    height: 50,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      theme.colors.primaryMuted,
+  },
+
+  snapshotCopy: {
+    flex: 1,
+    marginLeft: 14,
+  },
+
+  snapshotName: {
+    color: theme.colors.text,
+    fontSize: 16,
+    fontWeight: "900",
+  },
+
+  snapshotMeta: {
+    marginTop: 6,
+    color:
+      theme.colors.textSecondary,
+    fontSize: 13,
+  },
+
+  snapshotStatus: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor:
+      theme.colors.successSoft,
+  },
+
+  snapshotStatusText: {
+    color:
+      theme.colors.success,
+    fontSize: 11,
+    fontWeight: "900",
+  },
+
+  bottomDock: {
+    position: "absolute",
+    left: 18,
+    right: 18,
+    bottom: 0,
+  },
+
+  nav: {
+    flexDirection: "row",
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    paddingBottom: 10,
+    borderRadius:
+      theme.radius.large,
+    borderWidth: 1,
+    borderColor:
+      theme.colors.border,
+    backgroundColor:
+      theme.colors.surface,
+  },
+
+  navItem: {
+    flex: 1,
+    minHeight: 68,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 18,
+  },
+
+  navItemActive: {
+    backgroundColor:
+      theme.colors.primaryMuted,
+  },
+
+  navLabel: {
+    marginTop: 5,
+    color:
+      theme.colors.textMuted,
+    fontSize: 10,
+    fontWeight: "700",
+  },
+
+  navLabelActive: {
+    color:
+      theme.colors.primaryBright,
+  },
+
+  loading: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      "rgba(1,7,18,0.62)",
+  },
+});
+
+===============================================================================
+FILE: App.tsx
+===============================================================================
+
+import React, {
+  useState,
+} from "react";
+import {
+  StatusBar,
+  Text,
+  View,
+} from "react-native";
+import {
+  SafeAreaProvider,
+} from "react-native-safe-area-context";
+
+import {
+  StorageBackupScreen,
+} from "./src/screens/StorageBackupScreen";
+import type {
+  AppRoute,
+} from "./src/types/storage.types";
+
+type Screen =
+  | "STORAGE"
+  | AppRoute;
+
+export default function App() {
+  const [screen, setScreen] =
+    useState<Screen>("STORAGE");
+
+  const [selectedId, setSelectedId] =
+    useState<string | null>(
+      null,
+    );
+
+  const accessToken = null;
+
+  return (
+    <SafeAreaProvider>
+      <StatusBar
+        barStyle="light-content"
+        backgroundColor="#020B17"
+      />
+
+      {screen === "STORAGE" ? (
+        <StorageBackupScreen
+          accessToken={accessToken}
+          onBack={() =>
+            setScreen("MORE")
+          }
+          onNavigate={(
+            route,
+            id,
+          ) => {
+            if (id) {
+              setSelectedId(id);
+            }
+
+            setScreen(route);
+          }}
+        />
+      ) : (
+        <View
+          style={{
+            flex: 1,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor:
+              "#020B17",
+          }}
+        >
+          <Text
+            style={{
+              color: "#FFFFFF",
+              fontSize: 22,
+              fontWeight: "900",
+            }}
+          >
+            {screen}
+          </Text>
+
+          {selectedId ? (
+            <Text
+              style={{
+                marginTop: 10,
+                color: "#B8C5D9",
+              }}
+            >
+              {selectedId}
+            </Text>
+          ) : null}
+        </View>
+      )}
+    </SafeAreaProvider>
+  );
+}
+
+===============================================================================
+BACKEND RESPONSE
+===============================================================================
+
+GET /api/v1/storage/mobile-summary
+
+{
+  "planName": "Pro",
+  "planActive": true,
+  "totalBytes": 21474836480,
+  "availableBytes": 21474836480,
+  "usedBytes": 0,
+  "snapshotCount": 0,
+  "backupSources": [
+    {
+      "deviceId": "device-1",
+      "deviceName": "Galaxy A03s",
+      "status": "OFFLINE",
+      "trustStatus": "PENDING_VERIFICATION",
+      "healthStatus": "UNKNOWN",
+      "batteryLevel": null,
+      "networkType": null,
+      "lastSeenAt": null,
+      "supportsBackup": true,
+      "isCurrentInstallation": false
+    }
+  ],
+  "recentSnapshots": []
+}
+
+POST /api/v1/devices/:deviceId/backup
+
+{
+  "type": "ENCRYPTED_SNAPSHOT",
+  "encryption": "AES-256-GCM"
+}
+
+Response:
+
+{
+  "accepted": true,
+  "jobId": "backup-job-123"
+}
+
+===============================================================================
+BACKEND ROUTE: apps/api/src/routes/storage-mobile.js
+===============================================================================
+
+const express =
+  require("express");
+const crypto =
+  require("crypto");
+const { db } =
+  require("../db");
+const {
+  requireAuth,
+} =
+  require("../middleware/requireAuth");
+
+const router =
+  express.Router();
+
+router.get(
+  "/storage/mobile-summary",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const userId =
+        req.user.id;
+
+      const [
+        subscriptionResult,
+        ledgerResult,
+        devicesResult,
+        snapshotsResult,
+      ] = await Promise.all([
+        db.query(
+          `
+          SELECT
+            COALESCE(
+              sp.name,
+              'Free'
+            ) AS plan_name,
+            s.status
+          FROM subscriptions s
+          LEFT JOIN subscription_plans sp
+            ON sp.code =
+              s.plan_code
+          WHERE s.user_id = $1
+            AND s.status IN (
+              'ACTIVE',
+              'TRIALING'
+            )
+          ORDER BY s.created_at DESC
+          LIMIT 1
+          `,
+          [userId],
+        ),
+
+        db.query(
+          `
+          SELECT
+            COALESCE(
+              SUM(bytes_used),
+              0
+            )::bigint AS used_bytes,
+            COALESCE(
+              MAX(bytes_limit),
+              0
+            )::bigint AS limit_bytes
+          FROM backup_storage_ledgers
+          WHERE user_id = $1
+          `,
+          [userId],
+        ),
+
+        db.query(
+          `
+          SELECT
+            d.id,
+            d.display_name,
+            d.device_status,
+            d.registration_status,
+            d.is_current_installation,
+            d.supports_backup,
+            d.last_seen_at,
+            h.battery_level,
+            h.network_type
+          FROM devices d
+          LEFT JOIN LATERAL (
+            SELECT
+              battery_level,
+              network_type
+            FROM device_heartbeats h
+            WHERE h.device_id = d.id
+            ORDER BY h.recorded_at DESC
+            LIMIT 1
+          ) h ON TRUE
+          WHERE d.user_id = $1
+            AND d.registration_status <>
+              'REMOVED'
+          ORDER BY d.created_at DESC
+          `,
+          [userId],
+        ),
+
+        db.query(
+          `
+          SELECT
+            bs.id,
+            bs.device_id,
+            d.display_name,
+            bs.created_at,
+            bs.size_bytes,
+            bs.status
+          FROM backup_snapshots bs
+          JOIN devices d
+            ON d.id =
+              bs.device_id
+          WHERE bs.user_id = $1
+          ORDER BY bs.created_at DESC
+          LIMIT 10
+          `,
+          [userId],
+        ),
+      ]);
+
+      const subscription =
+        subscriptionResult.rows[0] ||
+        {};
+
+      const ledger =
+        ledgerResult.rows[0] ||
+        {};
+
+      const usedBytes =
+        Number(
+          ledger.used_bytes || 0,
+        );
+
+      const totalBytes =
+        Number(
+          ledger.limit_bytes || 0,
+        );
+
+      const recentSnapshots =
+        snapshotsResult.rows.map(
+          (row) => ({
+            id: row.id,
+            deviceId:
+              row.device_id,
+            deviceName:
+              row.display_name,
+            createdAt:
+              row.created_at,
+            sizeBytes:
+              Number(
+                row.size_bytes ||
+                0,
+              ),
+            status:
+              row.status,
+          }),
+        );
+
+      res.json({
+        planName:
+          subscription.plan_name ||
+          "Free",
+
+        planActive:
+          [
+            "ACTIVE",
+            "TRIALING",
+          ].includes(
+            subscription.status,
+          ),
+
+        totalBytes,
+
+        availableBytes:
+          Math.max(
+            0,
+            totalBytes -
+              usedBytes,
+          ),
+
+        usedBytes,
+
+        snapshotCount:
+          recentSnapshots.length,
+
+        backupSources:
+          devicesResult.rows.map(
+            (row) => ({
+              deviceId: row.id,
+              deviceName:
+                row.display_name,
+              status:
+                row.device_status ||
+                "UNKNOWN",
+              trustStatus:
+                row.registration_status ===
+                "VERIFIED"
+                  ? "VERIFIED"
+                  : row.registration_status ===
+                    "SUSPENDED"
+                  ? "SUSPENDED"
+                  : "PENDING_VERIFICATION",
+              healthStatus:
+                row.registration_status ===
+                "VERIFIED"
+                  ? "HEALTHY"
+                  : row.registration_status ===
+                    "SUSPENDED"
+                  ? "ATTENTION"
+                  : "UNKNOWN",
+              batteryLevel:
+                row.battery_level ??
+                null,
+              networkType:
+                row.network_type ||
+                null,
+              lastSeenAt:
+                row.last_seen_at ||
+                null,
+              supportsBackup:
+                Boolean(
+                  row.supports_backup,
+                ),
+              isCurrentInstallation:
+                Boolean(
+                  row.is_current_installation,
+                ),
+            }),
+          ),
+
+        recentSnapshots,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  "/devices/:deviceId/backup",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const deviceResult =
+        await db.query(
+          `
+          SELECT
+            id,
+            supports_backup
+          FROM devices
+          WHERE id = $1
+            AND user_id = $2
+          LIMIT 1
+          `,
+          [
+            req.params.deviceId,
+            req.user.id,
+          ],
+        );
+
+      const device =
+        deviceResult.rows[0];
+
+      if (!device) {
+        return res.status(404).json({
+          message:
+            "Device not found.",
+        });
+      }
+
+      if (!device.supports_backup) {
+        return res.status(409).json({
+          message:
+            "Backup is not supported for this device.",
+        });
+      }
+
+      const jobId =
+        crypto.randomUUID();
+
+      await db.query(
+        `
+        INSERT INTO backup_jobs (
+          id,
+          user_id,
+          device_id,
+          type,
+          encryption_mode,
+          status,
+          created_at,
+          updated_at
+        )
+        VALUES (
+          $1,
+          $2,
+          $3,
+          'ENCRYPTED_SNAPSHOT',
+          'AES-256-GCM',
+          'QUEUED',
+          NOW(),
+          NOW()
+        )
+        `,
+        [
+          jobId,
+          req.user.id,
+          device.id,
+        ],
+      );
+
+      res.status(202).json({
+        accepted: true,
+        jobId,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports = router;
+
+Mount:
+
+const storageMobile =
+  require("./routes/storage-mobile");
+
+app.use(
+  "/api/v1",
+  storageMobile,
+);
+
+===============================================================================
+DATABASE MIGRATION
+===============================================================================
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS backup_jobs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL
+    REFERENCES users(id)
+    ON DELETE CASCADE,
+  device_id TEXT NOT NULL
+    REFERENCES devices(id)
+    ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  encryption_mode TEXT NOT NULL,
+  status TEXT NOT NULL,
+  error_message TEXT,
+  started_at TIMESTAMP(3),
+  completed_at TIMESTAMP(3),
+  created_at TIMESTAMP(3)
+    NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMP(3)
+    NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS
+idx_backup_jobs_user
+ON backup_jobs(
+  user_id,
+  created_at DESC
+);
+
+CREATE INDEX IF NOT EXISTS
+idx_backup_jobs_device
+ON backup_jobs(
+  device_id,
+  created_at DESC
+);
+
+ALTER TABLE backup_jobs
+DROP CONSTRAINT IF EXISTS
+backup_jobs_status_check;
+
+ALTER TABLE backup_jobs
+ADD CONSTRAINT
+backup_jobs_status_check
+CHECK (
+  status IN (
+    'QUEUED',
+    'RUNNING',
+    'COMPLETED',
+    'FAILED',
+    'CANCELLED'
+  )
+);
+
+ALTER TABLE backup_jobs
+DROP CONSTRAINT IF EXISTS
+backup_jobs_encryption_check;
+
+ALTER TABLE backup_jobs
+ADD CONSTRAINT
+backup_jobs_encryption_check
+CHECK (
+  encryption_mode =
+  'AES-256-GCM'
+);
+
+COMMIT;
+
+===============================================================================
+PRODUCTION REQUIREMENTS
+===============================================================================
+
+1. Encrypt backup content with AES-256-GCM.
+2. Generate a unique nonce for each object or chunk.
+3. Never store raw encryption keys in the database or app bundle.
+4. Verify a SHA-256 checksum for every uploaded chunk.
+5. Keep object-storage buckets private.
+6. Enforce storage quota before accepting uploads.
+7. Audit backup creation, completion, failure, restore, and download.
+8. Require recent authentication for restore and sensitive downloads.
+9. Allow the current installation to back itself up.
+10. Continue denying remote lock, erase, reset, and Lost Mode against the current installation.
+11. Replace fallback data before release.
+12. Connect backup progress using SSE, WebSocket, or controlled polling.

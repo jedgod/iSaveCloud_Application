@@ -1,0 +1,2542 @@
+================================================================================
+iSaveCloud Mobile — My Devices Dark Industrial UI
+Full Expo React Native Implementation Pack
+================================================================================
+
+PURPOSE
+-------
+This pack implements a production-style "My Devices" page matching the supplied
+dark iSaveCloud dashboard design.
+
+INCLUDED
+--------
+- Dark industrial iSaveCloud branding
+- Vector shield-cloud logo
+- Device summary stats
+- Refresh action
+- Responsive device card
+- Device action grid
+- Same-device safety restrictions
+- Add Device panel
+- Floating add button
+- Bottom navigation
+- API-backed device loading
+- Pull-to-refresh
+- Error and empty states
+- Safe-area support
+- TypeScript contracts
+- Reusable components
+
+STACK
+-----
+- Expo React Native
+- TypeScript
+- @expo/vector-icons
+- expo-linear-gradient
+- react-native-safe-area-context
+- react-native-svg
+
+INSTALL
+-------
+npx expo install expo-linear-gradient @expo/vector-icons
+npx expo install react-native-safe-area-context react-native-svg
+
+RECOMMENDED STRUCTURE
+---------------------
+apps/mobile/iSaveCloudApp/
+├── src/
+│   ├── components/devices/
+│   │   ├── DeviceActionTile.tsx
+│   │   ├── DeviceCard.tsx
+│   │   ├── DeviceSummaryTile.tsx
+│   │   ├── DevicesBottomNavigation.tsx
+│   │   └── ISaveCloudCompactLogo.tsx
+│   ├── screens/
+│   │   └── MyDevicesScreen.tsx
+│   ├── services/
+│   │   └── devices.service.ts
+│   ├── theme/
+│   │   └── devices.theme.ts
+│   └── types/
+│       └── devices.types.ts
+└── App.tsx
+
+================================================================================
+FILE: src/theme/devices.theme.ts
+================================================================================
+
+export const devicesTheme = {
+  colors: {
+    background: "#03101F",
+    backgroundDeep: "#020B16",
+    surface: "#0B1A2D",
+    surfaceElevated: "#0F2137",
+    surfaceSoft: "#10233C",
+    border: "#1B3453",
+
+    primary: "#2E6BFF",
+    primaryBright: "#3B7CFF",
+    primaryMuted: "#17376E",
+
+    textPrimary: "#FFFFFF",
+    textSecondary: "#B8C5D9",
+    textMuted: "#7F91AB",
+
+    success: "#16D97C",
+    successSoft: "#062C22",
+    warning: "#FFAA00",
+    warningSoft: "#342309",
+    danger: "#FF4D4F",
+    dangerSoft: "#3A1114",
+
+    purple: "#9A55FF",
+    cyan: "#18D2E5",
+    orange: "#FF7A1A",
+  },
+
+  radius: {
+    small: 12,
+    medium: 18,
+    large: 24,
+    xlarge: 30,
+  },
+
+  spacing: {
+    xs: 6,
+    sm: 10,
+    md: 16,
+    lg: 22,
+    xl: 28,
+  },
+} as const;
+
+================================================================================
+FILE: src/types/devices.types.ts
+================================================================================
+
+export type DevicePlatform =
+  | "android"
+  | "ios";
+
+export type DeviceConnectionStatus =
+  | "ONLINE"
+  | "OFFLINE"
+  | "UNKNOWN";
+
+export type DeviceTrustStatus =
+  | "VERIFIED"
+  | "PENDING_VERIFICATION"
+  | "REJECTED"
+  | "SUSPENDED";
+
+export type MobileDevice = {
+  id: string;
+  uniqueDeviceId: string;
+  displayName: string;
+  manufacturer: string | null;
+  model: string | null;
+  modelNumber: string | null;
+  platform: DevicePlatform;
+  osVersion: string | null;
+
+  connectionStatus: DeviceConnectionStatus;
+  trustStatus: DeviceTrustStatus;
+  lastSeenAt: string | null;
+  batteryLevel: number | null;
+  networkType: string | null;
+
+  imageUrl: string | null;
+
+  isCurrentInstallation: boolean;
+  supportsRemoteLock: boolean;
+  supportsLostMode: boolean;
+  supportsAlarm: boolean;
+  supportsBackup: boolean;
+};
+
+export type DevicesResponse = {
+  devices: MobileDevice[];
+  counts: {
+    total: number;
+    online: number;
+    offline: number;
+  };
+};
+
+export type DeviceAction =
+  | "OWNERSHIP"
+  | "MAP"
+  | "LOCATE"
+  | "LOCK"
+  | "LOST_MODE"
+  | "PLAY_ALARM"
+  | "PROTECTION"
+  | "ENROLLMENT"
+  | "BACKUP"
+  | "NOTIFY"
+  | "CASE";
+
+================================================================================
+FILE: src/services/devices.service.ts
+================================================================================
+
+import type {
+  DevicesResponse,
+  MobileDevice,
+} from "../types/devices.types";
+
+const API_URL =
+  process.env.EXPO_PUBLIC_API_URL ??
+  "http://127.0.0.1:4000";
+
+async function request<T>(
+  path: string,
+  accessToken: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const response = await fetch(
+    `${API_URL}${path}`,
+    {
+      ...init,
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        Authorization:
+          `Bearer ${accessToken}`,
+        ...(init.headers || {}),
+      },
+    },
+  );
+
+  const payload =
+    await response.json().catch(
+      () => null,
+    );
+
+  if (!response.ok) {
+    throw new Error(
+      payload?.message ??
+        "The request failed.",
+    );
+  }
+
+  return payload;
+}
+
+export async function listDevices(
+  accessToken: string,
+): Promise<DevicesResponse> {
+  return request<DevicesResponse>(
+    "/api/v1/devices/mobile-summary",
+    accessToken,
+  );
+}
+
+export async function requestDeviceLocation(
+  accessToken: string,
+  deviceId: string,
+) {
+  return request(
+    `/api/v1/devices/${encodeURIComponent(
+      deviceId,
+    )}/locate`,
+    accessToken,
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+export async function requestRemoteLock(
+  accessToken: string,
+  deviceId: string,
+) {
+  return request(
+    `/api/v1/devices/${encodeURIComponent(
+      deviceId,
+    )}/lock`,
+    accessToken,
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+export async function activateLostMode(
+  accessToken: string,
+  deviceId: string,
+) {
+  return request(
+    `/api/v1/devices/${encodeURIComponent(
+      deviceId,
+    )}/lost-mode`,
+    accessToken,
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+export async function playDeviceAlarm(
+  accessToken: string,
+  deviceId: string,
+) {
+  return request(
+    `/api/v1/devices/${encodeURIComponent(
+      deviceId,
+    )}/alarm`,
+    accessToken,
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+export async function requestDeviceBackup(
+  accessToken: string,
+  deviceId: string,
+) {
+  return request(
+    `/api/v1/devices/${encodeURIComponent(
+      deviceId,
+    )}/backup`,
+    accessToken,
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+export const devicesFallback:
+DevicesResponse = {
+  counts: {
+    total: 1,
+    online: 0,
+    offline: 1,
+  },
+
+  devices: [
+    {
+      id: "device-1",
+      uniqueDeviceId:
+        "ISC-D-2026-A03S",
+      displayName:
+        "Galaxy A03s",
+      manufacturer:
+        "Samsung",
+      model:
+        "Galaxy A03s",
+      modelNumber:
+        "SM-A037U",
+      platform:
+        "android",
+      osVersion:
+        "Android 13",
+      connectionStatus:
+        "OFFLINE",
+      trustStatus:
+        "PENDING_VERIFICATION",
+      lastSeenAt:
+        new Date().toISOString(),
+      batteryLevel:
+        85,
+      networkType:
+        "Wi-Fi",
+      imageUrl:
+        null,
+      isCurrentInstallation:
+        false,
+      supportsRemoteLock:
+        true,
+      supportsLostMode:
+        true,
+      supportsAlarm:
+        true,
+      supportsBackup:
+        true,
+    },
+  ],
+};
+
+================================================================================
+FILE: src/components/devices/ISaveCloudCompactLogo.tsx
+================================================================================
+
+import React from "react";
+import {
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import Svg, {
+  Defs,
+  LinearGradient,
+  Path,
+  Stop,
+} from "react-native-svg";
+import {
+  devicesTheme,
+} from "../../theme/devices.theme";
+
+export function ISaveCloudCompactLogo() {
+  return (
+    <View style={styles.row}>
+      <Svg
+        width={42}
+        height={42}
+        viewBox="0 0 64 64"
+      >
+        <Defs>
+          <LinearGradient
+            id="cloud"
+            x1="0"
+            y1="0"
+            x2="1"
+            y2="1"
+          >
+            <Stop
+              offset="0"
+              stopColor="#4A8DFF"
+            />
+            <Stop
+              offset="1"
+              stopColor="#2157FF"
+            />
+          </LinearGradient>
+
+          <LinearGradient
+            id="shield"
+            x1="0"
+            y1="0"
+            x2="1"
+            y2="1"
+          >
+            <Stop
+              offset="0"
+              stopColor="#7EC8FF"
+            />
+            <Stop
+              offset="1"
+              stopColor="#31E0FF"
+            />
+          </LinearGradient>
+        </Defs>
+
+        <Path
+          d="M17 45h30c8 0 13-5 13-12s-5-12-12-12h-1C44 13 38 9 30 9c-9 0-16 6-18 14C5 24 2 28 2 34c0 7 6 11 15 11z"
+          fill="url(#cloud)"
+        />
+
+        <Path
+          d="M32 18l11 5v8c0 8-5 14-11 17-6-3-11-9-11-17v-8l11-5z"
+          fill="url(#shield)"
+        />
+
+        <Path
+          d="M29 31v-2a3 3 0 016 0v2"
+          fill="none"
+          stroke="#06234F"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+        />
+
+        <Path
+          d="M27 31h10v8H27z"
+          fill="#06234F"
+        />
+      </Svg>
+
+      <Text style={styles.wordmark}>
+        iSave
+        <Text style={styles.blue}>
+          Cloud
+        </Text>
+      </Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+
+  wordmark: {
+    marginLeft: 10,
+    color:
+      devicesTheme.colors.textPrimary,
+    fontSize: 27,
+    fontWeight: "900",
+    letterSpacing: -0.9,
+  },
+
+  blue: {
+    color:
+      devicesTheme.colors.primaryBright,
+  },
+});
+
+================================================================================
+FILE: src/components/devices/DeviceSummaryTile.tsx
+================================================================================
+
+import React from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  Ionicons,
+} from "@expo/vector-icons";
+import {
+  devicesTheme,
+} from "../../theme/devices.theme";
+
+type Props = {
+  icon:
+    | keyof typeof Ionicons.glyphMap;
+  value: string;
+  label: string;
+  indicatorColor?: string;
+  onPress?: () => void;
+};
+
+export function DeviceSummaryTile({
+  icon,
+  value,
+  label,
+  indicatorColor,
+  onPress,
+}: Props) {
+  const content = (
+    <View style={styles.tile}>
+      <View style={styles.valueRow}>
+        {indicatorColor ? (
+          <View
+            style={[
+              styles.dot,
+              {
+                backgroundColor:
+                  indicatorColor,
+              },
+            ]}
+          />
+        ) : null}
+
+        <Text style={styles.value}>
+          {value}
+        </Text>
+
+        <Ionicons
+          name={icon}
+          size={21}
+          color={
+            devicesTheme.colors
+              .primaryBright
+          }
+        />
+      </View>
+
+      <Text style={styles.label}>
+        {label}
+      </Text>
+    </View>
+  );
+
+  if (!onPress) {
+    return content;
+  }
+
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.pressable,
+        pressed && styles.pressed,
+      ]}
+    >
+      {content}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  pressable: {
+    flex: 1,
+  },
+
+  pressed: {
+    opacity: 0.76,
+  },
+
+  tile: {
+    flex: 1,
+    minHeight: 102,
+    padding: 16,
+    borderRadius:
+      devicesTheme.radius.medium,
+    borderWidth: 1,
+    borderColor:
+      devicesTheme.colors.border,
+    backgroundColor:
+      devicesTheme.colors.surface,
+  },
+
+  valueRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent:
+      "space-between",
+  },
+
+  dot: {
+    width: 9,
+    height: 9,
+    marginRight: 8,
+    borderRadius: 5,
+  },
+
+  value: {
+    flex: 1,
+    color:
+      devicesTheme.colors.textPrimary,
+    fontSize: 27,
+    fontWeight: "900",
+  },
+
+  label: {
+    marginTop: 7,
+    color:
+      devicesTheme.colors.textSecondary,
+    fontSize: 13,
+  },
+});
+
+================================================================================
+FILE: src/components/devices/DeviceActionTile.tsx
+================================================================================
+
+import React from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  Ionicons,
+} from "@expo/vector-icons";
+import {
+  devicesTheme,
+} from "../../theme/devices.theme";
+
+type Props = {
+  icon:
+    | keyof typeof Ionicons.glyphMap;
+  label: string;
+  iconColor: string;
+  iconBackground: string;
+  disabled?: boolean;
+  onPress: () => void;
+};
+
+export function DeviceActionTile({
+  icon,
+  label,
+  iconColor,
+  iconBackground,
+  disabled = false,
+  onPress,
+}: Props) {
+  return (
+    <Pressable
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.tile,
+        disabled &&
+          styles.disabled,
+        pressed &&
+          !disabled &&
+          styles.pressed,
+      ]}
+    >
+      <View
+        style={[
+          styles.iconWrap,
+          {
+            backgroundColor:
+              iconBackground,
+          },
+        ]}
+      >
+        <Ionicons
+          name={icon}
+          size={24}
+          color={iconColor}
+        />
+      </View>
+
+      <Text style={styles.label}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  tile: {
+    width: "31.7%",
+    minHeight: 122,
+    paddingHorizontal: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius:
+      devicesTheme.radius.medium,
+    borderWidth: 1,
+    borderColor:
+      devicesTheme.colors.border,
+    backgroundColor:
+      devicesTheme.colors
+        .surfaceElevated,
+  },
+
+  disabled: {
+    opacity: 0.38,
+  },
+
+  pressed: {
+    opacity: 0.74,
+    transform: [
+      {
+        scale: 0.98,
+      },
+    ],
+  },
+
+  iconWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  label: {
+    marginTop: 11,
+    color:
+      devicesTheme.colors.textPrimary,
+    fontSize: 13,
+    fontWeight: "800",
+    textAlign: "center",
+  },
+});
+
+================================================================================
+FILE: src/components/devices/DeviceCard.tsx
+================================================================================
+
+import React, {
+  useMemo,
+} from "react";
+import {
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  Ionicons,
+} from "@expo/vector-icons";
+import type {
+  DeviceAction,
+  MobileDevice,
+} from "../../types/devices.types";
+import {
+  devicesTheme,
+} from "../../theme/devices.theme";
+import {
+  DeviceActionTile,
+} from "./DeviceActionTile";
+
+type Props = {
+  device: MobileDevice;
+  onAction: (
+    action: DeviceAction,
+    device: MobileDevice,
+  ) => void;
+};
+
+export function DeviceCard({
+  device,
+  onAction,
+}: Props) {
+  const remoteControlsDisabled =
+    device.isCurrentInstallation;
+
+  const actions =
+    useMemo(
+      () => [
+        {
+          id:
+            "OWNERSHIP" as const,
+          icon:
+            "person-circle" as const,
+          label:
+            "Ownership",
+          iconColor:
+            devicesTheme.colors.primaryBright,
+          iconBackground:
+            "#0E2A53",
+          disabled: false,
+        },
+        {
+          id:
+            "MAP" as const,
+          icon:
+            "location" as const,
+          label:
+            "Map",
+          iconColor:
+            devicesTheme.colors.success,
+          iconBackground:
+            devicesTheme.colors.successSoft,
+          disabled: false,
+        },
+        {
+          id:
+            "LOCATE" as const,
+          icon:
+            "locate" as const,
+          label:
+            "Locate",
+          iconColor:
+            devicesTheme.colors.primaryBright,
+          iconBackground:
+            "#0E2A53",
+          disabled: false,
+        },
+        {
+          id:
+            "LOCK" as const,
+          icon:
+            "lock-closed" as const,
+          label:
+            "Lock",
+          iconColor:
+            devicesTheme.colors.warning,
+          iconBackground:
+            devicesTheme.colors.warningSoft,
+          disabled:
+            remoteControlsDisabled ||
+            !device.supportsRemoteLock,
+        },
+        {
+          id:
+            "LOST_MODE" as const,
+          icon:
+            "warning" as const,
+          label:
+            "Lost Mode",
+          iconColor:
+            devicesTheme.colors.danger,
+          iconBackground:
+            devicesTheme.colors.dangerSoft,
+          disabled:
+            remoteControlsDisabled ||
+            !device.supportsLostMode,
+        },
+        {
+          id:
+            "PLAY_ALARM" as const,
+          icon:
+            "volume-high" as const,
+          label:
+            "Play Alarm",
+          iconColor:
+            devicesTheme.colors.purple,
+          iconBackground:
+            "#26153A",
+          disabled:
+            remoteControlsDisabled ||
+            !device.supportsAlarm,
+        },
+        {
+          id:
+            "PROTECTION" as const,
+          icon:
+            "shield-checkmark" as const,
+          label:
+            "Protection",
+          iconColor:
+            devicesTheme.colors.success,
+          iconBackground:
+            devicesTheme.colors.successSoft,
+          disabled: false,
+        },
+        {
+          id:
+            "ENROLLMENT" as const,
+          icon:
+            "shield-half" as const,
+          label:
+            "Enrollment",
+          iconColor:
+            devicesTheme.colors.primaryBright,
+          iconBackground:
+            "#0E2A53",
+          disabled: false,
+        },
+        {
+          id:
+            "BACKUP" as const,
+          icon:
+            "cloud-upload" as const,
+          label:
+            "Backup",
+          iconColor:
+            devicesTheme.colors.cyan,
+          iconBackground:
+            "#07303A",
+          disabled:
+            !device.supportsBackup,
+        },
+        {
+          id:
+            "NOTIFY" as const,
+          icon:
+            "notifications" as const,
+          label:
+            "Notify",
+          iconColor:
+            devicesTheme.colors.warning,
+          iconBackground:
+            devicesTheme.colors.warningSoft,
+          disabled: false,
+        },
+        {
+          id:
+            "CASE" as const,
+          icon:
+            "folder" as const,
+          label:
+            "Case",
+          iconColor:
+            devicesTheme.colors.purple,
+          iconBackground:
+            "#26153A",
+          disabled: false,
+        },
+      ],
+      [
+        device,
+        remoteControlsDisabled,
+      ],
+    );
+
+  const offline =
+    device.connectionStatus !==
+    "ONLINE";
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.deviceTop}>
+        <View style={styles.imageWrap}>
+          {device.imageUrl ? (
+            <Image
+              source={{
+                uri: device.imageUrl,
+              }}
+              style={styles.deviceImage}
+            />
+          ) : (
+            <Ionicons
+              name="phone-portrait"
+              size={52}
+              color={
+                devicesTheme.colors
+                  .primaryBright
+              }
+            />
+          )}
+
+          <View
+            style={[
+              styles.connectionDot,
+              {
+                backgroundColor:
+                  offline
+                    ? devicesTheme.colors
+                        .danger
+                    : devicesTheme.colors
+                        .success,
+              },
+            ]}
+          />
+        </View>
+
+        <View style={styles.deviceCopy}>
+          <Text style={styles.name}>
+            {device.displayName}
+          </Text>
+
+          <Text style={styles.meta}>
+            {[
+              device.manufacturer,
+              device.modelNumber,
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          </Text>
+
+          <Text style={styles.meta}>
+            {device.osVersion ??
+              "OS unavailable"}
+          </Text>
+
+          <Text style={styles.lastSeen}>
+            LAST SEEN:{" "}
+            {formatLastSeen(
+              device.lastSeenAt,
+            )}
+          </Text>
+        </View>
+
+        <View
+          style={[
+            styles.statusPill,
+            {
+              backgroundColor:
+                offline
+                  ? devicesTheme.colors
+                      .dangerSoft
+                  : devicesTheme.colors
+                      .successSoft,
+            },
+          ]}
+        >
+          <Text
+            style={[
+              styles.statusText,
+              {
+                color:
+                  offline
+                    ? devicesTheme.colors
+                        .danger
+                    : devicesTheme.colors
+                        .success,
+              },
+            ]}
+          >
+            {
+              device.connectionStatus
+            }
+          </Text>
+        </View>
+      </View>
+
+      {remoteControlsDisabled ? (
+        <View style={styles.notice}>
+          <Ionicons
+            name="information-circle"
+            size={20}
+            color={
+              devicesTheme.colors.warning
+            }
+          />
+
+          <Text style={styles.noticeText}>
+            This is the phone currently running iSaveCloud. Remote Lock, Lost Mode, and Play Alarm are disabled for this device.
+          </Text>
+        </View>
+      ) : null}
+
+      <View style={styles.actionsGrid}>
+        {actions.map((action) => (
+          <DeviceActionTile
+            key={action.id}
+            icon={action.icon}
+            label={action.label}
+            iconColor={
+              action.iconColor
+            }
+            iconBackground={
+              action.iconBackground
+            }
+            disabled={
+              action.disabled
+            }
+            onPress={() =>
+              onAction(
+                action.id,
+                device,
+              )
+            }
+          />
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function formatLastSeen(
+  value: string | null,
+) {
+  if (!value) {
+    return "UNKNOWN";
+  }
+
+  const elapsed =
+    Date.now() -
+    new Date(value).getTime();
+
+  if (elapsed < 60_000) {
+    return "NOW";
+  }
+
+  const minutes =
+    Math.floor(
+      elapsed / 60_000,
+    );
+
+  if (minutes < 60) {
+    return `${minutes}M AGO`;
+  }
+
+  const hours =
+    Math.floor(
+      minutes / 60,
+    );
+
+  return `${hours}H AGO`;
+}
+
+const styles = StyleSheet.create({
+  card: {
+    padding: 18,
+    borderRadius:
+      devicesTheme.radius.large,
+    borderWidth: 1,
+    borderColor:
+      devicesTheme.colors.border,
+    backgroundColor:
+      devicesTheme.colors.surface,
+  },
+
+  deviceTop: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+  },
+
+  imageWrap: {
+    width: 82,
+    height: 118,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      devicesTheme.colors
+        .backgroundDeep,
+    borderWidth: 1,
+    borderColor:
+      devicesTheme.colors.border,
+  },
+
+  deviceImage: {
+    width: 66,
+    height: 106,
+    borderRadius: 12,
+    resizeMode: "cover",
+  },
+
+  connectionDot: {
+    position: "absolute",
+    right: 5,
+    bottom: 6,
+    width: 15,
+    height: 15,
+    borderRadius: 8,
+    borderWidth: 3,
+    borderColor:
+      devicesTheme.colors.surface,
+  },
+
+  deviceCopy: {
+    flex: 1,
+    marginLeft: 16,
+  },
+
+  name: {
+    color:
+      devicesTheme.colors.textPrimary,
+    fontSize: 21,
+    fontWeight: "900",
+  },
+
+  meta: {
+    marginTop: 7,
+    color:
+      devicesTheme.colors.textSecondary,
+    fontSize: 14,
+  },
+
+  lastSeen: {
+    marginTop: 10,
+    color:
+      devicesTheme.colors.success,
+    fontSize: 13,
+    fontWeight: "900",
+  },
+
+  statusPill: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+
+  statusText: {
+    fontSize: 12,
+    fontWeight: "900",
+  },
+
+  notice: {
+    marginTop: 16,
+    padding: 13,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    borderRadius: 15,
+    backgroundColor:
+      devicesTheme.colors.warningSoft,
+  },
+
+  noticeText: {
+    flex: 1,
+    marginLeft: 9,
+    color:
+      devicesTheme.colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+
+  actionsGrid: {
+    marginTop: 18,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+});
+
+================================================================================
+FILE: src/components/devices/DevicesBottomNavigation.tsx
+================================================================================
+
+import React from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  Ionicons,
+} from "@expo/vector-icons";
+import {
+  devicesTheme,
+} from "../../theme/devices.theme";
+
+export type DevicesTab =
+  | "DASHBOARD"
+  | "DEVICES"
+  | "RECOVERY"
+  | "FAMILY"
+  | "MORE";
+
+type Props = {
+  activeTab: DevicesTab;
+  onChange: (
+    tab: DevicesTab,
+  ) => void;
+};
+
+const tabs: Array<{
+  id: DevicesTab;
+  icon:
+    | keyof typeof Ionicons.glyphMap;
+  label: string;
+}> = [
+  {
+    id: "DASHBOARD",
+    icon: "home-outline",
+    label: "Dashboard",
+  },
+  {
+    id: "DEVICES",
+    icon: "phone-portrait",
+    label: "Devices",
+  },
+  {
+    id: "RECOVERY",
+    icon: "locate-outline",
+    label: "Recovery",
+  },
+  {
+    id: "FAMILY",
+    icon: "people-outline",
+    label: "Family",
+  },
+  {
+    id: "MORE",
+    icon: "menu-outline",
+    label: "More",
+  },
+];
+
+export function DevicesBottomNavigation({
+  activeTab,
+  onChange,
+}: Props) {
+  return (
+    <View style={styles.nav}>
+      {tabs.map((tab) => {
+        const selected =
+          tab.id === activeTab;
+
+        return (
+          <Pressable
+            key={tab.id}
+            onPress={() =>
+              onChange(tab.id)
+            }
+            style={[
+              styles.item,
+              selected &&
+                styles.itemActive,
+            ]}
+          >
+            <Ionicons
+              name={tab.icon}
+              size={25}
+              color={
+                selected
+                  ? devicesTheme.colors
+                      .primaryBright
+                  : devicesTheme.colors
+                      .textMuted
+              }
+            />
+
+            <Text
+              style={[
+                styles.label,
+                selected &&
+                  styles.labelActive,
+              ]}
+            >
+              {tab.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  nav: {
+    flexDirection: "row",
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    paddingBottom: 10,
+    borderRadius:
+      devicesTheme.radius.large,
+    borderWidth: 1,
+    borderColor:
+      devicesTheme.colors.border,
+    backgroundColor:
+      devicesTheme.colors.surface,
+  },
+
+  item: {
+    flex: 1,
+    minHeight: 66,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 16,
+  },
+
+  itemActive: {
+    backgroundColor:
+      devicesTheme.colors
+        .primaryMuted,
+  },
+
+  label: {
+    marginTop: 5,
+    color:
+      devicesTheme.colors.textMuted,
+    fontSize: 10,
+    fontWeight: "700",
+  },
+
+  labelActive: {
+    color:
+      devicesTheme.colors
+        .primaryBright,
+  },
+});
+
+================================================================================
+FILE: src/screens/MyDevicesScreen.tsx
+================================================================================
+
+import React, {
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+import {
+  LinearGradient,
+} from "expo-linear-gradient";
+import {
+  Ionicons,
+} from "@expo/vector-icons";
+
+import type {
+  DeviceAction,
+  DevicesResponse,
+  MobileDevice,
+} from "../types/devices.types";
+import {
+  activateLostMode,
+  devicesFallback,
+  listDevices,
+  playDeviceAlarm,
+  requestDeviceBackup,
+  requestDeviceLocation,
+  requestRemoteLock,
+} from "../services/devices.service";
+import {
+  devicesTheme,
+} from "../theme/devices.theme";
+import {
+  ISaveCloudCompactLogo,
+} from "../components/devices/ISaveCloudCompactLogo";
+import {
+  DeviceSummaryTile,
+} from "../components/devices/DeviceSummaryTile";
+import {
+  DeviceCard,
+} from "../components/devices/DeviceCard";
+import {
+  DevicesBottomNavigation,
+  type DevicesTab,
+} from "../components/devices/DevicesBottomNavigation";
+
+type ScreenName =
+  | "DASHBOARD"
+  | "DEVICES"
+  | "RECOVERY"
+  | "FAMILY"
+  | "MORE"
+  | "REGISTER_DEVICE"
+  | "OWNERSHIP"
+  | "MAP"
+  | "LOCATE"
+  | "PROTECTION"
+  | "ENROLLMENT"
+  | "BACKUP"
+  | "NOTIFY"
+  | "CASE";
+
+type Props = {
+  accessToken?: string | null;
+  onNavigate?: (
+    screen: ScreenName,
+    deviceId?: string,
+  ) => void;
+};
+
+export function MyDevicesScreen({
+  accessToken,
+  onNavigate,
+}: Props) {
+  const insets =
+    useSafeAreaInsets();
+
+  const [data, setData] =
+    useState<DevicesResponse>(
+      devicesFallback,
+    );
+
+  const [loading, setLoading] =
+    useState(false);
+
+  const [refreshing, setRefreshing] =
+    useState(false);
+
+  const [activeTab, setActiveTab] =
+    useState<DevicesTab>(
+      "DEVICES",
+    );
+
+  const load =
+    useCallback(
+      async (
+        manual = false,
+      ) => {
+        if (!accessToken) {
+          setData(
+            devicesFallback,
+          );
+          return;
+        }
+
+        manual
+          ? setRefreshing(true)
+          : setLoading(true);
+
+        try {
+          setData(
+            await listDevices(
+              accessToken,
+            ),
+          );
+        } catch (error) {
+          Alert.alert(
+            "Unable to load devices",
+            error instanceof Error
+              ? error.message
+              : "Please try again.",
+          );
+        } finally {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      },
+      [accessToken],
+    );
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleAction =
+    async (
+      action: DeviceAction,
+      device: MobileDevice,
+    ) => {
+      const currentDeviceBlocked =
+        device.isCurrentInstallation &&
+        [
+          "LOCK",
+          "LOST_MODE",
+          "PLAY_ALARM",
+        ].includes(action);
+
+      if (currentDeviceBlocked) {
+        Alert.alert(
+          "Action unavailable",
+          "Remote Lock, Lost Mode, and Play Alarm cannot be triggered against the same phone currently running iSaveCloud.",
+        );
+        return;
+      }
+
+      if (!accessToken) {
+        routeLocalAction(
+          action,
+          device,
+        );
+        return;
+      }
+
+      try {
+        switch (action) {
+          case "LOCATE":
+            await requestDeviceLocation(
+              accessToken,
+              device.id,
+            );
+
+            Alert.alert(
+              "Location requested",
+              "iSaveCloud sent a secure location request.",
+            );
+            return;
+
+          case "LOCK":
+            await requestRemoteLock(
+              accessToken,
+              device.id,
+            );
+
+            Alert.alert(
+              "Lock requested",
+              "The command was accepted and is awaiting device delivery.",
+            );
+            return;
+
+          case "LOST_MODE":
+            await activateLostMode(
+              accessToken,
+              device.id,
+            );
+
+            Alert.alert(
+              "Lost Mode activated",
+              "Recovery tracking and protection workflows are now active.",
+            );
+            return;
+
+          case "PLAY_ALARM":
+            await playDeviceAlarm(
+              accessToken,
+              device.id,
+            );
+
+            Alert.alert(
+              "Alarm requested",
+              "The device alarm command was queued.",
+            );
+            return;
+
+          case "BACKUP":
+            await requestDeviceBackup(
+              accessToken,
+              device.id,
+            );
+
+            Alert.alert(
+              "Backup requested",
+              "The encrypted backup request was queued.",
+            );
+            return;
+
+          default:
+            routeLocalAction(
+              action,
+              device,
+            );
+        }
+      } catch (error) {
+        Alert.alert(
+          "Command failed",
+          error instanceof Error
+            ? error.message
+            : "Please try again.",
+        );
+      }
+    };
+
+  const routeLocalAction =
+    (
+      action: DeviceAction,
+      device: MobileDevice,
+    ) => {
+      const map: Partial<
+        Record<
+          DeviceAction,
+          ScreenName
+        >
+      > = {
+        OWNERSHIP:
+          "OWNERSHIP",
+        MAP:
+          "MAP",
+        LOCATE:
+          "LOCATE",
+        PROTECTION:
+          "PROTECTION",
+        ENROLLMENT:
+          "ENROLLMENT",
+        BACKUP:
+          "BACKUP",
+        NOTIFY:
+          "NOTIFY",
+        CASE:
+          "CASE",
+      };
+
+      const screen =
+        map[action];
+
+      if (screen) {
+        onNavigate?.(
+          screen,
+          device.id,
+        );
+      }
+    };
+
+  const changeTab =
+    (tab: DevicesTab) => {
+      setActiveTab(tab);
+
+      if (
+        tab !== "DEVICES"
+      ) {
+        onNavigate?.(tab);
+      }
+    };
+
+  return (
+    <View style={styles.root}>
+      <LinearGradient
+        colors={[
+          devicesTheme.colors
+            .background,
+          devicesTheme.colors
+            .backgroundDeep,
+        ]}
+        style={StyleSheet.absoluteFill}
+      />
+
+      <SafeAreaView
+        style={styles.safe}
+        edges={[
+          "top",
+          "left",
+          "right",
+        ]}
+      >
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.content,
+            {
+              paddingBottom:
+                insets.bottom + 130,
+            },
+          ]}
+          refreshControl={
+            <RefreshControl
+              refreshing={
+                refreshing
+              }
+              onRefresh={() =>
+                void load(true)
+              }
+              tintColor={
+                devicesTheme.colors
+                  .primaryBright
+              }
+            />
+          }
+        >
+          <View style={styles.headerRow}>
+            <ISaveCloudCompactLogo />
+
+            <Pressable
+              style={styles.bell}
+              onPress={() =>
+                onNavigate?.(
+                  "MORE",
+                )
+              }
+            >
+              <Ionicons
+                name="notifications-outline"
+                size={24}
+                color={
+                  devicesTheme.colors
+                    .textPrimary
+                }
+              />
+
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>
+                  3
+                </Text>
+              </View>
+            </Pressable>
+          </View>
+
+          <Text style={styles.heading}>
+            My Devices
+          </Text>
+
+          <Text style={styles.subtitle}>
+            Locate, lock, recover, and protect registered devices.
+          </Text>
+
+          <View style={styles.summaryRow}>
+            <DeviceSummaryTile
+              icon="phone-portrait"
+              value={String(
+                data.counts.total,
+              )}
+              label="Total Devices"
+            />
+
+            <DeviceSummaryTile
+              icon="ellipse"
+              value={String(
+                data.counts.online,
+              )}
+              label="Online"
+              indicatorColor={
+                devicesTheme.colors
+                  .success
+              }
+            />
+
+            <DeviceSummaryTile
+              icon="ellipse"
+              value={String(
+                data.counts.offline,
+              )}
+              label="Offline"
+              indicatorColor={
+                devicesTheme.colors
+                  .textMuted
+              }
+            />
+
+            <DeviceSummaryTile
+              icon="refresh"
+              value="Refresh"
+              label="Update list"
+              onPress={() =>
+                void load(true)
+              }
+            />
+          </View>
+
+          {data.devices.length ===
+          0 ? (
+            <View style={styles.emptyState}>
+              <Ionicons
+                name="phone-portrait-outline"
+                size={52}
+                color={
+                  devicesTheme.colors
+                    .primaryBright
+                }
+              />
+
+              <Text style={styles.emptyTitle}>
+                No devices registered
+              </Text>
+
+              <Text style={styles.emptyText}>
+                Register this phone or pair another device to begin protection.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.list}>
+              {data.devices.map(
+                (device) => (
+                  <DeviceCard
+                    key={device.id}
+                    device={device}
+                    onAction={
+                      handleAction
+                    }
+                  />
+                ),
+              )}
+            </View>
+          )}
+
+          <Pressable
+            onPress={() =>
+              onNavigate?.(
+                "REGISTER_DEVICE",
+              )
+            }
+            style={({ pressed }) => [
+              styles.addPanel,
+              pressed &&
+                styles.pressed,
+            ]}
+          >
+            <View style={styles.addIcon}>
+              <Ionicons
+                name="add"
+                size={34}
+                color={
+                  devicesTheme.colors
+                    .primaryBright
+                }
+              />
+            </View>
+
+            <View style={styles.addCopy}>
+              <Text style={styles.addTitle}>
+                Add New Device
+              </Text>
+
+              <Text style={styles.addSubtitle}>
+                Register another device to protect
+              </Text>
+            </View>
+          </Pressable>
+        </ScrollView>
+
+        <Pressable
+          onPress={() =>
+            onNavigate?.(
+              "REGISTER_DEVICE",
+            )
+          }
+          style={({ pressed }) => [
+            styles.floatingButton,
+            {
+              bottom:
+                Math.max(
+                  insets.bottom,
+                  8,
+                ) + 92,
+            },
+            pressed &&
+              styles.pressed,
+          ]}
+        >
+          <Ionicons
+            name="add"
+            size={38}
+            color="#FFFFFF"
+          />
+        </Pressable>
+
+        <View
+          style={[
+            styles.bottomDock,
+            {
+              paddingBottom:
+                Math.max(
+                  insets.bottom,
+                  8,
+                ),
+            },
+          ]}
+        >
+          <DevicesBottomNavigation
+            activeTab={
+              activeTab
+            }
+            onChange={
+              changeTab
+            }
+          />
+        </View>
+
+        {loading ? (
+          <View style={styles.loading}>
+            <ActivityIndicator
+              size="large"
+              color={
+                devicesTheme.colors
+                  .primaryBright
+              }
+            />
+          </View>
+        ) : null}
+      </SafeAreaView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+
+  safe: {
+    flex: 1,
+  },
+
+  content: {
+    paddingHorizontal: 18,
+    paddingTop: 8,
+    gap: 18,
+  },
+
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent:
+      "space-between",
+  },
+
+  bell: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor:
+      devicesTheme.colors.border,
+    backgroundColor:
+      devicesTheme.colors.surface,
+  },
+
+  badge: {
+    position: "absolute",
+    right: -2,
+    top: -3,
+    minWidth: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      devicesTheme.colors.danger,
+  },
+
+  badgeText: {
+    color:
+      devicesTheme.colors.textPrimary,
+    fontSize: 11,
+    fontWeight: "900",
+  },
+
+  heading: {
+    marginTop: 14,
+    color:
+      devicesTheme.colors.textPrimary,
+    fontSize: 38,
+    fontWeight: "900",
+    letterSpacing: -1,
+  },
+
+  subtitle: {
+    marginTop: -8,
+    color:
+      devicesTheme.colors.textSecondary,
+    fontSize: 17,
+    lineHeight: 25,
+  },
+
+  summaryRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+
+  list: {
+    gap: 16,
+  },
+
+  emptyState: {
+    minHeight: 270,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius:
+      devicesTheme.radius.large,
+    borderWidth: 1,
+    borderColor:
+      devicesTheme.colors.border,
+    backgroundColor:
+      devicesTheme.colors.surface,
+  },
+
+  emptyTitle: {
+    marginTop: 16,
+    color:
+      devicesTheme.colors.textPrimary,
+    fontSize: 20,
+    fontWeight: "900",
+  },
+
+  emptyText: {
+    maxWidth: 280,
+    marginTop: 8,
+    color:
+      devicesTheme.colors.textSecondary,
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: "center",
+  },
+
+  addPanel: {
+    minHeight: 112,
+    paddingHorizontal: 20,
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius:
+      devicesTheme.radius.large,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor:
+      devicesTheme.colors.primary,
+    backgroundColor:
+      devicesTheme.colors.surface,
+  },
+
+  addIcon: {
+    width: 62,
+    height: 62,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      devicesTheme.colors
+        .primaryMuted,
+  },
+
+  addCopy: {
+    flex: 1,
+    marginLeft: 16,
+  },
+
+  addTitle: {
+    color:
+      devicesTheme.colors.primaryBright,
+    fontSize: 18,
+    fontWeight: "900",
+  },
+
+  addSubtitle: {
+    marginTop: 6,
+    color:
+      devicesTheme.colors.textSecondary,
+    fontSize: 13,
+  },
+
+  floatingButton: {
+    position: "absolute",
+    right: 26,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      devicesTheme.colors.primary,
+    shadowColor:
+      devicesTheme.colors.primary,
+    shadowOpacity: 0.5,
+    shadowRadius: 18,
+    shadowOffset: {
+      width: 0,
+      height: 9,
+    },
+    elevation: 12,
+  },
+
+  pressed: {
+    opacity: 0.76,
+    transform: [
+      {
+        scale: 0.98,
+      },
+    ],
+  },
+
+  bottomDock: {
+    position: "absolute",
+    left: 18,
+    right: 18,
+    bottom: 0,
+  },
+
+  loading: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      "rgba(2, 11, 22, 0.48)",
+  },
+});
+
+================================================================================
+FILE: App.tsx INTEGRATION
+================================================================================
+
+import React, {
+  useState,
+} from "react";
+import {
+  StatusBar,
+  Text,
+  View,
+} from "react-native";
+import {
+  SafeAreaProvider,
+} from "react-native-safe-area-context";
+
+import {
+  MyDevicesScreen,
+} from "./src/screens/MyDevicesScreen";
+
+type AppScreen =
+  | "DASHBOARD"
+  | "DEVICES"
+  | "RECOVERY"
+  | "FAMILY"
+  | "MORE"
+  | "REGISTER_DEVICE"
+  | "OWNERSHIP"
+  | "MAP"
+  | "LOCATE"
+  | "PROTECTION"
+  | "ENROLLMENT"
+  | "BACKUP"
+  | "NOTIFY"
+  | "CASE";
+
+export default function App() {
+  const [screen, setScreen] =
+    useState<AppScreen>(
+      "DEVICES",
+    );
+
+  const [selectedDeviceId, setSelectedDeviceId] =
+    useState<string | null>(
+      null,
+    );
+
+  const accessToken = null;
+
+  return (
+    <SafeAreaProvider>
+      <StatusBar
+        barStyle="light-content"
+        backgroundColor="#03101F"
+      />
+
+      {screen === "DEVICES" ? (
+        <MyDevicesScreen
+          accessToken={
+            accessToken
+          }
+          onNavigate={(
+            nextScreen,
+            deviceId,
+          ) => {
+            if (deviceId) {
+              setSelectedDeviceId(
+                deviceId,
+              );
+            }
+
+            setScreen(nextScreen);
+          }}
+        />
+      ) : (
+        <View
+          style={{
+            flex: 1,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor:
+              "#03101F",
+          }}
+        >
+          <Text
+            style={{
+              color: "#FFFFFF",
+              fontSize: 22,
+              fontWeight:
+                "900",
+            }}
+          >
+            {screen}
+          </Text>
+
+          {selectedDeviceId ? (
+            <Text
+              style={{
+                marginTop: 10,
+                color:
+                  "#B8C5D9",
+              }}
+            >
+              {selectedDeviceId}
+            </Text>
+          ) : null}
+        </View>
+      )}
+    </SafeAreaProvider>
+  );
+}
+
+================================================================================
+BACKEND RESPONSE CONTRACT
+================================================================================
+
+GET /api/v1/devices/mobile-summary
+
+{
+  "counts": {
+    "total": 1,
+    "online": 0,
+    "offline": 1
+  },
+  "devices": [
+    {
+      "id": "device-1",
+      "uniqueDeviceId": "ISC-D-2026-A03S",
+      "displayName": "Galaxy A03s",
+      "manufacturer": "Samsung",
+      "model": "Galaxy A03s",
+      "modelNumber": "SM-A037U",
+      "platform": "android",
+      "osVersion": "Android 13",
+      "connectionStatus": "OFFLINE",
+      "trustStatus": "PENDING_VERIFICATION",
+      "lastSeenAt": "2026-08-03T18:30:00.000Z",
+      "batteryLevel": 85,
+      "networkType": "Wi-Fi",
+      "imageUrl": null,
+      "isCurrentInstallation": false,
+      "supportsRemoteLock": true,
+      "supportsLostMode": true,
+      "supportsAlarm": true,
+      "supportsBackup": true
+    }
+  ]
+}
+
+================================================================================
+BACKEND ROUTE EXAMPLE
+FILE: apps/api/src/routes/mobile-device-summary.js
+================================================================================
+
+const express =
+  require("express");
+const { db } =
+  require("../db");
+const {
+  requireAuth,
+} =
+  require("../middleware/requireAuth");
+
+const router =
+  express.Router();
+
+router.get(
+  "/devices/mobile-summary",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const result =
+        await db.query(
+          `
+          SELECT
+            d.id,
+            d.unique_device_id,
+            d.display_name,
+            d.manufacturer,
+            d.model,
+            d.model_number,
+            d.platform,
+            d.os_version,
+            d.device_status,
+            d.registration_status,
+            d.last_seen_at,
+            d.is_current_installation,
+            d.supports_remote_lock,
+            d.supports_lost_mode,
+            d.supports_alarm,
+            d.supports_backup,
+            h.battery_level,
+            h.network_type
+          FROM devices d
+          LEFT JOIN LATERAL (
+            SELECT
+              battery_level,
+              network_type
+            FROM device_heartbeats h
+            WHERE h.device_id = d.id
+            ORDER BY h.recorded_at DESC
+            LIMIT 1
+          ) h ON TRUE
+          WHERE d.user_id = $1
+            AND d.registration_status <> 'REMOVED'
+          ORDER BY d.created_at DESC
+          `,
+          [req.user.id],
+        );
+
+      const devices =
+        result.rows.map(
+          (row) => ({
+            id: row.id,
+            uniqueDeviceId:
+              row.unique_device_id,
+            displayName:
+              row.display_name,
+            manufacturer:
+              row.manufacturer ||
+              null,
+            model:
+              row.model ||
+              null,
+            modelNumber:
+              row.model_number ||
+              null,
+            platform:
+              row.platform,
+            osVersion:
+              row.os_version ||
+              null,
+
+            connectionStatus:
+              row.device_status ||
+              "UNKNOWN",
+
+            trustStatus:
+              row.registration_status ===
+              "VERIFIED"
+                ? "VERIFIED"
+                : "PENDING_VERIFICATION",
+
+            lastSeenAt:
+              row.last_seen_at ||
+              null,
+
+            batteryLevel:
+              row.battery_level ??
+              null,
+
+            networkType:
+              row.network_type ||
+              null,
+
+            imageUrl:
+              null,
+
+            isCurrentInstallation:
+              Boolean(
+                row.is_current_installation,
+              ),
+
+            supportsRemoteLock:
+              Boolean(
+                row.supports_remote_lock,
+              ),
+
+            supportsLostMode:
+              Boolean(
+                row.supports_lost_mode,
+              ),
+
+            supportsAlarm:
+              Boolean(
+                row.supports_alarm,
+              ),
+
+            supportsBackup:
+              Boolean(
+                row.supports_backup,
+              ),
+          }),
+        );
+
+      res.json({
+        counts: {
+          total:
+            devices.length,
+
+          online:
+            devices.filter(
+              (device) =>
+                device.connectionStatus ===
+                "ONLINE",
+            ).length,
+
+          offline:
+            devices.filter(
+              (device) =>
+                device.connectionStatus ===
+                "OFFLINE",
+            ).length,
+        },
+
+        devices,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports =
+  router;
+
+Mount:
+
+const mobileDeviceSummary =
+  require("./routes/mobile-device-summary");
+
+app.use(
+  "/api/v1",
+  mobileDeviceSummary,
+);
+
+================================================================================
+REQUIRED SERVER-SIDE COMMAND RULE
+================================================================================
+
+Before executing Lock, Lost Mode, or Play Alarm:
+
+if (
+  targetDevice.isCurrentInstallation
+) {
+  deny([
+    "REMOTE_LOCK",
+    "ACTIVATE_LOST_MODE",
+    "PLAY_ALARM",
+    "ERASE_DEVICE",
+    "FACTORY_RESET",
+  ]);
+
+  allow([
+    "VIEW_STATUS",
+    "VIEW_MAP",
+    "UPDATE_LOCATION",
+    "BACKUP",
+    "VIEW_ACTIVITY",
+    "UPDATE_RECOVERY_SETTINGS",
+  ]);
+}
+
+The UI disables prohibited actions, but the API must enforce the rule again.
+
+================================================================================
+PRODUCTION CHECKLIST
+================================================================================
+
+[ ] Install required dependencies.
+[ ] Replace accessToken = null with the real session token.
+[ ] Mount the mobile-summary API route.
+[ ] Confirm real device table column names.
+[ ] Connect Ownership, Map, Locate, Protection, Enrollment, Backup, Notify, and Case screens.
+[ ] Test same-device restrictions.
+[ ] Test offline device state.
+[ ] Test multiple device cards.
+[ ] Test pull-to-refresh.
+[ ] Test Android and iPhone safe areas.
+[ ] Verify no raw IMEI, Serial, EID, or ICCID is displayed.
+[ ] Verify all remote commands are authenticated and audited.
+[ ] Replace fallback data after live API verification.
+[ ] Confirm bottom navigation does not overlap Android system controls.
+[ ] Confirm device image URLs are signed/private when used.
+
+================================================================================
+END OF PACK
+================================================================================

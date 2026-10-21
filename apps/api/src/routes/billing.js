@@ -8,9 +8,10 @@ const { formatRegionalPrice, getPricingRegion } = require('../services/geo-prici
 const { revenueCatService } = require('../services/revenuecat.service');
 const { resolveUserId } = require('../lib/request-user');
 const { buildPaymentActivationUrl } = require('../lib/trial-access');
-const { signAccessToken, verifyAccessToken } = require('../middleware/auth');
+const { requireAuth, signAccessToken, verifyAccessToken } = require('../middleware/auth');
 
 const router = Router();
+router.use(requireAuth);
 
 const PLAN_ALIAS_TO_CANONICAL = {
   personal: 'basic',
@@ -72,6 +73,9 @@ function resolveWebBaseUrl() {
 }
 
 function getUserId(req) {
+  if (req.auth?.userId) {
+    return String(req.auth.userId);
+  }
   return resolveUserId(req);
 }
 

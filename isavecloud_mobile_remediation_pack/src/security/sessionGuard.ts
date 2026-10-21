@@ -1,0 +1,1 @@
+export class SessionGuard{private last=Date.now();constructor(private idleMs=300000){} markActivity(){this.last=Date.now()} isLocked(now=Date.now()){return now-this.last>=this.idleMs} reset(){this.last=Date.now()}}

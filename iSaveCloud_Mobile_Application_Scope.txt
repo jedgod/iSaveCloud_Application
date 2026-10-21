@@ -1,0 +1,104 @@
+iSaveCloud Mobile Application Scope
+===================================
+
+MOBILE APP SCOPE
+
+For the phone currently running iSaveCloud
+------------------------------------------
+
+The mobile application should support the following capabilities:
+
+• Auto-detect and register the phone
+• Display its device ID and registration status
+• Show device health, battery, storage, network, and last synchronization
+• Update and display its current location
+• Run backup and restore preparation
+• View security alerts and activity
+• Update recovery settings
+• Report the device as recovered
+• Manage account, Recovery PIN, biometrics, and trusted contacts
+
+Restrictions for the Current Device
+-----------------------------------
+
+The application must NOT allow the following commands to be executed against
+the same phone that is currently running iSaveCloud:
+
+• Remote Lock
+• Activate Lost Mode
+• Erase Device
+• Factory Reset
+
+These actions should be blocked because they could interfere with the user's
+active session and device usability.
+
+For Another Registered Phone
+----------------------------
+
+When managing another phone that has been registered under the same account,
+the application should support:
+
+• Register through QR Code pairing
+• Register through NFC approval
+• View latest known location
+• Request a location update
+• Activate Remote Lock (where supported)
+• Activate Lost Mode
+• Send a recovery message
+• Send a callback number
+• Request a backup
+• View command status
+• View evidence timeline
+• Receive SIM-change alerts
+• Receive offline device alerts
+
+Recommended Mobile Navigation
+-----------------------------
+
+Home
+├── Register This Phone
+├── Register Another Device
+├── My Devices
+├── Locate
+├── Backup
+├── Recovery Center
+├── Alerts
+└── Account
+
+Required Command Rule
+---------------------
+
+if (targetDevice.isCurrentInstallation) {
+
+    allow([
+        "VIEW_STATUS",
+        "UPDATE_LOCATION",
+        "BACKUP",
+        "VIEW_ACTIVITY",
+        "UPDATE_RECOVERY_SETTINGS",
+    ]);
+
+    deny([
+        "REMOTE_LOCK",
+        "ACTIVATE_LOST_MODE",
+        "ERASE_DEVICE",
+        "FACTORY_RESET",
+    ]);
+}
+
+Architecture Principle
+----------------------
+
+The iSaveCloud mobile application is designed primarily as a:
+
+• Device registration application
+• Device monitoring application
+• Device recovery application
+• Limited-control application
+
+The mobile app should focus on secure registration, monitoring, backup,
+location updates, recovery workflows, and user account management.
+
+Enterprise administration, advanced evidence management, support intervention,
+cross-device administration, organization-wide monitoring, and fleet-level
+controls remain exclusively on the authenticated iSaveCloud web platform.

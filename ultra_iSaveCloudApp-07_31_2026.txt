@@ -1,0 +1,1498 @@
+================================================================================
+iSaveCloudApp_FS_NATIVE — ULTRA DIAGNOSTIC REPORT
+Generated: 2026-07-31
+Scope: apps/api (server/database), apps/mobile/iSaveCloudApp (Mobile App V1.0),
+       apps/web (Next.js web app, page by page), apps/device-agent ("desktop"),
+       plus repository-wide hygiene assessment.
+================================================================================
+
+HOW TO READ THIS REPORT
+------------------------------------------------------------------------------
+Findings are cited as file:line wherever possible. Severity is CRITICAL / HIGH /
+MEDIUM / LOW. "Canonical app" below means the ONE set of folders that is
+actually run in development/production per package.json, PM2 config, and the
+project's own launcher doc — everything else in the repo is dead/duplicate
+scaffolding and was excluded from the code audits (see Section 0).
+
+
+================================================================================
+SECTION 0 — REPOSITORY HYGIENE (do this triage before anything else)
+================================================================================
+
+0.1 The canonical, live application
+------------------------------------------------------------------------------
+Confirmed via package.json workspaces, PM2 ecosystem config, and
+Web-Mobile-App_launcher.txt:
+
+  Backend:  apps/api        (Express + pg + Prisma-hybrid, entry src/index.js)
+  Web:      apps/web         (Next.js 15 / React 19, App Router)
+  Mobile:   apps/mobile/iSaveCloudApp  (Expo SDK 56 / React Native 0.85)
+  Desktop:  apps/device-agent (platform-agent stubs, NOT a real desktop app —
+                                see Section 0.3)
+  Admin:    apps/admin       (EMPTY — no files at all)
+
+Everything below was excluded from the deep-dive audits because it is not
+imported, not built, and not started by any script in the active workspace.
+
+0.2 Duplicate / abandoned project copies — CRITICAL hygiene issue
+------------------------------------------------------------------------------
+The repository root contains at least 24 additional near-complete copies of
+this application, in various states of completeness, several of them fully
+committed to git history:
+
+  TRACKED IN GIT (i.e., permanently part of repo history, cloning this repo
+  downloads all of these even though none of them run):
+    iSaveCloud                          328 tracked files
+    iSaveCloud-n                        162 tracked files
+    iSaveCloud-n1                       185 tracked files
+    iSaveCloud_2                         94 tracked files
+    iSaveCloud_5                         56 tracked files
+    iSaveCloud_enterprise               139 tracked files
+    iSaveCloud_enterprise_4             176 tracked files
+    iSaveCloud_final_left_pack          326 tracked files
+    iSaveCloud_final_platform_extension_pack  56 tracked files
+    iSaveCloud_gap_identified_pack-n2   199 tracked files
+    iSaveCloud_next_code_phase_pack      20 tracked files
+    iSaveCloud_next_pack_v2-n3            2 tracked files
+    iSaveCloud_production_hardening_pack 32 tracked files
+    iSaveCloud_remaining_structure_pack  61 tracked files
+    iSaveCloud_security_observability_compliance_reliability_pack 57 files
+    isave-device-registration-pack       30 tracked files
+    isavecloud-billing-industrial-v2-pack 15 tracked files
+    isavecloud-billing-pack               7 tracked files
+    isavecloud-downloadable-packs-professional 5 tracked files
+    isavecloud-pages-pack                11 tracked files
+    isavecloud_auth_pages_pack            5 tracked files
+    isavecloud_variant_pages_patch       39 tracked files
+    backend/                             37 tracked files (separate NestJS-ish stack)
+    server/, src/, android/, ios/, web/, dist/   70+ tracked files combined
+
+  UNTRACKED (present on disk only, not yet added to git, but still consuming
+  disk space and confusing search/navigation):
+    iSaveCloud_5, iSaveCloud_enterprise, iSaveCloud_enterprise_4,
+    iSaveCloud_final_platform_extension_pack, iSaveCloud_next_code_phase_pack,
+    iSaveCloud_production_hardening_pack, iSaveCloud_remaining_structure_pack,
+    iSaveCloud_security_observability_compliance_reliability_pack,
+    isavecloud-billing-industrial-v2-pack, isavecloud-mobile-full-pack(-upgrade),
+    isavecloud_format_protection_pack, isavecloud_mobile_remediation_pack,
+    node_modules/, .venv/
+
+  Also present: a duplicate NestJS-shaped backend INSIDE apps/api itself —
+  src/app.module.ts, src/devices/*.controller.ts, src/recovery/*.service.ts,
+  src/backups/*.controller.ts, src/files/*, src/secure-sharing/*.controller.ts,
+  src/db.ts, src/index.ts, src/routes/*.routes.ts. There is no NestJS
+  dependency in apps/api/package.json and nothing imports this tree — it is
+  dead code sitting inside the live app's own src/ directory, one accidental
+  edit away from someone "fixing" a bug in a file that never runs.
+
+  IMPACT: This is not cosmetic. It is a direct source of the bugs found
+  elsewhere in this report — e.g. the mobile audit found an UNCOMMITTED
+  metro.config.js change that widens Metro's watchFolders back to the full
+  monorepo root, which means Metro's file watcher is scanning all 24+ of
+  these dead copies on every save. It also means any future contributor
+  (human or AI) grepping the codebase has a ~4:1 chance of landing in a
+  folder that isn't the real app.
+
+  RECOMMENDATION: Pick one canonical folder set (apps/api, apps/web,
+  apps/mobile/iSaveCloudApp, apps/device-agent), delete or git-archive
+  (`git mv` to a clearly named `_archive/` branch, or simply `git rm -r`)
+  every other top-level project copy, delete the dead NestJS tree inside
+  apps/api/src, and add a root .dockerignore / confirm .gitignore covers
+  build caches. This is the single highest-leverage cleanup available —
+  most other findings become easier to fix once search results aren't 80%
+  noise.
+
+0.3 "Desktop setup" — reality check
+------------------------------------------------------------------------------
+There is no Electron/Tauri/native desktop application anywhere in the repo
+(grepped for "electron" across all package.json files — zero hits).
+"Desktop setup" in this project means one of two things, both diagnosed below:
+
+  (a) apps/device-agent/{android,ios,linux,macos,windows}/README.md
+      Each file is 9-18 lines of placeholder prose ("This directory will
+      contain the Windows companion agent...") with ZERO implementation code
+      in any of the five platform folders. This is a stub, not a feature.
+      If the roadmap includes a desktop companion app, it has not been
+      started.
+
+  (b) Web-Mobile-App_launcher.txt — the actual "desktop setup," meaning
+      instructions for running the whole stack (API + Web + Metro) from a
+      Windows development machine via PM2. Findings from this doc:
+
+      - The repo currently lives at
+        C:\Users\cj_wo\OneDrive\Desktop\iSaveCloudApp_FS_NATIVE — i.e.
+        INSIDE a OneDrive-synced folder. The launcher doc itself warns:
+        "If OneDrive continues to cause EPERM, TAR, or Gradle errors, copy
+        the repository to a non-synchronized path" and "For production web
+        or Android release builds, a non-OneDrive checkout is required. The
+        current synchronized path has returned EINVAL/readlink and stalled
+        Gradle." This is a documented, self-acknowledged, currently-active
+        environment problem, not a hypothetical risk. The mobile audit
+        independently found evidence consistent with this: repeated
+        "Detected a change in metro.config.js. Restart the server..."
+        messages in launch-repaired.out.log with no restart occurring,
+        which is a known symptom of OneDrive touching file mtimes and
+        confusing file watchers.
+      - apps/api/api-local.err.log / api-dev.err.log show a captured
+        "Lifecycle script `start` failed" npm error. Cross-checked against
+        api-local.out.log, the same run shows "API listening on port 4101"
+        immediately before — this specific captured error looks like a
+        terminated-process artifact (SIGTERM/Ctrl+C caught by npm) rather
+        than a real crash, but it confirms the dev workflow is manual,
+        terminal-juggling (3+ separate PowerShell windows for API/Web/
+        Metro), fragile, and undocumented for macOS/Linux contributors.
+      - Prisma CLI is on v5.22.0 with a major update available to v7.8.0
+        (visible in the captured logs) — not urgent, but worth planning for
+        since v5 will eventually fall out of support.
+      - iOS builds are explicitly documented as impossible on the current
+        Windows setup ("iOS native builds cannot be produced on Windows")
+        — expected for RN, just noting it's a real gap in this environment,
+        not a bug to fix.
+
+  RECOMMENDATION: If "desktop setup" in the roadmap means a native
+  companion app, apps/device-agent needs an actual implementation plan —
+  right now it's a folder of promises. If it means the dev environment,
+  move the working copy outside OneDrive (or exclude it via "Free up space"
+  / on-demand sync settings) before doing any Android/production build
+  work; this is explicitly called out as a blocker in the project's own
+  documentation.
+
+0.4 Secrets and stored files sitting in the working tree
+------------------------------------------------------------------------------
+  - apps/api/secrets/backup-private.pem, backup-public.pem — the RSA key
+    pair used to RS256-sign device backup/restore commands. Currently
+    untracked and shielded by its own apps/api/secrets/.gitignore, so it
+    will NOT be committed by an ordinary `git add`. However:
+      * apps/api/Dockerfile does `COPY . .` with NO .dockerignore anywhere
+        in the repo — this bakes the private key straight into the built
+        container image, which could then be pushed to a registry.
+      * The code already supports injecting the key via the
+        BACKUP_COMMAND_PRIVATE_KEY_PEM env var (backup-upgrade.js:72-81),
+        so the file-on-disk fallback isn't even necessary in production.
+  - apps/api/storage/secure-files/<hash> — an actual stored/encrypted user
+    file blob, untracked, with NO .gitignore protecting it anywhere (unlike
+    secrets/). The very next `git add -A` will permanently commit real
+    stored file content into git history. Same Dockerfile COPY issue bakes
+    it into images today.
+  - Root-level MARKET_READY_CHECKLIST.md and LEGAL_REVIEW_REQUIRED.md are
+    both untracked, self-authored "do not ship yet" documents. Worth
+    quoting directly since they're the project's own admission of scope
+    remaining:
+      MARKET_READY_CHECKLIST.md: "Do not publish until these externally
+      verifiable requirements are complete" — lists independent pentest,
+      refresh-rotation/replay testing, secrets manager + TLS, MDM
+      credentials + physical device tests, push delivery testing, account
+      deletion worker, legal/privacy review, store submission requirements,
+      and incident response staffing as ALL outstanding.
+      LEGAL_REVIEW_REQUIRED.md: flags privacy, precise-location disclosure,
+      device-control consent, law-enforcement reporting, and subscription
+      terms as needing qualified counsel review before launch.
+    These are not code findings, but they materially scope what "ready to
+    diagnose for production" means — treat the rest of this report as
+    pre-launch hardening, not a go/no-go gate on top of an otherwise-shippable
+    app.
+
+  RECOMMENDATION: Add apps/api/storage/ to .gitignore immediately (cheap,
+  high value). Add a root .dockerignore excluding secrets/, storage/,
+  node_modules/, .git/, and every duplicate project folder from Section 0.2.
+
+
+================================================================================
+SECTION 1 — CROSS-CUTTING ISSUES (found independently in 2+ audits — fix first)
+================================================================================
+
+These showed up from both the web-app side and the API side without the two
+audits seeing each other's work, which is strong corroboration.
+
+1.1 [CRITICAL] Client-spoofable identity via the `x-user-id` header
+------------------------------------------------------------------------------
+  Web side:  apps/web/app/api/[...path]/route.ts:18,36 forwards the
+             client-supplied `x-user-id` header verbatim to the backend on
+             every proxied request. The header's value originates from
+             apps/web/lib/current-user.ts, which reads it out of
+             client-controlled localStorage/sessionStorage — trivially
+             rewritable by any XSS or malicious browser extension.
+
+  API side:  apps/api/src/lib/request-user.js:9-42 `resolveUserId()` checks,
+             in order: `x-user-id` header -> `body.userId` -> `query.userId`
+             -> verified bearer token -> `'local-user'` fallback. The
+             cryptographically verified identity is checked LAST, after
+             three attacker-controllable sources.
+
+             This function is the ONLY identity check (no `requireAuth` at
+             all — confirmed via grep, 0 occurrences) in:
+               - apps/api/src/routes/devices.js       (2589 lines)
+               - apps/api/src/routes/recovery.js       (4135 lines)
+               - apps/api/src/routes/billing.js
+               - apps/api/src/routes/registration-uploads.js
+               - apps/api/src/routes/backups.js (GET/list endpoints)
+
+  IMPACT: Any unauthenticated caller who sends header `x-user-id: <victim
+  id>` can, for another user's account: list/lock/wipe/relocate/delete
+  devices; open, modify, and activate/stop Lost Mode on recovery cases;
+  view GPS location history and LIVE location tracking; generate and
+  download police reports and evidence ZIPs; manage trusted contacts; view
+  billing/subscription state; and view/list backups. This is a full
+  authentication bypass covering the majority of the product's sensitive
+  functionality. Some newer endpoints (secure-files.js, secure-sharing.js,
+  mobile-modules.js, secure-commands.js, format-protection.js, and most of
+  backup-upgrade.js) correctly use `requireAuth` + verified `req.auth.userId`
+  first — proving the team knows the right pattern — it just wasn't applied
+  consistently to the largest, oldest route files.
+
+  FIX: In `resolveUserId()`, require the verified bearer token first and
+  only fall back to header/body/query values when explicitly flagged as a
+  trusted internal service call (e.g., an agent-to-agent secret, not a
+  browser-settable header). Then retrofit `requireAuth` onto devices.js,
+  recovery.js, billing.js, and registration-uploads.js the same way it was
+  already done for the newer route files. Do this before anything else in
+  this report — it is the highest-severity, widest-blast-radius issue found.
+
+1.2 [CRITICAL] Hardcoded/shared development secrets, live outside strict
+    production
+------------------------------------------------------------------------------
+  apps/web/app/api/auth/login/route.ts:6-7   DEMO_EMAIL='jwonder@isavecloud.com',
+                                              DEMO_PASSWORD='Etikese86' — a real
+                                              working credential pair committed
+                                              to source.
+  apps/web/app/api/auth/login/route.ts:54    buildSignedDevelopmentToken() signs
+                                              with fallback secret
+                                              'isavecloud-local-dev-secret' when
+                                              JWT_SECRET/AUTH_TOKEN_SECRET unset.
+  apps/api/src/middleware/auth.js:18-23      getSecret() falls back to the
+                                              IDENTICAL literal string
+                                              'isavecloud-local-dev-secret'.
+  apps/api/src/middleware/auth.js:94-140     Any HMAC-valid token containing
+                                              `demo: true` is accepted as user
+                                              'local-demo-user' with
+                                              attacker-supplied tier/plan
+                                              claims (e.g. `planId: 'enterprise'`
+                                              -> storage_limit_gb: 110,
+                                              max_devices: null). All demo
+                                              sessions share the SAME user id,
+                                              so two different demo sessions
+                                              can see/modify each other's data.
+  apps/web/lib/entitlements.ts:92-93         The SAME 'Jerry Wonder' /
+                                              jwonder@isavecloud.com identity is
+                                              reused as the default fallback
+                                              when /api/me/entitlements fails
+                                              in non-production.
+  apps/api/src/db.js:14                      Hardcoded Postgres password
+                                              fallback: `process.env.PGPASSWORD
+                                              || 'Etikese1986'`.
+
+  Every one of these bypasses is gated ONLY by `NODE_ENV !== 'production'`,
+  with no independent "is this actually localhost" check. A staging or
+  preview deployment that forgets to set NODE_ENV=production — a very common
+  hosting-platform misconfiguration — silently re-enables: a working login
+  bypass, a forgeable session-signing secret shared identically between web
+  and API, an enterprise-tier demo account reachable by anyone who replicates
+  ~10 lines of token-signing code, and a guessable default DB password.
+
+  apps/api/.env.example does not even list JWT_SECRET, so an operator
+  following the template literally would never set it and would silently
+  fall onto the hardcoded dev secret in any non-strict-production deploy.
+
+  FIX: Remove the hardcoded fallback secrets entirely (fail hard on boot if
+  unset, rather than silently defaulting) OR gate every one of these
+  bypasses on an explicit `ALLOW_DEV_AUTH=true` opt-in env var instead of
+  the ambient NODE_ENV value, and add JWT_SECRET (required, no default) to
+  .env.example.
+
+1.3 [HIGH] Two independent, silently-divergent client-side token stores
+------------------------------------------------------------------------------
+  The web app sets proper httpOnly, secure(-in-prod), sameSite=lax cookies
+  via apps/web/lib/auth-cookies.ts — but apps/web/lib/auth-client.ts and
+  apps/web/lib/auth.ts ALSO persist the plaintext access token and refresh
+  token in localStorage/sessionStorage, and apps/web/lib/live-api-client.ts
+  reads from THAT store (not the cookie) for essentially all live
+  client-side API calls. The httpOnly cookie only protects the Next.js
+  proxy/middleware path; the actual data-fetching path is fully exposed to
+  any XSS. This directly compounds Finding 1.1: the same client-readable
+  store also supplies the spoofable `x-user-id` header.
+
+  FIX: Stop persisting tokens in localStorage/sessionStorage. Route all
+  client data-fetching through the httpOnly-cookie-backed proxy instead of
+  attaching a JS-readable bearer token directly from the browser.
+
+
+================================================================================
+SECTION 2 — API SERVER & DATABASE (apps/api)
+================================================================================
+
+Full auth model, route inventory, and schema findings are summarized here;
+Finding 1.1/1.2 above are the two most important items and are not repeated
+in full.
+
+2.1 Bootstrap / Middleware (src/index.js)
+------------------------------------------------------------------------------
+  - No rate limiting anywhere (no express-rate-limit or equivalent) —
+    /auth/login, /auth/register, /auth/refresh are all unthrottled.
+    [HIGH — brute-force/credential-stuffing risk]
+  - No helmet / security headers / CSP. [MEDIUM]
+  - `app.use(cors())` with no options — reflects any Origin. [MEDIUM]
+  - No centralized error handler; routes return `error.message` directly to
+    clients in many places (e.g. auth.js:533, devices.js:486, db.js:95-99
+    returns raw Postgres error text) — leaks internals. [MEDIUM]
+  - `express.json({limit:'40mb'})` with no rate limiting — body-size DoS
+    vector. [LOW-MEDIUM]
+  - index.js:32-34 directly mutates Express's private `router.stack` array
+    (`deviceRoutes.stack.unshift(...)`) to layer newer authenticated
+    handlers in front of older insecure ones. Works today, but depends on
+    undocumented Express internals and unshift ordering — an Express
+    upgrade or refactor could silently re-expose the disabled legacy
+    handlers. [MEDIUM — fragility]
+  - Every router is mounted 2-3 times (`/`, `/api`, `/api/v1`) via
+    copy-pasted app.use() calls rather than a loop over a prefix array —
+    increases the chance a future auth fix is applied to one mount and
+    forgotten on another. [LOW — maintainability]
+  - initializeDatabase() failures are swallowed with console.warn only —
+    the app keeps serving traffic against a potentially partially-migrated
+    schema. [LOW-MEDIUM]
+
+2.2 Database (src/db.js, prisma/schema.prisma, migrations/)
+------------------------------------------------------------------------------
+  - db.js:14 hardcoded DB password fallback 'Etikese1986' — see 1.2.
+  - Real schema is NOT fully described by schema.prisma. Imperative
+    `CREATE TABLE IF NOT EXISTS` / `ALTER TABLE ADD COLUMN IF NOT EXISTS`
+    bootstrap logic is duplicated across 7+ files (db.js, routes/auth.js
+    ensureAuthColumns(), routes/devices.js ensureLocateSchema() etc.,
+    routes/recovery.js, routes/secure-commands.js ensureSchema(),
+    routes/format-protection.js ensureSchema(),
+    routes/production-readiness.js ensureSchema(),
+    services/backup-quota.js ensureBackupStorageSchema()) — and much of it
+    runs ON THE HOT PATH of individual requests, not just at boot. Under
+    concurrent load, multiple app instances issuing CREATE INDEX / ALTER
+    TABLE against the same Postgres catalog can deadlock or block. This
+    also means schema.prisma is missing real, in-use columns/tables:
+    devices.serial_number_encrypted, imei_encrypted, imei_hash,
+    trust_status, device_locations.city/region/country/markerColor,
+    auth_sessions, email_verification_tokens, plans, subscriptions,
+    recovery_cases_v2, format_protection_policies, and more.
+    [MEDIUM-HIGH — schema drift, operational risk, hard onboarding]
+  - DeviceBackup.encryptionKey String? (schema.prisma:349) — an unused
+    column for storing an encryption key sits directly on backup metadata.
+    Not currently populated by the real upload flow (which uses a
+    client-wrapped key in JSON metadata instead) but a landmine if anything
+    ever writes to it — storing a key beside the pointer to its ciphertext
+    defeats encryption-at-rest. [MEDIUM — latent]
+  - No `@relation` / FK integrity for RestoreJob, BackupJob,
+    BackupRestoreJob, DeviceReportExport, OwnershipProof, BackupTransfer,
+    BackupFile, StorageReservation, BackupPolicy, and SecureShare.createdById
+    (plain String, no FK to User at all). Ownership is enforced only in the
+    app layer, which — per 1.1 — is inconsistent. No cascade means orphaned
+    rows accumulate after user/device deletion. [MEDIUM]
+  - SecureFile.userId / FileActivityLog.userId default to the literal
+    string `"local-user"` (schema.prisma:472,498) — mitigated in practice
+    because secure-files.js always passes a resolved user id explicitly,
+    but it's a landmine for any future insert path that forgets to.
+    [LOW-MEDIUM]
+  - Missing `@@index` on userId/deviceId in schema.prisma for
+    RecoveryCase, DeviceCommand, DeviceAuditLog, DeviceHeartbeat,
+    RecoveryEvidence, LostModeSession, RecoveryLocationPoint,
+    TrustedContact, RestoreJob (some are created by the raw-SQL bootstrap,
+    which is exactly the drift problem above — a clean `prisma migrate
+    deploy` on a fresh environment would be missing them). [LOW-MEDIUM]
+  - Migrations (14 dirs) are all additive, no destructive DROP/TRUNCATE
+    found, ordering looks sane. No alarming findings beyond the schema-drift
+    issue.
+  - Prisma CLI 5.22.0, major update to 7.8.0 available (non-blocking, plan
+    for it).
+
+2.3 Auth (src/middleware/auth.js, src/routes/auth.js,
+          src/lib/request-user.js, src/lib/trial-access.js)
+------------------------------------------------------------------------------
+  - See 1.1 and 1.2 for the two critical findings.
+  - trial-access.js:132-165 enforceActiveTrialForWrites() fails OPEN if no
+    bearer token is present (calls next() rather than blocking) — it's a
+    business-logic gate, not a security gate, so it provides no
+    defense-in-depth for the missing-auth routes in 1.1. [informational]
+  - routes/auth.js dev "self-heal" branches (lines 658-671, 684-695):
+    outside production, logging in on an account with no password_hash
+    silently SETS one from the submitted password, and unverified emails
+    are silently marked verified. Reasonable as a dev convenience but only
+    gated by NODE_ENV, same pattern as 1.2. [LOW by itself]
+  - POSITIVE: verifyAccessToken() (auth.js:41-66) correctly uses
+    crypto.timingSafeEqual and checks exp. Password hashing uses scrypt
+    with per-user salt and timingSafeEqual comparison (auth.js:251-290).
+  - POSITIVE: refresh-token design is genuinely solid — rotation with
+    family-reuse detection (`reuse_detected_at`), hashed refresh tokens
+    (HMAC with pepper), 15-minute access tokens (routes/auth.js
+    issueAuthResponse / POST /auth/refresh, lines 401-411, 781-785). This
+    is well-engineered and undermined only by the fact large parts of the
+    API don't require a valid session at all (1.1).
+
+2.4 Routes — file by file
+------------------------------------------------------------------------------
+  routes/devices.js (2589 lines) — NO requireAuth anywhere (0 occurrences).
+    Full IDOR/auth-bypass surface per 1.1. Additionally:
+      * POST /devices/:deviceId/wipe (line 1125) "verifies" via a
+        `verificationCode` that is never actually checked against any
+        stored value — any non-empty string is accepted (lines 1126-1130).
+        [CRITICAL on its own, compounding 1.1]
+      * /device-agent/heartbeat, /location-heartbeat, /sim-change,
+        /security-event, /mobile/devices/:deviceId/store-data all accept
+        an arbitrary deviceId with no per-device secret — anyone who knows
+        a device's id can inject fake telemetry/location for it.
+      * Two legacy unauthenticated status-update endpoints
+        (/device-agent/command-status, /device-agent/lock-status) have
+        ALREADY been disabled (return 410) in favor of signed versions in
+        secure-commands.js — proof the team knows the correct pattern; it
+        just wasn't extended to the rest of the file.
+
+  routes/recovery.js (4135 lines) — NO requireAuth anywhere. Same critical
+    pattern applied to the most sensitive functionality in the product:
+    Lost Mode activation/stop, GPS location history AND live tracking,
+    police-report generation/PDF download, evidence ZIP export,
+    trusted-contact management/notification, and
+    POST /recovery/backups/:backupId/signed-download-url (line 3584) which
+    mints a signed URL to download a backup object. A properly-secured
+    parallel implementation (recovery_cases_v2, in production-readiness.js,
+    using requireAuth + real ownership checks) exists but covers only a
+    subset of endpoints — the legacy file still owns most of the surface,
+    with inconsistent duplicate path variants
+    (/recovery-cases/:caseId/evidence/export vs
+    /recovery/cases/:id/evidence/export) suggesting accumulated route
+    sprawl that should be consolidated onto the v2 implementation.
+
+  routes/backups.js (565 lines) — indirectly gated: backup-upgrade.js:
+    107-111 installs requireAuth ahead of it for /api/backups/* and
+    /api/v1/backups/* and overwrites x-user-id with the verified id. BUT:
+    POST /backups/agent-status (line 434) still has no per-request
+    ownership check — looks up backup_jobs by jobId alone (no userId
+    filter, lines 452-456) and trusts the DB row's own userId. Any
+    authenticated user who learns another job's UUID can overwrite its
+    fileKey/fileUrl/checksum/status. No agent secret protects this
+    endpoint (contrast with secure-commands.js's HMAC-signed result
+    endpoint, which correctly replaces this exact use case for the newer
+    flow). RECOMMEND: delete this route, mirror the 410 treatment already
+    given to the equivalent legacy device-command endpoints. [HIGH]
+
+  routes/backup-upgrade.js (514 lines) — WELL ENGINEERED, the strongest
+    part of the codebase: requireAuth + requireFeature + per-record
+    WHERE userId=$N everywhere, RS256-signed device commands loaded from
+    secrets/backup-private.pem or env PEM, idempotency-key enforcement,
+    pg_advisory_xact_lock for quota-reservation races, SHA-256
+    manifest/ciphertext verification before marking COMPLETED, step-up
+    re-authentication (password re-entry) before restore/emergency-backup,
+    server-enforced encrypted-only uploads. Use this file as the template
+    when migrating devices.js/recovery.js/billing.js to proper auth.
+
+  routes/secure-commands.js, format-protection.js, production-readiness.js
+    — requireAuth + ownership queries + HMAC/RS256 signatures + nonce
+    replay protection (processed_command_nonces,
+    format_protection_nonces), timing-safe comparisons. No significant
+    issues found.
+
+  routes/secure-files.js (962 lines) — router.use('/secure-files',
+    requireAuth) at line 17; correctly scoped via verified identity.
+    resolveActor() (lines 126-141) takes actorName/actorEmail from
+    client-supplied headers/body for AUDIT-LOG attribution only (not
+    authorization) with no validation — spoofable for display/logging
+    purposes, low severity.
+
+  routes/secure-sharing.js (215 lines) — router.use requireAuth; all
+    queries scoped by verified createdById. passcodeHash uses bare SHA-256
+    with no salt/pepper/KDF (line 34-36) — acceptable for a random
+    high-entropy passcode, but recommend HMAC with a server secret instead
+    of bare SHA-256 as defense in depth. [LOW-MEDIUM]
+
+  routes/billing.js (659 lines) — NO requireAuth found; uses
+    resolveUserId()-based getUserId() only (lines 74-76). Same
+    spoofable-identity pattern as 1.1 applied to subscription/plan state.
+    [HIGH]
+
+  routes/ocr.js (162 lines) — NO auth pattern found at all (zero matches
+    for requireAuth or resolveUserId). Fully open, unauthenticated,
+    unrate-limited endpoint. If it proxies to a paid OCR service this is
+    also a cost-abuse vector. [MEDIUM, recommend full follow-up review]
+
+  routes/registration-uploads.js (179 lines) — resolveUserId() only, no
+    requireAuth. Same spoofable pattern, used during device-registration
+    photo/document upload. [MEDIUM-HIGH]
+
+  routes/mobile-modules.js (1711 lines) — requireAuth used consistently
+    (26 occurrences confirmed across family sharing, activity center,
+    settings, account preferences). No gaps found.
+
+  routes/health.js, routes/db.js — /health and /db-check intentionally
+    public; /database/status and /database/initialize correctly require
+    requireAuth + SUPER_ADMIN/DATABASE_ADMIN role check. /db-check returns
+    live DB connectivity/version info to anyone unauthenticated — low
+    information-disclosure risk, acceptable for a health check but confirm
+    it isn't exposed directly to the public internet without a gateway.
+
+2.5 Services
+------------------------------------------------------------------------------
+  - services/backup-object-storage.js — clean: bounded-TTL pre-signed S3
+    URLs (60-3600s), no file bytes proxied through the API process,
+    HeadObject-based integrity check (size + ciphertext-sha256 metadata)
+    before a backup is marked committed. No issues found. (The
+    vulnerability is in who's allowed to REQUEST a URL — see recovery.js
+    finding above — not in this service.)
+  - services/backup-quota.js — solid: pg_advisory_xact_lock to serialize
+    concurrent quota checks per user, CHECK constraints on all ledger
+    tables, BigInt arithmetic to avoid float rounding on byte counts,
+    expired-reservation sweep on every read. No issues found.
+
+2.6 Config & Dockerfile
+------------------------------------------------------------------------------
+  - .env.example: DATABASE_URL uses a guessable placeholder password
+    (low risk, it's a template) but no JWT_SECRET line exists at all
+    despite it being the primary signing secret — see 1.2.
+    ENABLE_DEMO_AUTH=false ships disabled with a clear "never enable in
+    production" comment, but the SEPARATE SIGNED_DEVELOPMENT_DEMO_ENABLED
+    bypass in middleware/auth.js (gated only by NODE_ENV, not by this
+    flag) isn't mentioned in the template at all.
+  - Dockerfile: FROM node:22-bookworm-slim, ENV NODE_ENV=production (good
+    — correctly disables the demo-auth bypass for anyone deploying via
+    this exact image), npm ci --omit=dev, COPY . ., EXPOSE 4000.
+      * Runs as root — no USER node directive despite the base image
+        providing one. [MEDIUM]
+      * No .dockerignore anywhere in the repo — COPY . . bakes
+        secrets/backup-private.pem and apps/api/storage/* directly into
+        the image. [HIGH, compounds Section 0.4]
+      * No HEALTHCHECK instruction. [LOW]
+
+
+================================================================================
+SECTION 3 — MOBILE APP V1.0 (apps/mobile/iSaveCloudApp)
+================================================================================
+
+3.0 Architecture
+------------------------------------------------------------------------------
+Expo SDK 56, React Native 0.85.3, React 19.2.3. No navigation library —
+src/App.tsx does a plain `session ? <DashboardScreen> : <AuthScreen>`
+conditional, and DashboardScreen.tsx (840+ lines) implements its own
+internal switch-based router via a hand-rolled `ActiveScreen` union with no
+deep-linking or back-stack. Security primitives (SecureStore token vault,
+biometric re-auth, per-device AES key) are implemented correctly, but
+several CORE flows are dead code, disconnected from their UI, or fake/mocked
+— including the offline-sync subsystem specifically asked about. Two files,
+conflictResolver.ts and networkMonitor.ts, are entirely empty (`export {}`)
+despite their names implying real logic.
+
+Code-style note: App.tsx, tokenVault.ts, sessionGuard.ts, biometric.ts,
+device.service.ts, deviceIdentity.ts, and api-errors.ts are dense,
+unformatted single-line TypeScript, unlike the normally-formatted screen
+files — worth a Prettier pass for maintainability.
+
+3.1 Create Account / Registration — src/features/auth/AuthScreen.tsx,
+    auth.service.ts (user explicitly asked about this flow)
+------------------------------------------------------------------------------
+  What it does: single screen toggles Login/Create Account via a segmented
+  control; Create mode adds a Full Name field.
+
+  Done well: loading/disabled states on submit; email trimmed/lowercased;
+  permissive zod schema (`.passthrough()`) tolerates additive server fields.
+
+  Bugs/gaps:
+  - No password strength/format validation client-side — only checks
+    non-empty (AuthScreen.tsx:47). A one-character password is submitted.
+  - No email format validation — only checks truthiness after
+    trim/lowercase (AuthScreen.tsx:39,47).
+  - createAccount() makes TWO round trips and discards the register
+    response: `await postAuth('/auth/register', payload); return
+    login(payload)` (auth.service.ts:21). If the backend requires email
+    verification before login (implied by the UI copy itself), the second
+    call will always fail even though the account WAS created, and the
+    user sees a generic error with no way to tell what happened.
+  - On any registration error, the UI unconditionally appends "If the
+    account was created, sign in after verification." (AuthScreen.tsx:
+    72-74) — the user genuinely cannot tell success from failure from
+    partial-success.
+  - No forgot-password, reset-password, or resend-verification flow
+    anywhere in the app (confirmed: src/features/auth contains only
+    AuthScreen.tsx, auth.service.ts, types.ts). A user who mistypes or
+    forgets a password has no in-app recovery path at all.
+  - Generic error messages strip all detail: apiRequest() (services/
+    api.ts:73) always replaces the server's real error body with a canned
+    message via publicErrorMessage() (services/api-errors.ts:2) — e.g.
+    HTTP 400 always becomes "Please check the submitted information." and
+    409 (likely "email already registered") becomes "This request
+    conflicts with an existing item." The user is never told which field
+    is wrong or that the email is taken.
+  - Contract confirmed: mobile expects POST /auth/register (body:
+    {email,password,fullName}) then POST /auth/login (body:
+    {email,password}, expects {token|accessToken, refreshToken?,
+    sessionId?, user:{...}}).
+
+3.2 Device Registration — RegisterDeviceScreen.tsx, device.service.ts,
+    DeviceListScreen.tsx (user explicitly asked about this flow)
+------------------------------------------------------------------------------
+  What it does: manual 11-field form (name, brand, model, model number, OS
+  family/version, IMEI, ESN/MEID, serial, storage, color) plus an
+  "Auto Detect" button and a "Lookup Image" button.
+
+  Done well: registerDevice() attaches a stable per-installation
+  idempotency key so duplicate submits are safe server-side; per
+  REMEDIATION_STATUS.md the client no longer sends a `verified` flag
+  (trust is server-controlled).
+
+  Bugs/gaps:
+  - No field validation at all — the Field component (lines 136-158) is a
+    bare TextInput; IMEI has numeric keyboard type but no length/Luhn
+    check (real IMEIs are 15 digits), no required-field enforcement, an
+    empty device name submits as-is.
+  - "Auto Detect This Mobile" does not auto-detect anything real.
+    buildMobileAutoPayload() (device.service.ts:11) hardcodes
+    `deviceName: '${Platform.OS==='ios'?'iPhone':'Android'} Device'` and a
+    placeholder image URL — no actual native device info (model, OS
+    version, IMEI) is read from the hardware, despite what the button
+    label implies.
+  - Success and failure messages render in the identical text style
+    (lines 31,67-69,85,88) — visually indistinguishable good/bad outcomes.
+  - DeviceListScreen's "Map" and "Report" quick-action buttons are dead
+    ends: the runDeviceAction if-chain (lines 83-152) has no branch for
+    either action; both fall through to a generic handler that just
+    appends a FAKE activity-log string ("Map opened for X") via
+    DashboardScreen's `onDeviceAction={action => addActivity(action)}`
+    wiring. No navigation to the real, fully-functional map/recovery
+    screen occurs, even though react-native-maps is already wired up and
+    reachable from unrelated buttons elsewhere. `canViewMap` is hardcoded
+    true for every device (device-actions.ts:45), so this broken button is
+    always visible and always does nothing useful.
+  - Contract confirmed: POST /devices, GET /devices, POST /devices/lookup,
+    POST /devices/:id/locate, POST /devices/:id/commands,
+    POST /mobile/devices/:id/store-data, POST /device-agent/security-event.
+
+3.3 Backup — AutoBackupScreen.tsx vs backup.service.ts (biggest functional
+    finding in the mobile audit)
+------------------------------------------------------------------------------
+  - The screen users actually see does NOT perform a real backup.
+    queueBackup() (AutoBackupScreen.tsx:96-123) simply POSTs
+    {deviceId, backupType:'INCREMENTAL', encrypted:true, reason:'...'} to
+    /backups — no file is ever selected, read, or encrypted on-device. The
+    screen's own copy claims "AES-256-GCM STREAMING" and "Encrypted backup
+    command queued successfully," but `encrypted:true` is just a literal
+    boolean with zero client-side crypto behind it.
+  - The REAL encrypted-backup pipeline is fully built and completely
+    unreachable. backup.service.ts (createBackupManifest, commitBackup,
+    getOrCreateBackupKey) plus crypto.service.ts (native chunked AES
+    encryption, SHA-256 integrity, requireFeature('backup') gating) are
+    imported by nothing except each other. The would-be entry point,
+    runBackup() (backup.service.ts:143-146), is a stub that unconditionally
+    throws "Choose files and a verified registered device before starting
+    backup." No screen calls it.
+  - AutoBackupScreen bypasses the `features.backup` flag entirely — it
+    calls apiRequest('/backups', ...) directly with no requireFeature
+    check, so even with EXPO_PUBLIC_ENABLE_BACKUP=false this screen's
+    button still fires live requests to the backend.
+  - backupScheduler.ts is a no-op placeholder (`export function
+    scheduleBackup(): void { /* Placeholder scheduler hook. */ }`), never
+    called from anywhere.
+  - .env.example ships EXPO_PUBLIC_ENABLE_BACKUP=true and
+    EXPO_PUBLIC_ENABLE_BILLING=true, directly contradicting the project's
+    own REMEDIATION_STATUS.md instruction to "Keep
+    EXPO_PUBLIC_ENABLE_BACKGROUND_LOCATION, EXPO_PUBLIC_ENABLE_BACKUP, and
+    EXPO_PUBLIC_ENABLE_BILLING false until those contracts are deployed."
+
+  NET EFFECT: the "Encrypted Backup Center" screen is a UI mock that fires
+  a metadata-only API call and calls it done; the genuinely engineered
+  encryption pipeline sits fully built but unreachable behind a hard-coded
+  throw.
+
+3.4 Offline Sync — src/offline/, src/database/localDb.ts (user explicitly
+    asked about this)
+------------------------------------------------------------------------------
+  There is no conflict handling. At all.
+  - syncQueue.ts is write-only: it INSERTs into an `offline_jobs` table
+    with status='queued' and nothing else. There is no dequeue, drain,
+    retry-with-backoff, or delete-on-success logic anywhere in the
+    codebase. Jobs never leave the 'queued' state.
+  - conflictResolver.ts is completely empty (`export {};`) despite the
+    name implying merge/last-write-wins/version-vector logic.
+  - networkMonitor.ts is completely empty (`export {};`) — nothing
+    listens for connectivity changes to trigger a flush even if a drain
+    function existed.
+  - Consequence: backgroundLocation.ts calls enqueueJob('location-upload',
+    {gps coords}) on every background location fix — these records are
+    permanently written to local SQLite and NEVER uploaded, growing
+    unbounded on-device with no user visibility or cleanup path. Combined
+    with REMEDIATION_STATUS.md's own admission that "Location consent,
+    retention, upload-worker, and delete-history endpoints" are still
+    required server-side, this entire subsystem is pre-alpha — correctly
+    flag-gated off by default, but the client-side drain/consent/retention
+    logic doesn't exist either, so flipping the flag on alone would not
+    make it work.
+  - localDb.ts also creates a `backup_manifests` table that is never
+    written to or read by any code path — dead schema.
+
+3.5 Subscriptions / Plans — PlansScreen.tsx
+------------------------------------------------------------------------------
+  Done well: real server round trip to /billing/context and
+  /billing/checkout, idempotency key on checkout, per-plan busy state.
+
+  Bugs/gaps:
+  - A SECOND, fake "upgrade" path exists as dead code but is fully wired:
+    DashboardScreen.tsx:806-832 defines a BillingScreen component whose
+    buttons call upgradePlan('Pro'|'Basic'|'Enterprise'), which is PURE
+    LOCAL STATE (setPlanOverride + addActivity, lines 112-115) — no API
+    call, no persistence, resets on app restart. This component is not
+    currently rendered anywhere (the real 'billing' case renders
+    PlansScreen instead), so it's not user-reachable TODAY, but the
+    upgradePlan function/prop is still threaded through DashboardScreen ->
+    AppContent purely to feed this dead component — a landmine if it's
+    ever wired back in during a refactor (free "upgrades" with no real
+    transaction).
+  - No empty-state handling if context.plans is empty/undefined.
+
+3.6 Security Layer — tokenVault.ts, sessionGuard.ts, biometric.ts
+------------------------------------------------------------------------------
+  Done well: tokenVault.ts correctly uses expo-secure-store with
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY, validates shape on load and self-heals
+  (deletes) corrupt entries; deviceIdentity.ts and the per-device backup
+  key follow the same good pattern; biometric.ts correctly checks
+  hardware + enrollment before prompting.
+
+  Bugs/gaps:
+  - SessionGuard only re-checks on AppState transitions to 'active' —
+    there is no running idle timer and no markActivity() wired to
+    touches/navigation anywhere except the single AppState handler in
+    App.tsx. If the app stays foregrounded and idle (screen on, no
+    backgrounding) longer than the 5-minute default idleMs, no lock is
+    ever triggered.
+  - On a failed/cancelled biometric prompt, App.tsx's `.catch(() =>
+    setSession(null))` fully signs the user out rather than just
+    re-locking — a mis-scanned fingerprint or cancelled Face ID sends the
+    user all the way back to the login screen instead of offering a retry.
+
+3.7 Config / Environment
+------------------------------------------------------------------------------
+  - metro.config.js is currently UNCOMMITTED and differs from the last
+    committed fix (commit fc06726, "Fix Expo Go Metro module resolution",
+    which set `config.watchFolders = []`). The working-tree version
+    re-sets `config.watchFolders = [workspaceRoot]` — i.e. it re-broadens
+    Metro's watch to the ENTIRE monorepo root, including all 24+ abandoned
+    scaffold folders from Section 0.2. This re-broadening is uncommitted —
+    if the working tree is reset or the repo re-cloned, whatever fix
+    produced a clean bundling run is lost.
+  - Runtime evidence of a real (recently-worked-around-but-uncommitted)
+    breakage: launch-current.err.log (2026-07-12, i.e. AFTER the committed
+    Metro fix) shows Metro still fully failing: "Unable to resolve
+    'react-native' from 'index.js'" and "Unable to resolve 'expo' from
+    ...index.js". A later run, launch-repaired.out/.err.log (2026-07-13,
+    err log empty), bundles cleanly — but that clean run corresponds to
+    the UNCOMMITTED metro.config.js state, not what's in git history. In
+    its currently-committed state, the module-resolution fix is
+    incomplete/regressed relative to what was last verified working.
+    ACTION: commit the working metro.config.js once confirmed, ideally
+    without re-widening watchFolders to the dead scaffold directories.
+  - Dependency alignment otherwise looks correct: expo@56.0.9, RN 0.85.3,
+    React 19.2.3, all ~56.x Expo modules — consistent with the recent
+    "Align mobile dependencies with Expo Go SDK 56" commit. A minor patch
+    update (56.0.9 -> ~56.0.15) is available, non-blocking.
+  - app.json correctly declares Face ID and location usage strings and
+    Android background-location permissions; worth noting these
+    location-tracking permissions are shown to Play/App Store reviewers
+    for a feature (background location sync) that is not actually
+    functional yet per Section 3.4.
+
+
+================================================================================
+SECTION 4 — WEB APP, PAGE BY PAGE (apps/web)
+================================================================================
+
+4.0 Architecture
+------------------------------------------------------------------------------
+Next.js 15 / React 19, App Router. Auth split across a server-side
+httpOnly-cookie + middleware path and a client-side localStorage-token path
+that frequently disagree (see 1.3).
+
+4.1 app/page.tsx (landing)
+------------------------------------------------------------------------------
+  Just `redirect('/login')` — there is no public marketing/landing page at
+  all despite layout.tsx metadata describing marketing copy.
+
+4.2 app/layout.tsx / globals.css
+------------------------------------------------------------------------------
+  - No SSR-safe theme init: <html lang="en"> and `color-scheme:light` are
+    hardcoded while PreferencesBootstrap toggles dark/light at runtime from
+    localStorage — dark-mode users get a flash of light theme (FOUC) on
+    every load.
+  - globals.css force-hides the Next.js dev error overlay/toast
+    ([data-nextjs-toast], nextjs-portal {display:none!important}) — this
+    also suppresses build-error overlays in dev, hiding real errors from
+    developers.
+  - No CSP/security-header meta tags at the layout level (see 4.9).
+
+4.3 app/dashboard/page.tsx
+------------------------------------------------------------------------------
+  - Loading state is tracked (useState(true)) but never used to render a
+    skeleton — the page renders immediately with all-empty data ("0
+    devices," "No devices registered") before the first fetch resolves,
+    flashing misleading empty/zero states on every load.
+  - formatBytes()/relativeTime() are reimplemented near-identically FOUR
+    times across dashboard, files, backup, and sharing pages, with
+    different rounding/edge-case behavior — inconsistent storage numbers
+    can appear across pages for the same account.
+  - mapDevices() synthesizes FAKE lat/lng (`20 + index*2, -10 + index*15`)
+    and a fake marker color cycle for devices with no real location data —
+    a device with no location still gets plotted at a fabricated
+    coordinate on the live map, which is actively misleading for a
+    device-recovery product.
+  - "Add New Device" links to /register-device, which is not in the
+    sidebar — reachable only from this one CTA or a direct URL.
+
+4.4 app/files/page.tsx (Secure Files)
+------------------------------------------------------------------------------
+  - 1449-line single-file component handling files, folders, sharing,
+    requests, activity, upload, restore, and delete — functionally
+    coherent but hard to maintain.
+  - Upload reads the ENTIRE file into memory and base64-encodes it in the
+    browser before sending as a JSON string body (readBase64, base64
+    inflates size ~33%) — no chunking, no progress indicator, no cancel.
+    12MB client-side cap.
+  - generateLink() emails the one-time passcode in PLAINTEXT inside a
+    mailto: link body — the OTP goes through the local mail client
+    unencrypted, likely landing in Sent/Drafts, undermining the point of a
+    one-time passcode.
+  - Delete confirmation uses window.confirm() — inconsistent with the
+    rest of the app's Dialog/Modal system, unstylable, blocks the render
+    thread.
+  - A failed load() leaves files=[] permanently with only a toast — no
+    Retry affordance.
+
+4.5 app/backup/page.tsx
+------------------------------------------------------------------------------
+  - startTransfer() uses window.prompt() TWICE: once to pick a destination
+    device by typing its raw ID, and once to type the ACCOUNT PASSWORD in
+    an unmasked plaintext browser prompt to authorize a restore. No input
+    masking, easily shoulder-surfed, inaccessible, and inconsistent with
+    the properly masked <input type="password"> used everywhere else in
+    the app (e.g. the login form). [HIGH — treat as a security/UX defect]
+  - "Transfer Backup" and "Restore Backup" action cards both call the
+    exact same handler — a user picking "Restore Backup" actually goes
+    through the transfer-to-another-device flow, not an in-place restore.
+    Confusing/mislabeled.
+
+4.6 app/settings/page.tsx
+------------------------------------------------------------------------------
+  - On profile-fetch failure, the whole Account tab renders '—'
+    placeholders everywhere with no retry affordance.
+  - Avatar upload accepts any image up to 500KB with no client-side
+    re-encoding or EXIF stripping before upload — GPS/EXIF metadata
+    embedded in a user photo can leak location.
+  - deleteAccount() clears client-side localStorage/sessionStorage and
+    redirects to /login, but NEVER calls /api/auth/logout and never clears
+    the httpOnly session cookie. The now-deleted account's session cookie
+    remains valid until natural expiry (up to 7 days per auth-cookies.ts),
+    and middleware will keep treating the browser as authenticated against
+    a deleted account until the backend independently invalidates the
+    session. [MEDIUM-HIGH]
+  - The "Developer" / "Integrations" / "Advanced" settings tabs are
+    entirely inert — every control just shows a toast ("...protected by
+    your account plan.") despite being visible, clickable tabs in the nav.
+
+4.7 app/sharing/page.tsx (renders FamilyPage — routed at /sharing)
+------------------------------------------------------------------------------
+  - Naming trap: the route is /sharing, sidebar labels it "Family," and
+    the component is literally named FamilyPage — a future contributor
+    expecting /sharing to be about secure-FILE sharing (which actually
+    lives under /files) will be confused.
+  - shareAction('copy') builds and copies a link to
+    `/share/${shareTarget.shareCode}` — there is NO /share/[code] route
+    anywhere in the app. Every "Copy Secure Link" action hands the user a
+    URL that 404s. [MEDIUM — broken core feature of this page]
+  - Invite/member/share modals have no client-side email format
+    validation beyond a non-empty check.
+
+4.8 app/recovery/page.tsx + app/recovery/components/RecoveryTopSection.tsx
+------------------------------------------------------------------------------
+  Multiple instances of hardcoded/fabricated data presented as if real —
+  serious for a security/device-recovery product:
+  - The "Recovery Workflow" steps array is entirely static — statuses
+    never reflect the real case state, so the panel always shows the same
+    three-done/one-active/one-pending pattern regardless of what's
+    actually happening.
+  - formatDate() falls back to the literal hardcoded string "May 20, 2024
+    10:24 AM" when no value is present — reads as a real (wrong) timestamp
+    rather than an empty state.
+  - Device fallback defaults to deviceName 'iPhone 14 Pro Max' and
+    imei '358604012345678' when activeCase/fields are absent — a user
+    could believe this specific IMEI belongs to their real case.
+  - fallbackPoint defaults to San Francisco coordinates and a synthetic
+    address "123 Main St, San Francisco, CA 94105, USA" for the same
+    reason.
+  - Opens a raw EventSource for live location tracking with no
+    Authorization header (EventSource can't set custom headers) and no
+    reconnect/backoff — if the connection silently drops, the "Live
+    Tracking" badge keeps pulsing anyway (it's purely decorative, not tied
+    to actual connection health), so the user has no indication tracking
+    has died.
+  - Loads Leaflet globally via a top-level CSS import in layout.tsx plus a
+    `require('leaflet')` inside a useEffect, rather than a dynamic
+    import — Leaflet ships on every route even though maps only render on
+    dashboard/recovery.
+
+4.9 app/api/auth/login/route.ts and app/api/[...path]/route.ts (proxy)
+------------------------------------------------------------------------------
+  See Section 1.1 and 1.2 for the critical findings (hardcoded demo
+  credentials, shared dev JWT secret, spoofable x-user-id forwarding).
+  Additional notes:
+  - The proxy's total-failure error response includes `{error, targets:
+    bases}` — leaking internal backend base URLs (including localhost
+    ports in dev) to the client. Low severity today since bases come only
+    from env config, not user input (no SSRF), but would disclose backend
+    topology if internal hostnames were ever included in a real deploy.
+  - 20s timeout is applied PER backend-base attempt with no aggregate
+    timeout — with N configured bases, a single client request can take up
+    to N×20s before failing.
+  - No CSRF token scheme on state-changing proxy calls (relies on
+    sameSite=lax cookie defaults only); risk is currently low since the
+    access token is also read from an Authorization header an attacker
+    can't set cross-origin, but there's no explicit protection.
+
+4.10 middleware.ts
+------------------------------------------------------------------------------
+  - Every protected-page navigation triggers a full network round trip to
+    the backend (getEntitlements) with no caching — a backend hiccup makes
+    the entire authenticated app inaccessible even for already-logged-in
+    users. Fails closed (redirects to /login), which is the safe choice,
+    but has a real availability cost.
+  - PROTECTED_ROUTE_MIN_PLAN includes /admin at minimum plan 'free' (i.e.
+    no plan gate), and the actual ROLE check (SUPER_ADMIN/DATABASE_ADMIN)
+    only triggers for the specific /admin/database prefix — NOT for
+    /admin generally, even though the route matcher covers all of
+    /admin/:path*. Any other current or future route under /admin/* would
+    be reachable by any authenticated free-tier user with no role check.
+    [MEDIUM-HIGH]
+  - A dev-shortcut branch for tokens prefixed `local-token-` appears to be
+    dead code — the actual demo token format produced by
+    buildSignedDevelopmentToken() doesn't start with that prefix, so demo
+    tokens go through the full backend entitlement fetch instead of the
+    intended shortcut. Minor logic mismatch, not a security issue since
+    the full path still works.
+  - CORS/method/content-type checks specifically for /api/auth/* are
+    solid (origin allowlist, method allowlist, OPTIONS preflight).
+
+4.11 Shared libs (auth-cookies.ts, current-user.ts, live-api-client.ts,
+     secure-files-api.ts, backend-bases.ts)
+------------------------------------------------------------------------------
+  See Section 1.2/1.3 for the critical/high findings. Additional notes:
+  - Two full, redundant cookie sets are written per session
+    (isavecloud_accessToken/refreshToken/sessionId AND legacy duplicates
+    isavecloud.accessToken/refreshToken) — doubles cookie payload on every
+    request, unexplained legacy cruft.
+  - allowLocalAuthFallback() is gated only by NODE_ENV !== 'production'
+    with no independent "is this really localhost" check.
+  - No dangerouslySetInnerHTML usage found anywhere in apps/web (good) —
+    but the file-preview viewer component wasn't fully read in this pass;
+    worth a follow-up check that previewed content (especially
+    SVG/HTML-adjacent MIME types) can't execute script.
+
+4.12 components/app-shell.tsx, sidebar.tsx
+------------------------------------------------------------------------------
+  - AppShell's ProtectedRoute gate checks ONLY the legacy localStorage
+    token, entirely independent of the httpOnly cookie middleware.ts
+    already validated server-side — two divergent auth systems that can
+    disagree, plausibly causing intermittent "why was I logged out"
+    reports when middleware allowed the navigation but the client-side
+    gate didn't see a populated legacy token.
+  - sidebar.tsx only shows the "Secure Vault" (/vault) link when the
+    current pathname starts with /sharing or /activity — i.e. it is
+    ABSENT from the sidebar on dashboard, files, backup, settings,
+    devices, and recovery. Very likely an accidental leftover conditional;
+    effectively orphans /vault from normal navigation.
+
+4.13 features/backups, features/devices, features/recovery
+------------------------------------------------------------------------------
+  - features/backups/hooks/useBackups.ts + backup.api.ts are clean,
+    fully typed, and are the best reference implementation in the
+    codebase — worth using as the pattern for the rest.
+  - features/devices/hooks/useDevices.ts is entirely DEAD CODE — grepped
+    across the whole apps/web tree, referenced nowhere. The real
+    /devices page reimplements its own ~50 lines of fetch/state logic
+    instead of using this existing hook.
+  - features/recovery/app/recovery/page.tsx re-exports
+    app/recovery/page.tsx from OUTSIDE the actual Next.js routing tree —
+    appears to be unused leftover scaffolding from a refactor.
+  - device-lock.api.ts / device-more.api.ts expose destructive operations
+    (wipe, deletePermanently, secureFreeze) as plain POST/DELETE calls
+    with no built-in confirmation-token guardrail at the API-client level
+    — not wrong, but worth noting there's no safety net if a calling
+    component ever skips its own confirmation UI.
+
+4.14 next.config.ts, package.json, tsconfig.json
+------------------------------------------------------------------------------
+  - Security headers (X-Content-Type-Options, X-Frame-Options: DENY,
+    Referrer-Policy) are applied ONLY to /api/auth/:path* — no CSP or
+    clickjacking protection anywhere else in the app, including the
+    entire authenticated dashboard/files/recovery surface. [HIGH]
+  - No test script defined at all in package.json — zero automated test
+    tooling wired into the web app.
+  - tsconfig.json's `include` array has accumulated 17 hardcoded,
+    machine/PID-specific cache-directory entries
+    (node_modules/.cache/next-runtime-dev-14080/types/**/*.ts, etc.) from
+    repeated local dev-server restarts, committed to source control. This
+    file will keep growing on every fresh `next dev` run unless
+    gitignored/regenerated instead of tracked.
+  - `"strict": false` — the whole app opts out of TypeScript strict
+    null/type checking, consistent with heavy `any` usage observed
+    throughout (e.g. dashboard helper component props, files-page activity
+    typing).
+
+4.15 Duplicate / orphaned pages
+------------------------------------------------------------------------------
+  - THREE separate registration-adjacent pages exist with no clear single
+    entry point: /create-account, /register, /signup — confirmed all
+    exist as real route folders; worth consolidating to one canonical
+    registration route.
+  - /register-device and /recovery-device exist as real routes but have
+    no sidebar entry (register-device is reachable only via the dashboard
+    "Add New Device" CTA; recovery-device appears to have no inbound link
+    at all).
+
+
+================================================================================
+SECTION 5 — MASTER PRIORITIZED PUNCH LIST
+================================================================================
+
+CRITICAL (fix before any further feature work or any public/staging deploy)
+------------------------------------------------------------------------------
+ 1. Spoofable x-user-id identity bypass across devices.js, recovery.js,
+    billing.js, registration-uploads.js — full IDOR on device control,
+    live location tracking, recovery cases, and billing. [Section 1.1]
+ 2. Device wipe endpoint's verificationCode is never actually checked
+    against anything — any non-empty string authorizes a remote wipe.
+    [Section 2.4, devices.js:1125]
+ 3. Hardcoded demo login credentials + shared hardcoded dev JWT signing
+    secret between web and API, gated only by NODE_ENV. [Section 1.2]
+ 4. Hardcoded Postgres password fallback in apps/api/src/db.js:14.
+    [Section 1.2]
+
+HIGH
+------------------------------------------------------------------------------
+ 5. Access/refresh tokens persisted in plaintext localStorage/
+    sessionStorage on the web app, used for the majority of live API
+    traffic — negates httpOnly cookie protections; any XSS = full account
+    takeover. [Section 1.3]
+ 6. No .dockerignore — private RSA signing key and stored user files get
+    baked into the API's Docker image via `COPY . .`. [Section 0.4, 2.6]
+ 7. apps/api/storage/ has no .gitignore — real uploaded file content will
+    be permanently committed on the next `git add -A`. [Section 0.4]
+ 8. Password collected via unmasked window.prompt() to authorize backup
+    restore on the web app. [Section 4.5]
+ 9. No rate limiting anywhere on the API, including /auth/login and
+    /auth/register. [Section 2.1]
+10. No CSP/clickjacking headers anywhere on the web app except
+    /api/auth/*. [Section 4.14]
+11. Mobile: backup feature is a UI mock (metadata-only API call); the real
+    encrypted-backup pipeline is fully built but unreachable. [Section 3.3]
+12. Mobile: offline sync queue never drains; conflict resolution and
+    network-change monitoring are both empty stub files; background
+    location data accumulates unbounded on-device forever. [Section 3.4]
+13. Mobile: metro.config.js fix is uncommitted; the last committed state
+    has demonstrated bundling failures in captured logs. [Section 3.7]
+14. /admin/:path* middleware matcher only role-gates the specific
+    /admin/database prefix, not /admin generally. [Section 4.10]
+15. billing.js and registration-uploads.js have no requireAuth at all
+    (same root cause as #1, called out separately for visibility).
+    [Section 2.4]
+16. ocr.js has no authentication or rate limiting whatsoever. [Section 2.4]
+
+MEDIUM
+------------------------------------------------------------------------------
+17. Repo hygiene: 24+ duplicate/abandoned project copies in the repo,
+    several committed to git, plus a dead NestJS tree inside apps/api/src
+    itself. [Section 0.2]
+18. Real backend schema not represented in schema.prisma; imperative
+    DDL bootstrap runs on request hot paths across 7+ files. [Section 2.2]
+19. Account deletion never clears the httpOnly session cookie or calls
+    logout — deleted accounts keep a live session for up to 7 days.
+    [Section 4.6]
+20. /share/[code] route referenced by "Copy Secure Link" doesn't exist —
+    every generated share link 404s. [Section 4.7]
+21. Fabricated/hardcoded placeholder data rendered as if real on the
+    recovery page (fake IMEI, fake device name, fake date, fake San
+    Francisco coordinates) and dashboard (fake map coordinates for
+    location-less devices). [Sections 4.3, 4.8]
+22. Two independent, divergent client-side vs server-side auth gates
+    (ProtectedRoute vs middleware.ts) can disagree and cause spurious
+    login redirects. [Section 4.12]
+23. Mobile: no password/email validation and no account-recovery flow
+    (forgot password / resend verification) anywhere in the registration
+    UI. [Section 3.1]
+24. Mobile: device registration has no field validation; "Auto Detect"
+    fabricates placeholder data instead of reading real device info; Map/
+    Report device actions are dead-end buttons. [Section 3.2]
+25. "Desktop setup" (apps/device-agent) is placeholder READMEs only,
+    zero implementation across all five platforms. [Section 0.3]
+26. Repo currently lives inside a OneDrive-synced folder; the project's
+    own documentation flags this as causing build failures and requires
+    a non-synced path for production/Android builds. [Section 0.3]
+27. Dev/prod dead code landmine: local-only fake "upgrade plan" button
+    (no real transaction) still wired into DashboardScreen's prop chain
+    even though currently unreachable. [Section 3.5]
+
+LOW
+------------------------------------------------------------------------------
+28. Four inconsistent reimplementations of formatBytes/relativeTime across
+    web pages. [Section 4.3]
+29. Settings "Developer"/"Integrations"/"Advanced" tabs are non-functional
+    placeholders. [Section 4.6]
+30. Duplicate legacy cookies doubling payload on every request.
+    [Section 4.11]
+31. tsconfig.json polluted with 17 machine-specific PID cache-dir entries
+    committed to source. [Section 4.14]
+32. Three overlapping registration routes (/create-account, /register,
+    /signup) with no clear canonical entry point. [Section 4.15]
+33. Mobile SessionGuard only checks on app-foreground transitions, not a
+    running idle timer — a long-lived idle-but-foregrounded session never
+    auto-locks. [Section 3.6]
+
+
+================================================================================
+SECTION 6 — WHAT'S ACTUALLY GOOD (don't regress these while fixing the above)
+================================================================================
+ - apps/api routes/backup-upgrade.js: RS256-signed commands, idempotency
+   keys, advisory locks for quota races, SHA-256 integrity verification,
+   step-up re-auth before restore — this is the template for the rest.
+ - apps/api routes/secure-commands.js, format-protection.js,
+   production-readiness.js: HMAC/RS256 signatures, nonce replay
+   protection, timing-safe comparisons.
+ - apps/api refresh-token rotation with reuse-family detection and hashed
+   tokens (routes/auth.js).
+ - apps/api services/backup-object-storage.js and backup-quota.js: clean,
+   correct, no issues found.
+ - Mobile tokenVault.ts / deviceIdentity.ts / biometric.ts: correct use of
+   expo-secure-store with device-only accessibility and shape validation.
+ - Web features/backups/ (useBackups.ts, backup.api.ts): fully typed,
+   consistent pattern — the best reference implementation in the web app.
+ - Web middleware.ts CORS/method/content-type enforcement on /api/auth/*.
+
+
+================================================================================
+SECTION 7 — MOBILE/WEB FEATURE PARITY AUDIT (follow-up pass)
+================================================================================
+
+7.0 Scope, method, and a supersession note
+------------------------------------------------------------------------------
+This section answers a narrower, different question than Sections 0-6: not
+"what's broken," but "what can a web user do that a mobile user can't, and
+what's already built server-side that mobile just isn't wired to." It was
+produced by direct inspection of apps/web, apps/mobile/iSaveCloudApp,
+apps/api, and packages/shared-contracts as they exist right now, plus two
+targeted sub-agent inventories (one per client) cross-checked against direct
+reads of the relevant API routes and Prisma schema.
+
+IMPORTANT — supersession: mobile has been substantially reworked since
+Section 3 above was written. Do not treat these as still-open:
+  - Section 3.2's claim that "Auto Detect" fabricates placeholder data is
+    OUTDATED. device.service.ts's detectCurrentMobileDevice() now reads real
+    battery/storage/network/locale/push-token/hardware info via
+    expo-battery/expo-network/expo-localization/expo-device.
+  - Section 3.3's claim that the backup screen is a metadata-only mock with
+    the real encryption pipeline unreachable is OUTDATED. registerDevice()
+    and the backup flow now perform real client-side AES-256-GCM encryption,
+    signed-URL upload, and commit (see 7.4 Backup below) — though a DIFFERENT
+    dead-code issue now exists in its place (chunked upload is unreachable,
+    see 7.2).
+  - Section 3.2's device-registration field-validation and dead "Map/Report
+    buttons" findings were NOT re-verified in this pass (out of scope for a
+    parity audit) — treat those as still-open unless separately reconfirmed.
+  - Everything in Sections 0-2, 4, 5, 6 (repo hygiene, security/auth
+    findings, web page-by-page findings) was NOT re-verified here and should
+    still be treated as current.
+
+7.1 Schema & migration reality (expands Section 2.2 with exact drift)
+------------------------------------------------------------------------------
+Section 2.2 already flagged that schema.prisma doesn't fully describe the
+real schema and that imperative DDL runs across "7+ files." This pass found
+the actual count is 16 files running ensureXSchema()/ensureCompatibility()-
+style `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` / `CREATE TABLE IF NOT
+EXISTS` against the live DB, bypassing Prisma migrations entirely:
+
+  apps/api/src/db.js, lib/trial-access.js, middleware/auth.js,
+  routes/auth.js, routes/backup-upgrade.js, routes/billing.js,
+  routes/devices.js, routes/format-protection.js, routes/mobile-modules.js,
+  routes/onboarding.js, routes/parity.js, routes/production-readiness.js,
+  routes/recovery.js, routes/registration-uploads.js,
+  routes/secure-commands.js, services/backup-quota.js,
+  services/ownership-documents.js
+
+Exact confirmed drift: schema.prisma's `model Device` (20 fields) is missing
+registration_source, brand, model_number, serial_number_encrypted,
+imei_encrypted, imei_hash, os_family, os_version, storage_capacity, color,
+device_image_url, custom_image_url, trust_status, registration_metadata
+(JSONB) — all of which the live POST /devices/register-mobile INSERT writes
+to (devices.js:946-967). `model User` (id/email/name/createdAt only) is
+missing registration_profile (JSONB), mobile_number, phone_verified,
+avatar_url, added by parity.js's ensureParitySchema(). Tables that exist live
+with NO Prisma model at all: device_catalog, mobile_audit_events,
+backup_chunks, ownership_documents, ownership_document_audit,
+ownership_document_metadata, ownership_verification_events,
+ownership_identifier_evidence (the last five built specifically for the
+ownership-verification pipeline in services/ownership-documents.js).
+
+Practical effect, same conclusion as 2.2 but now fully enumerated: a fresh
+`prisma migrate reset` or `prisma db push` from schema.prisma would silently
+drop the entire mobile-parity and ownership-verification feature set. Add
+these to Section 5's MEDIUM item #18 rather than treating as a new finding.
+
+7.2 Dead code & duplicate implementations found in the parity pass
+------------------------------------------------------------------------------
+NEW — not previously flagged:
+  - apps/api has no TypeScript build step at all (no tsconfig.json, no
+    ts-node/typescript dependency; `dev`/`start` run `node --watch
+    src/index.js` directly). Every .ts file under apps/api/src/routes/ is
+    therefore genuinely dead, confirmed by require-graph, not just
+    suspected: billing.routes.ts, police-report-renderer.ts,
+    police-report.routes.ts, recovery.routes.ts. (recovery.routes.js, the
+    LIVE file with a near-identical name, is a one-line re-export of the
+    real recovery.js — not itself dead, just a confusingly-named wrapper.)
+  - Web: /settings (PATCH /account/profile: fullName/email/country/
+    avatarUrl) and /settings/profile (PATCH /account/registration-profile:
+    the full 13-field shared-contract RegistrationProfile) edit two
+    DIFFERENT profile records via two different endpoints, with no
+    reconciliation. This extends Section 4.15's "three overlapping
+    registration routes" finding — the duplication continues past signup
+    into profile editing.
+  - Web: Devices page's "Generate Ownership Proof" action still calls the
+    LEGACY POST /devices/:id/ownership-proof (Prisma's OwnershipProof model
+    / ownership_proofs table — a simple proofCode+metadata blob) as a
+    separate menu action from the same page's OwnershipParityPanel, which
+    correctly uses the new ownership_documents pipeline. Both ownership
+    systems are live simultaneously, reachable from the same device menu.
+  - lib/passkey.service.ts (full registerPasskey/loginWithPasskey/
+    listPasskeys/removePasskey client, hitting real /auth/passkeys/*
+    endpoints) is unused by any page — /login's passkey/biometric buttons
+    only feature-detect or toast, they never call this service.
+
+UPDATES to existing mobile findings given the rework noted in 7.0:
+  - The real backup path (client AES-256-GCM encrypt -> POST
+    /backups/upload-sessions -> PUT signed URL -> POST /backups/:id/commit)
+    is now reachable and used by AutoBackupScreen — Section 3.3's "mock
+    button, real pipeline unreachable" framing no longer applies. A NEW,
+    narrower dead-code issue has taken its place: the chunked/resumable
+    upload path (POST /backups/:id/chunks, handled by offline/syncQueue.ts's
+    processBackupChunk()) is fully implemented but nothing ever enqueues a
+    'backup-chunk' job — every backup today goes whole-file regardless of
+    size or connection quality, so the resumable path exists but is
+    unreachable. Similarly 'audit-event' jobs are fully handled but never
+    enqueued either.
+  - offline/backupScheduler.ts's scheduleBackup() (Section 3.3 called it "a
+    no-op placeholder") is actually a working generic interval-runner
+    implementation — it's just never imported/called anywhere. Correct this
+    to "dead code, not a no-op" if Section 3.3 is revised.
+  - Onboarding: DetectDeviceScreen.tsx, ConfirmDeviceScreen.tsx, and
+    onboarding.service.ts's registerFirstDevice() (POST
+    /onboarding/register-first-device) are a complete, unreachable, second
+    device-registration implementation — OnboardingFlow.tsx's step switch
+    renders the devices feature's RegisterDeviceScreen instead. Two full
+    "register your first device" flows exist; only one is reachable.
+  - features/cloud, features/sharing, features/vault (mobile) are
+    non-functional stub folders — hardcoded empty-array services
+    (listCloudFiles(), getPermissions(), getVaultItems() all `return []`)
+    and screen components (ShareFileScreen, SecureVaultScreen) that render
+    one static line and are never navigated to. This is distinct from and
+    in addition to the web /vault mock noted nowhere else in this doc — web
+    and mobile BOTH have non-functional "vault" concepts, independently
+    implemented, neither real.
+  - features/subscriptions/billing.service.ts and subscriptionStore.ts are
+    one-line unused stubs (real billing/entitlements flow lives elsewhere,
+    in entitlements.service.ts and PlansScreen against /billing/context).
+
+7.3 Shared contracts, SSE, and runtime-info: status check
+------------------------------------------------------------------------------
+Good news not previously documented anywhere in this report: the
+cross-platform contracts package described in the earlier "Mobile/Web
+Synchronization Parity Implementation Pack" spec is DONE, not just proposed.
+packages/shared-contracts/src/{activity,auth,backups,devices,index,
+ownership,recovery,settings,users}.ts exists and is actively imported by
+both clients (web: /settings/profile, OwnershipParityPanel,
+RegistrationMetadataPanel, ownership-documents.api.ts,
+registration-profile.api.ts; mobile: profile.service.ts, runtime.service.ts).
+Note there is ALSO a separate, differently-scoped packages/shared
+(index.js/index.d.ts only) — similar name, different purpose, worth
+renaming one to avoid future confusion.
+
+SSE (GET /events, apps/api/src/routes/events.js) is real and works, but
+partially wired:
+  Published server-side (grep-verified call sites): device.created
+  (devices.js), ownership.document.created/updated (ownership-documents.js),
+  profile.updated / activity.created / backup.updated (parity.js).
+  Web listens for (EventSource on /devices, /recovery/[caseId]): all of the
+  above PLUS device.updated, device.registration.updated, recovery.updated
+  — none of these three are ever published anywhere, so those three
+  listeners are permanently dead; the corresponding parts of web's live-
+  update UI silently never fire (no error, just no refresh).
+  Mobile: zero SSE capability confirmed (no EventSource usage, no polyfill
+  dependency in package.json). All mobile "live" updates are fixed-interval
+  polling (e.g. dashboard's active-recovery-case poll every 10s).
+
+runtime-info (GET /runtime-info, pack item 10) — endpoint is correctly
+implemented. Consumption is asymmetric: mobile has
+services/runtime.service.ts's verifyMobileRuntime() which throws on
+environment/contract mismatch (call site during app boot not confirmed in
+this pass — verify App.tsx actually invokes it). Web has ZERO consumption
+anywhere — the deployment-consistency check this endpoint exists for is not
+wired into the web app at all.
+
+7.4 Feature parity matrix (web capability vs. mobile capability, by domain)
+------------------------------------------------------------------------------
+Auth/Security: MOBILE IS AHEAD. Mobile has fully-wired TOTP MFA enroll/
+  confirm/disable/recovery-codes, push-approval MFA (register/view/approve/
+  deny/poll), trusted-device registration, and step-up reauth, all
+  biometric-gated. Web's passkey/social-login buttons are decorative only
+  (feature-detect/toast, per 7.2 — not functionally connected to
+  passkey.service.ts). Recommend wiring web's /login to its own existing
+  passkey service before investing further in mobile auth.
+
+Device registration: near parity, different strengths. Web has government-
+  ID document OCR and an optional localhost desktop-agent auto-detect path;
+  mobile has richer live-telemetry auto-detect (battery/storage/network/
+  push-token/fingerprint) and a REAL ownership-document file picker (camera/
+  library/file, not a text field) wired straight into the verification
+  pipeline (persistOwnershipDocument/persistIdentifierEvidence/
+  registrationStatusForEvidence via POST /devices/register-mobile). Mobile's
+  gap: camera-based identifier (serial/IMEI) OCR is an explicit stub
+  ("OCR is not installed... enter manually"); mobile also doesn't call GET
+  /devices/:id/ownership-evidence's timeline the way web's
+  OwnershipParityPanel does.
+
+Device management post-registration: WEB-ONLY on mobile: rename,
+  diagnostics, security-status, activity-log, transfer-backup, export-
+  report, secure-freeze, factory-wipe (as distinct from lost-mode lock),
+  update-os, location-timeline export, and UI for two mobile-side functions
+  that already exist without a button (deactivate format-protection,
+  enrollment-status). This is the largest single "add the rest to mobile"
+  bucket by action count.
+
+Backup & restore: mobile can create (real encrypted whole-file) and list;
+  cannot transfer/restore-to-device, test-restore, delete, apply legal-hold,
+  or manage retention/schedule policy — all web-only. Chunked/resumable
+  upload is built but dead (7.2).
+
+Recovery & lost mode: SECOND-largest gap. Web has rich lost-mode activation
+  (15+ options), stop, notify-trusted-contacts, police-report PDF
+  generation+download, 5-format evidence export, audit dashboard, and live
+  SSE location tracking. Mobile can create a case and passively track/
+  preview one (10s poll), but its own "Evidence"/"Contacts"/"Track" buttons
+  are pure stubs — they append a local log string only, no API call.
+  recoveryOperations.getCase()/evaluatePolicy()/getSignedReport() already
+  exist client-side and are simply never called — meaningful chunk of this
+  gap is UI-wiring, not new backend work.
+
+Family/contacts & secure sharing: mobile can view and invite; cannot edit
+  role, resend, notify, or remove members, and has no secure-share-link
+  management — all present on web's /sharing page. Mobile's separate
+  file-sharing feature folder is a stub (7.2), unrelated to family/contacts.
+
+Secure files / vault: web has a full workspace (upload, folders, share with
+  expiry+watermark+OTP, scan, preview, restore-version, delete, activity
+  log, live SSE). Mobile has NOTHING functional here — not partially wired,
+  genuinely absent; the stub folders in 7.2 have no real client code to
+  build from. Treat as new mobile development against an already-complete
+  API, not a wiring task.
+
+Profile: THE CLEANEST, LOWEST-EFFORT WIN IN THIS AUDIT. Mobile's
+  profile.service.ts already implements GET/PATCH /account/registration-
+  profile against the full 13-field shared-contract type, imported and
+  ready — but zero screens use it. The only visible "Profile" on mobile is
+  a hardcoded 3-field block in DashboardScreen (name/email/plan) with a
+  literal hardcoded string "Verification Status: Verified" not fetched from
+  anywhere. No backend or contract work needed — just a screen.
+
+Billing: mobile has plan browsing + external-browser checkout +
+  entitlements; missing billing history. Native in-app-purchase receipt
+  validation (POST /billing/receipts/validate) exists server-side with a
+  client wrapper but no purchase UI — only relevant if app-store policy
+  requires native IAP for your monetization model.
+
+Support/Activity: minor gaps — mobile can create tickets but has no ticket-
+  detail/attachment view; mobile's activity list has no CSV export (web
+  does).
+
+Admin: web-only by design (SUPER_ADMIN/DATABASE_ADMIN-gated /admin/
+  database), correctly absent on mobile — not a gap.
+
+7.5 Prioritized action plan — "add the rest to mobile"
+------------------------------------------------------------------------------
+TIER 0 — cleanup, do first (low risk, unblocks correct future edits)
+  - Delete the four dead apps/api .ts route files, or add a real TS build
+    step if a migration is actually intended (7.2).
+  - Collapse web's three registration entry points (Section 4.15) AND its
+    two profile editors (7.2) to one each; if /create-account's richer
+    fields (OTP/PIN/device-vault/emergency-contact) matter, extend
+    POST /auth/register to actually accept them instead of silently
+    dropping everything but name/email/password.
+  - Retire or clearly justify the legacy POST /devices/:id/ownership-proof
+    action now that OwnershipParityPanel covers the real workflow (7.2).
+  - Rename packages/shared or packages/shared-contracts to remove the
+    name collision (7.3).
+
+TIER 1 — mobile UI wiring only (backend + client service already exist)
+  - Real Profile screen using profile.service.ts's existing GET/PATCH —
+    replace DashboardScreen's hardcoded 3-field block. (Highest ROI item in
+    this whole audit.)
+  - Wire recoveryOperations.getCase()/evaluatePolicy()/getSignedReport()
+    into mobile Recovery's "Evidence"/"Track" buttons, replacing the
+    local-log-only stubs.
+  - Add UI for already-implemented client functions that have none:
+    trustedDevice.service.ts's revokeTrustedDevice(), enrollmentService.
+    status(), formatProtection.service.ts's deactivateFormatProtection(),
+    privacyAccountService.cancelDeletion(), consents list/record,
+    device.service.ts's lookupDevice() (brand/model auto-fill).
+  - Wire GET /devices/:id/ownership-evidence into the mobile ownership
+    document view.
+
+TIER 2 — needs real mobile feature work, backend already supports it
+  - Lost-mode activation/stop with the full option set (currently only
+    reachable via generic device commands on mobile).
+  - Trusted-contact notification and police-report generation/download on
+    mobile.
+  - Backup transfer/restore, test-restore, delete, and policy screens
+    (model from apps/web/features/backups/services/*).
+  - Make the offline queue actually enqueue 'backup-chunk' jobs for large/
+    poor-network backups so the built handler stops being dead code.
+  - Real camera OCR for device identifiers (distinct from the
+    already-working ownership-document OCR at /ownership-documents/
+    extract).
+  - Billing history screen; support ticket detail/attachment view; activity
+    CSV export.
+
+TIER 3 — new feature area, no mobile starting point
+  - Secure Files / Vault on mobile: the /secure-files/* API is fully built
+    server-side; mobile's cloud/vault/sharing folders are placeholders with
+    no reusable code. Scope as new client development, not wiring.
+  - Family role management beyond invite (edit/resend/notify/remove) and
+    secure-share-link management on mobile.
+  - Native IAP purchase flow, only if required by app-store policy.
+
+TIER 4 — cross-cutting infrastructure completion
+  - Publish device.updated, device.registration.updated, recovery.updated
+    from wherever those mutations actually happen server-side, or remove
+    web's dead listeners for them (7.3).
+  - Give mobile a real-time channel (a fetch-based SSE client — the same
+    technique web's /secure-files/live already proves works in this stack
+    — or deliberately-tuned polling per screen instead of ad hoc 10s
+    constants).
+  - Add runtime-info consumption to web's startup (mobile already has
+    verifyMobileRuntime(); confirm its call site is actually wired into
+    App.tsx's boot sequence, since this pass found the function but did not
+    trace the call).
+
+7.6 Schema/migration cleanup checklist (extends Section 5 item #18)
+------------------------------------------------------------------------------
+[ ] Decide: formally document the ensureXSchema() pattern as authoritative
+    for the affected tables, or backfill Prisma migrations from a live DB
+    pull — do this before either mechanism adds more columns.
+[ ] Add to schema.prisma's Device model: registration_source, brand,
+    model_number, serial_number_encrypted, imei_encrypted, imei_hash,
+    os_family, os_version, storage_capacity, color, device_image_url,
+    custom_image_url, trust_status, registration_metadata (Json).
+[ ] Add to schema.prisma's User model: registration_profile (Json),
+    mobile_number, phone_verified, avatar_url.
+[ ] Model or formally exempt from Prisma: device_catalog,
+    mobile_audit_events, backup_chunks, ownership_documents,
+    ownership_document_audit, ownership_document_metadata,
+    ownership_verification_events, ownership_identifier_evidence.
+[ ] Decide the fate of the legacy OwnershipProof/ownership_proofs model now
+    that ownership_documents is the real verification pipeline (7.2).
+[ ] Remove the four dead apps/api .ts route files or wire a TS build.
+
+
+================================================================================
+END OF REPORT
+================================================================================

@@ -1,0 +1,2259 @@
+iSaveCloud Dark Industrial Dashboard — Full Implementation Pack
+================================================================
+
+STACK
+-----
+Expo React Native + TypeScript
+Dependencies:
+
+npx expo install expo-linear-gradient @expo/vector-icons
+npx expo install react-native-safe-area-context react-native-svg
+
+FILE STRUCTURE
+--------------
+src/
+  theme/dashboard.theme.ts
+  types/dashboard.types.ts
+  services/dashboard.service.ts
+  screens/DashboardScreen.tsx
+App.tsx
+
+================================================================
+FILE: src/theme/dashboard.theme.ts
+================================================================
+
+export const colors = {
+  background: "#03101F",
+  backgroundDeep: "#020B16",
+  surface: "#0B1A2D",
+  surfaceElevated: "#0F2137",
+  border: "#1B3453",
+  primary: "#2E6BFF",
+  primaryBright: "#3B7CFF",
+  primaryMuted: "#17376E",
+  text: "#FFFFFF",
+  textSecondary: "#B8C5D9",
+  textMuted: "#7F91AB",
+  success: "#16D97C",
+  successSoft: "#062C22",
+  warning: "#FFAA00",
+  danger: "#FF4D4F",
+  purple: "#9A55FF",
+  cyan: "#18D2E5",
+  orange: "#FF7A1A",
+} as const;
+
+================================================================
+FILE: src/types/dashboard.types.ts
+================================================================
+
+export type DashboardTab =
+  | "DASHBOARD"
+  | "DEVICES"
+  | "RECOVERY"
+  | "FAMILY"
+  | "MORE";
+
+export type RecoveryItem = {
+  id: string;
+  label: string;
+  complete: boolean;
+};
+
+export type DashboardDevice = {
+  id: string;
+  name: string;
+  model: string;
+  online: boolean;
+  network: string | null;
+  batteryLevel: number | null;
+  healthy: boolean;
+  lastSeenLabel: string;
+};
+
+export type DashboardActivity = {
+  id: string;
+  type:
+    | "SIGN_IN"
+    | "DEVICE_REGISTERED"
+    | "BACKUP"
+    | "SECURITY"
+    | "RECOVERY";
+  title: string;
+  subtitle: string;
+  timeLabel: string;
+};
+
+export type DashboardData = {
+  userName: string;
+  planName: string;
+  syncedLabel: string;
+  unreadNotifications: number;
+
+  recoveryReadiness: {
+    score: number;
+    label: string;
+    items: RecoveryItem[];
+  };
+
+  primaryDevice: DashboardDevice | null;
+
+  summary: {
+    onlineDevices: number;
+    totalDevices: number;
+    storageUsedGb: number;
+    storageTotalGb: number;
+    trustedContacts: number;
+    securityScore: number;
+    lastSyncLabel: string;
+  };
+
+  securityAlerts: {
+    count: number;
+    message: string;
+  };
+
+  recentActivity: DashboardActivity[];
+};
+
+================================================================
+FILE: src/services/dashboard.service.ts
+================================================================
+
+import type {
+  DashboardData,
+} from "../types/dashboard.types";
+
+const API_URL =
+  process.env.EXPO_PUBLIC_API_URL ??
+  "http://127.0.0.1:4000";
+
+export async function loadDashboard(
+  accessToken: string,
+): Promise<DashboardData> {
+  const response = await fetch(
+    `${API_URL}/api/dashboard`,
+    {
+      headers: {
+        Accept: "application/json",
+        Authorization:
+          `Bearer ${accessToken}`,
+      },
+    },
+  );
+
+  const payload =
+    await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      payload?.message ??
+        "Unable to load dashboard.",
+    );
+  }
+
+  return payload;
+}
+
+export const dashboardFallback: DashboardData = {
+  userName: "Joseph",
+  planName: "Pro",
+  syncedLabel: "2 min ago",
+  unreadNotifications: 3,
+
+  recoveryReadiness: {
+    score: 63,
+    label: "Good",
+    items: [
+      {
+        id: "device",
+        label: "Device registered",
+        complete: true,
+      },
+      {
+        id: "backup",
+        label: "Backup enabled",
+        complete: true,
+      },
+      {
+        id: "location",
+        label: "Location services enabled",
+        complete: true,
+      },
+      {
+        id: "trusted",
+        label: "Add trusted contact",
+        complete: false,
+      },
+      {
+        id: "secret",
+        label: "Create recovery secret",
+        complete: false,
+      },
+    ],
+  },
+
+  primaryDevice: {
+    id: "device-1",
+    name: "Galaxy S23 Ultra",
+    model: "Samsung Galaxy S23 Ultra",
+    online: true,
+    network: "Wi-Fi",
+    batteryLevel: 85,
+    healthy: true,
+    lastSeenLabel: "Now",
+  },
+
+  summary: {
+    onlineDevices: 1,
+    totalDevices: 25,
+    storageUsedGb: 20,
+    storageTotalGb: 50,
+    trustedContacts: 0,
+    securityScore: 98,
+    lastSyncLabel: "2 min ago",
+  },
+
+  securityAlerts: {
+    count: 0,
+    message:
+      "Your account looks healthy.",
+  },
+
+  recentActivity: [
+    {
+      id: "activity-1",
+      type: "SIGN_IN",
+      title: "Successful sign-in",
+      subtitle: "San Francisco, CA",
+      timeLabel: "2:30 PM",
+    },
+    {
+      id: "activity-2",
+      type: "DEVICE_REGISTERED",
+      title: "Device registered",
+      subtitle: "Galaxy S23 Ultra",
+      timeLabel: "10:15 AM",
+    },
+  ],
+};
+
+================================================================
+FILE: src/screens/DashboardScreen.tsx
+================================================================
+
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Dimensions,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+import {
+  LinearGradient,
+} from "expo-linear-gradient";
+import {
+  Ionicons,
+} from "@expo/vector-icons";
+import Svg, {
+  Circle,
+  Defs,
+  LinearGradient as SvgGradient,
+  Path,
+  Stop,
+} from "react-native-svg";
+
+import {
+  colors,
+} from "../theme/dashboard.theme";
+import {
+  dashboardFallback,
+  loadDashboard,
+} from "../services/dashboard.service";
+import type {
+  DashboardActivity,
+  DashboardData,
+  DashboardDevice,
+  DashboardTab,
+} from "../types/dashboard.types";
+
+type ScreenName =
+  | "DEVICES"
+  | "LOCATE"
+  | "LOST_MODE"
+  | "BACKUP"
+  | "REGISTER_DEVICE"
+  | "REPORT"
+  | "SUPPORT"
+  | "SECURITY"
+  | "ACTIVITY"
+  | "FAMILY"
+  | "MORE";
+
+type Props = {
+  accessToken?: string | null;
+  onNavigate?: (
+    screen: ScreenName,
+  ) => void;
+};
+
+export function DashboardScreen({
+  accessToken,
+  onNavigate,
+}: Props) {
+  const insets =
+    useSafeAreaInsets();
+
+  const [data, setData] =
+    useState<DashboardData>(
+      dashboardFallback,
+    );
+
+  const [loading, setLoading] =
+    useState(false);
+
+  const [refreshing, setRefreshing] =
+    useState(false);
+
+  const [activeTab, setActiveTab] =
+    useState<DashboardTab>(
+      "DASHBOARD",
+    );
+
+  const compact =
+    Dimensions.get("window").width <
+    390;
+
+  const refresh =
+    useCallback(
+      async (
+        manual = false,
+      ) => {
+        if (!accessToken) {
+          setData(
+            dashboardFallback,
+          );
+          return;
+        }
+
+        manual
+          ? setRefreshing(true)
+          : setLoading(true);
+
+        try {
+          setData(
+            await loadDashboard(
+              accessToken,
+            ),
+          );
+        } catch (error) {
+          Alert.alert(
+            "Dashboard unavailable",
+            error instanceof Error
+              ? error.message
+              : "Please try again.",
+          );
+        } finally {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      },
+      [accessToken],
+    );
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const quickActions =
+    useMemo(
+      () => [
+        {
+          icon: "location",
+          title: "Locate",
+          subtitle: "Device",
+          color: colors.primaryBright,
+          bg: "#0E2A53",
+          screen: "LOCATE",
+        },
+        {
+          icon: "lock-closed",
+          title: "Lost Mode",
+          subtitle: "Activate",
+          color: colors.orange,
+          bg: "#332116",
+          screen: "LOST_MODE",
+        },
+        {
+          icon: "cloud-upload",
+          title: "Backup",
+          subtitle: "Now",
+          color: colors.success,
+          bg: "#0A3027",
+          screen: "BACKUP",
+        },
+        {
+          icon: "phone-portrait",
+          title: "Register",
+          subtitle: "Device",
+          color: colors.purple,
+          bg: "#27173A",
+          screen: "REGISTER_DEVICE",
+        },
+        {
+          icon: "document-text",
+          title: "Report",
+          subtitle: "Issue",
+          color: colors.cyan,
+          bg: "#07303A",
+          screen: "REPORT",
+        },
+        {
+          icon: "headset",
+          title: "Support",
+          subtitle: "Help Center",
+          color: colors.primaryBright,
+          bg: "#10274C",
+          screen: "SUPPORT",
+        },
+      ] as const,
+      [],
+    );
+
+  const changeTab =
+    (tab: DashboardTab) => {
+      setActiveTab(tab);
+
+      const map: Partial<
+        Record<
+          DashboardTab,
+          ScreenName
+        >
+      > = {
+        DEVICES: "DEVICES",
+        RECOVERY: "LOCATE",
+        FAMILY: "FAMILY",
+        MORE: "MORE",
+      };
+
+      const screen = map[tab];
+
+      if (screen) {
+        onNavigate?.(screen);
+      }
+    };
+
+  return (
+    <View style={styles.root}>
+      <LinearGradient
+        colors={[
+          colors.background,
+          colors.backgroundDeep,
+        ]}
+        style={StyleSheet.absoluteFill}
+      />
+
+      <SafeAreaView
+        style={styles.safe}
+        edges={[
+          "top",
+          "left",
+          "right",
+        ]}
+      >
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.content,
+            {
+              paddingBottom:
+                insets.bottom + 120,
+            },
+          ]}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() =>
+                void refresh(true)
+              }
+              tintColor={
+                colors.primaryBright
+              }
+            />
+          }
+        >
+          <Hero
+            userName={data.userName}
+            notificationCount={
+              data.unreadNotifications
+            }
+            onNotifications={() =>
+              onNavigate?.("ACTIVITY")
+            }
+          />
+
+          <View
+            style={[
+              styles.statusRow,
+              compact &&
+                styles.statusWrap,
+            ]}
+          >
+            <StatusChip
+              icon="shield-checkmark"
+              title="Protected"
+              subtitle="All systems secure"
+              color={colors.success}
+              background={
+                colors.successSoft
+              }
+            />
+
+            <StatusChip
+              icon="cloud-upload"
+              title="Synced"
+              subtitle={
+                data.syncedLabel
+              }
+              color={
+                colors.primaryBright
+              }
+              background="#0C2955"
+            />
+
+            <StatusChip
+              icon="ribbon"
+              title="Plan"
+              subtitle={
+                data.planName
+              }
+              color={colors.purple}
+              background="#26153A"
+            />
+          </View>
+
+          <Card>
+            <View style={styles.cardHeader}>
+              <Text style={styles.cardTitle}>
+                Recovery Readiness
+              </Text>
+
+              <Ionicons
+                name="chevron-forward"
+                size={22}
+                color={colors.textMuted}
+              />
+            </View>
+
+            <View
+              style={[
+                styles.readinessBody,
+                compact &&
+                  styles.readinessCompact,
+              ]}
+            >
+              <CircularProgress
+                value={
+                  data.recoveryReadiness
+                    .score
+                }
+                label={
+                  data.recoveryReadiness
+                    .label
+                }
+                size={
+                  compact
+                    ? 126
+                    : 150
+                }
+              />
+
+              <View style={styles.checklist}>
+                <Text style={styles.checklistTitle}>
+                  Add more protection layers
+                </Text>
+
+                {data.recoveryReadiness.items.map(
+                  (item) => (
+                    <View
+                      key={item.id}
+                      style={styles.checkRow}
+                    >
+                      <Ionicons
+                        name={
+                          item.complete
+                            ? "checkmark-circle"
+                            : "alert-circle-outline"
+                        }
+                        size={20}
+                        color={
+                          item.complete
+                            ? colors.success
+                            : colors.warning
+                        }
+                      />
+
+                      <Text style={styles.checkText}>
+                        {item.label}
+                      </Text>
+                    </View>
+                  ),
+                )}
+              </View>
+            </View>
+          </Card>
+
+          <Card>
+            <Text style={styles.cardTitle}>
+              Quick Actions
+            </Text>
+
+            <View style={styles.quickRow}>
+              {quickActions.map(
+                (action) => (
+                  <QuickAction
+                    key={action.screen}
+                    {...action}
+                    onPress={() =>
+                      onNavigate?.(
+                        action.screen,
+                      )
+                    }
+                  />
+                ),
+              )}
+            </View>
+          </Card>
+
+          <View style={styles.deviceSection}>
+            {data.primaryDevice ? (
+              <DeviceCard
+                device={
+                  data.primaryDevice
+                }
+                onPress={() =>
+                  onNavigate?.(
+                    "DEVICES",
+                  )
+                }
+              />
+            ) : (
+              <EmptyDevice
+                onPress={() =>
+                  onNavigate?.(
+                    "REGISTER_DEVICE",
+                  )
+                }
+              />
+            )}
+
+            <MetricCard
+              icon="phone-portrait"
+              title="Devices"
+              value={String(
+                data.summary
+                  .onlineDevices,
+              )}
+              subtitle={`${data.summary.totalDevices} total devices`}
+              color={
+                colors.primaryBright
+              }
+              background="#0C2955"
+            />
+          </View>
+
+          <View style={styles.metricGrid}>
+            <MetricCard
+              icon="cloud"
+              title="Storage"
+              value={`${data.summary.storageUsedGb.toFixed(
+                1,
+              )} GB`}
+              subtitle={`of ${data.summary.storageTotalGb.toFixed(
+                0,
+              )} GB`}
+              color={
+                colors.primaryBright
+              }
+              background="#0C2955"
+            />
+
+            <MetricCard
+              icon="people"
+              title="Trusted Contacts"
+              value={String(
+                data.summary
+                  .trustedContacts,
+              )}
+              subtitle="Contacts added"
+              color={colors.orange}
+              background="#332116"
+            />
+
+            <MetricCard
+              icon="shield-checkmark"
+              title="Security Score"
+              value={`${data.summary.securityScore}/100`}
+              subtitle="Excellent"
+              color={colors.success}
+              background={
+                colors.successSoft
+              }
+            />
+
+            <MetricCard
+              icon="sync"
+              title="Last Sync"
+              value={
+                data.summary
+                  .lastSyncLabel
+              }
+              subtitle="All good"
+              color={colors.cyan}
+              background="#07303A"
+            />
+          </View>
+
+          <SecurityAlert
+            count={
+              data.securityAlerts.count
+            }
+            message={
+              data.securityAlerts
+                .message
+            }
+            onPress={() =>
+              onNavigate?.(
+                "SECURITY",
+              )
+            }
+          />
+
+          <ActivityList
+            items={
+              data.recentActivity
+            }
+            onPress={() =>
+              onNavigate?.(
+                "ACTIVITY",
+              )
+            }
+          />
+
+          {loading ? (
+            <View style={styles.loading}>
+              <ActivityIndicator
+                color={
+                  colors.primaryBright
+                }
+              />
+            </View>
+          ) : null}
+        </ScrollView>
+
+        <View
+          style={[
+            styles.bottomDock,
+            {
+              paddingBottom:
+                Math.max(
+                  insets.bottom,
+                  8,
+                ),
+            },
+          ]}
+        >
+          <BottomNavigation
+            active={activeTab}
+            onChange={changeTab}
+          />
+        </View>
+      </SafeAreaView>
+    </View>
+  );
+}
+
+function Hero({
+  userName,
+  notificationCount,
+  onNotifications,
+}: {
+  userName: string;
+  notificationCount: number;
+  onNotifications: () => void;
+}) {
+  return (
+    <View style={styles.hero}>
+      <View style={styles.heroCopy}>
+        <Logo />
+
+        <Text style={styles.tagline}>
+          Secure. Track. Protect.
+        </Text>
+
+        <Text style={styles.greeting}>
+          Hello, {userName} 👋
+        </Text>
+
+        <Text style={styles.heroSubtitle}>
+          Your devices and data are protected.
+        </Text>
+      </View>
+
+      <View style={styles.heroArt}>
+        <LinearGradient
+          colors={[
+            "#2A62FF",
+            "#4A29CE",
+          ]}
+          style={styles.heroShield}
+        >
+          <Ionicons
+            name="shield-checkmark"
+            size={64}
+            color="#8DDFFF"
+          />
+        </LinearGradient>
+
+        <Pressable
+          style={styles.notification}
+          onPress={
+            onNotifications
+          }
+        >
+          <Ionicons
+            name="notifications-outline"
+            size={24}
+            color={colors.text}
+          />
+
+          {notificationCount > 0 ? (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>
+                {notificationCount}
+              </Text>
+            </View>
+          ) : null}
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function Logo() {
+  return (
+    <View style={styles.logoRow}>
+      <CloudShieldLogo />
+
+      <Text style={styles.wordmark}>
+        iSave
+        <Text style={styles.wordmarkBlue}>
+          Cloud
+        </Text>
+      </Text>
+    </View>
+  );
+}
+
+function CloudShieldLogo() {
+  return (
+    <Svg
+      width={42}
+      height={42}
+      viewBox="0 0 64 64"
+    >
+      <Defs>
+        <SvgGradient
+          id="cloud"
+          x1="0"
+          y1="0"
+          x2="1"
+          y2="1"
+        >
+          <Stop
+            offset="0"
+            stopColor="#4A8DFF"
+          />
+          <Stop
+            offset="1"
+            stopColor="#2157FF"
+          />
+        </SvgGradient>
+
+        <SvgGradient
+          id="shield"
+          x1="0"
+          y1="0"
+          x2="1"
+          y2="1"
+        >
+          <Stop
+            offset="0"
+            stopColor="#7EC8FF"
+          />
+          <Stop
+            offset="1"
+            stopColor="#31E0FF"
+          />
+        </SvgGradient>
+      </Defs>
+
+      <Path
+        d="M17 45h30c8 0 13-5 13-12s-5-12-12-12h-1C44 13 38 9 30 9c-9 0-16 6-18 14C5 24 2 28 2 34c0 7 6 11 15 11z"
+        fill="url(#cloud)"
+      />
+
+      <Path
+        d="M32 18l11 5v8c0 8-5 14-11 17-6-3-11-9-11-17v-8l11-5z"
+        fill="url(#shield)"
+      />
+
+      <Path
+        d="M29 31v-2a3 3 0 016 0v2"
+        fill="none"
+        stroke="#06234F"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+      />
+
+      <Path
+        d="M27 31h10v8H27z"
+        fill="#06234F"
+      />
+    </Svg>
+  );
+}
+
+function CircularProgress({
+  value,
+  label,
+  size,
+}: {
+  value: number;
+  label: string;
+  size: number;
+}) {
+  const strokeWidth = 11;
+  const normalized =
+    Math.max(
+      0,
+      Math.min(100, value),
+    );
+  const radius =
+    (size - strokeWidth) / 2;
+  const circumference =
+    2 * Math.PI * radius;
+  const offset =
+    circumference -
+    (normalized / 100) *
+      circumference;
+
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+      }}
+    >
+      <Svg
+        width={size}
+        height={size}
+      >
+        <Circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          stroke="#3A2D16"
+          strokeWidth={strokeWidth}
+          fill="transparent"
+        />
+
+        <Circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          stroke={colors.warning}
+          strokeWidth={strokeWidth}
+          fill="transparent"
+          strokeLinecap="round"
+          strokeDasharray={
+            circumference
+          }
+          strokeDashoffset={offset}
+          rotation="-90"
+          origin={`${size / 2}, ${size / 2}`}
+        />
+      </Svg>
+
+      <View style={styles.progressCenter}>
+        <Text style={styles.progressValue}>
+          {normalized}%
+        </Text>
+
+        <Text style={styles.progressLabel}>
+          {label}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+function Card({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <View style={styles.card}>
+      {children}
+    </View>
+  );
+}
+
+function StatusChip({
+  icon,
+  title,
+  subtitle,
+  color,
+  background,
+}: {
+  icon:
+    keyof typeof Ionicons.glyphMap;
+  title: string;
+  subtitle: string;
+  color: string;
+  background: string;
+}) {
+  return (
+    <View style={styles.statusChip}>
+      <View
+        style={[
+          styles.statusIcon,
+          {
+            backgroundColor:
+              background,
+          },
+        ]}
+      >
+        <Ionicons
+          name={icon}
+          size={22}
+          color={color}
+        />
+      </View>
+
+      <View style={styles.statusCopy}>
+        <Text style={styles.statusTitle}>
+          {title}
+        </Text>
+
+        <Text style={styles.statusSubtitle}>
+          {subtitle}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+function QuickAction({
+  icon,
+  title,
+  subtitle,
+  color,
+  bg,
+  onPress,
+}: {
+  icon:
+    keyof typeof Ionicons.glyphMap;
+  title: string;
+  subtitle: string;
+  color: string;
+  bg: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.quickItem,
+        pressed &&
+          styles.pressed,
+      ]}
+    >
+      <View
+        style={[
+          styles.quickIcon,
+          {
+            backgroundColor: bg,
+          },
+        ]}
+      >
+        <Ionicons
+          name={icon}
+          size={28}
+          color={color}
+        />
+      </View>
+
+      <Text style={styles.quickTitle}>
+        {title}
+      </Text>
+
+      <Text style={styles.quickSubtitle}>
+        {subtitle}
+      </Text>
+    </Pressable>
+  );
+}
+
+function DeviceCard({
+  device,
+  onPress,
+}: {
+  device: DashboardDevice;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.deviceCard,
+        pressed &&
+          styles.pressed,
+      ]}
+    >
+      <View style={styles.cardHeader}>
+        <Text style={styles.cardTitle}>
+          My Devices
+        </Text>
+
+        <Text style={styles.link}>
+          View All
+        </Text>
+      </View>
+
+      <View style={styles.deviceRow}>
+        <View style={styles.phoneTile}>
+          <Ionicons
+            name="phone-portrait"
+            size={44}
+            color={
+              colors.primaryBright
+            }
+          />
+
+          <View
+            style={[
+              styles.onlineDot,
+              {
+                backgroundColor:
+                  device.online
+                    ? colors.success
+                    : colors.danger,
+              },
+            ]}
+          />
+        </View>
+
+        <View style={styles.deviceCopy}>
+          <Text style={styles.deviceName}>
+            {device.name}
+          </Text>
+
+          <Text style={styles.deviceMeta}>
+            {device.online
+              ? "Online"
+              : "Offline"}
+            {device.network
+              ? `  •  ${device.network}`
+              : ""}
+            {device.batteryLevel != null
+              ? `  •  ${device.batteryLevel}%`
+              : ""}
+          </Text>
+
+          <Text style={styles.lastSeen}>
+            Last seen:{" "}
+            {device.lastSeenLabel}
+          </Text>
+        </View>
+
+        <View style={styles.healthPill}>
+          <Text style={styles.healthText}>
+            {device.healthy
+              ? "Healthy"
+              : "Attention"}
+          </Text>
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+function EmptyDevice({
+  onPress,
+}: {
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={styles.emptyDevice}
+    >
+      <Ionicons
+        name="phone-portrait-outline"
+        size={38}
+        color={
+          colors.primaryBright
+        }
+      />
+
+      <Text style={styles.emptyTitle}>
+        No device registered
+      </Text>
+
+      <Text style={styles.link}>
+        Register Device
+      </Text>
+    </Pressable>
+  );
+}
+
+function MetricCard({
+  icon,
+  title,
+  value,
+  subtitle,
+  color,
+  background,
+}: {
+  icon:
+    keyof typeof Ionicons.glyphMap;
+  title: string;
+  value: string;
+  subtitle: string;
+  color: string;
+  background: string;
+}) {
+  return (
+    <View style={styles.metricCard}>
+      <View style={styles.metricHeader}>
+        <View
+          style={[
+            styles.metricIcon,
+            {
+              backgroundColor:
+                background,
+            },
+          ]}
+        >
+          <Ionicons
+            name={icon}
+            size={19}
+            color={color}
+          />
+        </View>
+
+        <Text style={styles.metricTitle}>
+          {title}
+        </Text>
+      </View>
+
+      <Text style={styles.metricValue}>
+        {value}
+      </Text>
+
+      <Text style={styles.metricSubtitle}>
+        {subtitle}
+      </Text>
+    </View>
+  );
+}
+
+function SecurityAlert({
+  count,
+  message,
+  onPress,
+}: {
+  count: number;
+  message: string;
+  onPress: () => void;
+}) {
+  const safe = count === 0;
+
+  return (
+    <Pressable
+      onPress={onPress}
+      style={styles.alertCard}
+    >
+      <View
+        style={[
+          styles.alertIcon,
+          {
+            backgroundColor:
+              safe
+                ? colors.successSoft
+                : "#3A1114",
+          },
+        ]}
+      >
+        <Ionicons
+          name={
+            safe
+              ? "shield-checkmark"
+              : "warning"
+          }
+          size={30}
+          color={
+            safe
+              ? colors.success
+              : colors.danger
+          }
+        />
+      </View>
+
+      <View style={styles.alertCopy}>
+        <Text style={styles.alertTitle}>
+          {safe
+            ? "No security alerts"
+            : `${count} security alerts`}
+        </Text>
+
+        <Text style={styles.alertMessage}>
+          {message}
+        </Text>
+      </View>
+
+      <Text style={styles.link}>
+        View All
+      </Text>
+    </Pressable>
+  );
+}
+
+function ActivityList({
+  items,
+  onPress,
+}: {
+  items: DashboardActivity[];
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={styles.activityCard}
+    >
+      <View style={styles.cardHeader}>
+        <Text style={styles.cardTitle}>
+          Recent Activity
+        </Text>
+
+        <Text style={styles.link}>
+          View All
+        </Text>
+      </View>
+
+      {items.map(
+        (item, index) => (
+          <View
+            key={item.id}
+            style={[
+              styles.activityRow,
+              index <
+              items.length - 1
+                ? styles.activityBorder
+                : null,
+            ]}
+          >
+            <View style={styles.activityIcon}>
+              <Ionicons
+                name={
+                  item.type ===
+                  "SIGN_IN"
+                    ? "shield-checkmark"
+                    : "phone-portrait"
+                }
+                size={20}
+                color={
+                  item.type ===
+                  "SIGN_IN"
+                    ? colors.success
+                    : colors.primaryBright
+                }
+              />
+            </View>
+
+            <View style={styles.activityCopy}>
+              <Text style={styles.activityTitle}>
+                {item.title}
+              </Text>
+
+              <Text style={styles.activitySubtitle}>
+                {item.subtitle}
+              </Text>
+            </View>
+
+            <Text style={styles.activityTime}>
+              {item.timeLabel}
+            </Text>
+          </View>
+        ),
+      )}
+    </Pressable>
+  );
+}
+
+function BottomNavigation({
+  active,
+  onChange,
+}: {
+  active: DashboardTab;
+  onChange: (
+    tab: DashboardTab,
+  ) => void;
+}) {
+  const tabs: Array<{
+    id: DashboardTab;
+    icon:
+      keyof typeof Ionicons.glyphMap;
+    label: string;
+  }> = [
+    {
+      id: "DASHBOARD",
+      icon: "home",
+      label: "Dashboard",
+    },
+    {
+      id: "DEVICES",
+      icon:
+        "phone-portrait-outline",
+      label: "Devices",
+    },
+    {
+      id: "RECOVERY",
+      icon: "locate-outline",
+      label: "Recovery",
+    },
+    {
+      id: "FAMILY",
+      icon: "people-outline",
+      label: "Family",
+    },
+    {
+      id: "MORE",
+      icon: "menu-outline",
+      label: "More",
+    },
+  ];
+
+  return (
+    <View style={styles.nav}>
+      {tabs.map((tab) => {
+        const selected =
+          tab.id === active;
+
+        return (
+          <Pressable
+            key={tab.id}
+            onPress={() =>
+              onChange(tab.id)
+            }
+            style={[
+              styles.navItem,
+              selected &&
+                styles.navItemActive,
+            ]}
+          >
+            <Ionicons
+              name={tab.icon}
+              size={25}
+              color={
+                selected
+                  ? colors.primaryBright
+                  : colors.textMuted
+              }
+            />
+
+            <Text
+              style={[
+                styles.navLabel,
+                selected &&
+                  styles.navLabelActive,
+              ]}
+            >
+              {tab.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+
+  safe: {
+    flex: 1,
+  },
+
+  content: {
+    paddingHorizontal: 18,
+    paddingTop: 8,
+    gap: 16,
+  },
+
+  pressed: {
+    opacity: 0.72,
+    transform: [
+      {
+        scale: 0.98,
+      },
+    ],
+  },
+
+  hero: {
+    minHeight: 255,
+    flexDirection: "row",
+  },
+
+  heroCopy: {
+    flex: 1,
+    paddingTop: 12,
+  },
+
+  logoRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+
+  wordmark: {
+    marginLeft: 9,
+    color: colors.text,
+    fontSize: 32,
+    fontWeight: "900",
+    letterSpacing: -1.2,
+  },
+
+  wordmarkBlue: {
+    color: colors.primaryBright,
+  },
+
+  tagline: {
+    marginTop: 8,
+    color: colors.textSecondary,
+    fontSize: 15,
+    fontWeight: "600",
+  },
+
+  greeting: {
+    marginTop: 30,
+    color: colors.text,
+    fontSize: 29,
+    fontWeight: "900",
+    letterSpacing: -0.5,
+  },
+
+  heroSubtitle: {
+    marginTop: 8,
+    color: colors.textSecondary,
+    fontSize: 15,
+  },
+
+  heroArt: {
+    width: 180,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  heroShield: {
+    width: 150,
+    height: 150,
+    borderRadius: 75,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor:
+      colors.primaryBright,
+    shadowOpacity: 0.55,
+    shadowRadius: 26,
+    shadowOffset: {
+      width: 0,
+      height: 12,
+    },
+    elevation: 12,
+  },
+
+  notification: {
+    position: "absolute",
+    top: 10,
+    right: 0,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+
+  badge: {
+    position: "absolute",
+    right: -2,
+    top: -3,
+    minWidth: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.danger,
+  },
+
+  badgeText: {
+    color: colors.text,
+    fontSize: 11,
+    fontWeight: "900",
+  },
+
+  statusRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+
+  statusWrap: {
+    flexWrap: "wrap",
+  },
+
+  statusChip: {
+    flex: 1,
+    minHeight: 70,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+
+  statusIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  statusCopy: {
+    flex: 1,
+    marginLeft: 10,
+  },
+
+  statusTitle: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: "800",
+  },
+
+  statusSubtitle: {
+    marginTop: 3,
+    color: colors.textSecondary,
+    fontSize: 12,
+  },
+
+  card: {
+    padding: 18,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+
+  cardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+
+  cardTitle: {
+    color: colors.text,
+    fontSize: 19,
+    fontWeight: "900",
+  },
+
+  readinessBody: {
+    marginTop: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 20,
+  },
+
+  readinessCompact: {
+    flexDirection: "column",
+    alignItems: "flex-start",
+  },
+
+  progressCenter: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  progressValue: {
+    color: colors.text,
+    fontSize: 33,
+    fontWeight: "900",
+  },
+
+  progressLabel: {
+    marginTop: 2,
+    color: colors.warning,
+    fontSize: 15,
+    fontWeight: "800",
+  },
+
+  checklist: {
+    flex: 1,
+  },
+
+  checklistTitle: {
+    marginBottom: 12,
+    color: colors.textSecondary,
+    fontSize: 14,
+  },
+
+  checkRow: {
+    minHeight: 34,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+
+  checkText: {
+    marginLeft: 9,
+    color: colors.textSecondary,
+    fontSize: 14,
+  },
+
+  quickRow: {
+    marginTop: 18,
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+
+  quickItem: {
+    width: "16.66%",
+    alignItems: "center",
+  },
+
+  quickIcon: {
+    width: 58,
+    height: 58,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+
+  quickTitle: {
+    marginTop: 9,
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: "800",
+    textAlign: "center",
+  },
+
+  quickSubtitle: {
+    marginTop: 2,
+    color: colors.textMuted,
+    fontSize: 10,
+    textAlign: "center",
+  },
+
+  deviceSection: {
+    flexDirection: "row",
+    gap: 12,
+  },
+
+  deviceCard: {
+    flex: 1,
+    padding: 18,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+
+  deviceRow: {
+    marginTop: 18,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+
+  phoneTile: {
+    width: 70,
+    height: 92,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      colors.backgroundDeep,
+  },
+
+  onlineDot: {
+    position: "absolute",
+    right: 4,
+    bottom: 6,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: colors.surface,
+  },
+
+  deviceCopy: {
+    flex: 1,
+    marginLeft: 15,
+  },
+
+  deviceName: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: "900",
+  },
+
+  deviceMeta: {
+    marginTop: 6,
+    color: colors.textSecondary,
+    fontSize: 13,
+  },
+
+  lastSeen: {
+    marginTop: 8,
+    color: colors.primaryBright,
+    fontSize: 13,
+  },
+
+  healthPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.success,
+  },
+
+  healthText: {
+    color: colors.success,
+    fontSize: 12,
+    fontWeight: "900",
+  },
+
+  emptyDevice: {
+    flex: 1,
+    minHeight: 172,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+
+  emptyTitle: {
+    marginTop: 10,
+    color: colors.text,
+    fontWeight: "900",
+  },
+
+  link: {
+    color: colors.primaryBright,
+    fontSize: 13,
+    fontWeight: "800",
+  },
+
+  metricGrid: {
+    flexDirection: "row",
+    gap: 10,
+  },
+
+  metricCard: {
+    flex: 1,
+    minHeight: 132,
+    padding: 16,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+
+  metricHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+
+  metricIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  metricTitle: {
+    marginLeft: 9,
+    color: colors.textSecondary,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+
+  metricValue: {
+    marginTop: 15,
+    color: colors.text,
+    fontSize: 24,
+    fontWeight: "900",
+  },
+
+  metricSubtitle: {
+    marginTop: 5,
+    color: colors.textSecondary,
+    fontSize: 12,
+  },
+
+  alertCard: {
+    minHeight: 94,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 18,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+
+  alertIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  alertCopy: {
+    flex: 1,
+    marginLeft: 14,
+  },
+
+  alertTitle: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: "900",
+  },
+
+  alertMessage: {
+    marginTop: 5,
+    color: colors.textSecondary,
+    fontSize: 13,
+  },
+
+  activityCard: {
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 8,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+
+  activityRow: {
+    minHeight: 72,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+
+  activityBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+
+  activityIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      colors.backgroundDeep,
+  },
+
+  activityCopy: {
+    flex: 1,
+    marginLeft: 12,
+  },
+
+  activityTitle: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: "800",
+  },
+
+  activitySubtitle: {
+    marginTop: 4,
+    color: colors.textSecondary,
+    fontSize: 12,
+  },
+
+  activityTime: {
+    color: colors.textSecondary,
+    fontSize: 12,
+  },
+
+  loading: {
+    position: "absolute",
+    top: 16,
+    right: 16,
+  },
+
+  bottomDock: {
+    position: "absolute",
+    left: 18,
+    right: 18,
+    bottom: 0,
+  },
+
+  nav: {
+    flexDirection: "row",
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    paddingBottom: 10,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+
+  navItem: {
+    flex: 1,
+    minHeight: 66,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 16,
+  },
+
+  navItemActive: {
+    backgroundColor:
+      colors.primaryMuted,
+  },
+
+  navLabel: {
+    marginTop: 5,
+    color: colors.textMuted,
+    fontSize: 10,
+    fontWeight: "700",
+  },
+
+  navLabelActive: {
+    color: colors.primaryBright,
+  },
+});
+
+================================================================
+FILE: App.tsx
+================================================================
+
+import React, {
+  useState,
+} from "react";
+import {
+  StatusBar,
+  Text,
+  View,
+} from "react-native";
+import {
+  SafeAreaProvider,
+} from "react-native-safe-area-context";
+
+import {
+  DashboardScreen,
+} from "./src/screens/DashboardScreen";
+
+type AppScreen =
+  | "DASHBOARD"
+  | "DEVICES"
+  | "LOCATE"
+  | "LOST_MODE"
+  | "BACKUP"
+  | "REGISTER_DEVICE"
+  | "REPORT"
+  | "SUPPORT"
+  | "SECURITY"
+  | "ACTIVITY"
+  | "FAMILY"
+  | "MORE";
+
+export default function App() {
+  const [screen, setScreen] =
+    useState<AppScreen>(
+      "DASHBOARD",
+    );
+
+  const accessToken = null;
+
+  return (
+    <SafeAreaProvider>
+      <StatusBar
+        barStyle="light-content"
+        backgroundColor="#03101F"
+      />
+
+      {screen ===
+      "DASHBOARD" ? (
+        <DashboardScreen
+          accessToken={
+            accessToken
+          }
+          onNavigate={
+            setScreen
+          }
+        />
+      ) : (
+        <View
+          style={{
+            flex: 1,
+            backgroundColor:
+              "#03101F",
+            alignItems:
+              "center",
+            justifyContent:
+              "center",
+          }}
+        >
+          <Text
+            style={{
+              color: "#FFFFFF",
+              fontSize: 22,
+              fontWeight:
+                "900",
+            }}
+          >
+            {screen}
+          </Text>
+        </View>
+      )}
+    </SafeAreaProvider>
+  );
+}
+
+================================================================
+BACKEND RESPONSE CONTRACT
+================================================================
+
+GET /api/dashboard
+
+{
+  "userName": "Joseph",
+  "planName": "Pro",
+  "syncedLabel": "2 min ago",
+  "unreadNotifications": 3,
+  "recoveryReadiness": {
+    "score": 63,
+    "label": "Good",
+    "items": [
+      {
+        "id": "device",
+        "label": "Device registered",
+        "complete": true
+      },
+      {
+        "id": "backup",
+        "label": "Backup enabled",
+        "complete": true
+      },
+      {
+        "id": "location",
+        "label": "Location services enabled",
+        "complete": true
+      },
+      {
+        "id": "trusted",
+        "label": "Add trusted contact",
+        "complete": false
+      },
+      {
+        "id": "secret",
+        "label": "Create recovery secret",
+        "complete": false
+      }
+    ]
+  },
+  "primaryDevice": {
+    "id": "device-1",
+    "name": "Galaxy S23 Ultra",
+    "model": "Samsung Galaxy S23 Ultra",
+    "online": true,
+    "network": "Wi-Fi",
+    "batteryLevel": 85,
+    "healthy": true,
+    "lastSeenLabel": "Now"
+  },
+  "summary": {
+    "onlineDevices": 1,
+    "totalDevices": 25,
+    "storageUsedGb": 20,
+    "storageTotalGb": 50,
+    "trustedContacts": 0,
+    "securityScore": 98,
+    "lastSyncLabel": "2 min ago"
+  },
+  "securityAlerts": {
+    "count": 0,
+    "message": "Your account looks healthy."
+  },
+  "recentActivity": [
+    {
+      "id": "activity-1",
+      "type": "SIGN_IN",
+      "title": "Successful sign-in",
+      "subtitle": "San Francisco, CA",
+      "timeLabel": "2:30 PM"
+    },
+    {
+      "id": "activity-2",
+      "type": "DEVICE_REGISTERED",
+      "title": "Device registered",
+      "subtitle": "Galaxy S23 Ultra",
+      "timeLabel": "10:15 AM"
+    }
+  ]
+}
+
+================================================================
+PRODUCTION NOTES
+================================================================
+
+1. The iSaveCloud logo is implemented as scalable vector code.
+2. The dark shield illustration uses native gradients and icons.
+3. Replace dashboardFallback after the real API is verified.
+4. Pass the actual access token from your existing session service.
+5. Keep same-device restrictions on Lost Mode, lock, erase, and reset.
+6. Verify the dashboard API reads the authenticated user ID from the token.
+7. Test on small Android devices and iPhones with safe areas.
+8. Do not display raw Serial, IMEI, EID, ICCID, tokens, or secrets.
+9. Keep pull-to-refresh and loading feedback.
+10. Connect every onNavigate target to the canonical screens in App.tsx.

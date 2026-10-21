@@ -1,0 +1,3745 @@
+================================================================================
+iSaveCloud Mobile — Electronic Receipt / Invoice Ownership Verification Pack
+NEXT MODULE FOR iOS + ANDROID REGISTRATION
+Stack: Expo React Native + TypeScript + Existing App.tsx Navigation
+Backend: Node.js + Express + PostgreSQL + Object Storage
+================================================================================
+
+PURPOSE
+-------
+This pack extends the unified Android/iOS registration wizard with a complete
+electronic receipt and invoice workflow.
+
+It supports:
+1. Uploading electronic receipts and invoices
+2. Capturing paper receipts with the camera
+3. Importing PDFs and images
+4. Extracting receipt metadata
+5. User review and correction
+6. Ownership-proof verification status
+7. Encrypted storage
+8. Audit logging
+9. Registration certificate linkage
+10. Receipt/invoice viewing from Device Details
+
+RECOMMENDED REGISTRATION FLOW
+-----------------------------
+1. Detect Device
+2. Review Auto-Detected Device Data
+3. Enter or Scan Restricted Identifiers
+4. Add Ownership Proof
+   - Electronic Receipt
+   - Electronic Invoice
+   - Camera Capture
+   - Device Box Label
+   - Warranty Document
+5. Review Extracted Receipt Data
+6. Confirm Ownership
+7. Submit Registration
+8. Verified or Pending Review
+9. Registration Complete
+
+================================================================================
+INSTALL
+================================================================================
+
+Mobile:
+
+npx expo install expo-document-picker expo-image-picker
+npx expo install expo-file-system expo-crypto expo-secure-store
+npx expo install expo-sharing @expo/vector-icons
+
+Backend:
+
+npm install multer
+npm install file-type
+npm install zod
+npm install uuid
+npm install pdf-parse
+npm install sharp
+
+Optional OCR:
+- Google Cloud Vision through your backend
+- AWS Textract
+- Azure Document Intelligence
+- Tesseract only for development/testing
+
+Do not process commercial OCR secrets directly in the mobile app.
+
+================================================================================
+MOBILE FILE STRUCTURE
+================================================================================
+
+src/
+├── receipt/
+│   ├── receipt.types.ts
+│   ├── receipt.validation.ts
+│   ├── receipt.service.ts
+│   ├── receipt-file-utils.ts
+│   └── useReceiptUpload.ts
+├── components/receipt/
+│   ├── ReceiptSourcePicker.tsx
+│   ├── ReceiptUploadCard.tsx
+│   ├── ReceiptMetadataForm.tsx
+│   ├── ReceiptPreviewCard.tsx
+│   └── OwnershipProofSummary.tsx
+└── screens/
+    └── RegisterDeviceScreen.tsx
+
+================================================================================
+FILE: src/receipt/receipt.types.ts
+================================================================================
+
+export type ReceiptDocumentType =
+  | "RECEIPT"
+  | "INVOICE"
+  | "WARRANTY"
+  | "DEVICE_BOX_LABEL"
+  | "OTHER";
+
+export type ReceiptSource =
+  | "DOCUMENT_PICKER"
+  | "CAMERA"
+  | "PHOTO_LIBRARY"
+  | "EMAIL_IMPORT"
+  | "MANUAL";
+
+export type ReceiptFile = {
+  localId: string;
+  uri: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number | null;
+  documentType: ReceiptDocumentType;
+  source: ReceiptSource;
+};
+
+export type ReceiptMetadata = {
+  merchantName: string;
+  invoiceNumber: string;
+  receiptNumber: string;
+  purchaseDate: string;
+  purchaseCountry: string;
+  currency: string;
+  subtotal: string;
+  taxAmount: string;
+  totalAmount: string;
+  paymentMethodLast4: string;
+
+  itemDescription: string;
+  deviceBrand: string;
+  deviceModel: string;
+  serialNumber: string;
+  imei1: string;
+  imei2: string;
+
+  buyerName: string;
+  buyerEmail: string;
+  buyerPhone: string;
+
+  warrantyExpirationDate: string;
+  notes: string;
+};
+
+export type ReceiptExtractionResult = {
+  status:
+    | "NOT_STARTED"
+    | "PROCESSING"
+    | "EXTRACTED"
+    | "NEEDS_REVIEW"
+    | "FAILED";
+
+  confidence: number | null;
+  fields: Partial<ReceiptMetadata>;
+  warnings: string[];
+};
+
+export type UploadedOwnershipDocument = {
+  id: string;
+  documentType: ReceiptDocumentType;
+  originalName: string;
+  mimeType: string;
+  status:
+    | "UPLOADED"
+    | "PROCESSING"
+    | "VERIFIED"
+    | "NEEDS_REVIEW"
+    | "REJECTED";
+  createdAt: string;
+};
+
+================================================================================
+FILE: src/receipt/receipt.validation.ts
+================================================================================
+
+import type {
+  ReceiptFile,
+  ReceiptMetadata,
+} from "./receipt.types";
+
+const ALLOWED_MIME_TYPES = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/heic",
+  "image/webp",
+]);
+
+const MAX_FILE_SIZE_BYTES =
+  15 * 1024 * 1024;
+
+export function validateReceiptFile(
+  file: ReceiptFile,
+) {
+  if (!ALLOWED_MIME_TYPES.has(file.mimeType)) {
+    throw new Error(
+      "Upload a PDF, JPG, PNG, HEIC, or WebP file.",
+    );
+  }
+
+  if (
+    file.sizeBytes != null &&
+    file.sizeBytes > MAX_FILE_SIZE_BYTES
+  ) {
+    throw new Error(
+      "Ownership documents must be 15 MB or smaller.",
+    );
+  }
+}
+
+function hasText(value?: string | null) {
+  return Boolean(value?.trim());
+}
+
+export function hasUsefulReceiptMetadata(
+  metadata: ReceiptMetadata,
+) {
+  return (
+    hasText(metadata.merchantName) &&
+    hasText(metadata.purchaseDate) &&
+    (
+      hasText(metadata.invoiceNumber) ||
+      hasText(metadata.receiptNumber)
+    ) &&
+    (
+      hasText(metadata.deviceModel) ||
+      hasText(metadata.serialNumber) ||
+      hasText(metadata.imei1)
+    )
+  );
+}
+
+export function validateReceiptMetadata(
+  metadata: ReceiptMetadata,
+) {
+  if (!hasText(metadata.merchantName)) {
+    throw new Error(
+      "Enter the merchant or seller name.",
+    );
+  }
+
+  if (!hasText(metadata.purchaseDate)) {
+    throw new Error(
+      "Enter the purchase date.",
+    );
+  }
+
+  if (
+    !hasText(metadata.invoiceNumber) &&
+    !hasText(metadata.receiptNumber)
+  ) {
+    throw new Error(
+      "Enter an invoice number or receipt number.",
+    );
+  }
+}
+
+================================================================================
+FILE: src/receipt/receipt-file-utils.ts
+================================================================================
+
+import * as Crypto from "expo-crypto";
+import * as FileSystem from "expo-file-system";
+import type {
+  ReceiptDocumentType,
+  ReceiptFile,
+  ReceiptSource,
+} from "./receipt.types";
+
+export async function buildReceiptFile(input: {
+  uri: string;
+  name?: string | null;
+  mimeType?: string | null;
+  documentType: ReceiptDocumentType;
+  source: ReceiptSource;
+}): Promise<ReceiptFile> {
+  const info =
+    await FileSystem.getInfoAsync(
+      input.uri,
+      { size: true },
+    );
+
+  return {
+    localId: Crypto.randomUUID(),
+    uri: input.uri,
+    name:
+      input.name ||
+      `ownership-document-${Date.now()}`,
+    mimeType:
+      input.mimeType ||
+      "application/octet-stream",
+    sizeBytes:
+      info.exists && "size" in info
+        ? info.size ?? null
+        : null,
+    documentType: input.documentType,
+    source: input.source,
+  };
+}
+
+================================================================================
+FILE: src/receipt/receipt.service.ts
+================================================================================
+
+import type {
+  ReceiptExtractionResult,
+  ReceiptFile,
+  ReceiptMetadata,
+  UploadedOwnershipDocument,
+} from "./receipt.types";
+import {
+  validateReceiptFile,
+  validateReceiptMetadata,
+} from "./receipt.validation";
+
+const API_URL =
+  process.env.EXPO_PUBLIC_API_URL ??
+  "http://127.0.0.1:4000";
+
+async function getAccessToken() {
+  const SecureStore =
+    await import("expo-secure-store");
+
+  return SecureStore.getItemAsync(
+    "isavecloud.accessToken",
+  );
+}
+
+export async function uploadOwnershipDocument(
+  deviceDraftId: string,
+  file: ReceiptFile,
+  metadata: ReceiptMetadata,
+): Promise<UploadedOwnershipDocument> {
+  validateReceiptFile(file);
+  validateReceiptMetadata(metadata);
+
+  const accessToken =
+    await getAccessToken();
+
+  const formData = new FormData();
+
+  formData.append(
+    "metadata",
+    JSON.stringify({
+      documentType: file.documentType,
+      source: file.source,
+      receiptMetadata: metadata,
+    }),
+  );
+
+  formData.append(
+    "document",
+    {
+      uri: file.uri,
+      name: file.name,
+      type: file.mimeType,
+    } as any,
+  );
+
+  const response = await fetch(
+    `${API_URL}/api/v1/device-registration/${encodeURIComponent(
+      deviceDraftId,
+    )}/ownership-documents`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        ...(accessToken
+          ? {
+              Authorization:
+                `Bearer ${accessToken}`,
+            }
+          : {}),
+      },
+      body: formData,
+    },
+  );
+
+  const result =
+    await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new Error(
+      result?.message ||
+        "Unable to upload the ownership document.",
+    );
+  }
+
+  return result;
+}
+
+export async function requestReceiptExtraction(
+  documentId: string,
+): Promise<ReceiptExtractionResult> {
+  const accessToken =
+    await getAccessToken();
+
+  const response = await fetch(
+    `${API_URL}/api/v1/ownership-documents/${encodeURIComponent(
+      documentId,
+    )}/extract`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        ...(accessToken
+          ? {
+              Authorization:
+                `Bearer ${accessToken}`,
+            }
+          : {}),
+      },
+    },
+  );
+
+  const result =
+    await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new Error(
+      result?.message ||
+        "Receipt extraction failed.",
+    );
+  }
+
+  return result;
+}
+
+export async function confirmReceiptMetadata(
+  documentId: string,
+  metadata: ReceiptMetadata,
+) {
+  validateReceiptMetadata(metadata);
+
+  const accessToken =
+    await getAccessToken();
+
+  const response = await fetch(
+    `${API_URL}/api/v1/ownership-documents/${encodeURIComponent(
+      documentId,
+    )}/confirm`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        ...(accessToken
+          ? {
+              Authorization:
+                `Bearer ${accessToken}`,
+            }
+          : {}),
+      },
+      body: JSON.stringify({
+        receiptMetadata: metadata,
+      }),
+    },
+  );
+
+  const result =
+    await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new Error(
+      result?.message ||
+        "Unable to confirm receipt data.",
+    );
+  }
+
+  return result;
+}
+
+================================================================================
+FILE: src/receipt/useReceiptUpload.ts
+================================================================================
+
+import { useState } from "react";
+import * as DocumentPicker from "expo-document-picker";
+import * as ImagePicker from "expo-image-picker";
+import type {
+  ReceiptDocumentType,
+  ReceiptFile,
+} from "./receipt.types";
+import { buildReceiptFile } from "./receipt-file-utils";
+
+export function useReceiptUpload() {
+  const [files, setFiles] =
+    useState<ReceiptFile[]>([]);
+
+  async function pickDocument(
+    documentType: ReceiptDocumentType,
+  ) {
+    const result =
+      await DocumentPicker.getDocumentAsync({
+        type: [
+          "application/pdf",
+          "image/*",
+        ],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+
+    if (result.canceled) return null;
+
+    const asset = result.assets[0];
+
+    const file = await buildReceiptFile({
+      uri: asset.uri,
+      name: asset.name,
+      mimeType: asset.mimeType,
+      documentType,
+      source: "DOCUMENT_PICKER",
+    });
+
+    setFiles((current) => [
+      ...current,
+      file,
+    ]);
+
+    return file;
+  }
+
+  async function captureDocument(
+    documentType: ReceiptDocumentType,
+  ) {
+    const permission =
+      await ImagePicker.requestCameraPermissionsAsync();
+
+    if (!permission.granted) {
+      throw new Error(
+        "Camera permission is required.",
+      );
+    }
+
+    const result =
+      await ImagePicker.launchCameraAsync({
+        mediaTypes:
+          ImagePicker.MediaTypeOptions.Images,
+        quality: 0.9,
+        allowsEditing: false,
+      });
+
+    if (result.canceled) return null;
+
+    const asset = result.assets[0];
+
+    const file = await buildReceiptFile({
+      uri: asset.uri,
+      name:
+        asset.fileName ||
+        `receipt-${Date.now()}.jpg`,
+      mimeType:
+        asset.mimeType || "image/jpeg",
+      documentType,
+      source: "CAMERA",
+    });
+
+    setFiles((current) => [
+      ...current,
+      file,
+    ]);
+
+    return file;
+  }
+
+  async function pickFromLibrary(
+    documentType: ReceiptDocumentType,
+  ) {
+    const permission =
+      await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+    if (!permission.granted) {
+      throw new Error(
+        "Photo library permission is required.",
+      );
+    }
+
+    const result =
+      await ImagePicker.launchImageLibraryAsync({
+        mediaTypes:
+          ImagePicker.MediaTypeOptions.Images,
+        quality: 0.9,
+        allowsMultipleSelection: false,
+      });
+
+    if (result.canceled) return null;
+
+    const asset = result.assets[0];
+
+    const file = await buildReceiptFile({
+      uri: asset.uri,
+      name:
+        asset.fileName ||
+        `receipt-${Date.now()}.jpg`,
+      mimeType:
+        asset.mimeType || "image/jpeg",
+      documentType,
+      source: "PHOTO_LIBRARY",
+    });
+
+    setFiles((current) => [
+      ...current,
+      file,
+    ]);
+
+    return file;
+  }
+
+  function removeFile(localId: string) {
+    setFiles((current) =>
+      current.filter(
+        (file) => file.localId !== localId,
+      ),
+    );
+  }
+
+  return {
+    files,
+    pickDocument,
+    captureDocument,
+    pickFromLibrary,
+    removeFile,
+  };
+}
+
+================================================================================
+FILE: src/components/receipt/ReceiptSourcePicker.tsx
+================================================================================
+
+import React from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import type {
+  ReceiptDocumentType,
+} from "../../receipt/receipt.types";
+
+type Props = {
+  documentType: ReceiptDocumentType;
+  onDocument: (
+    type: ReceiptDocumentType,
+  ) => void;
+  onCamera: (
+    type: ReceiptDocumentType,
+  ) => void;
+  onLibrary: (
+    type: ReceiptDocumentType,
+  ) => void;
+};
+
+export function ReceiptSourcePicker({
+  documentType,
+  onDocument,
+  onCamera,
+  onLibrary,
+}: Props) {
+  return (
+    <View style={styles.row}>
+      <SourceButton
+        icon="document-attach-outline"
+        label="Files"
+        onPress={() =>
+          onDocument(documentType)
+        }
+      />
+
+      <SourceButton
+        icon="camera-outline"
+        label="Camera"
+        onPress={() =>
+          onCamera(documentType)
+        }
+      />
+
+      <SourceButton
+        icon="images-outline"
+        label="Photos"
+        onPress={() =>
+          onLibrary(documentType)
+        }
+      />
+    </View>
+  );
+}
+
+function SourceButton(props: {
+  icon:
+    React.ComponentProps<
+      typeof Ionicons
+    >["name"];
+  label: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={props.onPress}
+      style={styles.button}
+    >
+      <Ionicons
+        name={props.icon}
+        size={22}
+        color="#1760E8"
+      />
+      <Text style={styles.label}>
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  button: {
+    flex: 1,
+    minHeight: 72,
+    borderWidth: 1,
+    borderColor: "#D4E0F1",
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: "#F4F8FF",
+  },
+  label: {
+    color: "#1760E8",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+});
+
+================================================================================
+FILE: src/components/receipt/ReceiptUploadCard.tsx
+================================================================================
+
+import React from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import type {
+  ReceiptFile,
+} from "../../receipt/receipt.types";
+
+type Props = {
+  file: ReceiptFile;
+  onRemove: () => void;
+};
+
+export function ReceiptUploadCard({
+  file,
+  onRemove,
+}: Props) {
+  return (
+    <View style={styles.card}>
+      <View style={styles.icon}>
+        <Ionicons
+          name={
+            file.mimeType === "application/pdf"
+              ? "document-text-outline"
+              : "image-outline"
+          }
+          size={24}
+          color="#1760E8"
+        />
+      </View>
+
+      <View style={styles.copy}>
+        <Text
+          numberOfLines={1}
+          style={styles.name}
+        >
+          {file.name}
+        </Text>
+
+        <Text style={styles.meta}>
+          {file.documentType.replace(
+            /_/g,
+            " ",
+          )} · {file.source.replace(/_/g, " ")}
+        </Text>
+      </View>
+
+      <Pressable
+        onPress={onRemove}
+        hitSlop={10}
+      >
+        <Ionicons
+          name="trash-outline"
+          size={21}
+          color="#C23A3A"
+        />
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    marginTop: 12,
+    padding: 14,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: "#DDE5F0",
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FFFFFF",
+  },
+  icon: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#EAF2FF",
+  },
+  copy: {
+    flex: 1,
+    marginHorizontal: 12,
+  },
+  name: {
+    color: "#17355E",
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  meta: {
+    marginTop: 4,
+    color: "#718097",
+    fontSize: 11,
+  },
+});
+
+================================================================================
+FILE: src/components/receipt/ReceiptMetadataForm.tsx
+================================================================================
+
+import React from "react";
+import {
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import type {
+  ReceiptMetadata,
+} from "../../receipt/receipt.types";
+
+type Props = {
+  value: ReceiptMetadata;
+  onChange: (
+    value: ReceiptMetadata,
+  ) => void;
+};
+
+export function ReceiptMetadataForm({
+  value,
+  onChange,
+}: Props) {
+  function update(
+    key: keyof ReceiptMetadata,
+    text: string,
+  ) {
+    onChange({
+      ...value,
+      [key]: text,
+    });
+  }
+
+  return (
+    <View>
+      <Field
+        label="Merchant / Seller"
+        value={value.merchantName}
+        onChangeText={(text) =>
+          update("merchantName", text)
+        }
+      />
+
+      <Field
+        label="Invoice Number"
+        value={value.invoiceNumber}
+        onChangeText={(text) =>
+          update("invoiceNumber", text)
+        }
+      />
+
+      <Field
+        label="Receipt Number"
+        value={value.receiptNumber}
+        onChangeText={(text) =>
+          update("receiptNumber", text)
+        }
+      />
+
+      <Field
+        label="Purchase Date"
+        value={value.purchaseDate}
+        placeholder="YYYY-MM-DD"
+        onChangeText={(text) =>
+          update("purchaseDate", text)
+        }
+      />
+
+      <Field
+        label="Purchase Country"
+        value={value.purchaseCountry}
+        onChangeText={(text) =>
+          update("purchaseCountry", text)
+        }
+      />
+
+      <Field
+        label="Currency"
+        value={value.currency}
+        placeholder="USD"
+        onChangeText={(text) =>
+          update("currency", text)
+        }
+      />
+
+      <Field
+        label="Total Amount"
+        value={value.totalAmount}
+        keyboardType="decimal-pad"
+        onChangeText={(text) =>
+          update("totalAmount", text)
+        }
+      />
+
+      <Field
+        label="Device Description"
+        value={value.itemDescription}
+        onChangeText={(text) =>
+          update("itemDescription", text)
+        }
+      />
+
+      <Field
+        label="Device Brand"
+        value={value.deviceBrand}
+        onChangeText={(text) =>
+          update("deviceBrand", text)
+        }
+      />
+
+      <Field
+        label="Device Model"
+        value={value.deviceModel}
+        onChangeText={(text) =>
+          update("deviceModel", text)
+        }
+      />
+
+      <Field
+        label="Serial Number"
+        value={value.serialNumber}
+        onChangeText={(text) =>
+          update("serialNumber", text)
+        }
+      />
+
+      <Field
+        label="IMEI 1"
+        value={value.imei1}
+        keyboardType="number-pad"
+        onChangeText={(text) =>
+          update("imei1", text)
+        }
+      />
+
+      <Field
+        label="IMEI 2"
+        value={value.imei2}
+        keyboardType="number-pad"
+        onChangeText={(text) =>
+          update("imei2", text)
+        }
+      />
+
+      <Field
+        label="Buyer Name"
+        value={value.buyerName}
+        onChangeText={(text) =>
+          update("buyerName", text)
+        }
+      />
+
+      <Field
+        label="Buyer Email"
+        value={value.buyerEmail}
+        keyboardType="email-address"
+        onChangeText={(text) =>
+          update("buyerEmail", text)
+        }
+      />
+
+      <Field
+        label="Notes"
+        value={value.notes}
+        multiline
+        onChangeText={(text) =>
+          update("notes", text)
+        }
+      />
+    </View>
+  );
+}
+
+function Field(props: {
+  label: string;
+  value: string;
+  onChangeText: (value: string) => void;
+  placeholder?: string;
+  keyboardType?: any;
+  multiline?: boolean;
+}) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>
+        {props.label}
+      </Text>
+
+      <TextInput
+        value={props.value}
+        onChangeText={props.onChangeText}
+        placeholder={props.placeholder}
+        keyboardType={props.keyboardType}
+        multiline={props.multiline}
+        style={[
+          styles.input,
+          props.multiline &&
+            styles.multiline,
+        ]}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  field: {
+    marginTop: 15,
+  },
+  label: {
+    marginBottom: 7,
+    color: "#17355E",
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  input: {
+    minHeight: 52,
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    borderColor: "#D5DFEC",
+    borderRadius: 15,
+    color: "#17355E",
+    backgroundColor: "#FFFFFF",
+  },
+  multiline: {
+    minHeight: 100,
+    paddingTop: 13,
+    textAlignVertical: "top",
+  },
+});
+
+================================================================================
+REGISTER DEVICE SCREEN INTEGRATION
+================================================================================
+
+Add a new wizard sub-stage inside the Ownership Proof step:
+
+Ownership Proof
+    ↓
+Select Receipt / Invoice
+    ↓
+Upload or Capture
+    ↓
+Extract Metadata
+    ↓
+Review and Correct
+    ↓
+Confirm Receipt Details
+    ↓
+Continue to Registration Review
+
+Example state:
+
+type ProofStage =
+  | "SOURCE"
+  | "UPLOADS"
+  | "METADATA"
+  | "COMPLETE";
+
+const [proofStage, setProofStage] =
+  useState<ProofStage>("SOURCE");
+
+const [receiptMetadata, setReceiptMetadata] =
+  useState<ReceiptMetadata>({
+    merchantName: "",
+    invoiceNumber: "",
+    receiptNumber: "",
+    purchaseDate: "",
+    purchaseCountry: "",
+    currency: "",
+    subtotal: "",
+    taxAmount: "",
+    totalAmount: "",
+    paymentMethodLast4: "",
+    itemDescription: "",
+    deviceBrand: "",
+    deviceModel: "",
+    serialNumber: "",
+    imei1: "",
+    imei2: "",
+    buyerName: "",
+    buyerEmail: "",
+    buyerPhone: "",
+    warrantyExpirationDate: "",
+    notes: "",
+  });
+
+Use:
+
+const {
+  files,
+  pickDocument,
+  captureDocument,
+  pickFromLibrary,
+  removeFile,
+} = useReceiptUpload();
+
+Add source choices for:
+- Receipt
+- Invoice
+- Warranty
+- Device Box Label
+
+Do not upload until the user confirms the document type.
+
+================================================================================
+BACKEND FILE STRUCTURE
+================================================================================
+
+apps/api/src/
+├── routes/
+│   └── ownership-documents.js
+├── services/
+│   ├── ownership-document.service.js
+│   ├── receipt-extraction.service.js
+│   └── ownership-verification.service.js
+├── middleware/
+│   └── ownership-upload.js
+└── jobs/
+    └── ownership-document-processing.js
+
+================================================================================
+POSTGRESQL MIGRATION
+FILE: db/migrations/20260802_ownership_documents.sql
+================================================================================
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS ownership_documents (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT REFERENCES devices(id) ON DELETE CASCADE,
+    device_draft_id TEXT,
+    document_type TEXT NOT NULL,
+    source_type TEXT NOT NULL,
+    original_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    file_size_bytes BIGINT,
+    object_storage_key TEXT NOT NULL,
+    sha256_hash TEXT NOT NULL,
+    processing_status TEXT NOT NULL DEFAULT 'UPLOADED',
+    verification_status TEXT NOT NULL DEFAULT 'PENDING',
+    rejection_reason TEXT,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE ownership_documents
+ADD CONSTRAINT ownership_document_type_check
+CHECK (
+  document_type IN (
+    'RECEIPT',
+    'INVOICE',
+    'WARRANTY',
+    'DEVICE_BOX_LABEL',
+    'OTHER'
+  )
+);
+
+ALTER TABLE ownership_documents
+ADD CONSTRAINT ownership_source_type_check
+CHECK (
+  source_type IN (
+    'DOCUMENT_PICKER',
+    'CAMERA',
+    'PHOTO_LIBRARY',
+    'EMAIL_IMPORT',
+    'MANUAL'
+  )
+);
+
+ALTER TABLE ownership_documents
+ADD CONSTRAINT ownership_processing_status_check
+CHECK (
+  processing_status IN (
+    'UPLOADED',
+    'PROCESSING',
+    'EXTRACTED',
+    'FAILED'
+  )
+);
+
+ALTER TABLE ownership_documents
+ADD CONSTRAINT ownership_verification_status_check
+CHECK (
+  verification_status IN (
+    'PENDING',
+    'VERIFIED',
+    'NEEDS_REVIEW',
+    'REJECTED'
+  )
+);
+
+CREATE INDEX IF NOT EXISTS idx_ownership_documents_user
+ON ownership_documents(user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_ownership_documents_device
+ON ownership_documents(device_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS ownership_document_metadata (
+    document_id TEXT PRIMARY KEY
+      REFERENCES ownership_documents(id)
+      ON DELETE CASCADE,
+
+    merchant_name TEXT,
+    invoice_number TEXT,
+    receipt_number TEXT,
+    purchase_date DATE,
+    purchase_country TEXT,
+    currency TEXT,
+    subtotal NUMERIC(14,2),
+    tax_amount NUMERIC(14,2),
+    total_amount NUMERIC(14,2),
+    payment_method_last4 TEXT,
+
+    item_description TEXT,
+    device_brand TEXT,
+    device_model TEXT,
+    serial_number_encrypted TEXT,
+    imei1_encrypted TEXT,
+    imei2_encrypted TEXT,
+
+    buyer_name TEXT,
+    buyer_email TEXT,
+    buyer_phone TEXT,
+
+    warranty_expiration_date DATE,
+    notes TEXT,
+
+    extraction_confidence NUMERIC(5,4),
+    extracted_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    user_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+    confirmed_at TIMESTAMP(3),
+    created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ownership_verification_events (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT REFERENCES devices(id) ON DELETE CASCADE,
+    document_id TEXT REFERENCES ownership_documents(id) ON DELETE CASCADE,
+    event_type TEXT NOT NULL,
+    metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ownership_verification_events
+ON ownership_verification_events(
+  user_id,
+  created_at DESC
+);
+
+COMMIT;
+
+================================================================================
+FILE: apps/api/src/middleware/ownership-upload.js
+================================================================================
+
+const multer = require("multer");
+
+const MAX_FILE_SIZE_BYTES =
+  15 * 1024 * 1024;
+
+const allowedMimeTypes = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/heic",
+  "image/webp",
+]);
+
+const storage = multer.memoryStorage();
+
+const ownershipUpload = multer({
+  storage,
+  limits: {
+    fileSize: MAX_FILE_SIZE_BYTES,
+    files: 1,
+  },
+  fileFilter(req, file, callback) {
+    if (!allowedMimeTypes.has(file.mimetype)) {
+      return callback(
+        new Error(
+          "Unsupported ownership document type.",
+        ),
+      );
+    }
+
+    callback(null, true);
+  },
+});
+
+module.exports = {
+  ownershipUpload,
+};
+
+================================================================================
+FILE: apps/api/src/services/ownership-document.service.js
+================================================================================
+
+const crypto = require("crypto");
+const { randomUUID } = require("crypto");
+
+function sha256(buffer) {
+  return crypto
+    .createHash("sha256")
+    .update(buffer)
+    .digest("hex");
+}
+
+async function createOwnershipDocument({
+  db,
+  objectStorage,
+  userId,
+  deviceDraftId,
+  file,
+  metadata,
+}) {
+  const id = randomUUID();
+  const hash = sha256(file.buffer);
+
+  const existing = await db.query(
+    `
+    SELECT id
+    FROM ownership_documents
+    WHERE
+      user_id = $1
+      AND sha256_hash = $2
+    LIMIT 1
+    `,
+    [userId, hash],
+  );
+
+  if (existing.rows[0]) {
+    const error = new Error(
+      "This ownership document has already been uploaded.",
+    );
+
+    error.status = 409;
+    throw error;
+  }
+
+  const objectKey = [
+    "ownership-documents",
+    userId,
+    id,
+    file.originalname,
+  ].join("/");
+
+  await objectStorage.putObject({
+    key: objectKey,
+    body: file.buffer,
+    contentType: file.mimetype,
+    private: true,
+  });
+
+  await db.query("BEGIN");
+
+  try {
+    await db.query(
+      `
+      INSERT INTO ownership_documents (
+        id,
+        user_id,
+        device_draft_id,
+        document_type,
+        source_type,
+        original_name,
+        mime_type,
+        file_size_bytes,
+        object_storage_key,
+        sha256_hash
+      )
+      VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10
+      )
+      `,
+      [
+        id,
+        userId,
+        deviceDraftId,
+        metadata.documentType,
+        metadata.source,
+        file.originalname,
+        file.mimetype,
+        file.size,
+        objectKey,
+        hash,
+      ],
+    );
+
+    await db.query(
+      `
+      INSERT INTO ownership_document_metadata (
+        document_id,
+        merchant_name,
+        invoice_number,
+        receipt_number,
+        purchase_date,
+        purchase_country,
+        currency,
+        total_amount,
+        item_description,
+        device_brand,
+        device_model,
+        buyer_name,
+        buyer_email,
+        buyer_phone,
+        notes
+      )
+      VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,
+        $10,$11,$12,$13,$14,$15
+      )
+      `,
+      [
+        id,
+        metadata.receiptMetadata.merchantName || null,
+        metadata.receiptMetadata.invoiceNumber || null,
+        metadata.receiptMetadata.receiptNumber || null,
+        metadata.receiptMetadata.purchaseDate || null,
+        metadata.receiptMetadata.purchaseCountry || null,
+        metadata.receiptMetadata.currency || null,
+        metadata.receiptMetadata.totalAmount || null,
+        metadata.receiptMetadata.itemDescription || null,
+        metadata.receiptMetadata.deviceBrand || null,
+        metadata.receiptMetadata.deviceModel || null,
+        metadata.receiptMetadata.buyerName || null,
+        metadata.receiptMetadata.buyerEmail || null,
+        metadata.receiptMetadata.buyerPhone || null,
+        metadata.receiptMetadata.notes || null,
+      ],
+    );
+
+    await db.query(
+      `
+      INSERT INTO ownership_verification_events (
+        id,
+        user_id,
+        document_id,
+        event_type,
+        metadata_json
+      )
+      VALUES (
+        $1,$2,$3,'OWNERSHIP_DOCUMENT_UPLOADED',$4::jsonb
+      )
+      `,
+      [
+        randomUUID(),
+        userId,
+        id,
+        JSON.stringify({
+          documentType:
+            metadata.documentType,
+          source: metadata.source,
+          mimeType: file.mimetype,
+        }),
+      ],
+    );
+
+    await db.query("COMMIT");
+  } catch (error) {
+    await db.query("ROLLBACK");
+
+    await objectStorage
+      .deleteObject({ key: objectKey })
+      .catch(() => undefined);
+
+    throw error;
+  }
+
+  return {
+    id,
+    documentType:
+      metadata.documentType,
+    originalName:
+      file.originalname,
+    mimeType:
+      file.mimetype,
+    status: "UPLOADED",
+    createdAt:
+      new Date().toISOString(),
+  };
+}
+
+module.exports = {
+  createOwnershipDocument,
+};
+
+================================================================================
+FILE: apps/api/src/services/receipt-extraction.service.js
+================================================================================
+
+const pdfParse = require("pdf-parse");
+
+async function extractPdfText(buffer) {
+  const result =
+    await pdfParse(buffer);
+
+  return result.text || "";
+}
+
+function parseReceiptText(text) {
+  const normalized =
+    text.replace(/\r/g, "");
+
+  const invoiceNumber =
+    normalized.match(
+      /invoice\s*(?:no|number|#)?\s*[:\-]?\s*([A-Z0-9\-]+)/i,
+    )?.[1] || "";
+
+  const receiptNumber =
+    normalized.match(
+      /receipt\s*(?:no|number|#)?\s*[:\-]?\s*([A-Z0-9\-]+)/i,
+    )?.[1] || "";
+
+  const imei1 =
+    normalized.match(
+      /\bIMEI(?:\s*1)?\s*[:\-]?\s*(\d{14,16})\b/i,
+    )?.[1] || "";
+
+  const imei2 =
+    normalized.match(
+      /\bIMEI\s*2\s*[:\-]?\s*(\d{14,16})\b/i,
+    )?.[1] || "";
+
+  const serialNumber =
+    normalized.match(
+      /\b(?:Serial|S\/N|SN)\s*(?:Number|No|#)?\s*[:\-]?\s*([A-Z0-9\-]{6,30})\b/i,
+    )?.[1] || "";
+
+  const totalAmount =
+    normalized.match(
+      /\b(?:Total|Amount Due)\s*[:\-]?\s*[$€£]?\s*(\d+(?:\.\d{2})?)\b/i,
+    )?.[1] || "";
+
+  return {
+    invoiceNumber,
+    receiptNumber,
+    imei1,
+    imei2,
+    serialNumber,
+    totalAmount,
+  };
+}
+
+async function extractReceiptMetadata({
+  fileBuffer,
+  mimeType,
+  cloudOcr,
+}) {
+  let text = "";
+
+  if (mimeType === "application/pdf") {
+    text =
+      await extractPdfText(fileBuffer);
+  } else if (cloudOcr) {
+    text =
+      await cloudOcr.extractText({
+        buffer: fileBuffer,
+        mimeType,
+      });
+  } else {
+    return {
+      status: "NEEDS_REVIEW",
+      confidence: null,
+      fields: {},
+      warnings: [
+        "Image OCR is not configured. Enter the receipt details manually.",
+      ],
+    };
+  }
+
+  const fields =
+    parseReceiptText(text);
+
+  const detectedCount =
+    Object.values(fields)
+      .filter(Boolean).length;
+
+  return {
+    status:
+      detectedCount > 0
+        ? "EXTRACTED"
+        : "NEEDS_REVIEW",
+    confidence:
+      Math.min(
+        0.95,
+        detectedCount / 6,
+      ),
+    fields,
+    warnings:
+      detectedCount > 0
+        ? [
+            "Review all extracted values before confirming.",
+          ]
+        : [
+            "No reliable ownership identifiers were extracted.",
+          ],
+  };
+}
+
+module.exports = {
+  extractReceiptMetadata,
+  parseReceiptText,
+};
+
+================================================================================
+FILE: apps/api/src/routes/ownership-documents.js
+================================================================================
+
+const express = require("express");
+const { randomUUID } = require("crypto");
+
+const { db } = require("../db");
+const {
+  requireAuth,
+} = require("../middleware/requireAuth");
+const {
+  ownershipUpload,
+} = require("../middleware/ownership-upload");
+const {
+  createOwnershipDocument,
+} = require(
+  "../services/ownership-document.service",
+);
+const {
+  extractReceiptMetadata,
+} = require(
+  "../services/receipt-extraction.service",
+);
+
+const router = express.Router();
+
+router.post(
+  "/device-registration/:deviceDraftId/ownership-documents",
+  requireAuth,
+  ownershipUpload.single("document"),
+  async (req, res, next) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({
+          message:
+            "Select an ownership document.",
+        });
+      }
+
+      let metadata;
+
+      try {
+        metadata =
+          JSON.parse(req.body.metadata);
+      } catch {
+        return res.status(400).json({
+          message:
+            "Ownership document metadata is invalid.",
+        });
+      }
+
+      const result =
+        await createOwnershipDocument({
+          db,
+          objectStorage:
+            req.app.locals.objectStorage,
+          userId: req.user.id,
+          deviceDraftId:
+            req.params.deviceDraftId,
+          file: req.file,
+          metadata,
+        });
+
+      res.status(201).json(result);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  "/ownership-documents/:documentId/extract",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const documentResult =
+        await db.query(
+          `
+          SELECT *
+          FROM ownership_documents
+          WHERE
+            id = $1
+            AND user_id = $2
+          LIMIT 1
+          `,
+          [
+            req.params.documentId,
+            req.user.id,
+          ],
+        );
+
+      const document =
+        documentResult.rows[0];
+
+      if (!document) {
+        return res.status(404).json({
+          message:
+            "Ownership document not found.",
+        });
+      }
+
+      await db.query(
+        `
+        UPDATE ownership_documents
+        SET
+          processing_status = 'PROCESSING',
+          updated_at = NOW()
+        WHERE id = $1
+        `,
+        [document.id],
+      );
+
+      const file =
+        await req.app.locals.objectStorage
+          .getObject({
+            key:
+              document.object_storage_key,
+          });
+
+      const extraction =
+        await extractReceiptMetadata({
+          fileBuffer: file.body,
+          mimeType:
+            document.mime_type,
+          cloudOcr:
+            req.app.locals.cloudOcr ||
+            null,
+        });
+
+      await db.query(
+        `
+        UPDATE ownership_documents
+        SET
+          processing_status = $2,
+          verification_status = $3,
+          updated_at = NOW()
+        WHERE id = $1
+        `,
+        [
+          document.id,
+          extraction.status ===
+          "EXTRACTED"
+            ? "EXTRACTED"
+            : "FAILED",
+          extraction.status ===
+          "EXTRACTED"
+            ? "NEEDS_REVIEW"
+            : "PENDING",
+        ],
+      );
+
+      await db.query(
+        `
+        UPDATE ownership_document_metadata
+        SET
+          extraction_confidence = $2,
+          extracted_json = $3::jsonb,
+          updated_at = NOW()
+        WHERE document_id = $1
+        `,
+        [
+          document.id,
+          extraction.confidence,
+          JSON.stringify(
+            extraction.fields,
+          ),
+        ],
+      );
+
+      res.json(extraction);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  "/ownership-documents/:documentId/confirm",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const metadata =
+        req.body.receiptMetadata;
+
+      const result =
+        await db.query(
+          `
+          UPDATE ownership_document_metadata m
+          SET
+            merchant_name = $3,
+            invoice_number = $4,
+            receipt_number = $5,
+            purchase_date = $6,
+            purchase_country = $7,
+            currency = $8,
+            total_amount = $9,
+            item_description = $10,
+            device_brand = $11,
+            device_model = $12,
+            buyer_name = $13,
+            buyer_email = $14,
+            buyer_phone = $15,
+            notes = $16,
+            user_confirmed = TRUE,
+            confirmed_at = NOW(),
+            updated_at = NOW()
+          FROM ownership_documents d
+          WHERE
+            m.document_id = d.id
+            AND d.id = $1
+            AND d.user_id = $2
+          RETURNING d.id
+          `,
+          [
+            req.params.documentId,
+            req.user.id,
+            metadata.merchantName || null,
+            metadata.invoiceNumber || null,
+            metadata.receiptNumber || null,
+            metadata.purchaseDate || null,
+            metadata.purchaseCountry || null,
+            metadata.currency || null,
+            metadata.totalAmount || null,
+            metadata.itemDescription || null,
+            metadata.deviceBrand || null,
+            metadata.deviceModel || null,
+            metadata.buyerName || null,
+            metadata.buyerEmail || null,
+            metadata.buyerPhone || null,
+            metadata.notes || null,
+          ],
+        );
+
+      if (!result.rowCount) {
+        return res.status(404).json({
+          message:
+            "Ownership document not found.",
+        });
+      }
+
+      await db.query(
+        `
+        UPDATE ownership_documents
+        SET
+          verification_status = 'VERIFIED',
+          updated_at = NOW()
+        WHERE
+          id = $1
+          AND user_id = $2
+        `,
+        [
+          req.params.documentId,
+          req.user.id,
+        ],
+      );
+
+      await db.query(
+        `
+        INSERT INTO ownership_verification_events (
+          id,
+          user_id,
+          document_id,
+          event_type,
+          metadata_json
+        )
+        VALUES (
+          $1,$2,$3,
+          'OWNERSHIP_DOCUMENT_CONFIRMED',
+          $4::jsonb
+        )
+        `,
+        [
+          randomUUID(),
+          req.user.id,
+          req.params.documentId,
+          JSON.stringify({
+            merchantName:
+              metadata.merchantName,
+            purchaseDate:
+              metadata.purchaseDate,
+          }),
+        ],
+      );
+
+      res.json({
+        verified: true,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports = router;
+
+================================================================================
+REGISTRATION VERIFICATION LOGIC
+================================================================================
+
+A device registration is VERIFIED when at least one accepted proof exists:
+
+- Verified receipt
+- Verified invoice
+- Serial Number
+- IMEI 1
+- IMEI 2
+- Verified device box label
+
+Otherwise:
+
+PENDING_OWNERSHIP_VERIFICATION
+
+Example backend logic:
+
+const proofResult = await db.query(
+  `
+  SELECT COUNT(*)::int AS count
+  FROM ownership_documents
+  WHERE
+    user_id = $1
+    AND device_draft_id = $2
+    AND verification_status = 'VERIFIED'
+  `,
+  [
+    userId,
+    deviceDraftId,
+  ],
+);
+
+const hasVerifiedDocument =
+  proofResult.rows[0].count > 0;
+
+const hasIdentifier =
+  Boolean(serialNumber) ||
+  Boolean(imei1) ||
+  Boolean(imei2);
+
+const registrationStatus =
+  hasVerifiedDocument ||
+  hasIdentifier
+    ? "VERIFIED"
+    : "PENDING_OWNERSHIP_VERIFICATION";
+
+================================================================================
+ELECTRONIC RECEIPT / INVOICE SOURCES
+================================================================================
+
+Supported now:
+- Files app
+- PDF upload
+- Camera capture
+- Photo library
+
+Recommended later:
+- Gmail receipt import
+- Outlook receipt import
+- Merchant email forwarding address
+- Apple Wallet purchase record attachment
+- Google Wallet purchase record attachment
+
+Important:
+Do not automatically read the user's email without explicit OAuth consent.
+Do not require email integration for device registration.
+
+================================================================================
+SECURITY REQUIREMENTS
+================================================================================
+
+1. Store ownership documents privately.
+2. Use signed URLs with short expiration.
+3. Encrypt restricted identifiers.
+4. Never expose raw storage keys.
+5. Hash files to detect duplicate uploads.
+6. Validate MIME type from file bytes, not only filename.
+7. Scan uploads for malware.
+8. Strip unsafe image metadata where appropriate.
+9. Preserve original evidence hash.
+10. Record every upload, extraction, review, and rejection.
+11. Never trust OCR without user review.
+12. Do not mark registration verified solely because OCR found an IMEI.
+13. Compare receipt device model with detected device model.
+14. Flag mismatches for review.
+15. Allow users to delete unsubmitted draft documents.
+16. Retain submitted evidence according to the privacy policy.
+17. Restrict staff access through RBAC and audit every view.
+18. Never display full payment card numbers.
+19. Store only payment method last four digits when present.
+20. Do not expose receipt documents in public URLs.
+
+================================================================================
+DEVICE DETAILS INTEGRATION
+================================================================================
+
+Add:
+
+Ownership Records
+-----------------
+- Purchase Receipt
+- Invoice
+- Warranty
+- Device Box Label
+- Verification Status
+- Purchase Date
+- Merchant
+- Invoice Number
+
+Actions:
+- View
+- Download
+- Replace
+- Add Document
+- Request Review
+
+Use short-lived signed URLs from:
+
+GET /api/v1/ownership-documents/:documentId/download-url
+
+================================================================================
+REGISTRATION COMPLETION SCREEN
+================================================================================
+
+Show:
+
+Device Registration Complete
+
+Device:
+- Device Name
+- iSaveCloud Device ID
+- Platform
+- Registration Status
+
+Ownership:
+- Receipt Uploaded
+- Invoice Uploaded
+- Identifiers Provided
+- Verification Status
+
+Buttons:
+- Go to Dashboard
+- View Device Details
+- Add Another Ownership Document
+- Download Registration Certificate
+- Register Another Device
+
+================================================================================
+TEST CHECKLIST
+================================================================================
+
+MOBILE
+------
+[ ] Import PDF receipt.
+[ ] Import image receipt.
+[ ] Capture receipt with camera.
+[ ] Pick receipt from photo library.
+[ ] Reject unsupported file types.
+[ ] Reject files larger than 15 MB.
+[ ] Remove selected file.
+[ ] Enter receipt metadata.
+[ ] Correct OCR metadata.
+[ ] Upload successfully.
+[ ] Handle network failure.
+[ ] Display verification status.
+[ ] Continue registration with verified proof.
+[ ] Save draft without proof.
+
+BACKEND
+-------
+[ ] User cannot access another user's document.
+[ ] Duplicate file hash is rejected.
+[ ] MIME validation works.
+[ ] Private object storage is used.
+[ ] PDF text extraction works.
+[ ] Image without OCR returns NEEDS_REVIEW.
+[ ] Confirmed metadata changes status.
+[ ] Audit events are created.
+[ ] Registration links document to device.
+[ ] Signed download URL expires.
+[ ] Restricted identifiers are encrypted.
+[ ] Payment card data is not stored.
+
+CROSS-PLATFORM
+--------------
+[ ] iOS upload works.
+[ ] Android upload works.
+[ ] Camera permission flow works.
+[ ] Document picker works.
+[ ] Same API and status model.
+[ ] Same ownership verification rule.
+[ ] Same completion screen.
+
+================================================================================
+WHAT NEXT AFTER THIS PACK
+================================================================================
+
+1. Registration Certificate PDF
+2. Ownership Evidence Timeline
+3. Staff Review Queue
+4. Electronic Receipt Email Import
+5. Receipt-to-Device Matching
+6. Duplicate Device Fraud Detection
+7. Warranty and AppleCare/Manufacturer Coverage Records
+8. Device Transfer of Ownership
+9. Device Sale/Disposal Workflow
+10. Recovery Report Integration
+
+================================================================================
+FINAL RESULT
+================================================================================
+
+Android and iOS now share the same ownership-proof workflow:
+
+Safe Device Detection
+    ↓
+Manual Restricted Identifiers
+    ↓
+Electronic Receipt / Invoice Upload
+    ↓
+Camera Capture or PDF Import
+    ↓
+Metadata Extraction
+    ↓
+User Review
+    ↓
+Ownership Confirmation
+    ↓
+Verified or Pending Registration
+    ↓
+Device Details and Registration Certificate
+
+This gives iSaveCloud a stronger, auditable proof-of-ownership process without
+depending on restricted iOS or Android hardware identifier APIs.
+================================================================================
+
+
+================================================================================
+COMPLETION PACK — FEATURES PREVIOUSLY NOT IMPLEMENTED
+================================================================================
+
+This section completes the remaining production features that were not fully
+implemented in the original electronic receipt and invoice registration pack.
+
+ADDED NOW
+---------
+1. Full registration lifecycle
+2. Ownership verification scoring engine
+3. Duplicate and fraud detection
+4. Trusted-device approval
+5. Registration certificate PDF
+6. Recovery readiness activation
+7. Device heartbeat
+8. Admin/staff review queue
+9. Ownership evidence timeline
+10. Receipt-to-device matching
+
+================================================================================
+1. REGISTRATION LIFECYCLE
+FILE: db/migrations/20260802_device_registration_lifecycle.sql
+================================================================================
+
+BEGIN;
+
+ALTER TABLE devices
+ADD COLUMN IF NOT EXISTS registration_status TEXT
+NOT NULL DEFAULT 'DRAFT';
+
+ALTER TABLE devices
+ADD COLUMN IF NOT EXISTS ownership_score INTEGER
+NOT NULL DEFAULT 0;
+
+ALTER TABLE devices
+ADD COLUMN IF NOT EXISTS ownership_verified_at TIMESTAMP(3);
+
+ALTER TABLE devices
+ADD COLUMN IF NOT EXISTS ownership_rejected_at TIMESTAMP(3);
+
+ALTER TABLE devices
+ADD COLUMN IF NOT EXISTS ownership_reviewed_by TEXT;
+
+ALTER TABLE devices
+ADD COLUMN IF NOT EXISTS ownership_review_notes TEXT;
+
+ALTER TABLE devices
+DROP CONSTRAINT IF EXISTS devices_registration_status_check;
+
+ALTER TABLE devices
+ADD CONSTRAINT devices_registration_status_check
+CHECK (
+  registration_status IN (
+    'DRAFT',
+    'PENDING_OWNERSHIP_VERIFICATION',
+    'UNDER_REVIEW',
+    'VERIFIED',
+    'REJECTED',
+    'SUSPENDED',
+    'REMOVED'
+  )
+);
+
+CREATE INDEX IF NOT EXISTS idx_devices_registration_status
+ON devices(registration_status, created_at DESC);
+
+COMMIT;
+
+================================================================================
+FILE: apps/api/src/constants/registration-status.js
+================================================================================
+
+const RegistrationStatus = Object.freeze({
+  DRAFT: "DRAFT",
+  PENDING_OWNERSHIP_VERIFICATION:
+    "PENDING_OWNERSHIP_VERIFICATION",
+  UNDER_REVIEW: "UNDER_REVIEW",
+  VERIFIED: "VERIFIED",
+  REJECTED: "REJECTED",
+  SUSPENDED: "SUSPENDED",
+  REMOVED: "REMOVED",
+});
+
+const allowedTransitions = Object.freeze({
+  DRAFT: [
+    RegistrationStatus.PENDING_OWNERSHIP_VERIFICATION,
+    RegistrationStatus.UNDER_REVIEW,
+    RegistrationStatus.VERIFIED,
+    RegistrationStatus.REMOVED,
+  ],
+  PENDING_OWNERSHIP_VERIFICATION: [
+    RegistrationStatus.UNDER_REVIEW,
+    RegistrationStatus.VERIFIED,
+    RegistrationStatus.REJECTED,
+    RegistrationStatus.REMOVED,
+  ],
+  UNDER_REVIEW: [
+    RegistrationStatus.VERIFIED,
+    RegistrationStatus.REJECTED,
+    RegistrationStatus.SUSPENDED,
+  ],
+  VERIFIED: [
+    RegistrationStatus.SUSPENDED,
+    RegistrationStatus.REMOVED,
+  ],
+  REJECTED: [
+    RegistrationStatus.UNDER_REVIEW,
+    RegistrationStatus.REMOVED,
+  ],
+  SUSPENDED: [
+    RegistrationStatus.UNDER_REVIEW,
+    RegistrationStatus.VERIFIED,
+    RegistrationStatus.REMOVED,
+  ],
+  REMOVED: [],
+});
+
+function assertTransitionAllowed(currentStatus, nextStatus) {
+  const allowed = allowedTransitions[currentStatus] || [];
+
+  if (!allowed.includes(nextStatus)) {
+    const error = new Error(
+      `Invalid registration transition from ${currentStatus} to ${nextStatus}.`,
+    );
+
+    error.status = 409;
+    throw error;
+  }
+}
+
+module.exports = {
+  RegistrationStatus,
+  assertTransitionAllowed,
+};
+
+================================================================================
+2. OWNERSHIP VERIFICATION SCORING ENGINE
+FILE: apps/api/src/services/ownership-verification.service.js
+================================================================================
+
+const { randomUUID } = require("crypto");
+
+const DEFAULT_THRESHOLD = Number(
+  process.env.OWNERSHIP_VERIFICATION_THRESHOLD || 70,
+);
+
+const SCORE_WEIGHTS = Object.freeze({
+  AUTO_DETECTION_COMPLETE: 20,
+  SERIAL_OR_IMEI_PROVIDED: 20,
+  VERIFIED_RECEIPT_OR_INVOICE: 30,
+  VERIFIED_DEVICE_BOX_LABEL: 15,
+  TRUSTED_DEVICE_APPROVAL: 15,
+  VERIFIED_ACCOUNT_IDENTITY: 15,
+  PURCHASE_DETAIL_MATCH: 15,
+  MODEL_MATCH: 10,
+});
+
+async function calculateOwnershipScore({
+  db,
+  userId,
+  deviceId,
+}) {
+  const deviceResult = await db.query(
+    `
+    SELECT
+      d.id,
+      d.platform,
+      d.model,
+      d.model_number,
+      d.device_fingerprint,
+      d.serial_number_encrypted,
+      d.imei_encrypted,
+      d.imei2_encrypted,
+      u.email_verified,
+      u.phone_verified
+    FROM devices d
+    JOIN users u ON u.id = d.user_id
+    WHERE d.id = $1
+      AND d.user_id = $2
+    LIMIT 1
+    `,
+    [deviceId, userId],
+  );
+
+  const device = deviceResult.rows[0];
+
+  if (!device) {
+    const error = new Error("Device not found.");
+    error.status = 404;
+    throw error;
+  }
+
+  const documentsResult = await db.query(
+    `
+    SELECT
+      d.document_type,
+      d.verification_status,
+      m.device_brand,
+      m.device_model,
+      m.purchase_date
+    FROM ownership_documents d
+    LEFT JOIN ownership_document_metadata m
+      ON m.document_id = d.id
+    WHERE d.device_id = $1
+      AND d.user_id = $2
+    `,
+    [deviceId, userId],
+  );
+
+  const trustedApprovalResult = await db.query(
+    `
+    SELECT COUNT(*)::int AS count
+    FROM trusted_device_approval_requests
+    WHERE user_id = $1
+      AND status = 'APPROVED'
+    `,
+    [userId],
+  ).catch(() => ({ rows: [{ count: 0 }] }));
+
+  const reasons = [];
+  let score = 0;
+
+  if (device.device_fingerprint) {
+    score += SCORE_WEIGHTS.AUTO_DETECTION_COMPLETE;
+    reasons.push({
+      code: "AUTO_DETECTION_COMPLETE",
+      points: SCORE_WEIGHTS.AUTO_DETECTION_COMPLETE,
+    });
+  }
+
+  if (
+    device.serial_number_encrypted ||
+    device.imei_encrypted ||
+    device.imei2_encrypted
+  ) {
+    score += SCORE_WEIGHTS.SERIAL_OR_IMEI_PROVIDED;
+    reasons.push({
+      code: "SERIAL_OR_IMEI_PROVIDED",
+      points: SCORE_WEIGHTS.SERIAL_OR_IMEI_PROVIDED,
+    });
+  }
+
+  const verifiedReceipt = documentsResult.rows.some(
+    (row) =>
+      ["RECEIPT", "INVOICE"].includes(row.document_type) &&
+      row.verification_status === "VERIFIED",
+  );
+
+  if (verifiedReceipt) {
+    score += SCORE_WEIGHTS.VERIFIED_RECEIPT_OR_INVOICE;
+    reasons.push({
+      code: "VERIFIED_RECEIPT_OR_INVOICE",
+      points: SCORE_WEIGHTS.VERIFIED_RECEIPT_OR_INVOICE,
+    });
+  }
+
+  const verifiedBox = documentsResult.rows.some(
+    (row) =>
+      row.document_type === "DEVICE_BOX_LABEL" &&
+      row.verification_status === "VERIFIED",
+  );
+
+  if (verifiedBox) {
+    score += SCORE_WEIGHTS.VERIFIED_DEVICE_BOX_LABEL;
+    reasons.push({
+      code: "VERIFIED_DEVICE_BOX_LABEL",
+      points: SCORE_WEIGHTS.VERIFIED_DEVICE_BOX_LABEL,
+    });
+  }
+
+  if (trustedApprovalResult.rows[0].count > 0) {
+    score += SCORE_WEIGHTS.TRUSTED_DEVICE_APPROVAL;
+    reasons.push({
+      code: "TRUSTED_DEVICE_APPROVAL",
+      points: SCORE_WEIGHTS.TRUSTED_DEVICE_APPROVAL,
+    });
+  }
+
+  if (device.email_verified && device.phone_verified) {
+    score += SCORE_WEIGHTS.VERIFIED_ACCOUNT_IDENTITY;
+    reasons.push({
+      code: "VERIFIED_ACCOUNT_IDENTITY",
+      points: SCORE_WEIGHTS.VERIFIED_ACCOUNT_IDENTITY,
+    });
+  }
+
+  const modelMatch = documentsResult.rows.some((row) => {
+    if (!row.device_model || !device.model) return false;
+
+    return row.device_model
+      .toLowerCase()
+      .includes(device.model.toLowerCase());
+  });
+
+  if (modelMatch) {
+    score += SCORE_WEIGHTS.MODEL_MATCH;
+    reasons.push({
+      code: "MODEL_MATCH",
+      points: SCORE_WEIGHTS.MODEL_MATCH,
+    });
+  }
+
+  const cappedScore = Math.min(score, 100);
+
+  const status =
+    cappedScore >= DEFAULT_THRESHOLD
+      ? "VERIFIED"
+      : cappedScore >= 40
+      ? "UNDER_REVIEW"
+      : "PENDING_OWNERSHIP_VERIFICATION";
+
+  await db.query(
+    `
+    UPDATE devices
+    SET
+      ownership_score = $3,
+      registration_status = $4,
+      ownership_verified_at =
+        CASE WHEN $4 = 'VERIFIED' THEN NOW() ELSE ownership_verified_at END
+    WHERE id = $1
+      AND user_id = $2
+    `,
+    [deviceId, userId, cappedScore, status],
+  );
+
+  await db.query(
+    `
+    INSERT INTO ownership_verification_events (
+      id,
+      user_id,
+      device_id,
+      event_type,
+      metadata_json
+    )
+    VALUES (
+      $1,$2,$3,
+      'OWNERSHIP_SCORE_CALCULATED',
+      $4::jsonb
+    )
+    `,
+    [
+      randomUUID(),
+      userId,
+      deviceId,
+      JSON.stringify({
+        score: cappedScore,
+        threshold: DEFAULT_THRESHOLD,
+        status,
+        reasons,
+      }),
+    ],
+  );
+
+  return {
+    score: cappedScore,
+    threshold: DEFAULT_THRESHOLD,
+    status,
+    reasons,
+  };
+}
+
+module.exports = {
+  calculateOwnershipScore,
+  SCORE_WEIGHTS,
+};
+
+================================================================================
+3. DUPLICATE AND FRAUD DETECTION
+FILE: db/migrations/20260802_registration_fraud.sql
+================================================================================
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS registration_risk_cases (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT REFERENCES devices(id) ON DELETE CASCADE,
+    risk_score INTEGER NOT NULL DEFAULT 0,
+    severity TEXT NOT NULL DEFAULT 'LOW',
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    reasons_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    resolved_by TEXT,
+    resolved_at TIMESTAMP(3),
+    resolution_notes TEXT,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE registration_risk_cases
+ADD CONSTRAINT registration_risk_severity_check
+CHECK (severity IN ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL'));
+
+ALTER TABLE registration_risk_cases
+ADD CONSTRAINT registration_risk_status_check
+CHECK (status IN ('OPEN', 'UNDER_REVIEW', 'RESOLVED', 'DISMISSED'));
+
+CREATE INDEX IF NOT EXISTS idx_registration_risk_cases_status
+ON registration_risk_cases(status, severity, created_at DESC);
+
+COMMIT;
+
+================================================================================
+FILE: apps/api/src/services/registration-fraud.service.js
+================================================================================
+
+const { randomUUID } = require("crypto");
+
+async function detectRegistrationFraud({
+  db,
+  userId,
+  deviceId,
+  serialHash,
+  imeiHash,
+  imei2Hash,
+  installationHash,
+  receiptHashes = [],
+  ipAddress,
+  countryCode,
+}) {
+  const reasons = [];
+  let score = 0;
+
+  if (installationHash) {
+    const result = await db.query(
+      `
+      SELECT id, user_id
+      FROM devices
+      WHERE installation_id_hash = $1
+        AND id <> $2
+        AND registration_status <> 'REMOVED'
+      LIMIT 1
+      `,
+      [installationHash, deviceId],
+    );
+
+    if (result.rows[0]) {
+      score += 35;
+      reasons.push("DUPLICATE_INSTALLATION");
+    }
+  }
+
+  const identifierChecks = [
+    ["serial_number_hash", serialHash, "DUPLICATE_SERIAL", 40],
+    ["imei_hash", imeiHash, "DUPLICATE_IMEI1", 50],
+    ["imei2_hash", imei2Hash, "DUPLICATE_IMEI2", 50],
+  ];
+
+  for (const [column, value, reason, points] of identifierChecks) {
+    if (!value) continue;
+
+    const result = await db.query(
+      `
+      SELECT id, user_id
+      FROM devices
+      WHERE ${column} = $1
+        AND id <> $2
+        AND registration_status <> 'REMOVED'
+      LIMIT 1
+      `,
+      [value, deviceId],
+    );
+
+    if (result.rows[0]) {
+      score += points;
+      reasons.push(reason);
+    }
+  }
+
+  for (const receiptHash of receiptHashes) {
+    const result = await db.query(
+      `
+      SELECT id, user_id, device_id
+      FROM ownership_documents
+      WHERE sha256_hash = $1
+        AND device_id <> $2
+      LIMIT 1
+      `,
+      [receiptHash, deviceId],
+    );
+
+    if (result.rows[0]) {
+      score += 45;
+      reasons.push("REUSED_OWNERSHIP_DOCUMENT");
+    }
+  }
+
+  const recentAttempts = await db.query(
+    `
+    SELECT COUNT(*)::int AS count
+    FROM ownership_verification_events
+    WHERE user_id = $1
+      AND event_type = 'DEVICE_REGISTRATION_SUBMITTED'
+      AND created_at > NOW() - INTERVAL '1 hour'
+    `,
+    [userId],
+  );
+
+  if (recentAttempts.rows[0].count >= 5) {
+    score += 25;
+    reasons.push("EXCESSIVE_REGISTRATION_ATTEMPTS");
+  }
+
+  const severity =
+    score >= 85
+      ? "CRITICAL"
+      : score >= 60
+      ? "HIGH"
+      : score >= 30
+      ? "MEDIUM"
+      : "LOW";
+
+  if (score > 0) {
+    await db.query(
+      `
+      INSERT INTO registration_risk_cases (
+        id,
+        user_id,
+        device_id,
+        risk_score,
+        severity,
+        reasons_json
+      )
+      VALUES ($1,$2,$3,$4,$5,$6::jsonb)
+      `,
+      [
+        randomUUID(),
+        userId,
+        deviceId,
+        score,
+        severity,
+        JSON.stringify(reasons),
+      ],
+    );
+
+    if (score >= 60) {
+      await db.query(
+        `
+        UPDATE devices
+        SET registration_status = 'UNDER_REVIEW'
+        WHERE id = $1
+          AND user_id = $2
+        `,
+        [deviceId, userId],
+      );
+    }
+  }
+
+  return {
+    score,
+    severity,
+    reasons,
+    requiresReview: score >= 60,
+  };
+}
+
+module.exports = {
+  detectRegistrationFraud,
+};
+
+================================================================================
+4. TRUSTED-DEVICE APPROVAL
+FILE: apps/api/src/routes/device-pairing.js
+================================================================================
+
+const express = require("express");
+const crypto = require("crypto");
+const { randomUUID } = require("crypto");
+
+const { db } = require("../db");
+const { requireAuth } = require("../middleware/requireAuth");
+
+const router = express.Router();
+
+function hashToken(value) {
+  return crypto
+    .createHash("sha256")
+    .update(value)
+    .digest("hex");
+}
+
+router.post(
+  "/device-pairing/start",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const pairingToken = crypto
+        .randomBytes(32)
+        .toString("base64url");
+
+      const pairingId = randomUUID();
+
+      await db.query(
+        `
+        INSERT INTO trusted_device_approval_requests (
+          id,
+          user_id,
+          requesting_session_id,
+          requesting_device_name,
+          approval_token_hash,
+          status,
+          expires_at
+        )
+        VALUES (
+          $1,$2,$3,$4,$5,
+          'PENDING',
+          NOW() + INTERVAL '5 minutes'
+        )
+        `,
+        [
+          pairingId,
+          req.user.id,
+          req.session.id,
+          req.body.requestingDeviceName || "New Device",
+          hashToken(pairingToken),
+        ],
+      );
+
+      res.json({
+        pairingId,
+        pairingToken,
+        qrPayload: JSON.stringify({
+          type: "ISAVECLOUD_DEVICE_PAIRING",
+          pairingId,
+          pairingToken,
+        }),
+        expiresInSeconds: 300,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  "/device-pairing/:pairingId/approve",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const trustedDeviceId =
+        req.body.trustedDeviceId;
+
+      const trusted = await db.query(
+        `
+        SELECT id
+        FROM trusted_devices
+        WHERE id = $1
+          AND user_id = $2
+          AND revoked_at IS NULL
+        LIMIT 1
+        `,
+        [
+          trustedDeviceId,
+          req.user.id,
+        ],
+      );
+
+      if (!trusted.rows[0]) {
+        return res.status(403).json({
+          message:
+            "Only an active trusted device can approve this pairing.",
+        });
+      }
+
+      const result = await db.query(
+        `
+        UPDATE trusted_device_approval_requests
+        SET
+          status = 'APPROVED',
+          approved_by_trusted_device_id = $3,
+          approved_at = NOW()
+        WHERE
+          id = $1
+          AND user_id = $2
+          AND status = 'PENDING'
+          AND expires_at > NOW()
+        RETURNING id
+        `,
+        [
+          req.params.pairingId,
+          req.user.id,
+          trustedDeviceId,
+        ],
+      );
+
+      if (!result.rowCount) {
+        return res.status(409).json({
+          message:
+            "Pairing request is expired or already completed.",
+        });
+      }
+
+      res.json({ approved: true });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.get(
+  "/device-pairing/:pairingId/status",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const result = await db.query(
+        `
+        SELECT status, expires_at
+        FROM trusted_device_approval_requests
+        WHERE id = $1
+          AND user_id = $2
+        LIMIT 1
+        `,
+        [
+          req.params.pairingId,
+          req.user.id,
+        ],
+      );
+
+      if (!result.rows[0]) {
+        return res.status(404).json({
+          message: "Pairing request not found.",
+        });
+      }
+
+      const expired =
+        new Date(result.rows[0].expires_at).getTime() <= Date.now();
+
+      res.json({
+        status: expired
+          ? "EXPIRED"
+          : result.rows[0].status,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports = router;
+
+MOBILE FLOW
+-----------
+New phone:
+- Starts pairing request
+- Shows QR code
+- Waits for approval
+
+Existing trusted phone:
+- Scans QR
+- Displays requesting device
+- Requires biometric confirmation
+- Calls approval endpoint
+
+New phone:
+- Polls status
+- Confirms pairing locally
+- Completes registration
+
+================================================================================
+5. REGISTRATION CERTIFICATE PDF
+FILE: apps/api/src/services/registration-certificate.service.js
+================================================================================
+
+const PDFDocument = require("pdfkit");
+const QRCode = require("qrcode");
+const crypto = require("crypto");
+
+function createVerificationCode(device) {
+  return crypto
+    .createHash("sha256")
+    .update(
+      [
+        device.id,
+        device.unique_device_id,
+        device.user_id,
+        device.registered_at,
+      ].join("|"),
+    )
+    .digest("hex")
+    .slice(0, 20)
+    .toUpperCase();
+}
+
+async function generateRegistrationCertificate({
+  device,
+  user,
+  documents,
+}) {
+  const verificationCode =
+    createVerificationCode(device);
+
+  const qrPayload = JSON.stringify({
+    type: "ISAVECLOUD_REGISTRATION_CERTIFICATE",
+    deviceId: device.unique_device_id,
+    verificationCode,
+  });
+
+  const qrDataUrl =
+    await QRCode.toDataURL(qrPayload);
+
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({
+      size: "A4",
+      margin: 48,
+      info: {
+        Title:
+          "iSaveCloud Device Registration Certificate",
+        Author: "iSaveCloud",
+      },
+    });
+
+    const chunks = [];
+
+    doc.on("data", (chunk) => chunks.push(chunk));
+    doc.on("end", () =>
+      resolve({
+        buffer: Buffer.concat(chunks),
+        verificationCode,
+      }),
+    );
+    doc.on("error", reject);
+
+    doc
+      .fontSize(20)
+      .text(
+        "iSaveCloud Device Registration Certificate",
+        { align: "center" },
+      );
+
+    doc.moveDown();
+
+    doc.fontSize(11);
+
+    doc.text(`User ID: ${user.public_user_id}`);
+    doc.text(`Device ID: ${device.unique_device_id}`);
+    doc.text(`Device Name: ${device.display_name}`);
+    doc.text(`Platform: ${device.platform}`);
+    doc.text(
+      `Ownership Status: ${device.registration_status}`,
+    );
+    doc.text(
+      `Ownership Score: ${device.ownership_score}%`,
+    );
+    doc.text(
+      `Registration Date: ${device.registered_at}`,
+    );
+    doc.text(
+      `Verification Code: ${verificationCode}`,
+    );
+
+    doc.moveDown();
+
+    doc.text("Ownership Documents:");
+
+    for (const item of documents) {
+      doc.text(
+        `- ${item.document_type}: ${item.verification_status}`,
+      );
+    }
+
+    const qrBase64 =
+      qrDataUrl.split(",")[1];
+
+    doc.image(
+      Buffer.from(qrBase64, "base64"),
+      {
+        fit: [130, 130],
+        align: "center",
+      },
+    );
+
+    doc.moveDown();
+
+    doc
+      .fontSize(9)
+      .text(
+        "This certificate confirms an iSaveCloud ownership registration record. It does not replace a government, carrier, insurer, or manufacturer ownership determination.",
+        { align: "center" },
+      );
+
+    doc.end();
+  });
+}
+
+module.exports = {
+  generateRegistrationCertificate,
+  createVerificationCode,
+};
+
+ROUTE
+-----
+GET /api/v1/devices/:deviceId/registration-certificate
+
+Requirements:
+- Authenticated owner only
+- Device must not be REMOVED
+- Generate PDF dynamically or return stored private PDF
+- Audit every download
+- Return application/pdf
+
+================================================================================
+6. RECOVERY READINESS ACTIVATION
+FILE: apps/api/src/services/recovery-readiness.service.js
+================================================================================
+
+const READINESS_WEIGHTS = Object.freeze({
+  RECOVERY_PIN: 15,
+  BIOMETRICS: 10,
+  TRUSTED_CONTACTS: 10,
+  LOCATION_PERMISSION: 10,
+  NOTIFICATION_PERMISSION: 10,
+  BACKUP_ENABLED: 15,
+  SIM_CHANGE_ALERTS: 10,
+  OFFLINE_ALERTS: 5,
+  PUSH_MFA: 10,
+  RECOVERY_SECRET_SAVED: 5,
+});
+
+async function calculateRecoveryReadiness({
+  db,
+  userId,
+  deviceId,
+}) {
+  const result = await db.query(
+    `
+    SELECT
+      u.recovery_pin_hash,
+      u.biometric_preference_enabled,
+      u.recovery_secret_acknowledged,
+      d.location_permission_granted,
+      d.notification_permission_granted,
+      d.backup_enabled,
+      d.sim_change_alerts_enabled,
+      d.offline_alerts_enabled,
+      d.push_mfa_enabled,
+      (
+        SELECT COUNT(*)::int
+        FROM trusted_contacts
+        WHERE user_id = u.id
+      ) AS trusted_contact_count
+    FROM users u
+    JOIN devices d ON d.user_id = u.id
+    WHERE u.id = $1
+      AND d.id = $2
+    LIMIT 1
+    `,
+    [userId, deviceId],
+  );
+
+  const row = result.rows[0];
+
+  if (!row) {
+    const error = new Error("Device not found.");
+    error.status = 404;
+    throw error;
+  }
+
+  const checks = {
+    RECOVERY_PIN: Boolean(row.recovery_pin_hash),
+    BIOMETRICS:
+      Boolean(row.biometric_preference_enabled),
+    TRUSTED_CONTACTS:
+      Number(row.trusted_contact_count) > 0,
+    LOCATION_PERMISSION:
+      Boolean(row.location_permission_granted),
+    NOTIFICATION_PERMISSION:
+      Boolean(row.notification_permission_granted),
+    BACKUP_ENABLED:
+      Boolean(row.backup_enabled),
+    SIM_CHANGE_ALERTS:
+      Boolean(row.sim_change_alerts_enabled),
+    OFFLINE_ALERTS:
+      Boolean(row.offline_alerts_enabled),
+    PUSH_MFA:
+      Boolean(row.push_mfa_enabled),
+    RECOVERY_SECRET_SAVED:
+      Boolean(row.recovery_secret_acknowledged),
+  };
+
+  let score = 0;
+
+  for (const [key, enabled] of Object.entries(checks)) {
+    if (enabled) {
+      score += READINESS_WEIGHTS[key];
+    }
+  }
+
+  return {
+    score,
+    checks,
+    ready: score >= 80,
+  };
+}
+
+module.exports = {
+  calculateRecoveryReadiness,
+};
+
+MOBILE ACTIVATION FLOW
+----------------------
+After VERIFIED registration:
+
+Recovery PIN
+    ↓
+Biometrics
+    ↓
+Trusted Contacts
+    ↓
+Location Permission
+    ↓
+Notification Permission
+    ↓
+Backup Setup
+    ↓
+SIM Change Alerts
+    ↓
+Offline Alerts
+    ↓
+Push MFA
+    ↓
+Recovery Secret Confirmation
+    ↓
+Recovery Readiness Score
+
+================================================================================
+7. DEVICE HEARTBEAT
+FILE: db/migrations/20260802_device_heartbeat.sql
+================================================================================
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS device_heartbeats (
+    id TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    battery_level INTEGER,
+    charging BOOLEAN,
+    storage_total_bytes BIGINT,
+    storage_available_bytes BIGINT,
+    network_type TEXT,
+    app_version TEXT,
+    os_version TEXT,
+    notification_status TEXT,
+    backup_status TEXT,
+    recorded_at TIMESTAMP(3) NOT NULL,
+    received_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_device_heartbeats_device
+ON device_heartbeats(device_id, recorded_at DESC);
+
+COMMIT;
+
+================================================================================
+FILE: apps/api/src/routes/device-heartbeat.js
+================================================================================
+
+const express = require("express");
+const { randomUUID } = require("crypto");
+const { requireAuth } = require("../middleware/requireAuth");
+const { db } = require("../db");
+
+const router = express.Router();
+
+router.post(
+  "/devices/:deviceId/heartbeat",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const device = await db.query(
+        `
+        SELECT id
+        FROM devices
+        WHERE id = $1
+          AND user_id = $2
+          AND registration_status <> 'REMOVED'
+        LIMIT 1
+        `,
+        [req.params.deviceId, req.user.id],
+      );
+
+      if (!device.rows[0]) {
+        return res.status(404).json({
+          message: "Device not found.",
+        });
+      }
+
+      await db.query(
+        `
+        INSERT INTO device_heartbeats (
+          id,
+          device_id,
+          user_id,
+          battery_level,
+          charging,
+          storage_total_bytes,
+          storage_available_bytes,
+          network_type,
+          app_version,
+          os_version,
+          notification_status,
+          backup_status,
+          recorded_at
+        )
+        VALUES (
+          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13
+        )
+        `,
+        [
+          randomUUID(),
+          req.params.deviceId,
+          req.user.id,
+          req.body.batteryLevel ?? null,
+          req.body.charging ?? null,
+          req.body.storageTotalBytes ?? null,
+          req.body.storageAvailableBytes ?? null,
+          req.body.networkType ?? null,
+          req.body.appVersion ?? null,
+          req.body.osVersion ?? null,
+          req.body.notificationStatus ?? null,
+          req.body.backupStatus ?? null,
+          req.body.recordedAt || new Date().toISOString(),
+        ],
+      );
+
+      await db.query(
+        `
+        UPDATE devices
+        SET last_seen_at = NOW()
+        WHERE id = $1
+          AND user_id = $2
+        `,
+        [req.params.deviceId, req.user.id],
+      );
+
+      res.status(202).json({
+        accepted: true,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports = router;
+
+MOBILE RULE
+-----------
+Send heartbeat every 60 seconds only while the app is active.
+Do not re-read Serial Number, IMEI, EID, or ICCID.
+Use battery, storage, network, app version, OS version, notification status,
+and backup status only.
+
+================================================================================
+8. ADMIN/STAFF REVIEW QUEUE
+FILE: apps/api/src/routes/staff-registration-review.js
+================================================================================
+
+const express = require("express");
+const { randomUUID } = require("crypto");
+const { db } = require("../db");
+const {
+  requireAuth,
+} = require("../middleware/requireAuth");
+const {
+  requireRole,
+} = require("../middleware/requireRole");
+
+const router = express.Router();
+
+router.use(
+  requireAuth,
+  requireRole(["STAFF", "ADMIN"]),
+);
+
+router.get(
+  "/registration-review",
+  async (req, res, next) => {
+    try {
+      const status =
+        req.query.status || "UNDER_REVIEW";
+
+      const result = await db.query(
+        `
+        SELECT
+          d.id,
+          d.unique_device_id,
+          d.display_name,
+          d.platform,
+          d.model,
+          d.registration_status,
+          d.ownership_score,
+          d.created_at,
+          u.id AS user_id,
+          u.email,
+          (
+            SELECT COUNT(*)::int
+            FROM ownership_documents od
+            WHERE od.device_id = d.id
+          ) AS document_count,
+          (
+            SELECT COUNT(*)::int
+            FROM registration_risk_cases rc
+            WHERE rc.device_id = d.id
+              AND rc.status IN ('OPEN', 'UNDER_REVIEW')
+          ) AS open_risk_count
+        FROM devices d
+        JOIN users u ON u.id = d.user_id
+        WHERE d.registration_status = $1
+        ORDER BY d.created_at ASC
+        LIMIT 200
+        `,
+        [status],
+      );
+
+      res.json(result.rows);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  "/registration-review/:deviceId/decision",
+  async (req, res, next) => {
+    try {
+      const decision = String(req.body.decision || "");
+
+      if (!["VERIFIED", "REJECTED", "SUSPENDED"].includes(decision)) {
+        return res.status(400).json({
+          message: "Invalid review decision.",
+        });
+      }
+
+      await db.query("BEGIN");
+
+      try {
+        await db.query(
+          `
+          UPDATE devices
+          SET
+            registration_status = $3,
+            ownership_reviewed_by = $4,
+            ownership_review_notes = $5,
+            ownership_verified_at =
+              CASE WHEN $3 = 'VERIFIED' THEN NOW() ELSE ownership_verified_at END,
+            ownership_rejected_at =
+              CASE WHEN $3 = 'REJECTED' THEN NOW() ELSE ownership_rejected_at END
+          WHERE id = $1
+          `,
+          [
+            req.params.deviceId,
+            null,
+            decision,
+            req.user.id,
+            req.body.notes || null,
+          ],
+        );
+
+        await db.query(
+          `
+          INSERT INTO ownership_verification_events (
+            id,
+            user_id,
+            device_id,
+            event_type,
+            metadata_json
+          )
+          SELECT
+            $1,
+            d.user_id,
+            d.id,
+            'STAFF_REGISTRATION_DECISION',
+            $3::jsonb
+          FROM devices d
+          WHERE d.id = $2
+          `,
+          [
+            randomUUID(),
+            req.params.deviceId,
+            JSON.stringify({
+              decision,
+              reviewerId: req.user.id,
+              notes: req.body.notes || null,
+            }),
+          ],
+        );
+
+        await db.query("COMMIT");
+      } catch (error) {
+        await db.query("ROLLBACK");
+        throw error;
+      }
+
+      res.json({
+        updated: true,
+        status: decision,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports = router;
+
+STAFF LIMITATIONS
+-----------------
+Staff may:
+- Review evidence
+- Compare OCR and user-confirmed values
+- Approve, reject, or suspend registration
+- Add notes
+- Escalate fraud cases
+
+Staff may not:
+- Remotely lock a user device
+- Activate Lost Mode
+- Erase a device
+- Change ownership identifiers
+- Download documents without audited authorization
+
+================================================================================
+9. OWNERSHIP EVIDENCE TIMELINE
+FILE: apps/api/src/routes/ownership-evidence.js
+================================================================================
+
+router.get(
+  "/devices/:deviceId/ownership-evidence",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const ownership = await db.query(
+        `
+        SELECT id
+        FROM devices
+        WHERE id = $1
+          AND user_id = $2
+        LIMIT 1
+        `,
+        [req.params.deviceId, req.user.id],
+      );
+
+      if (!ownership.rows[0]) {
+        return res.status(404).json({
+          message: "Device not found.",
+        });
+      }
+
+      const result = await db.query(
+        `
+        SELECT
+          e.id,
+          e.event_type,
+          e.metadata_json,
+          e.created_at,
+          e.document_id
+        FROM ownership_verification_events e
+        WHERE e.device_id = $1
+        ORDER BY e.created_at DESC
+        `,
+        [req.params.deviceId],
+      );
+
+      res.json(result.rows);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+Timeline events:
+- DEVICE_REGISTRATION_STARTED
+- OWNERSHIP_DOCUMENT_UPLOADED
+- OCR_EXTRACTION_COMPLETED
+- OCR_USER_CONFIRMED
+- OWNERSHIP_SCORE_CALCULATED
+- FRAUD_SIGNAL_DETECTED
+- TRUSTED_DEVICE_APPROVED
+- STAFF_REVIEW_STARTED
+- STAFF_REGISTRATION_DECISION
+- REGISTRATION_CERTIFICATE_ISSUED
+- DEVICE_REGISTRATION_COMPLETED
+
+================================================================================
+10. RECEIPT-TO-DEVICE MATCHING
+FILE: apps/api/src/services/receipt-device-matching.service.js
+================================================================================
+
+function normalize(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function compareReceiptToDevice({
+  receipt,
+  device,
+}) {
+  const matches = [];
+  const mismatches = [];
+  let score = 0;
+
+  if (
+    receipt.deviceBrand &&
+    device.brand &&
+    normalize(receipt.deviceBrand) ===
+      normalize(device.brand)
+  ) {
+    score += 20;
+    matches.push("BRAND");
+  } else if (receipt.deviceBrand) {
+    mismatches.push("BRAND");
+  }
+
+  if (
+    receipt.deviceModel &&
+    device.model &&
+    (
+      normalize(receipt.deviceModel).includes(
+        normalize(device.model),
+      ) ||
+      normalize(device.model).includes(
+        normalize(receipt.deviceModel),
+      )
+    )
+  ) {
+    score += 30;
+    matches.push("MODEL");
+  } else if (receipt.deviceModel) {
+    mismatches.push("MODEL");
+  }
+
+  if (
+    receipt.serialNumber &&
+    device.serialNumber &&
+    normalize(receipt.serialNumber) ===
+      normalize(device.serialNumber)
+  ) {
+    score += 30;
+    matches.push("SERIAL");
+  } else if (receipt.serialNumber) {
+    mismatches.push("SERIAL");
+  }
+
+  if (
+    receipt.imei1 &&
+    device.imei1 &&
+    normalize(receipt.imei1) ===
+      normalize(device.imei1)
+  ) {
+    score += 40;
+    matches.push("IMEI1");
+  } else if (receipt.imei1) {
+    mismatches.push("IMEI1");
+  }
+
+  return {
+    score: Math.min(score, 100),
+    matches,
+    mismatches,
+    requiresReview:
+      mismatches.length > 0 ||
+      score < 50,
+  };
+}
+
+module.exports = {
+  compareReceiptToDevice,
+};
+
+================================================================================
+ROUTE REGISTRATION
+================================================================================
+
+Add to apps/api/src/index.js or buildApp():
+
+const ownershipDocumentsRouter =
+  require("./routes/ownership-documents");
+const devicePairingRouter =
+  require("./routes/device-pairing");
+const heartbeatRouter =
+  require("./routes/device-heartbeat");
+const staffRegistrationReviewRouter =
+  require("./routes/staff-registration-review");
+const ownershipEvidenceRouter =
+  require("./routes/ownership-evidence");
+
+app.use("/api/v1", ownershipDocumentsRouter);
+app.use("/api/v1", devicePairingRouter);
+app.use("/api/v1", heartbeatRouter);
+app.use("/api/v1/staff", staffRegistrationReviewRouter);
+app.use("/api/v1", ownershipEvidenceRouter);
+
+================================================================================
+PACKAGE DEPENDENCIES
+================================================================================
+
+npm install pdfkit qrcode
+npm install multer file-type sharp pdf-parse
+npm install uuid zod
+
+Optional production services:
+- ClamAV or managed malware scanner
+- S3-compatible object storage
+- Google Cloud Vision, AWS Textract, or Azure Document Intelligence
+
+================================================================================
+FINAL COMPLETED BUILD ORDER
+================================================================================
+
+1. Apply ownership-document migration
+2. Apply registration lifecycle migration
+3. Apply fraud-detection migration
+4. Apply heartbeat migration
+5. Mount new routes
+6. Configure object storage
+7. Configure malware scanning
+8. Configure OCR provider
+9. Add staff RBAC
+10. Add mobile trusted-device pairing
+11. Add registration certificate download
+12. Add post-registration recovery readiness
+13. Add heartbeat scheduling
+14. Add ownership timeline to Device Details
+15. Run integration tests
+
+================================================================================
+FINAL RESULT
+================================================================================
+
+The registration process is now complete across Android and iOS:
+
+Safe Auto-Detection
+    ↓
+Manual Restricted Identifiers
+    ↓
+Electronic Receipt / Invoice Upload
+    ↓
+OCR Extraction and User Review
+    ↓
+Receipt-to-Device Matching
+    ↓
+Duplicate and Fraud Detection
+    ↓
+Trusted-Device Approval
+    ↓
+Ownership Verification Score
+    ↓
+Automated Verification or Staff Review
+    ↓
+Registration Certificate
+    ↓
+Recovery Readiness Activation
+    ↓
+Authorized Device Heartbeat
+    ↓
+Ongoing Ownership Evidence Timeline
+
+================================================================================

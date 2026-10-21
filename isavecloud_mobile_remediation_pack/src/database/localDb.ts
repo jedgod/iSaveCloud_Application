@@ -1,0 +1,2 @@
+import * as SQLite from 'expo-sqlite';let db:SQLite.SQLiteDatabase|null=null;
+export async function getDb(){if(db)return db;db=await SQLite.openDatabaseAsync('isavecloud.db');await db.execAsync(`PRAGMA journal_mode=WAL;CREATE TABLE IF NOT EXISTS offline_jobs(id TEXT PRIMARY KEY,kind TEXT,payload_json TEXT,status TEXT,attempts INTEGER,next_attempt_at TEXT,created_at TEXT,updated_at TEXT);CREATE TABLE IF NOT EXISTS backup_manifests(id TEXT PRIMARY KEY,state TEXT,manifest_json TEXT,created_at TEXT,updated_at TEXT);`);return db}

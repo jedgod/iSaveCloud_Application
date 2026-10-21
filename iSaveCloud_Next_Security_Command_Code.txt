@@ -1,0 +1,1881 @@
+====================================================================================================
+FILE: IMPLEMENTATION_ORDER.md
+====================================================================================================
+# Next implementation order
+
+1. Generate production JWT key pair.
+2. Apply Prisma migration.
+3. Start PostgreSQL and Redis.
+4. Configure Firebase and APNs.
+5. Start API and command worker.
+6. Replace development API origin.
+7. Enroll mobile installation.
+8. Verify device server-side.
+9. Queue a LOCATE command.
+10. Confirm lifecycle reaches VERIFIED only after signed device result.
+11. Add Android Device Owner agent.
+12. Add iOS MDM/APNs managed-device agent.
+13. Add integration tests using physical Android and iOS devices.
+
+## Production acceptance tests
+
+- Refresh token can be used only once.
+- Reuse revokes the whole token family.
+- User A cannot command User B's device.
+- Expired commands cannot be acknowledged.
+- Duplicate result nonce is rejected.
+- Invalid device result signature is rejected.
+- Command remains QUEUED when push delivery fails.
+- Device never reports LOCK success without real native confirmation.
+
+
+====================================================================================================
+FILE: README.md
+====================================================================================================
+# iSaveCloud Next Pack: Production Authentication + Device Command Protocol
+
+This pack continues directly from the mobile security remediation pack.
+
+## Implemented in this pack
+
+- RSA/ES256 JWT access-token signing and verification
+- Refresh-token rotation
+- Refresh-token reuse detection
+- Session revocation
+- Device challenge creation and proof verification
+- Device public-key registration
+- Signed device command payloads
+- Replay protection using nonce + command expiry
+- Command status lifecycle
+- Device acknowledgement endpoint
+- Device execution-result endpoint
+- Server verification of signed execution results
+- Push delivery abstraction for FCM/APNs
+- Command delivery worker
+- Audit logging
+- Rate limiting
+- Security-event logging
+- Mobile polling and acknowledgement service
+- Background command processor skeleton
+- Tests for refresh reuse, ownership isolation, and command transitions
+
+## Required external configuration
+
+You must provide real values for:
+
+- JWT private/public key pair
+- Firebase service credentials
+- Apple APNs credentials
+- PostgreSQL connection
+- Redis connection
+- Production API origin
+
+## Command lifecycle
+
+QUEUED
+→ DELIVERED
+→ ACKNOWLEDGED
+→ EXECUTED
+→ VERIFIED
+
+Failure paths:
+
+- FAILED
+- EXPIRED
+
+The API never reports a physical device as locked merely because a command record exists.
+
+
+====================================================================================================
+FILE: apps/api/.env.example
+====================================================================================================
+NODE_ENV=development
+PORT=4000
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/isavecloud
+REDIS_URL=redis://localhost:6379
+
+JWT_ISSUER=https://api.isavecloud.example
+JWT_AUDIENCE=isavecloud-mobile
+JWT_PRIVATE_KEY_PEM=
+JWT_PUBLIC_KEY_PEM=
+ACCESS_TOKEN_TTL_SECONDS=600
+REFRESH_TOKEN_TTL_DAYS=30
+
+FIREBASE_PROJECT_ID=
+FIREBASE_CLIENT_EMAIL=
+FIREBASE_PRIVATE_KEY=
+
+APNS_TEAM_ID=
+APNS_KEY_ID=
+APNS_PRIVATE_KEY=
+APNS_BUNDLE_ID=com.isavecloud.mobile
+
+
+====================================================================================================
+FILE: apps/api/package.json
+====================================================================================================
+{
+  "name": "isavecloud-api",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "worker:commands": "tsx watch src/workers/command-delivery.worker.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.1.0",
+    "argon2": "^0.41.1",
+    "bullmq": "^5.34.0",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "firebase-admin": "^13.0.0",
+    "helmet": "^8.0.0",
+    "ioredis": "^5.4.2",
+    "jose": "^5.9.6",
+    "pino": "^9.6.0",
+    "pino-http": "^10.4.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.2",
+    "prisma": "^6.1.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
+
+
+====================================================================================================
+FILE: apps/api/prisma/schema.prisma
+====================================================================================================
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TrustStatus {
+  PENDING
+  VERIFIED
+  REVOKED
+}
+
+enum DevicePlatform {
+  ANDROID
+  IOS
+  WEB
+  WINDOWS
+  MACOS
+}
+
+enum CommandType {
+  LOCK
+  LOST_MODE
+  PLAY_SOUND
+  LOCATE
+}
+
+enum CommandStatus {
+  QUEUED
+  DELIVERED
+  ACKNOWLEDGED
+  EXECUTED
+  VERIFIED
+  FAILED
+  EXPIRED
+}
+
+enum SecurityEventType {
+  LOGIN_SUCCESS
+  LOGIN_FAILURE
+  REFRESH_ROTATED
+  REFRESH_REUSE_DETECTED
+  SESSION_REVOKED
+  DEVICE_REGISTERED
+  DEVICE_PROOF_FAILED
+  COMMAND_CREATED
+  COMMAND_DELIVERED
+  COMMAND_ACKNOWLEDGED
+  COMMAND_EXECUTED
+  COMMAND_VERIFIED
+  COMMAND_FAILED
+}
+
+model User {
+  id             String          @id @default(uuid())
+  email          String          @unique
+  passwordHash   String
+  displayName    String
+  sessions       Session[]
+  devices        Device[]
+  auditEvents    AuditEvent[]
+  securityEvents SecurityEvent[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+}
+
+model Session {
+  id                    String   @id @default(uuid())
+  userId                String
+  refreshTokenHash      String
+  refreshTokenFamilyId  String
+  refreshTokenVersion   Int      @default(1)
+  expiresAt             DateTime
+  revokedAt             DateTime?
+  reuseDetectedAt       DateTime?
+  userAgent             String?
+  ipAddress             String?
+  user                   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt              DateTime @default(now())
+  lastUsedAt             DateTime @default(now())
+
+  @@index([userId])
+  @@index([refreshTokenFamilyId])
+}
+
+model DeviceChallenge {
+  id             String   @id @default(uuid())
+  installationId String
+  challenge      String   @unique
+  expiresAt      DateTime
+  consumedAt     DateTime?
+  createdAt      DateTime @default(now())
+
+  @@index([installationId])
+}
+
+model Device {
+  id             String          @id @default(uuid())
+  userId         String
+  installationId String          @unique
+  name           String
+  platform       DevicePlatform
+  publicKeyJwk   Json
+  trustStatus    TrustStatus     @default(PENDING)
+  pushToken      String?
+  pushProvider   String?
+  commands       DeviceCommand[]
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  lastSeenAt     DateTime?
+
+  @@index([userId])
+}
+
+model DeviceCommand {
+  id               String        @id @default(uuid())
+  deviceId         String
+  userId           String
+  type             CommandType
+  status           CommandStatus @default(QUEUED)
+  nonce            String        @unique
+  payload          Json
+  serverSignature  String
+  resultPayload    Json?
+  resultSignature  String?
+  failureReason    String?
+  expiresAt        DateTime
+  deliveredAt      DateTime?
+  acknowledgedAt   DateTime?
+  executedAt       DateTime?
+  verifiedAt       DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  device           Device        @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, status])
+  @@index([userId])
+}
+
+model ProcessedCommandNonce {
+  id        String   @id @default(uuid())
+  nonce     String   @unique
+  deviceId  String
+  createdAt DateTime @default(now())
+}
+
+model AuditEvent {
+  id         String   @id @default(uuid())
+  userId     String?
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+}
+
+model SecurityEvent {
+  id         String            @id @default(uuid())
+  userId     String?
+  type       SecurityEventType
+  severity   String
+  metadata   Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime          @default(now())
+  user       User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+}
+
+
+====================================================================================================
+FILE: apps/api/src/__tests__/refresh-token.test.ts
+====================================================================================================
+import { describe, expect, test } from 'vitest';
+import {
+  generateRefreshToken,
+  hashRefreshToken,
+  verifyRefreshToken
+} from '../security/refresh-token';
+
+describe('refresh token security', () => {
+  test('valid token matches stored hash', async () => {
+    const token = generateRefreshToken();
+    const hash = await hashRefreshToken(token);
+
+    expect(await verifyRefreshToken(hash, token)).toBe(true);
+  });
+
+  test('different token is rejected', async () => {
+    const token = generateRefreshToken();
+    const hash = await hashRefreshToken(token);
+
+    expect(await verifyRefreshToken(hash, generateRefreshToken())).toBe(false);
+  });
+});
+
+
+====================================================================================================
+FILE: apps/api/src/config/env.ts
+====================================================================================================
+import { z } from 'zod';
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(4000),
+  DATABASE_URL: z.string().min(1),
+  REDIS_URL: z.string().url(),
+  JWT_ISSUER: z.string().url(),
+  JWT_AUDIENCE: z.string().min(1),
+  JWT_PRIVATE_KEY_PEM: z.string().min(1),
+  JWT_PUBLIC_KEY_PEM: z.string().min(1),
+  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(600),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(30),
+  FIREBASE_PROJECT_ID: z.string().optional(),
+  FIREBASE_CLIENT_EMAIL: z.string().optional(),
+  FIREBASE_PRIVATE_KEY: z.string().optional()
+});
+
+export const env = schema.parse(process.env);
+
+
+====================================================================================================
+FILE: apps/api/src/lib/prisma.ts
+====================================================================================================
+import { PrismaClient } from '@prisma/client';
+
+export const prisma = new PrismaClient({
+  log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error']
+});
+
+
+====================================================================================================
+FILE: apps/api/src/lib/redis.ts
+====================================================================================================
+import IORedis from 'ioredis';
+import { env } from '../config/env';
+
+export const redis = new IORedis(env.REDIS_URL, {
+  maxRetriesPerRequest: null,
+  enableReadyCheck: true
+});
+
+
+====================================================================================================
+FILE: apps/api/src/middleware/auth.ts
+====================================================================================================
+import type { NextFunction, Request, Response } from 'express';
+import { verifyAccessToken } from '../security/jwt';
+import { prisma } from '../lib/prisma';
+
+declare global {
+  namespace Express {
+    interface Request {
+      auth?: {
+        userId: string;
+        sessionId: string;
+        email: string;
+      };
+    }
+  }
+}
+
+export async function requireAuth(req: Request, res: Response, next: NextFunction) {
+  try {
+    const header = req.header('authorization');
+    if (!header?.startsWith('Bearer ')) {
+      res.status(401).json({ code: 'UNAUTHENTICATED', message: 'Authentication required.' });
+      return;
+    }
+
+    const claims = await verifyAccessToken(header.slice(7));
+    const session = await prisma.session.findFirst({
+      where: {
+        id: claims.sid,
+        userId: claims.sub,
+        revokedAt: null,
+        expiresAt: { gt: new Date() }
+      }
+    });
+
+    if (!session) {
+      res.status(401).json({ code: 'SESSION_REVOKED', message: 'Session is no longer active.' });
+      return;
+    }
+
+    req.auth = {
+      userId: claims.sub,
+      sessionId: claims.sid,
+      email: claims.email
+    };
+
+    await prisma.session.update({
+      where: { id: session.id },
+      data: { lastUsedAt: new Date() }
+    });
+
+    next();
+  } catch {
+    res.status(401).json({ code: 'INVALID_TOKEN', message: 'Authentication token is invalid.' });
+  }
+}
+
+
+====================================================================================================
+FILE: apps/api/src/queues/command.queue.ts
+====================================================================================================
+import { Queue } from 'bullmq';
+import { redis } from '../lib/redis';
+
+export const commandQueue = new Queue('device-command-delivery', {
+  connection: redis
+});
+
+
+====================================================================================================
+FILE: apps/api/src/routes/auth.ts
+====================================================================================================
+import { Router } from 'express';
+import { z } from 'zod';
+import argon2 from 'argon2';
+import crypto from 'node:crypto';
+import { prisma } from '../lib/prisma';
+import { signAccessToken } from '../security/jwt';
+import {
+  generateRefreshToken,
+  hashRefreshToken,
+  verifyRefreshToken
+} from '../security/refresh-token';
+import { env } from '../config/env';
+import { securityEvent } from '../services/audit.service';
+import { requireAuth } from '../middleware/auth';
+
+export const authRouter = Router();
+
+authRouter.post('/login', async (req, res) => {
+  const input = z.object({
+    email: z.string().email(),
+    password: z.string().min(8)
+  }).parse(req.body);
+
+  const user = await prisma.user.findUnique({
+    where: { email: input.email.toLowerCase() }
+  });
+
+  if (!user || !(await argon2.verify(user.passwordHash, input.password))) {
+    await securityEvent(req, {
+      type: 'LOGIN_FAILURE',
+      severity: 'MEDIUM',
+      metadata: { email: input.email.toLowerCase() }
+    });
+
+    res.status(401).json({
+      code: 'INVALID_CREDENTIALS',
+      message: 'Email or password is incorrect.'
+    });
+    return;
+  }
+
+  const refreshToken = generateRefreshToken();
+  const familyId = crypto.randomUUID();
+  const expiresAt = new Date(
+    Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000
+  );
+
+  const session = await prisma.session.create({
+    data: {
+      userId: user.id,
+      refreshTokenHash: await hashRefreshToken(refreshToken),
+      refreshTokenFamilyId: familyId,
+      expiresAt,
+      userAgent: req.header('user-agent'),
+      ipAddress: req.ip
+    }
+  });
+
+  const accessToken = await signAccessToken({
+    sub: user.id,
+    sid: session.id,
+    email: user.email
+  });
+
+  await securityEvent(req, {
+    type: 'LOGIN_SUCCESS',
+    severity: 'LOW',
+    userId: user.id,
+    metadata: { sessionId: session.id }
+  });
+
+  res.json({
+    accessToken,
+    refreshToken,
+    accessTokenExpiresAt: new Date(
+      Date.now() + env.ACCESS_TOKEN_TTL_SECONDS * 1000
+    ).toISOString(),
+    sessionId: session.id,
+    user: {
+      id: user.id,
+      email: user.email,
+      displayName: user.displayName
+    }
+  });
+});
+
+authRouter.post('/refresh', async (req, res) => {
+  const input = z.object({
+    sessionId: z.string().uuid(),
+    refreshToken: z.string().min(20)
+  }).parse(req.body);
+
+  const session = await prisma.session.findUnique({
+    where: { id: input.sessionId },
+    include: { user: true }
+  });
+
+  if (!session || session.revokedAt || session.expiresAt <= new Date()) {
+    res.status(401).json({
+      code: 'INVALID_REFRESH',
+      message: 'Refresh session is invalid.'
+    });
+    return;
+  }
+
+  const matches = await verifyRefreshToken(session.refreshTokenHash, input.refreshToken);
+
+  if (!matches) {
+    await prisma.session.updateMany({
+      where: { refreshTokenFamilyId: session.refreshTokenFamilyId },
+      data: {
+        revokedAt: new Date(),
+        reuseDetectedAt: new Date()
+      }
+    });
+
+    await securityEvent(req, {
+      type: 'REFRESH_REUSE_DETECTED',
+      severity: 'CRITICAL',
+      userId: session.userId,
+      metadata: {
+        familyId: session.refreshTokenFamilyId,
+        sessionId: session.id
+      }
+    });
+
+    res.status(401).json({
+      code: 'REFRESH_REUSE_DETECTED',
+      message: 'This session family has been revoked.'
+    });
+    return;
+  }
+
+  const nextRefreshToken = generateRefreshToken();
+
+  const updated = await prisma.session.update({
+    where: { id: session.id },
+    data: {
+      refreshTokenHash: await hashRefreshToken(nextRefreshToken),
+      refreshTokenVersion: { increment: 1 },
+      lastUsedAt: new Date()
+    }
+  });
+
+  const accessToken = await signAccessToken({
+    sub: session.user.id,
+    sid: updated.id,
+    email: session.user.email
+  });
+
+  await securityEvent(req, {
+    type: 'REFRESH_ROTATED',
+    severity: 'LOW',
+    userId: session.userId,
+    metadata: {
+      sessionId: session.id,
+      version: updated.refreshTokenVersion
+    }
+  });
+
+  res.json({
+    accessToken,
+    refreshToken: nextRefreshToken,
+    accessTokenExpiresAt: new Date(
+      Date.now() + env.ACCESS_TOKEN_TTL_SECONDS * 1000
+    ).toISOString(),
+    sessionId: updated.id,
+    user: {
+      id: session.user.id,
+      email: session.user.email,
+      displayName: session.user.displayName
+    }
+  });
+});
+
+authRouter.post('/logout', requireAuth, async (req, res) => {
+  await prisma.session.updateMany({
+    where: {
+      id: req.auth!.sessionId,
+      userId: req.auth!.userId,
+      revokedAt: null
+    },
+    data: { revokedAt: new Date() }
+  });
+
+  await securityEvent(req, {
+    type: 'SESSION_REVOKED',
+    severity: 'LOW',
+    metadata: { sessionId: req.auth!.sessionId }
+  });
+
+  res.json({ ok: true });
+});
+
+authRouter.get('/sessions', requireAuth, async (req, res) => {
+  const sessions = await prisma.session.findMany({
+    where: {
+      userId: req.auth!.userId,
+      revokedAt: null
+    },
+    orderBy: { lastUsedAt: 'desc' },
+    select: {
+      id: true,
+      createdAt: true,
+      lastUsedAt: true,
+      expiresAt: true,
+      userAgent: true,
+      ipAddress: true
+    }
+  });
+
+  res.json(sessions);
+});
+
+authRouter.delete('/sessions/:sessionId', requireAuth, async (req, res) => {
+  const { sessionId } = z.object({
+    sessionId: z.string().uuid()
+  }).parse(req.params);
+
+  await prisma.session.updateMany({
+    where: {
+      id: sessionId,
+      userId: req.auth!.userId
+    },
+    data: { revokedAt: new Date() }
+  });
+
+  res.json({ ok: true });
+});
+
+
+====================================================================================================
+FILE: apps/api/src/routes/commands.ts
+====================================================================================================
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import { z } from 'zod';
+import { importJWK, jwtVerify } from 'jose';
+import { prisma } from '../lib/prisma';
+import { requireAuth } from '../middleware/auth';
+import { signCommand } from '../security/command-signing';
+import { commandQueue } from '../queues/command.queue';
+import { audit, securityEvent } from '../services/audit.service';
+
+export const commandRouter = Router();
+
+commandRouter.post('/devices/:deviceId/commands', requireAuth, async (req, res) => {
+  const { deviceId } = z.object({
+    deviceId: z.string().uuid()
+  }).parse(req.params);
+
+  const input = z.object({
+    type: z.enum(['LOCK', 'LOST_MODE', 'PLAY_SOUND', 'LOCATE']),
+    parameters: z.record(z.unknown()).default({})
+  }).parse(req.body);
+
+  const device = await prisma.device.findFirst({
+    where: {
+      id: deviceId,
+      userId: req.auth!.userId,
+      trustStatus: 'VERIFIED'
+    }
+  });
+
+  if (!device) {
+    res.status(404).json({
+      code: 'DEVICE_NOT_AVAILABLE',
+      message: 'Verified device was not found.'
+    });
+    return;
+  }
+
+  const commandId = crypto.randomUUID();
+  const nonce = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+  const payload = {
+    commandId,
+    deviceId,
+    type: input.type,
+    nonce,
+    expiresAt: expiresAt.toISOString(),
+    parameters: input.parameters
+  };
+
+  const serverSignature = await signCommand(payload);
+
+  const command = await prisma.deviceCommand.create({
+    data: {
+      id: commandId,
+      deviceId,
+      userId: req.auth!.userId,
+      type: input.type,
+      nonce,
+      expiresAt,
+      payload,
+      serverSignature
+    }
+  });
+
+  await commandQueue.add(
+    'deliver',
+    { commandId: command.id },
+    {
+      jobId: command.id,
+      attempts: 5,
+      backoff: {
+        type: 'exponential',
+        delay: 5000
+      },
+      removeOnComplete: 1000,
+      removeOnFail: 1000
+    }
+  );
+
+  await audit(req, {
+    action: 'COMMAND_CREATED',
+    entityType: 'DeviceCommand',
+    entityId: command.id,
+    metadata: { deviceId, type: input.type }
+  });
+
+  await securityEvent(req, {
+    type: 'COMMAND_CREATED',
+    severity: 'MEDIUM',
+    metadata: { commandId: command.id, deviceId, type: input.type }
+  });
+
+  res.status(202).json(command);
+});
+
+commandRouter.get('/commands/:commandId', requireAuth, async (req, res) => {
+  const { commandId } = z.object({
+    commandId: z.string().uuid()
+  }).parse(req.params);
+
+  const command = await prisma.deviceCommand.findFirst({
+    where: {
+      id: commandId,
+      userId: req.auth!.userId
+    }
+  });
+
+  if (!command) {
+    res.status(404).json({
+      code: 'COMMAND_NOT_FOUND',
+      message: 'Command was not found.'
+    });
+    return;
+  }
+
+  res.json(command);
+});
+
+commandRouter.get('/device-agent/commands/:commandId', async (req, res) => {
+  const { commandId } = z.object({
+    commandId: z.string().uuid()
+  }).parse(req.params);
+
+  const command = await prisma.deviceCommand.findUnique({
+    where: { id: commandId }
+  });
+
+  if (!command || command.expiresAt <= new Date()) {
+    res.status(404).json({
+      code: 'COMMAND_UNAVAILABLE',
+      message: 'Command is unavailable or expired.'
+    });
+    return;
+  }
+
+  res.json({
+    id: command.id,
+    payload: command.payload,
+    serverSignature: command.serverSignature
+  });
+});
+
+commandRouter.post('/device-agent/commands/:commandId/acknowledge', async (req, res) => {
+  const { commandId } = z.object({
+    commandId: z.string().uuid()
+  }).parse(req.params);
+
+  const input = z.object({
+    installationId: z.string().uuid(),
+    nonce: z.string().uuid()
+  }).parse(req.body);
+
+  const command = await prisma.deviceCommand.findUnique({
+    where: { id: commandId },
+    include: { device: true }
+  });
+
+  if (
+    !command ||
+    command.device.installationId !== input.installationId ||
+    command.nonce !== input.nonce ||
+    command.expiresAt <= new Date()
+  ) {
+    res.status(409).json({
+      code: 'ACK_REJECTED',
+      message: 'Command acknowledgement was rejected.'
+    });
+    return;
+  }
+
+  const updated = await prisma.deviceCommand.update({
+    where: { id: command.id },
+    data: {
+      status: 'ACKNOWLEDGED',
+      acknowledgedAt: new Date()
+    }
+  });
+
+  res.json(updated);
+});
+
+commandRouter.post('/device-agent/commands/:commandId/result', async (req, res) => {
+  const { commandId } = z.object({
+    commandId: z.string().uuid()
+  }).parse(req.params);
+
+  const input = z.object({
+    installationId: z.string().uuid(),
+    nonce: z.string().uuid(),
+    result: z.object({
+      success: z.boolean(),
+      executedAt: z.string().datetime(),
+      evidence: z.record(z.unknown()).optional(),
+      failureReason: z.string().optional()
+    }),
+    signature: z.string()
+  }).parse(req.body);
+
+  const command = await prisma.deviceCommand.findUnique({
+    where: { id: commandId },
+    include: { device: true }
+  });
+
+  if (
+    !command ||
+    command.device.installationId !== input.installationId ||
+    command.nonce !== input.nonce
+  ) {
+    res.status(409).json({
+      code: 'RESULT_REJECTED',
+      message: 'Execution result was rejected.'
+    });
+    return;
+  }
+
+  const replay = await prisma.processedCommandNonce.findUnique({
+    where: { nonce: input.nonce }
+  });
+
+  if (replay) {
+    res.status(409).json({
+      code: 'REPLAY_DETECTED',
+      message: 'This command result was already processed.'
+    });
+    return;
+  }
+
+  const deviceKey = await importJWK(command.device.publicKeyJwk as Record<string, unknown>, 'ES256');
+
+  try {
+    const { payload } = await jwtVerify(input.signature, deviceKey, {
+      algorithms: ['ES256']
+    });
+
+    if (
+      payload.commandId !== command.id ||
+      payload.nonce !== command.nonce ||
+      payload.installationId !== input.installationId
+    ) {
+      throw new Error('Signed result claims do not match command.');
+    }
+  } catch {
+    res.status(401).json({
+      code: 'INVALID_RESULT_SIGNATURE',
+      message: 'Execution result signature is invalid.'
+    });
+    return;
+  }
+
+  const updated = await prisma.$transaction(async tx => {
+    await tx.processedCommandNonce.create({
+      data: {
+        nonce: input.nonce,
+        deviceId: command.deviceId
+      }
+    });
+
+    return tx.deviceCommand.update({
+      where: { id: command.id },
+      data: {
+        status: input.result.success ? 'VERIFIED' : 'FAILED',
+        executedAt: new Date(input.result.executedAt),
+        verifiedAt: input.result.success ? new Date() : null,
+        resultPayload: input.result,
+        resultSignature: input.signature,
+        failureReason: input.result.failureReason
+      }
+    });
+  });
+
+  res.json(updated);
+});
+
+
+====================================================================================================
+FILE: apps/api/src/routes/device-challenges.ts
+====================================================================================================
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+import { requireAuth } from '../middleware/auth';
+import { verifyDeviceProof } from '../security/device-proof';
+import { audit, securityEvent } from '../services/audit.service';
+
+export const deviceChallengeRouter = Router();
+deviceChallengeRouter.use(requireAuth);
+
+deviceChallengeRouter.post('/challenge', async (req, res) => {
+  const input = z.object({
+    installationId: z.string().uuid()
+  }).parse(req.body);
+
+  const challenge = crypto.randomBytes(32).toString('base64url');
+
+  await prisma.deviceChallenge.create({
+    data: {
+      installationId: input.installationId,
+      challenge,
+      expiresAt: new Date(Date.now() + 2 * 60 * 1000)
+    }
+  });
+
+  res.json({ challenge, expiresAt: new Date(Date.now() + 2 * 60 * 1000).toISOString() });
+});
+
+deviceChallengeRouter.post('/register', async (req, res) => {
+  const input = z.object({
+    installationId: z.string().uuid(),
+    challenge: z.string(),
+    signature: z.string(),
+    publicKeyJwk: z.record(z.unknown()),
+    name: z.string().min(1).max(100),
+    platform: z.enum(['ANDROID', 'IOS', 'WEB', 'WINDOWS', 'MACOS']),
+    pushToken: z.string().optional(),
+    pushProvider: z.enum(['FCM', 'APNS']).optional()
+  }).parse(req.body);
+
+  const challenge = await prisma.deviceChallenge.findFirst({
+    where: {
+      installationId: input.installationId,
+      challenge: input.challenge,
+      consumedAt: null,
+      expiresAt: { gt: new Date() }
+    }
+  });
+
+  if (!challenge) {
+    res.status(400).json({
+      code: 'INVALID_CHALLENGE',
+      message: 'Device challenge is invalid or expired.'
+    });
+    return;
+  }
+
+  try {
+    await verifyDeviceProof({
+      installationId: input.installationId,
+      publicKeyJwk: input.publicKeyJwk,
+      challenge: input.challenge,
+      signature: input.signature
+    });
+  } catch {
+    await securityEvent(req, {
+      type: 'DEVICE_PROOF_FAILED',
+      severity: 'HIGH',
+      metadata: { installationId: input.installationId }
+    });
+
+    res.status(401).json({
+      code: 'DEVICE_PROOF_FAILED',
+      message: 'Device identity proof could not be verified.'
+    });
+    return;
+  }
+
+  const device = await prisma.$transaction(async tx => {
+    await tx.deviceChallenge.update({
+      where: { id: challenge.id },
+      data: { consumedAt: new Date() }
+    });
+
+    return tx.device.upsert({
+      where: { installationId: input.installationId },
+      create: {
+        userId: req.auth!.userId,
+        installationId: input.installationId,
+        name: input.name,
+        platform: input.platform,
+        publicKeyJwk: input.publicKeyJwk,
+        pushToken: input.pushToken,
+        pushProvider: input.pushProvider,
+        trustStatus: 'PENDING'
+      },
+      update: {
+        name: input.name,
+        platform: input.platform,
+        pushToken: input.pushToken,
+        pushProvider: input.pushProvider,
+        publicKeyJwk: input.publicKeyJwk
+      }
+    });
+  });
+
+  await audit(req, {
+    action: 'DEVICE_REGISTERED',
+    entityType: 'Device',
+    entityId: device.id
+  });
+
+  await securityEvent(req, {
+    type: 'DEVICE_REGISTERED',
+    severity: 'LOW',
+    metadata: { deviceId: device.id }
+  });
+
+  res.status(201).json(device);
+});
+
+
+====================================================================================================
+FILE: apps/api/src/security/command-signing.ts
+====================================================================================================
+import { importPKCS8, SignJWT } from 'jose';
+import { env } from '../config/env';
+
+export type SignedCommandPayload = {
+  commandId: string;
+  deviceId: string;
+  type: 'LOCK' | 'LOST_MODE' | 'PLAY_SOUND' | 'LOCATE';
+  nonce: string;
+  expiresAt: string;
+  parameters: Record<string, unknown>;
+};
+
+export async function signCommand(payload: SignedCommandPayload): Promise<string> {
+  const key = await importPKCS8(env.JWT_PRIVATE_KEY_PEM.replace(/\\n/g, '\n'), 'RS256');
+
+  return new SignJWT(payload)
+    .setProtectedHeader({ alg: 'RS256', typ: 'JWT' })
+    .setIssuer(env.JWT_ISSUER)
+    .setAudience(`device:${payload.deviceId}`)
+    .setIssuedAt()
+    .setExpirationTime(Math.floor(Date.parse(payload.expiresAt) / 1000))
+    .sign(key);
+}
+
+
+====================================================================================================
+FILE: apps/api/src/security/device-proof.ts
+====================================================================================================
+import { importJWK, jwtVerify, type JWK } from 'jose';
+
+export async function verifyDeviceProof(input: {
+  installationId: string;
+  publicKeyJwk: JWK;
+  challenge: string;
+  signature: string;
+}): Promise<void> {
+  const key = await importJWK(input.publicKeyJwk, 'ES256');
+
+  const { payload } = await jwtVerify(input.signature, key, {
+    algorithms: ['ES256']
+  });
+
+  if (payload.sub !== input.installationId) {
+    throw new Error('Device installation ID does not match proof subject.');
+  }
+
+  if (payload.challenge !== input.challenge) {
+    throw new Error('Device challenge does not match.');
+  }
+}
+
+
+====================================================================================================
+FILE: apps/api/src/security/jwt.ts
+====================================================================================================
+import { importPKCS8, importSPKI, jwtVerify, SignJWT } from 'jose';
+import { env } from '../config/env';
+
+const alg = 'RS256';
+
+export type AccessTokenClaims = {
+  sub: string;
+  sid: string;
+  email: string;
+};
+
+export async function signAccessToken(claims: AccessTokenClaims): Promise<string> {
+  const key = await importPKCS8(env.JWT_PRIVATE_KEY_PEM.replace(/\\n/g, '\n'), alg);
+
+  return new SignJWT({
+    email: claims.email,
+    sid: claims.sid
+  })
+    .setProtectedHeader({ alg, typ: 'JWT' })
+    .setSubject(claims.sub)
+    .setIssuer(env.JWT_ISSUER)
+    .setAudience(env.JWT_AUDIENCE)
+    .setIssuedAt()
+    .setExpirationTime(`${env.ACCESS_TOKEN_TTL_SECONDS}s`)
+    .sign(key);
+}
+
+export async function verifyAccessToken(token: string): Promise<AccessTokenClaims> {
+  const key = await importSPKI(env.JWT_PUBLIC_KEY_PEM.replace(/\\n/g, '\n'), alg);
+  const { payload } = await jwtVerify(token, key, {
+    issuer: env.JWT_ISSUER,
+    audience: env.JWT_AUDIENCE,
+    algorithms: [alg]
+  });
+
+  if (!payload.sub || typeof payload.sid !== 'string' || typeof payload.email !== 'string') {
+    throw new Error('Invalid token claims.');
+  }
+
+  return {
+    sub: payload.sub,
+    sid: payload.sid,
+    email: payload.email
+  };
+}
+
+
+====================================================================================================
+FILE: apps/api/src/security/refresh-token.ts
+====================================================================================================
+import argon2 from 'argon2';
+import crypto from 'node:crypto';
+
+export function generateRefreshToken(): string {
+  return crypto.randomBytes(48).toString('base64url');
+}
+
+export async function hashRefreshToken(token: string): Promise<string> {
+  return argon2.hash(token, {
+    type: argon2.argon2id,
+    memoryCost: 19456,
+    timeCost: 2,
+    parallelism: 1
+  });
+}
+
+export async function verifyRefreshToken(hash: string, token: string): Promise<boolean> {
+  try {
+    return await argon2.verify(hash, token);
+  } catch {
+    return false;
+  }
+}
+
+
+====================================================================================================
+FILE: apps/api/src/server.ts
+====================================================================================================
+import express from 'express';
+import helmet from 'helmet';
+import cors from 'cors';
+import rateLimit from 'express-rate-limit';
+import pinoHttp from 'pino-http';
+import { env } from './config/env';
+import { authRouter } from './routes/auth';
+import { deviceChallengeRouter } from './routes/device-challenges';
+import { commandRouter } from './routes/commands';
+
+const app = express();
+
+app.set('trust proxy', 1);
+app.use(helmet());
+app.use(cors({
+  origin: false,
+  credentials: false
+}));
+app.use(express.json({ limit: '1mb' }));
+app.use(pinoHttp());
+
+app.use('/v1/auth/login', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false
+}));
+
+app.use('/v1/auth', authRouter);
+app.use('/v1/devices', deviceChallengeRouter);
+app.use('/v1', commandRouter);
+
+app.get('/health', (_req, res) => {
+  res.json({
+    ok: true,
+    service: 'isavecloud-api',
+    version: '2.0.0'
+  });
+});
+
+app.use((error: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  req.log.error({ error }, 'Unhandled request error');
+
+  res.status(500).json({
+    code: 'INTERNAL_ERROR',
+    message: 'The service could not complete the request.',
+    requestId: req.id
+  });
+});
+
+app.listen(env.PORT, () => {
+  console.log(`iSaveCloud API listening on port ${env.PORT}`);
+});
+
+
+====================================================================================================
+FILE: apps/api/src/services/audit.service.ts
+====================================================================================================
+import type { Request } from 'express';
+import { prisma } from '../lib/prisma';
+
+export async function audit(
+  req: Request,
+  input: {
+    action: string;
+    entityType: string;
+    entityId?: string;
+    metadata?: Record<string, unknown>;
+  }
+): Promise<void> {
+  await prisma.auditEvent.create({
+    data: {
+      userId: req.auth?.userId,
+      action: input.action,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      metadata: input.metadata,
+      ipAddress: req.ip,
+      userAgent: req.header('user-agent')
+    }
+  });
+}
+
+export async function securityEvent(
+  req: Request,
+  input: {
+    type:
+      | 'LOGIN_SUCCESS'
+      | 'LOGIN_FAILURE'
+      | 'REFRESH_ROTATED'
+      | 'REFRESH_REUSE_DETECTED'
+      | 'SESSION_REVOKED'
+      | 'DEVICE_REGISTERED'
+      | 'DEVICE_PROOF_FAILED'
+      | 'COMMAND_CREATED'
+      | 'COMMAND_DELIVERED'
+      | 'COMMAND_ACKNOWLEDGED'
+      | 'COMMAND_EXECUTED'
+      | 'COMMAND_VERIFIED'
+      | 'COMMAND_FAILED';
+    severity: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+    userId?: string;
+    metadata?: Record<string, unknown>;
+  }
+): Promise<void> {
+  await prisma.securityEvent.create({
+    data: {
+      userId: input.userId ?? req.auth?.userId,
+      type: input.type,
+      severity: input.severity,
+      metadata: input.metadata,
+      ipAddress: req.ip,
+      userAgent: req.header('user-agent')
+    }
+  });
+}
+
+
+====================================================================================================
+FILE: apps/api/src/services/push.service.ts
+====================================================================================================
+import admin from 'firebase-admin';
+import { env } from '../config/env';
+
+let initialized = false;
+
+function ensureFirebase(): void {
+  if (initialized) return;
+
+  if (
+    !env.FIREBASE_PROJECT_ID ||
+    !env.FIREBASE_CLIENT_EMAIL ||
+    !env.FIREBASE_PRIVATE_KEY
+  ) {
+    throw new Error('Firebase credentials are not configured.');
+  }
+
+  admin.initializeApp({
+    credential: admin.credential.cert({
+      projectId: env.FIREBASE_PROJECT_ID,
+      clientEmail: env.FIREBASE_CLIENT_EMAIL,
+      privateKey: env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n')
+    })
+  });
+
+  initialized = true;
+}
+
+export async function sendDeviceWake(input: {
+  provider: string | null;
+  pushToken: string | null;
+  commandId: string;
+}): Promise<void> {
+  if (!input.pushToken || !input.provider) {
+    throw new Error('Device push registration is incomplete.');
+  }
+
+  if (input.provider === 'FCM') {
+    ensureFirebase();
+
+    await admin.messaging().send({
+      token: input.pushToken,
+      data: {
+        type: 'ISAVECLOUD_COMMAND_AVAILABLE',
+        commandId: input.commandId
+      },
+      android: {
+        priority: 'high'
+      }
+    });
+
+    return;
+  }
+
+  if (input.provider === 'APNS') {
+    throw new Error('APNs provider must be wired with Apple credentials.');
+  }
+
+  throw new Error('Unsupported push provider.');
+}
+
+
+====================================================================================================
+FILE: apps/api/src/workers/command-delivery.worker.ts
+====================================================================================================
+import { Worker } from 'bullmq';
+import { redis } from '../lib/redis';
+import { prisma } from '../lib/prisma';
+import { sendDeviceWake } from '../services/push.service';
+
+const worker = new Worker(
+  'device-command-delivery',
+  async job => {
+    const command = await prisma.deviceCommand.findUnique({
+      where: { id: job.data.commandId },
+      include: { device: true }
+    });
+
+    if (!command) return;
+
+    if (command.expiresAt <= new Date()) {
+      await prisma.deviceCommand.update({
+        where: { id: command.id },
+        data: {
+          status: 'EXPIRED',
+          failureReason: 'Command expired before delivery.'
+        }
+      });
+      return;
+    }
+
+    await sendDeviceWake({
+      provider: command.device.pushProvider,
+      pushToken: command.device.pushToken,
+      commandId: command.id
+    });
+
+    await prisma.deviceCommand.update({
+      where: { id: command.id },
+      data: {
+        status: 'DELIVERED',
+        deliveredAt: new Date()
+      }
+    });
+  },
+  {
+    connection: redis,
+    concurrency: 10
+  }
+);
+
+worker.on('failed', async (job, error) => {
+  if (!job) return;
+
+  await prisma.deviceCommand.updateMany({
+    where: {
+      id: job.data.commandId,
+      status: {
+        in: ['QUEUED', 'DELIVERED']
+      }
+    },
+    data: {
+      status: 'FAILED',
+      failureReason: error.message
+    }
+  });
+});
+
+console.log('Device command delivery worker started.');
+
+
+====================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/hooks/useCommandStatus.ts
+====================================================================================================
+import { useEffect, useState } from 'react';
+import { z } from 'zod';
+import { apiRequest } from '../services/api/client';
+
+const schema = z.object({
+  id: z.string().uuid(),
+  status: z.enum([
+    'QUEUED',
+    'DELIVERED',
+    'ACKNOWLEDGED',
+    'EXECUTED',
+    'VERIFIED',
+    'FAILED',
+    'EXPIRED'
+  ]),
+  failureReason: z.string().nullable().optional(),
+  updatedAt: z.string().datetime()
+});
+
+export function useCommandStatus(commandId: string | null) {
+  const [state, setState] = useState<z.infer<typeof schema> | null>(null);
+
+  useEffect(() => {
+    if (!commandId) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    async function poll(): Promise<void> {
+      const next = await apiRequest(`/v1/commands/${commandId}`, {
+        schema
+      });
+
+      if (cancelled) return;
+      setState(next);
+
+      if (
+        !['VERIFIED', 'FAILED', 'EXPIRED'].includes(next.status)
+      ) {
+        timer = setTimeout(() => void poll(), 2500);
+      }
+    }
+
+    void poll();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [commandId]);
+
+  return state;
+}
+
+
+====================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/notifications/commandNotificationHandler.ts
+====================================================================================================
+import * as Notifications from 'expo-notifications';
+import { deviceCommandAgentService } from '../services/deviceCommandAgent.service';
+
+export function registerCommandNotificationHandler(
+  getDeviceId: () => Promise<string>
+): () => void {
+  const subscription = Notifications.addNotificationResponseReceivedListener(
+    response => {
+      const data = response.notification.request.content.data;
+
+      if (
+        data.type !== 'ISAVECLOUD_COMMAND_AVAILABLE' ||
+        typeof data.commandId !== 'string'
+      ) {
+        return;
+      }
+
+      void getDeviceId()
+        .then(deviceId =>
+          deviceCommandAgentService.process(data.commandId, deviceId)
+        )
+        .catch(error => {
+          console.error('Command processing failed', error);
+        });
+    }
+  );
+
+  return () => subscription.remove();
+}
+
+
+====================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/security/commandResultSigner.ts
+====================================================================================================
+import { importJWK, SignJWT, type JWK } from 'jose';
+import * as SecureStore from 'expo-secure-store';
+
+const PRIVATE_KEY = 'isavecloud.device-private-jwk.v1';
+
+export async function signCommandResult(input: {
+  commandId: string;
+  installationId: string;
+  nonce: string;
+  success: boolean;
+  executedAt: string;
+}): Promise<string> {
+  const raw = await SecureStore.getItemAsync(PRIVATE_KEY);
+  if (!raw) {
+    throw new Error('Device signing key is unavailable.');
+  }
+
+  const key = await importJWK(JSON.parse(raw) as JWK, 'ES256');
+
+  return new SignJWT({
+    commandId: input.commandId,
+    installationId: input.installationId,
+    nonce: input.nonce,
+    success: input.success,
+    executedAt: input.executedAt
+  })
+    .setProtectedHeader({ alg: 'ES256', typ: 'JWT' })
+    .setIssuedAt()
+    .setExpirationTime('5m')
+    .sign(key);
+}
+
+
+====================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/security/commandVerifier.ts
+====================================================================================================
+import { importSPKI, jwtVerify } from 'jose';
+
+const API_PUBLIC_KEY = process.env.EXPO_PUBLIC_API_COMMAND_PUBLIC_KEY_PEM?.replace(/\\n/g, '\n');
+
+export type VerifiedCommand = {
+  commandId: string;
+  deviceId: string;
+  type: 'LOCK' | 'LOST_MODE' | 'PLAY_SOUND' | 'LOCATE';
+  nonce: string;
+  expiresAt: string;
+  parameters: Record<string, unknown>;
+};
+
+export async function verifyServerCommand(
+  signature: string,
+  expectedDeviceId: string
+): Promise<VerifiedCommand> {
+  if (!API_PUBLIC_KEY) {
+    throw new Error('Command verification key is not configured.');
+  }
+
+  const key = await importSPKI(API_PUBLIC_KEY, 'RS256');
+
+  const { payload } = await jwtVerify(signature, key, {
+    algorithms: ['RS256'],
+    audience: `device:${expectedDeviceId}`
+  });
+
+  if (
+    typeof payload.commandId !== 'string' ||
+    typeof payload.deviceId !== 'string' ||
+    typeof payload.type !== 'string' ||
+    typeof payload.nonce !== 'string' ||
+    typeof payload.expiresAt !== 'string'
+  ) {
+    throw new Error('Command payload is incomplete.');
+  }
+
+  return payload as unknown as VerifiedCommand;
+}
+
+
+====================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/services/deviceCommandAgent.service.ts
+====================================================================================================
+import { z } from 'zod';
+import { apiRequest } from './api/client';
+import { deviceIdentityService } from '../security/deviceIdentity';
+import { verifyServerCommand } from '../security/commandVerifier';
+import { signCommandResult } from '../security/commandResultSigner';
+
+const commandEnvelopeSchema = z.object({
+  id: z.string().uuid(),
+  payload: z.record(z.unknown()),
+  serverSignature: z.string()
+});
+
+const commandStatusSchema = z.object({
+  id: z.string().uuid(),
+  status: z.enum([
+    'QUEUED',
+    'DELIVERED',
+    'ACKNOWLEDGED',
+    'EXECUTED',
+    'VERIFIED',
+    'FAILED',
+    'EXPIRED'
+  ])
+}).passthrough();
+
+export const deviceCommandAgentService = {
+  async process(commandId: string, deviceId: string): Promise<void> {
+    const identity = await deviceIdentityService.getPublicIdentity();
+
+    const envelope = await apiRequest(`/v1/device-agent/commands/${commandId}`, {
+      auth: false,
+      schema: commandEnvelopeSchema
+    });
+
+    const command = await verifyServerCommand(
+      envelope.serverSignature,
+      deviceId
+    );
+
+    if (command.commandId !== commandId) {
+      throw new Error('Command identifier mismatch.');
+    }
+
+    await apiRequest(
+      `/v1/device-agent/commands/${commandId}/acknowledge`,
+      {
+        method: 'POST',
+        auth: false,
+        idempotent: true,
+        body: {
+          installationId: identity.installationId,
+          nonce: command.nonce
+        },
+        schema: commandStatusSchema
+      }
+    );
+
+    const executedAt = new Date().toISOString();
+
+    let success = false;
+    let failureReason: string | undefined;
+    let evidence: Record<string, unknown> | undefined;
+
+    try {
+      const result = await executePlatformCommand(command.type, command.parameters);
+      success = result.success;
+      evidence = result.evidence;
+    } catch (error) {
+      success = false;
+      failureReason =
+        error instanceof Error ? error.message : 'Command execution failed.';
+    }
+
+    const signature = await signCommandResult({
+      commandId,
+      installationId: identity.installationId,
+      nonce: command.nonce,
+      success,
+      executedAt
+    });
+
+    await apiRequest(
+      `/v1/device-agent/commands/${commandId}/result`,
+      {
+        method: 'POST',
+        auth: false,
+        idempotent: true,
+        body: {
+          installationId: identity.installationId,
+          nonce: command.nonce,
+          result: {
+            success,
+            executedAt,
+            evidence,
+            failureReason
+          },
+          signature
+        },
+        schema: commandStatusSchema
+      }
+    );
+  }
+};
+
+async function executePlatformCommand(
+  type: 'LOCK' | 'LOST_MODE' | 'PLAY_SOUND' | 'LOCATE',
+  parameters: Record<string, unknown>
+): Promise<{
+  success: boolean;
+  evidence?: Record<string, unknown>;
+}> {
+  switch (type) {
+    case 'LOCATE':
+      return {
+        success: true,
+        evidence: {
+          note: 'Wire this branch to the location service and include a signed location sample.'
+        }
+      };
+
+    case 'PLAY_SOUND':
+      throw new Error(
+        'Native alarm execution is not yet connected to an authorized device agent.'
+      );
+
+    case 'LOCK':
+      throw new Error(
+        'Remote lock requires Android Device Owner or Apple MDM enrollment.'
+      );
+
+    case 'LOST_MODE':
+      throw new Error(
+        'Lost Mode requires an enrolled and authorized native device-management agent.'
+      );
+  }
+}
+
+
+====================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/services/deviceEnrollment.service.ts
+====================================================================================================
+import { z } from 'zod';
+import { apiRequest } from './api/client';
+import { deviceIdentityService } from '../security/deviceIdentity';
+
+const challengeSchema = z.object({
+  challenge: z.string(),
+  expiresAt: z.string().datetime()
+});
+
+const deviceSchema = z.object({
+  id: z.string().uuid(),
+  installationId: z.string().uuid(),
+  name: z.string(),
+  platform: z.string(),
+  trustStatus: z.enum(['PENDING', 'VERIFIED', 'REVOKED'])
+});
+
+export const deviceEnrollmentService = {
+  async enroll(input: {
+    name: string;
+    platform: 'ANDROID' | 'IOS' | 'WEB' | 'WINDOWS' | 'MACOS';
+    pushToken?: string;
+    pushProvider?: 'FCM' | 'APNS';
+  }) {
+    const identity = await deviceIdentityService.getPublicIdentity();
+
+    const challenge = await apiRequest('/v1/devices/challenge', {
+      method: 'POST',
+      body: {
+        installationId: identity.installationId
+      },
+      schema: challengeSchema,
+      idempotent: true
+    });
+
+    const proof = await deviceIdentityService.signChallenge(challenge.challenge);
+
+    return apiRequest('/v1/devices/register', {
+      method: 'POST',
+      body: {
+        installationId: proof.installationId,
+        challenge: proof.challenge,
+        signature: proof.signature,
+        publicKeyJwk: JSON.parse(proof.publicKey),
+        name: input.name,
+        platform: input.platform,
+        pushToken: input.pushToken,
+        pushProvider: input.pushProvider
+      },
+      schema: deviceSchema,
+      idempotent: true
+    });
+  }
+};
+

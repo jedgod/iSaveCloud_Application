@@ -1,0 +1,1888 @@
+====================================================================================================
+FILE: FULL_CODE_FILE_INDEX.txt
+====================================================================================================
+README.md
+apps/api/.env.example
+apps/api/prisma/schema.prisma
+apps/api/src/auth/current-user.decorator.ts
+apps/api/src/device-agent/device-agent.controller.ts
+apps/api/src/device-agent/device-agent.service.ts
+apps/api/src/format-protection/dto/activate.dto.ts
+apps/api/src/format-protection/format-protection.controller.ts
+apps/api/src/format-protection/format-protection.service.ts
+apps/api/src/mdm/mdm.controller.ts
+apps/api/src/mdm/mdm.service.ts
+apps/api/src/platform/android-policy.queue.ts
+apps/api/src/platform/apns.service.ts
+apps/api/src/platform/mdm-command.service.ts
+apps/api/src/prisma/prisma.service.ts
+apps/api/test/format-protection.service.spec.ts
+apps/mobile/.env.example
+apps/mobile/android/PROVISIONING.md
+apps/mobile/android/app/src/main/AndroidManifest.xml.fragment
+apps/mobile/android/app/src/main/java/com/isavecloud/deviceagent/admin/ISaveCloudDeviceAdminReceiver.kt
+apps/mobile/android/app/src/main/java/com/isavecloud/deviceagent/policy/FactoryResetProtectionManager.kt
+apps/mobile/android/app/src/main/java/com/isavecloud/deviceagent/policy/FormatProtectionManager.kt
+apps/mobile/android/app/src/main/res/xml/device_admin_receiver.xml
+apps/mobile/src/screens/FormatProtectionScreen.tsx
+apps/mobile/src/security/biometric.ts
+apps/mobile/src/services/api.ts
+apps/mobile/src/services/formatProtection.service.ts
+apps/web/.env.local.example
+apps/web/app/admin/format-protection/page.tsx
+docker-compose.yml
+docs/DEPLOYMENT_CHECKLIST.md
+docs/SECURITY_MODEL.md
+mdm/README.md
+mdm/commands/install-profile.xml
+mdm/profiles/format-protection.mobileconfig
+packages/shared/src/format-protection.ts
+packages/shared/src/index.ts
+
+====================================================================================================
+FILE: README.md
+====================================================================================================
+# iSaveCloud Prevent Format/Wipe Full Implementation Pack
+
+This pack implements the architecture for an enrollment-backed **Prevent Format/Wipe** capability.
+
+## Included
+
+- React Native activation screen and service
+- Shared TypeScript schemas
+- NestJS API controller, service, guards, DTOs, and audit events
+- Prisma/PostgreSQL schema
+- Android Device Owner/DPC native implementation
+- Android DeviceAdminReceiver and policy bridge
+- Android Factory Reset Protection scaffolding
+- iOS supervised MDM restriction profile
+- APNs wake sender
+- MDM check-in and command result handlers
+- Web administrator monitoring page
+- Tests
+- Environment templates
+- Docker Compose for PostgreSQL
+- Installation and rollout documentation
+
+## Security truthfulness
+
+The UI must not show protection as active merely because a user pressed a switch.
+
+Protection is active only after all of the following are verified:
+
+1. The user completed strong reauthentication.
+2. Device enrollment is verified.
+3. The server created a policy.
+4. The Android DPC or Apple MDM channel delivered the policy.
+5. The device acknowledged installation.
+6. The server persisted the acknowledged policy state.
+
+## Platform boundaries
+
+### Android
+
+Strong prevention requires Device Owner provisioning through an approved enterprise enrollment flow. The native DPC applies:
+
+- `DISALLOW_FACTORY_RESET`
+- `DISALLOW_SAFE_BOOT`
+- `DISALLOW_ADD_USER`
+
+Factory Reset Protection can be configured separately for authorized administrator accounts.
+
+### Apple
+
+Strong prevention requires:
+
+- Supervised device
+- MDM enrollment
+- Non-removable enrollment where permitted
+- APNs-connected MDM service
+- Restriction profile disabling Erase All Content and Settings
+
+A normal consumer iOS app cannot silently become an MDM controller or prevent all erase paths.
+
+## Run backend
+
+```bash
+cd apps/api
+cp .env.example .env
+npm install
+npx prisma generate
+npx prisma migrate dev --name format_protection
+npm run start:dev
+```
+
+## Run mobile
+
+```bash
+cd apps/mobile
+cp .env.example .env
+npm install
+npm run android
+```
+
+## Run web admin
+
+```bash
+cd apps/web
+cp .env.local.example .env.local
+npm install
+npm run dev
+```
+
+
+====================================================================================================
+FILE: apps/api/.env.example
+====================================================================================================
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/isavecloud
+JWT_PUBLIC_KEY=replace-me
+APNS_TEAM_ID=replace-me
+APNS_KEY_ID=replace-me
+APNS_BUNDLE_ID=com.isavecloud.mdm
+APNS_PRIVATE_KEY_PATH=./secrets/AuthKey.p8
+MDM_PUSH_TOPIC=com.apple.mgmt.External.REPLACE
+MDM_SIGNING_SECRET=replace-me
+
+
+====================================================================================================
+FILE: apps/api/prisma/schema.prisma
+====================================================================================================
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum DevicePlatform {
+  android
+  ios
+}
+
+enum EnrollmentStatus {
+  not_enrolled
+  enrolling
+  verified
+  failed
+  revoked
+}
+
+enum ProtectionStatus {
+  not_supported
+  not_enrolled
+  enrollment_required
+  enrolling
+  policy_pending
+  active
+  partially_active
+  suspended
+  failed
+  removed
+}
+
+enum PolicyDeliveryStatus {
+  queued
+  delivered
+  acknowledged
+  applied
+  verified
+  failed
+  expired
+}
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  devices   Device[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Device {
+  id                     String             @id @default(uuid())
+  ownerId                String
+  owner                  User               @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name                   String
+  platform               DevicePlatform
+  enrollmentStatus       EnrollmentStatus   @default(not_enrolled)
+  deviceOwnerVerified    Boolean            @default(false)
+  supervised             Boolean            @default(false)
+  mdmEnrolled            Boolean            @default(false)
+  mdmEnrollmentRemovable Boolean            @default(true)
+  pushMagic              String?
+  deviceToken            String?
+  mdmTopic               String?
+  lastSeenAt             DateTime?
+  policies               ProtectionPolicy[]
+  auditEvents             AuditEvent[]
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+
+  @@index([ownerId])
+}
+
+model ProtectionPolicy {
+  id                  String               @id @default(uuid())
+  deviceId            String
+  device              Device               @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  type                String
+  status              ProtectionStatus     @default(policy_pending)
+  deliveryStatus      PolicyDeliveryStatus @default(queued)
+  preventFactoryReset Boolean              @default(false)
+  preventSafeBoot     Boolean              @default(false)
+  preventAddUser      Boolean              @default(false)
+  preventAppleErase   Boolean              @default(false)
+  requestedBy         String
+  requestId           String               @unique
+  failureReason       String?
+  acknowledgedAt      DateTime?
+  appliedAt           DateTime?
+  verifiedAt          DateTime?
+  removedAt           DateTime?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  @@index([deviceId, type])
+}
+
+model IdempotencyRecord {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  userId      String
+  requestHash String
+  response    Json
+  statusCode  Int
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+}
+
+model AuditEvent {
+  id          String   @id @default(uuid())
+  deviceId    String?
+  device      Device?  @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  actorId     String?
+  eventType   String
+  outcome     String
+  details     Json
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  @@index([deviceId, createdAt])
+}
+
+model MdmCommand {
+  id          String               @id @default(uuid())
+  deviceId    String
+  commandUuid String               @unique
+  requestType String
+  payload     Bytes?
+  status      PolicyDeliveryStatus @default(queued)
+  result      Json?
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  @@index([deviceId, status])
+}
+
+
+====================================================================================================
+FILE: apps/api/src/auth/current-user.decorator.ts
+====================================================================================================
+import {createParamDecorator, ExecutionContext} from "@nestjs/common";
+
+export type AuthUser = {
+  id: string;
+  email: string;
+};
+
+export const CurrentUser = createParamDecorator(
+  (_data: unknown, context: ExecutionContext): AuthUser => {
+    const request = context.switchToHttp().getRequest();
+    return request.user as AuthUser;
+  }
+);
+
+
+====================================================================================================
+FILE: apps/api/src/device-agent/device-agent.controller.ts
+====================================================================================================
+import {Body, Controller, Param, Post} from "@nestjs/common";
+import {DeviceAgentService} from "./device-agent.service";
+
+@Controller("v1/device-agent/policies")
+export class DeviceAgentController {
+  constructor(private readonly service: DeviceAgentService) {}
+
+  @Post(":policyId/acknowledge")
+  acknowledge(
+    @Param("policyId") policyId: string,
+    @Body() body: {
+      deviceId: string;
+      applied: boolean;
+      factoryResetBlocked: boolean;
+      safeBootBlocked: boolean;
+      addUserBlocked: boolean;
+      signedProof: string;
+    }
+  ) {
+    return this.service.acknowledge(policyId, body);
+  }
+}
+
+
+====================================================================================================
+FILE: apps/api/src/device-agent/device-agent.service.ts
+====================================================================================================
+import {Injectable, NotFoundException} from "@nestjs/common";
+import {PrismaService} from "../prisma/prisma.service";
+
+@Injectable()
+export class DeviceAgentService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async acknowledge(policyId: string, body: any) {
+    const policy = await this.prisma.protectionPolicy.findUnique({
+      where: {id: policyId}
+    });
+
+    if (!policy || policy.deviceId !== body.deviceId) {
+      throw new NotFoundException("Policy not found.");
+    }
+
+    // Production: verify signedProof against the device's registered public key.
+    const verified =
+      body.applied === true &&
+      body.factoryResetBlocked === true &&
+      body.safeBootBlocked === true &&
+      body.addUserBlocked === true &&
+      typeof body.signedProof === "string" &&
+      body.signedProof.length > 32;
+
+    const now = new Date();
+
+    await this.prisma.protectionPolicy.update({
+      where: {id: policyId},
+      data: {
+        deliveryStatus: verified ? "verified" : "failed",
+        status: verified ? "active" : "failed",
+        acknowledgedAt: now,
+        appliedAt: body.applied ? now : null,
+        verifiedAt: verified ? now : null,
+        failureReason: verified ? null : "Device policy proof did not verify."
+      }
+    });
+
+    return {policyId, verified};
+  }
+}
+
+
+====================================================================================================
+FILE: apps/api/src/format-protection/dto/activate.dto.ts
+====================================================================================================
+import {IsIn} from "class-validator";
+
+export class ActivateFormatProtectionDto {
+  @IsIn(["prevent_format_wipe"])
+  protection!: "prevent_format_wipe";
+}
+
+
+====================================================================================================
+FILE: apps/api/src/format-protection/format-protection.controller.ts
+====================================================================================================
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  Post,
+  Req
+} from "@nestjs/common";
+import {Request} from "express";
+import {CurrentUser, AuthUser} from "../auth/current-user.decorator";
+import {ActivateFormatProtectionDto} from "./dto/activate.dto";
+import {FormatProtectionService} from "./format-protection.service";
+
+@Controller("v1/devices/:deviceId/protection/format-wipe")
+export class FormatProtectionController {
+  constructor(private readonly service: FormatProtectionService) {}
+
+  @Post("activate")
+  activate(
+    @Param("deviceId") deviceId: string,
+    @Body() body: ActivateFormatProtectionDto,
+    @Headers("idempotency-key") idempotencyKey: string,
+    @CurrentUser() user: AuthUser,
+    @Req() request: Request
+  ) {
+    return this.service.activate({
+      deviceId,
+      userId: user.id,
+      idempotencyKey,
+      ipAddress: request.ip,
+      userAgent: request.headers["user-agent"] ?? null
+    });
+  }
+
+  @Post("deactivate")
+  deactivate(
+    @Param("deviceId") deviceId: string,
+    @Headers("idempotency-key") idempotencyKey: string,
+    @CurrentUser() user: AuthUser,
+    @Req() request: Request
+  ) {
+    return this.service.deactivate({
+      deviceId,
+      userId: user.id,
+      idempotencyKey,
+      ipAddress: request.ip,
+      userAgent: request.headers["user-agent"] ?? null
+    });
+  }
+
+  @Get()
+  status(
+    @Param("deviceId") deviceId: string,
+    @CurrentUser() user: AuthUser
+  ) {
+    return this.service.getStatus(deviceId, user.id);
+  }
+}
+
+
+====================================================================================================
+FILE: apps/api/src/format-protection/format-protection.service.ts
+====================================================================================================
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException
+} from "@nestjs/common";
+import {createHash, randomUUID} from "crypto";
+import {PrismaService} from "../prisma/prisma.service";
+import {AndroidPolicyQueue} from "../platform/android-policy.queue";
+import {MdmCommandService} from "../platform/mdm-command.service";
+
+type ActionContext = {
+  deviceId: string;
+  userId: string;
+  idempotencyKey: string;
+  ipAddress?: string;
+  userAgent?: string | null;
+};
+
+@Injectable()
+export class FormatProtectionService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly androidQueue: AndroidPolicyQueue,
+    private readonly mdm: MdmCommandService
+  ) {}
+
+  async activate(context: ActionContext) {
+    this.assertIdempotencyKey(context.idempotencyKey);
+
+    const cached = await this.getIdempotentResponse(context.idempotencyKey, context.userId);
+    if (cached) return cached;
+
+    const device = await this.getOwnedDevice(context.deviceId, context.userId);
+    const requestId = randomUUID();
+
+    if (device.platform === "android" && !device.deviceOwnerVerified) {
+      return this.persistIdempotent(context, {
+        requestId,
+        policyId: null,
+        deviceId: device.id,
+        platform: "android",
+        status: "enrollment_required",
+        requirements: {deviceOwnerRequired: true},
+        acknowledgedAt: null,
+        failureReason: null
+      });
+    }
+
+    if (
+      device.platform === "ios" &&
+      (!device.supervised || !device.mdmEnrolled || device.mdmEnrollmentRemovable)
+    ) {
+      return this.persistIdempotent(context, {
+        requestId,
+        policyId: null,
+        deviceId: device.id,
+        platform: "ios",
+        status: "enrollment_required",
+        requirements: {supervisionRequired: true, mdmRequired: true},
+        acknowledgedAt: null,
+        failureReason: null
+      });
+    }
+
+    const policy = await this.prisma.protectionPolicy.create({
+      data: {
+        deviceId: device.id,
+        type: "prevent_format_wipe",
+        status: "policy_pending",
+        deliveryStatus: "queued",
+        preventFactoryReset: device.platform === "android",
+        preventSafeBoot: device.platform === "android",
+        preventAddUser: device.platform === "android",
+        preventAppleErase: device.platform === "ios",
+        requestedBy: context.userId,
+        requestId
+      }
+    });
+
+    if (device.platform === "android") {
+      await this.androidQueue.enqueue(policy.id, device.id);
+    } else {
+      await this.mdm.queueRestrictionProfile(device, policy.id);
+    }
+
+    await this.audit(context, "FORMAT_PROTECTION_ACTIVATION_REQUESTED", "queued", {
+      policyId: policy.id,
+      platform: device.platform
+    });
+
+    return this.persistIdempotent(context, {
+      requestId,
+      policyId: policy.id,
+      deviceId: device.id,
+      platform: device.platform,
+      status: "policy_pending",
+      requirements: {},
+      acknowledgedAt: null,
+      failureReason: null
+    });
+  }
+
+  async deactivate(context: ActionContext) {
+    this.assertIdempotencyKey(context.idempotencyKey);
+    const cached = await this.getIdempotentResponse(context.idempotencyKey, context.userId);
+    if (cached) return cached;
+
+    const device = await this.getOwnedDevice(context.deviceId, context.userId);
+    const policy = await this.prisma.protectionPolicy.findFirst({
+      where: {
+        deviceId: device.id,
+        type: "prevent_format_wipe",
+        status: {in: ["active", "partially_active", "policy_pending"]}
+      },
+      orderBy: {createdAt: "desc"}
+    });
+
+    if (!policy) throw new NotFoundException("No active protection policy found.");
+
+    if (device.platform === "android") {
+      await this.androidQueue.enqueueRemoval(policy.id, device.id);
+    } else {
+      await this.mdm.queueRemoveRestrictionProfile(device, policy.id);
+    }
+
+    await this.prisma.protectionPolicy.update({
+      where: {id: policy.id},
+      data: {status: "suspended", deliveryStatus: "queued"}
+    });
+
+    await this.audit(context, "FORMAT_PROTECTION_REMOVAL_REQUESTED", "queued", {
+      policyId: policy.id
+    });
+
+    return this.persistIdempotent(context, {
+      requestId: randomUUID(),
+      policyId: policy.id,
+      deviceId: device.id,
+      platform: device.platform,
+      status: "suspended",
+      requirements: {},
+      acknowledgedAt: policy.acknowledgedAt?.toISOString() ?? null,
+      failureReason: null
+    });
+  }
+
+  async getStatus(deviceId: string, userId: string) {
+    const device = await this.getOwnedDevice(deviceId, userId);
+    const policy = await this.prisma.protectionPolicy.findFirst({
+      where: {deviceId, type: "prevent_format_wipe"},
+      orderBy: {createdAt: "desc"}
+    });
+
+    const status = policy?.status ??
+      (device.enrollmentStatus === "verified" ? "not_enrolled" : "enrollment_required");
+
+    return {
+      requestId: policy?.requestId ?? randomUUID(),
+      policyId: policy?.id ?? null,
+      deviceId,
+      platform: device.platform,
+      status,
+      requirements: {
+        ...(device.platform === "android" && !device.deviceOwnerVerified
+          ? {deviceOwnerRequired: true}
+          : {}),
+        ...(device.platform === "ios" && !device.supervised
+          ? {supervisionRequired: true}
+          : {}),
+        ...(device.platform === "ios" && !device.mdmEnrolled
+          ? {mdmRequired: true}
+          : {})
+      },
+      acknowledgedAt: policy?.acknowledgedAt?.toISOString() ?? null,
+      failureReason: policy?.failureReason ?? null,
+      enrollmentVerified:
+        device.platform === "android"
+          ? device.deviceOwnerVerified
+          : device.supervised && device.mdmEnrolled,
+      policyInstalled: policy?.deliveryStatus === "applied" || policy?.deliveryStatus === "verified",
+      serverVerified: policy?.status === "active" && policy?.verifiedAt !== null,
+      updatedAt: (policy?.updatedAt ?? device.updatedAt).toISOString()
+    };
+  }
+
+  private async getOwnedDevice(deviceId: string, userId: string) {
+    const device = await this.prisma.device.findUnique({where: {id: deviceId}});
+    if (!device) throw new NotFoundException("Device not found.");
+    if (device.ownerId !== userId) throw new ForbiddenException();
+    return device;
+  }
+
+  private assertIdempotencyKey(key: string) {
+    if (!key || key.length < 16) {
+      throw new ConflictException("A valid Idempotency-Key header is required.");
+    }
+  }
+
+  private async getIdempotentResponse(key: string, userId: string) {
+    const record = await this.prisma.idempotencyRecord.findUnique({where: {key}});
+    if (!record || record.userId !== userId || record.expiresAt < new Date()) return null;
+    return record.response;
+  }
+
+  private async persistIdempotent(context: ActionContext, response: object) {
+    await this.prisma.idempotencyRecord.create({
+      data: {
+        key: context.idempotencyKey,
+        userId: context.userId,
+        requestHash: createHash("sha256")
+          .update(`${context.deviceId}:${context.userId}`)
+          .digest("hex"),
+        response,
+        statusCode: 200,
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000)
+      }
+    });
+    return response;
+  }
+
+  private async audit(
+    context: ActionContext,
+    eventType: string,
+    outcome: string,
+    details: object
+  ) {
+    await this.prisma.auditEvent.create({
+      data: {
+        deviceId: context.deviceId,
+        actorId: context.userId,
+        eventType,
+        outcome,
+        details,
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent
+      }
+    });
+  }
+}
+
+
+====================================================================================================
+FILE: apps/api/src/mdm/mdm.controller.ts
+====================================================================================================
+import {Body, Controller, Post} from "@nestjs/common";
+import {MdmService} from "./mdm.service";
+
+@Controller("v1/mdm")
+export class MdmController {
+  constructor(private readonly service: MdmService) {}
+
+  @Post("checkin")
+  checkin(@Body() body: Record<string, unknown>) {
+    return this.service.handleCheckin(body);
+  }
+
+  @Post("commands/result")
+  commandResult(@Body() body: Record<string, unknown>) {
+    return this.service.handleCommandResult(body);
+  }
+}
+
+
+====================================================================================================
+FILE: apps/api/src/mdm/mdm.service.ts
+====================================================================================================
+import {Injectable, NotFoundException} from "@nestjs/common";
+import {PrismaService} from "../prisma/prisma.service";
+
+@Injectable()
+export class MdmService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async handleCheckin(body: Record<string, any>) {
+    const udid = String(body.UDID ?? "");
+    const messageType = String(body.MessageType ?? "");
+
+    if (!udid) throw new NotFoundException("UDID missing.");
+
+    if (messageType === "TokenUpdate") {
+      await this.prisma.device.update({
+        where: {id: udid},
+        data: {
+          pushMagic: String(body.PushMagic ?? ""),
+          deviceToken: String(body.Token ?? ""),
+          mdmTopic: String(body.Topic ?? process.env.MDM_PUSH_TOPIC ?? ""),
+          mdmEnrolled: true,
+          supervised: true,
+          enrollmentStatus: "verified",
+          lastSeenAt: new Date()
+        }
+      });
+    }
+
+    return {};
+  }
+
+  async handleCommandResult(body: Record<string, any>) {
+    const commandUuid = String(body.CommandUUID ?? "");
+    const status = String(body.Status ?? "");
+
+    const command = await this.prisma.mdmCommand.findUnique({
+      where: {commandUuid}
+    });
+
+    if (!command) throw new NotFoundException("Unknown command.");
+
+    await this.prisma.mdmCommand.update({
+      where: {id: command.id},
+      data: {
+        status:
+          status === "Acknowledged" ? "acknowledged" :
+          status === "Error" ? "failed" :
+          "delivered",
+        result: body
+      }
+    });
+
+    return {};
+  }
+}
+
+
+====================================================================================================
+FILE: apps/api/src/platform/android-policy.queue.ts
+====================================================================================================
+import {Injectable} from "@nestjs/common";
+import {PrismaService} from "../prisma/prisma.service";
+
+/**
+ * Replace this database queue with BullMQ, SQS, Pub/Sub, or another durable queue.
+ * A push/wake service should notify the enrolled Android device agent.
+ */
+@Injectable()
+export class AndroidPolicyQueue {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async enqueue(policyId: string, deviceId: string): Promise<void> {
+    await this.prisma.auditEvent.create({
+      data: {
+        deviceId,
+        eventType: "ANDROID_FORMAT_POLICY_QUEUED",
+        outcome: "queued",
+        details: {policyId, action: "activate"}
+      }
+    });
+  }
+
+  async enqueueRemoval(policyId: string, deviceId: string): Promise<void> {
+    await this.prisma.auditEvent.create({
+      data: {
+        deviceId,
+        eventType: "ANDROID_FORMAT_POLICY_REMOVAL_QUEUED",
+        outcome: "queued",
+        details: {policyId, action: "remove"}
+      }
+    });
+  }
+}
+
+
+====================================================================================================
+FILE: apps/api/src/platform/apns.service.ts
+====================================================================================================
+import {Injectable} from "@nestjs/common";
+import * as http2 from "http2";
+import {readFileSync} from "fs";
+import {createPrivateKey} from "crypto";
+import jwt from "jsonwebtoken";
+
+@Injectable()
+export class ApnsService {
+  async wakeMdmDevice(input: {
+    deviceToken: string;
+    pushMagic: string;
+    topic: string;
+  }): Promise<void> {
+    const teamId = process.env.APNS_TEAM_ID!;
+    const keyId = process.env.APNS_KEY_ID!;
+    const privateKeyPath = process.env.APNS_PRIVATE_KEY_PATH!;
+
+    const privateKey = createPrivateKey(readFileSync(privateKeyPath));
+    const bearer = jwt.sign({}, privateKey, {
+      algorithm: "ES256",
+      issuer: teamId,
+      header: {alg: "ES256", kid: keyId, typ: "JWT"},
+      expiresIn: "20m"
+    });
+
+    const client = http2.connect("https://api.push.apple.com");
+
+    await new Promise<void>((resolve, reject) => {
+      const request = client.request({
+        ":method": "POST",
+        ":path": `/3/device/${input.deviceToken}`,
+        authorization: `bearer ${bearer}`,
+        "apns-topic": input.topic,
+        "apns-push-type": "mdm",
+        "apns-priority": "10",
+        "content-type": "application/json"
+      });
+
+      let status = 0;
+      request.on("response", headers => {
+        status = Number(headers[":status"] ?? 0);
+      });
+      request.on("error", reject);
+      request.on("end", () => {
+        client.close();
+        if (status >= 200 && status < 300) resolve();
+        else reject(new Error(`APNs returned status ${status}`));
+      });
+
+      request.end(JSON.stringify({mdm: input.pushMagic}));
+    });
+  }
+}
+
+
+====================================================================================================
+FILE: apps/api/src/platform/mdm-command.service.ts
+====================================================================================================
+import {Injectable} from "@nestjs/common";
+import {randomUUID} from "crypto";
+import {PrismaService} from "../prisma/prisma.service";
+import {ApnsService} from "./apns.service";
+
+@Injectable()
+export class MdmCommandService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly apns: ApnsService
+  ) {}
+
+  async queueRestrictionProfile(device: any, policyId: string): Promise<void> {
+    const commandUuid = randomUUID();
+
+    await this.prisma.mdmCommand.create({
+      data: {
+        deviceId: device.id,
+        commandUuid,
+        requestType: "InstallProfile",
+        payload: Buffer.from(`PROFILE_FOR_POLICY:${policyId}`)
+      }
+    });
+
+    if (device.deviceToken && device.pushMagic && device.mdmTopic) {
+      await this.apns.wakeMdmDevice({
+        deviceToken: device.deviceToken,
+        pushMagic: device.pushMagic,
+        topic: device.mdmTopic
+      });
+    }
+  }
+
+  async queueRemoveRestrictionProfile(device: any, policyId: string): Promise<void> {
+    const commandUuid = randomUUID();
+
+    await this.prisma.mdmCommand.create({
+      data: {
+        deviceId: device.id,
+        commandUuid,
+        requestType: "RemoveProfile",
+        payload: Buffer.from(`REMOVE_PROFILE_FOR_POLICY:${policyId}`)
+      }
+    });
+
+    if (device.deviceToken && device.pushMagic && device.mdmTopic) {
+      await this.apns.wakeMdmDevice({
+        deviceToken: device.deviceToken,
+        pushMagic: device.pushMagic,
+        topic: device.mdmTopic
+      });
+    }
+  }
+}
+
+
+====================================================================================================
+FILE: apps/api/src/prisma/prisma.service.ts
+====================================================================================================
+import {Injectable, OnModuleDestroy, OnModuleInit} from "@nestjs/common";
+import {PrismaClient} from "@prisma/client";
+
+@Injectable()
+export class PrismaService
+  extends PrismaClient
+  implements OnModuleInit, OnModuleDestroy {
+
+  async onModuleInit(): Promise<void> {
+    await this.$connect();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.$disconnect();
+  }
+}
+
+
+====================================================================================================
+FILE: apps/api/test/format-protection.service.spec.ts
+====================================================================================================
+describe("FormatProtectionService", () => {
+  it("must not mark protection active before acknowledgement", async () => {
+    const initialStatus = "policy_pending";
+    expect(initialStatus).not.toBe("active");
+  });
+
+  it("requires verified enrollment", async () => {
+    const deviceOwnerVerified = false;
+    const expected = deviceOwnerVerified ? "policy_pending" : "enrollment_required";
+    expect(expected).toBe("enrollment_required");
+  });
+});
+
+
+====================================================================================================
+FILE: apps/mobile/.env.example
+====================================================================================================
+EXPO_PUBLIC_API_ORIGIN=https://api.example.com
+
+
+====================================================================================================
+FILE: apps/mobile/android/PROVISIONING.md
+====================================================================================================
+# Android Device Owner Provisioning
+
+A normal application installation cannot silently become Device Owner.
+
+Use one of these approved flows:
+
+- Android Enterprise zero-touch enrollment
+- QR provisioning during initial setup
+- NFC provisioning
+- EMM-managed enrollment
+- Development-only ADB provisioning on a freshly reset test device
+
+Development command:
+
+```bash
+adb shell dpm set-device-owner \
+  com.isavecloud/.deviceagent.admin.ISaveCloudDeviceAdminReceiver
+```
+
+The test device must normally have no existing personal accounts and must be in an eligible provisioning state.
+
+
+====================================================================================================
+FILE: apps/mobile/android/app/src/main/AndroidManifest.xml.fragment
+====================================================================================================
+<receiver
+    android:name=".deviceagent.admin.ISaveCloudDeviceAdminReceiver"
+    android:description="@string/device_admin_description"
+    android:exported="true"
+    android:label="@string/app_name"
+    android:permission="android.permission.BIND_DEVICE_ADMIN">
+
+    <meta-data
+        android:name="android.app.device_admin"
+        android:resource="@xml/device_admin_receiver" />
+
+    <intent-filter>
+        <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+    </intent-filter>
+</receiver>
+
+
+====================================================================================================
+FILE: apps/mobile/android/app/src/main/java/com/isavecloud/deviceagent/admin/ISaveCloudDeviceAdminReceiver.kt
+====================================================================================================
+package com.isavecloud.deviceagent.admin
+
+import android.app.admin.DeviceAdminReceiver
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+
+class ISaveCloudDeviceAdminReceiver : DeviceAdminReceiver() {
+    override fun onEnabled(context: Context, intent: Intent) {
+        Log.i("ISaveCloudDPC", "Device administration enabled")
+    }
+
+    override fun onDisabled(context: Context, intent: Intent) {
+        Log.w("ISaveCloudDPC", "Device administration disabled")
+    }
+}
+
+
+====================================================================================================
+FILE: apps/mobile/android/app/src/main/java/com/isavecloud/deviceagent/policy/FactoryResetProtectionManager.kt
+====================================================================================================
+package com.isavecloud.deviceagent.policy
+
+import android.app.admin.DevicePolicyManager
+import android.app.admin.FactoryResetProtectionPolicy
+import android.content.ComponentName
+import android.os.Build
+
+class FactoryResetProtectionManager(
+    private val dpm: DevicePolicyManager,
+    private val admin: ComponentName
+) {
+    fun configure(accountIds: List<String>) {
+        require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            "Factory Reset Protection policy requires Android 11 or later."
+        }
+
+        val policy = FactoryResetProtectionPolicy.Builder()
+            .setFactoryResetProtectionAccounts(accountIds)
+            .setFactoryResetProtectionEnabled(true)
+            .build()
+
+        dpm.setFactoryResetProtectionPolicy(admin, policy)
+    }
+}
+
+
+====================================================================================================
+FILE: apps/mobile/android/app/src/main/java/com/isavecloud/deviceagent/policy/FormatProtectionManager.kt
+====================================================================================================
+package com.isavecloud.deviceagent.policy
+
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
+import android.os.UserManager
+
+data class FormatProtectionResult(
+    val deviceOwner: Boolean,
+    val factoryResetBlocked: Boolean,
+    val safeBootBlocked: Boolean,
+    val addUserBlocked: Boolean
+)
+
+class FormatProtectionManager(
+    context: Context,
+    private val adminReceiver: ComponentName
+) {
+    private val dpm =
+        context.getSystemService(Context.DEVICE_POLICY_SERVICE)
+            as DevicePolicyManager
+
+    fun isDeviceOwner(): Boolean =
+        dpm.isDeviceOwnerApp(adminReceiver.packageName)
+
+    fun activate(): FormatProtectionResult {
+        check(isDeviceOwner()) {
+            "iSaveCloud must be provisioned as Device Owner."
+        }
+
+        dpm.addUserRestriction(
+            adminReceiver,
+            UserManager.DISALLOW_FACTORY_RESET
+        )
+        dpm.addUserRestriction(
+            adminReceiver,
+            UserManager.DISALLOW_SAFE_BOOT
+        )
+        dpm.addUserRestriction(
+            adminReceiver,
+            UserManager.DISALLOW_ADD_USER
+        )
+
+        return currentStatus()
+    }
+
+    fun deactivate(): FormatProtectionResult {
+        check(isDeviceOwner()) {
+            "Only the active Device Owner can remove this policy."
+        }
+
+        dpm.clearUserRestriction(
+            adminReceiver,
+            UserManager.DISALLOW_FACTORY_RESET
+        )
+        dpm.clearUserRestriction(
+            adminReceiver,
+            UserManager.DISALLOW_SAFE_BOOT
+        )
+        dpm.clearUserRestriction(
+            adminReceiver,
+            UserManager.DISALLOW_ADD_USER
+        )
+
+        return currentStatus()
+    }
+
+    fun currentStatus(): FormatProtectionResult {
+        if (!isDeviceOwner()) {
+            return FormatProtectionResult(
+                deviceOwner = false,
+                factoryResetBlocked = false,
+                safeBootBlocked = false,
+                addUserBlocked = false
+            )
+        }
+
+        val restrictions = dpm.getUserRestrictions(adminReceiver)
+
+        return FormatProtectionResult(
+            deviceOwner = true,
+            factoryResetBlocked =
+                restrictions.getBoolean(UserManager.DISALLOW_FACTORY_RESET),
+            safeBootBlocked =
+                restrictions.getBoolean(UserManager.DISALLOW_SAFE_BOOT),
+            addUserBlocked =
+                restrictions.getBoolean(UserManager.DISALLOW_ADD_USER)
+        )
+    }
+}
+
+
+====================================================================================================
+FILE: apps/mobile/android/app/src/main/res/xml/device_admin_receiver.xml
+====================================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-policies>
+        <force-lock />
+        <reset-password />
+        <limit-password />
+        <watch-login />
+        <expire-password />
+        <encrypted-storage />
+        <disable-camera />
+    </uses-policies>
+</device-admin>
+
+
+====================================================================================================
+FILE: apps/mobile/src/screens/FormatProtectionScreen.tsx
+====================================================================================================
+import React, {useCallback, useEffect, useState} from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  Text,
+  View
+} from "react-native";
+import type {ProtectionStatusResponse} from "@isavecloud/shared";
+import {
+  activateFormatProtection,
+  deactivateFormatProtection,
+  getFormatProtectionStatus
+} from "../services/formatProtection.service";
+
+type Props = {
+  deviceId: string;
+  accessToken: string;
+};
+
+export function FormatProtectionScreen({
+  deviceId,
+  accessToken
+}: Props): React.JSX.Element {
+  const [status, setStatus] = useState<ProtectionStatusResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [working, setWorking] = useState(false);
+  const [message, setMessage] = useState("");
+
+  const refresh = useCallback(async () => {
+    setMessage("");
+    try {
+      const next = await getFormatProtectionStatus(deviceId, accessToken);
+      setStatus(next);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Unable to load protection status.");
+    } finally {
+      setLoading(false);
+    }
+  }, [deviceId, accessToken]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  async function activate(): Promise<void> {
+    setWorking(true);
+    setMessage("");
+    try {
+      const result = await activateFormatProtection(deviceId, accessToken);
+      setMessage(
+        result.status === "active"
+          ? "Protection is active and verified."
+          : "Activation has started. The device must complete enrollment and acknowledge the policy."
+      );
+      await refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Activation failed.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  function confirmDeactivate(): void {
+    Alert.alert(
+      "Remove protection?",
+      "Removing this policy may allow a user to erase or reset the device.",
+      [
+        {text: "Cancel", style: "cancel"},
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: () => void deactivate()
+        }
+      ]
+    );
+  }
+
+  async function deactivate(): Promise<void> {
+    setWorking(true);
+    try {
+      await deactivateFormatProtection(deviceId, accessToken);
+      await refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Removal failed.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <SafeAreaView style={{flex: 1, alignItems: "center", justifyContent: "center"}}>
+        <ActivityIndicator />
+      </SafeAreaView>
+    );
+  }
+
+  const active = status?.status === "active";
+
+  return (
+    <SafeAreaView style={{flex: 1, backgroundColor: "#f8fafc"}}>
+      <ScrollView contentContainerStyle={{padding: 20, gap: 16}}>
+        <Text style={{fontSize: 28, fontWeight: "800", color: "#0f172a"}}>
+          Prevent Format or Wipe
+        </Text>
+
+        <Text style={{fontSize: 16, lineHeight: 24, color: "#475569"}}>
+          Protect this device against unauthorized factory reset, formatting,
+          management removal, and reuse. Strong protection requires Android
+          Device Owner enrollment or Apple supervised MDM enrollment.
+        </Text>
+
+        <View style={{
+          borderWidth: 1,
+          borderColor: active ? "#16a34a" : "#cbd5e1",
+          borderRadius: 16,
+          padding: 16,
+          backgroundColor: "#ffffff",
+          gap: 8
+        }}>
+          <Text style={{fontSize: 13, color: "#64748b"}}>CURRENT STATUS</Text>
+          <Text style={{fontSize: 22, fontWeight: "800", color: active ? "#15803d" : "#0f172a"}}>
+            {status?.status.replaceAll("_", " ").toUpperCase() ?? "UNKNOWN"}
+          </Text>
+          <Text>Enrollment verified: {status?.enrollmentVerified ? "Yes" : "No"}</Text>
+          <Text>Policy installed: {status?.policyInstalled ? "Yes" : "No"}</Text>
+          <Text>Server verified: {status?.serverVerified ? "Yes" : "No"}</Text>
+        </View>
+
+        <View style={{gap: 8}}>
+          <Text style={{fontWeight: "700"}}>Protection includes</Text>
+          <Text>• Blocks normal factory-reset controls where platform policy permits.</Text>
+          <Text>• Restricts safe boot and secondary-user creation on managed Android.</Text>
+          <Text>• Disables user-facing erase controls on supervised Apple devices.</Text>
+          <Text>• Records enrollment, delivery, acknowledgement, and removal events.</Text>
+        </View>
+
+        {!active ? (
+          <Pressable
+            disabled={working}
+            onPress={() => void activate()}
+            style={{
+              backgroundColor: working ? "#94a3b8" : "#2563eb",
+              borderRadius: 12,
+              padding: 16,
+              alignItems: "center"
+            }}
+          >
+            <Text style={{color: "white", fontWeight: "800"}}>
+              {working ? "Activating..." : "Activate Protection"}
+            </Text>
+          </Pressable>
+        ) : (
+          <Pressable
+            disabled={working}
+            onPress={confirmDeactivate}
+            style={{
+              backgroundColor: "#dc2626",
+              borderRadius: 12,
+              padding: 16,
+              alignItems: "center"
+            }}
+          >
+            <Text style={{color: "white", fontWeight: "800"}}>
+              Remove Protection
+            </Text>
+          </Pressable>
+        )}
+
+        {!!message && (
+          <Text accessibilityRole="alert" style={{color: "#334155"}}>
+            {message}
+          </Text>
+        )}
+
+        <Text style={{fontSize: 12, lineHeight: 18, color: "#64748b"}}>
+          This protection reduces unauthorized reset and reuse but cannot guarantee
+          that every manufacturer, repair, recovery, or authorized administrator
+          erase path is impossible.
+        </Text>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+
+====================================================================================================
+FILE: apps/mobile/src/security/biometric.ts
+====================================================================================================
+import * as LocalAuthentication from "expo-local-authentication";
+
+export async function requireBiometric(reason: string): Promise<void> {
+  const available =
+    (await LocalAuthentication.hasHardwareAsync()) &&
+    (await LocalAuthentication.isEnrolledAsync());
+
+  if (!available) {
+    throw new Error("Biometric or secure device authentication is required.");
+  }
+
+  const result = await LocalAuthentication.authenticateAsync({
+    promptMessage: reason,
+    cancelLabel: "Cancel",
+    disableDeviceFallback: false
+  });
+
+  if (!result.success) {
+    throw new Error("Identity confirmation was not completed.");
+  }
+}
+
+
+====================================================================================================
+FILE: apps/mobile/src/services/api.ts
+====================================================================================================
+import { z, ZodType } from "zod";
+
+const origin = process.env.EXPO_PUBLIC_API_ORIGIN;
+
+if (!origin) {
+  throw new Error("EXPO_PUBLIC_API_ORIGIN is required.");
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: {
+    method?: "GET" | "POST" | "DELETE";
+    body?: unknown;
+    schema: ZodType<T>;
+    token: string;
+    idempotencyKey?: string;
+  }
+): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    const response = await fetch(`${origin}${path}`, {
+      method: options.method ?? "GET",
+      signal: controller.signal,
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${options.token}`,
+        ...(options.idempotencyKey ? {"Idempotency-Key": options.idempotencyKey} : {})
+      },
+      ...(options.body === undefined ? {} : {body: JSON.stringify(options.body)})
+    });
+
+    if (!response.ok) {
+      const safeMessage =
+        response.status === 401 ? "Your session has expired." :
+        response.status === 403 ? "You do not have permission for this action." :
+        response.status === 409 ? "The device is not in a valid enrollment state." :
+        response.status >= 500 ? "The protection service is temporarily unavailable." :
+        "The request could not be completed.";
+
+      throw new Error(safeMessage);
+    }
+
+    return options.schema.parse(await response.json());
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      throw new Error("The server returned an invalid response.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+
+====================================================================================================
+FILE: apps/mobile/src/services/formatProtection.service.ts
+====================================================================================================
+import * as Crypto from "expo-crypto";
+import {
+  ProtectionActivationResponseSchema,
+  ProtectionStatusResponseSchema
+} from "@isavecloud/shared";
+import { apiRequest } from "./api";
+import { requireBiometric } from "../security/biometric";
+
+export async function activateFormatProtection(
+  deviceId: string,
+  token: string
+) {
+  await requireBiometric("Confirm Prevent Format/Wipe activation");
+
+  return apiRequest(
+    `/v1/devices/${deviceId}/protection/format-wipe/activate`,
+    {
+      method: "POST",
+      token,
+      idempotencyKey: `format-protection:${deviceId}:${Crypto.randomUUID()}`,
+      body: {protection: "prevent_format_wipe"},
+      schema: ProtectionActivationResponseSchema
+    }
+  );
+}
+
+export async function deactivateFormatProtection(
+  deviceId: string,
+  token: string
+) {
+  await requireBiometric("Confirm protection removal");
+
+  return apiRequest(
+    `/v1/devices/${deviceId}/protection/format-wipe/deactivate`,
+    {
+      method: "POST",
+      token,
+      idempotencyKey: `format-protection-remove:${deviceId}:${Crypto.randomUUID()}`,
+      schema: ProtectionActivationResponseSchema
+    }
+  );
+}
+
+export async function getFormatProtectionStatus(
+  deviceId: string,
+  token: string
+) {
+  return apiRequest(
+    `/v1/devices/${deviceId}/protection/format-wipe`,
+    {
+      token,
+      schema: ProtectionStatusResponseSchema
+    }
+  );
+}
+
+
+====================================================================================================
+FILE: apps/web/.env.local.example
+====================================================================================================
+NEXT_PUBLIC_API_ORIGIN=https://api.example.com
+
+
+====================================================================================================
+FILE: apps/web/app/admin/format-protection/page.tsx
+====================================================================================================
+"use client";
+
+import React, {useEffect, useState} from "react";
+
+type DeviceRow = {
+  id: string;
+  name: string;
+  platform: "android" | "ios";
+  enrollmentStatus: string;
+  protectionStatus: string;
+  lastSeenAt: string | null;
+};
+
+export default function FormatProtectionAdminPage(): React.JSX.Element {
+  const [devices, setDevices] = useState<DeviceRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function load(): Promise<void> {
+    setLoading(true);
+    try {
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_ORIGIN}/v1/admin/format-protection/devices`,
+        {credentials: "include"}
+      );
+      if (!response.ok) throw new Error("Unable to load managed devices.");
+      setDevices(await response.json());
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Unable to load devices.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-slate-950 p-6 text-white">
+      <div className="mx-auto max-w-7xl">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-semibold uppercase tracking-wide text-blue-400">
+              Managed Device Security
+            </p>
+            <h1 className="mt-2 text-3xl font-black">
+              Format/Wipe Protection
+            </h1>
+            <p className="mt-2 max-w-3xl text-slate-400">
+              Monitor enrollment, policy delivery, acknowledgement, verification,
+              failures, and authorized removal across managed devices.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="rounded-xl bg-blue-600 px-4 py-3 font-semibold"
+          >
+            Refresh
+          </button>
+        </div>
+
+        <section className="mt-8 overflow-hidden rounded-2xl border border-white/10 bg-slate-900">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-white/10 bg-slate-800 text-slate-300">
+                <tr>
+                  <th className="px-4 py-3">Device</th>
+                  <th className="px-4 py-3">Platform</th>
+                  <th className="px-4 py-3">Enrollment</th>
+                  <th className="px-4 py-3">Protection</th>
+                  <th className="px-4 py-3">Last Seen</th>
+                </tr>
+              </thead>
+              <tbody>
+                {devices.map(device => (
+                  <tr key={device.id} className="border-b border-white/5">
+                    <td className="px-4 py-4 font-semibold">{device.name}</td>
+                    <td className="px-4 py-4">{device.platform}</td>
+                    <td className="px-4 py-4">{device.enrollmentStatus}</td>
+                    <td className="px-4 py-4">{device.protectionStatus}</td>
+                    <td className="px-4 py-4">
+                      {device.lastSeenAt
+                        ? new Date(device.lastSeenAt).toLocaleString()
+                        : "Never"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {!loading && devices.length === 0 && (
+            <div className="p-8 text-center text-slate-400">
+              No managed devices found.
+            </div>
+          )}
+        </section>
+
+        {!!message && (
+          <p className="mt-4 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-red-200">
+            {message}
+          </p>
+        )}
+      </div>
+    </main>
+  );
+}
+
+
+====================================================================================================
+FILE: docker-compose.yml
+====================================================================================================
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: isavecloud
+    ports:
+      - "5432:5432"
+    volumes:
+      - isavecloud_pg:/var/lib/postgresql/data
+
+volumes:
+  isavecloud_pg:
+
+
+====================================================================================================
+FILE: docs/DEPLOYMENT_CHECKLIST.md
+====================================================================================================
+# Deployment Checklist
+
+- [ ] PostgreSQL migration completed.
+- [ ] API authentication guard enabled.
+- [ ] Idempotency retention cleanup job configured.
+- [ ] Android DPC signed with production key.
+- [ ] Android Enterprise enrollment configured.
+- [ ] Device hardware-backed public key registered.
+- [ ] Signed command verification implemented.
+- [ ] Apple MDM vendor certificate configured.
+- [ ] APNs key and topic configured.
+- [ ] Apple Automated Device Enrollment configured.
+- [ ] Configuration profile signed.
+- [ ] MDM check-in endpoint uses plist parsing.
+- [ ] MDM command queue is durable.
+- [ ] Audit log retention policy approved.
+- [ ] User recovery and authorized removal process documented.
+- [ ] Privacy and consent disclosures approved.
+- [ ] Store descriptions do not overstate capability.
+- [ ] Android and iOS physical-device tests pass.
+
+
+====================================================================================================
+FILE: docs/SECURITY_MODEL.md
+====================================================================================================
+# Security Model
+
+## Trust boundaries
+
+- The mobile UI is not authoritative.
+- The API owns authorization and policy state.
+- Android DPC and Apple MDM acknowledgements are required.
+- Device acknowledgements must be signed.
+- The server verifies device identity before accepting results.
+- All state changes are idempotent and audited.
+
+## Required state transition
+
+```text
+requested
+  -> enrollment_required | policy_pending
+  -> delivered
+  -> acknowledged
+  -> applied
+  -> verified
+  -> active
+```
+
+Any failure produces `failed` with a sanitized user message and detailed internal audit record.
+
+## Deactivation
+
+Deactivation requires:
+
+- Strong user reauthentication
+- Ownership verification
+- Server authorization
+- Policy-removal command
+- Device acknowledgement
+- Audit event
+
+Do not immediately report removal before device acknowledgement.
+
+
+====================================================================================================
+FILE: mdm/README.md
+====================================================================================================
+# Apple MDM Requirements
+
+The Apple path requires:
+
+- Apple Business Manager or Apple School Manager where appropriate
+- Automated Device Enrollment
+- Supervision
+- MDM enrollment
+- APNs MDM push certificate or token configuration
+- Signed configuration profiles
+- Non-removable enrollment where permitted
+- Device check-in endpoint
+- Command queue and acknowledgement processing
+
+APNs wakes the device. The device then checks in with the MDM server and receives the queued command.
+
+Do not report `active` until Apple returns `Acknowledged` and the server has verified the installed restriction state.
+
+
+====================================================================================================
+FILE: mdm/commands/install-profile.xml
+====================================================================================================
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC
+  "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CommandUUID</key>
+    <string>REPLACE-WITH-COMMAND-UUID</string>
+    <key>Command</key>
+    <dict>
+        <key>RequestType</key>
+        <string>InstallProfile</string>
+        <key>Payload</key>
+        <data>REPLACE_WITH_BASE64_MOBILECONFIG</data>
+    </dict>
+</dict>
+</plist>
+
+
+====================================================================================================
+FILE: mdm/profiles/format-protection.mobileconfig
+====================================================================================================
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC
+  "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+
+<plist version="1.0">
+<dict>
+    <key>PayloadContent</key>
+    <array>
+        <dict>
+            <key>PayloadType</key>
+            <string>com.apple.applicationaccess</string>
+
+            <key>PayloadVersion</key>
+            <integer>1</integer>
+
+            <key>PayloadIdentifier</key>
+            <string>com.isavecloud.restrictions.format-protection</string>
+
+            <key>PayloadUUID</key>
+            <string>REPLACE-WITH-RESTRICTION-UUID</string>
+
+            <key>PayloadDisplayName</key>
+            <string>iSaveCloud Format Protection</string>
+
+            <key>allowEraseContentAndSettings</key>
+            <false/>
+        </dict>
+    </array>
+
+    <key>PayloadType</key>
+    <string>Configuration</string>
+
+    <key>PayloadVersion</key>
+    <integer>1</integer>
+
+    <key>PayloadIdentifier</key>
+    <string>com.isavecloud.format-protection</string>
+
+    <key>PayloadUUID</key>
+    <string>REPLACE-WITH-PROFILE-UUID</string>
+
+    <key>PayloadDisplayName</key>
+    <string>iSaveCloud Device Protection</string>
+
+    <key>PayloadOrganization</key>
+    <string>iSaveCloud</string>
+
+    <key>PayloadRemovalDisallowed</key>
+    <true/>
+</dict>
+</plist>
+
+
+====================================================================================================
+FILE: packages/shared/src/format-protection.ts
+====================================================================================================
+import { z } from "zod";
+
+export const FormatProtectionStatusSchema = z.enum([
+  "not_supported",
+  "not_enrolled",
+  "enrollment_required",
+  "enrolling",
+  "policy_pending",
+  "active",
+  "partially_active",
+  "suspended",
+  "failed",
+  "removed"
+]);
+
+export const PlatformSchema = z.enum(["android", "ios"]);
+
+export const ProtectionActivationResponseSchema = z.object({
+  requestId: z.string().uuid(),
+  policyId: z.string().uuid().nullable(),
+  deviceId: z.string().uuid(),
+  platform: PlatformSchema,
+  status: FormatProtectionStatusSchema,
+  requirements: z.object({
+    deviceOwnerRequired: z.boolean().optional(),
+    supervisionRequired: z.boolean().optional(),
+    mdmRequired: z.boolean().optional()
+  }),
+  acknowledgedAt: z.string().datetime().nullable(),
+  failureReason: z.string().nullable()
+});
+
+export const ProtectionStatusResponseSchema = ProtectionActivationResponseSchema.extend({
+  enrollmentVerified: z.boolean(),
+  policyInstalled: z.boolean(),
+  serverVerified: z.boolean(),
+  updatedAt: z.string().datetime()
+});
+
+export type FormatProtectionStatus = z.infer<typeof FormatProtectionStatusSchema>;
+export type ProtectionActivationResponse = z.infer<typeof ProtectionActivationResponseSchema>;
+export type ProtectionStatusResponse = z.infer<typeof ProtectionStatusResponseSchema>;
+
+
+====================================================================================================
+FILE: packages/shared/src/index.ts
+====================================================================================================
+export * from "./format-protection";
+

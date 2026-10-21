@@ -2,17 +2,81 @@
   "expo": {
     "name": "iSaveCloud",
     "slug": "isavecloud",
-    "version": "0.1.0",
+    "cli": {
+      "appVersionSource": "remote"
+    },
+    "version": "1.1.0",
     "orientation": "portrait",
     "scheme": "isavecloud",
     "userInterfaceStyle": "automatic",
-    "assetBundlePatterns": ["**/*"],
+    "icon": "./assets/icons/isavemob-logo.png",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
+      "icon": "./assets/icons/isavemob-logo.png",
       "supportsTablet": true,
-      "bundleIdentifier": "com.isavecloud.mobile"
+      "bundleIdentifier": "com.isavecloud.mobile",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": true,
+        "NSFaceIDUsageDescription": "Use Face ID to confirm sensitive iSaveCloud recovery and device actions.",
+        "NSLocationWhenInUseUsageDescription": "iSaveCloud uses your location to show this device on the Recovery Center map and sync recovery heartbeats.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "If you opt in, iSaveCloud can record recovery location signals while the app is in the background."
+      }
     },
     "android": {
-      "package": "com.isavecloud.mobile"
-    }
+      "package": "com.isavecloud.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icons/adaptive-foreground.png",
+        "backgroundColor": "#061122"
+      },
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "iSaveCloud uses your location to show this device on the Recovery Center map and sync recovery heartbeats.",
+          "locationAlwaysAndWhenInUsePermission": "If you opt in, iSaveCloud can record recovery location signals while the app is in the background."
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Use Face ID to confirm sensitive iSaveCloud recovery and device actions."
+        }
+      ],
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": true
+        }
+      ],
+      "expo-localization",
+      "expo-notifications",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow iSaveCloud to select private ownership proof for device registration.",
+          "cameraPermission": "Allow iSaveCloud to photograph device identifiers and ownership proof."
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "9cd19b7a-3e58-41cf-86dc-6d13b7c294fd"
+      }
+    },
+    "owner": "guardalert"
   }
 }

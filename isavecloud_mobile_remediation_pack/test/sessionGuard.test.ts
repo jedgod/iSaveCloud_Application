@@ -1,0 +1,1 @@
+import {SessionGuard} from '@/security/sessionGuard';test('locks after inactivity',()=>{const g=new SessionGuard(1000);const n=Date.now();expect(g.isLocked(n+999)).toBe(false);expect(g.isLocked(n+1001)).toBe(true)});

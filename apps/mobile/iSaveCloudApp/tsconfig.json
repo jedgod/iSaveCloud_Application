@@ -1,4 +1,1 @@
-{
-  "compilerOptions": {},
-  "extends": "expo/tsconfig.base"
-}
+{"compilerOptions":{"strict":true,"noUncheckedIndexedAccess":true,"baseUrl":".","paths":{"@isavecloud/shared-contracts":["../../../packages/shared-contracts/src/index.ts"]}},"extends":"expo/tsconfig.base","include":["src/**/*.ts","src/**/*.tsx"]}

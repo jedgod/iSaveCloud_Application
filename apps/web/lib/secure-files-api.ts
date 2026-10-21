@@ -1,41 +1,24 @@
-import {authSessionStore} from '@/lib/auth-client';
 import {
   buildLiveApiUrl,
   buildLiveEventStreamUrl,
-  getCurrentUserId,
-  getLiveAccessToken,
 } from '@/lib/live-api-client';
 import {getCurrentUser} from '@/lib/current-user';
 import {emitModuleSync} from '@/lib/module-sync-bus';
 
-function getAccessToken(): string | null {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const sessionToken = authSessionStore.read()?.accessToken;
-  if (sessionToken) {
-    return sessionToken;
-  }
-  return getLiveAccessToken();
-}
-
 function authHeaders(): Record<string, string> {
-  const token = getAccessToken();
-  const userId = getCurrentUserId();
   const user = getCurrentUser();
 
   return {
     'Content-Type': 'application/json',
-    'x-user-id': userId,
     'x-user-name': user.fullName,
     'x-user-email': user.email,
-    ...(token ? {Authorization: `Bearer ${token}`} : {}),
   };
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(buildLiveApiUrl(path), {
     cache: 'no-store',
+    credentials: 'same-origin',
     ...options,
     headers: {
       ...authHeaders(),
@@ -75,6 +58,56 @@ export async function getFileActivity() {
   return request<any[]>('/secure-files/activity');
 }
 
+export async function getFileSummary() {
+  return request<any>('/secure-files/summary');
+}
+
+export async function getFileFolders() {
+  return request<string[]>('/secure-files/folders');
+}
+
+export async function createFileFolder(name: string) {
+  const created = await request<{name: string}>('/secure-files/folders', {
+    method: 'POST',
+    body: JSON.stringify({name}),
+  });
+  emitModuleSync({
+    topic: 'files',
+    action: 'folder-created',
+    source: 'secure-files-api',
+    payload: created,
+  });
+  return created;
+}
+
+export async function requestSecureFiles(payload: {
+  recipientEmail: string;
+  message?: string;
+}) {
+  return request<{id: string; recipientEmail: string; status: string}>(
+    '/secure-files/requests',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function scanSecureFiles() {
+  const result = await request<{
+    ok: boolean;
+    scannedFiles: number;
+    threatsFound: number;
+  }>('/secure-files/scan', {method: 'POST', body: '{}'});
+  emitModuleSync({
+    topic: 'files',
+    action: 'scan-completed',
+    source: 'secure-files-api',
+    payload: result,
+  });
+  return result;
+}
+
 export async function uploadSecureFile(payload: any) {
   const created = await request<any>('/secure-files/upload', {
     method: 'POST',
@@ -91,9 +124,13 @@ export async function uploadSecureFile(payload: any) {
   return created;
 }
 
-export async function shareFile(id: string) {
+export async function shareFile(
+  id: string,
+  payload: Record<string, unknown> = {},
+) {
   const shared = await request<any>(`/secure-files/${id}/share`, {
     method: 'PATCH',
+    body: JSON.stringify(payload),
   });
 
   emitModuleSync({
@@ -139,6 +176,7 @@ export async function deleteFile(id: string) {
 export async function fetchFileContent(id: string) {
   const res = await fetch(buildLiveApiUrl(`/secure-files/${id}/content`), {
     cache: 'no-store',
+    credentials: 'same-origin',
     headers: authHeaders(),
   });
 
@@ -154,18 +192,41 @@ export async function fetchFileContent(id: string) {
 }
 
 export function subscribeFileLive(onMessage: (data: any) => void) {
-  const userId = getCurrentUserId();
-  const url = buildLiveEventStreamUrl('/secure-files/live', {userId});
-
-  const source = new EventSource(url);
-
-  source.onmessage = event => {
+  const controller = new AbortController();
+  const url = buildLiveEventStreamUrl('/secure-files/live');
+  void (async () => {
     try {
-      onMessage(JSON.parse(event.data));
+      const response = await fetch(url, {
+        headers: authHeaders(),
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) return;
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let pending = '';
+      while (!controller.signal.aborted) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, {stream: true});
+        const events = pending.split('\n\n');
+        pending = events.pop() || '';
+        events.forEach(event => {
+          const data = event
+            .split('\n')
+            .find(line => line.startsWith('data: '))
+            ?.slice(6);
+          if (!data) return;
+          try {
+            onMessage(JSON.parse(data));
+          } catch {
+            /* Keep stream alive on malformed events. */
+          }
+        });
+      }
     } catch {
-      // Keep stream alive on malformed events.
+      // Polling on the page remains the fallback when the live stream is unavailable.
     }
-  };
-
-  return () => source.close();
+  })();
+  return () => controller.abort();
 }

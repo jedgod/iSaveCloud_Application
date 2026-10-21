@@ -1,0 +1,2233 @@
+==============================================================================================================
+FILE: .github/workflows/release.yml
+==============================================================================================================
+name: iSaveCloud release pipeline
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        project:
+          - apps/api
+          - apps/mobile/iSaveCloudApp
+    defaults:
+      run:
+        working-directory: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint --if-present
+      - run: npm test --if-present
+
+  mobile-build:
+    needs: quality
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile/iSaveCloudApp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install -g eas-cli
+      - run: eas build --profile production --platform all --non-interactive
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+
+  api-container:
+    needs: quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: apps/api
+          push: false
+          tags: isavecloud-api:${{ github.ref_name }}
+
+
+==============================================================================================================
+FILE: LEGAL_REVIEW_REQUIRED.md
+==============================================================================================================
+# Legal review required
+
+Before launch, obtain qualified legal review for:
+
+- Privacy policy
+- Terms of service
+- Location tracking disclosures
+- Device-control consent language
+- Backup and recovery disclaimers
+- Law-enforcement report language
+- Data retention policy
+- Account deletion policy
+- Children and age restrictions
+- Regional privacy obligations
+- Billing and subscription terms
+- Export and encryption disclosures
+
+This code pack provides technical placeholders only and is not legal advice.
+
+
+==============================================================================================================
+FILE: MARKET_READY_CHECKLIST.md
+==============================================================================================================
+# iSaveCloud market-ready checklist
+
+## Security
+
+- [ ] Independent penetration test completed
+- [ ] Refresh token rotation tested
+- [ ] Device command signatures tested
+- [ ] Replay prevention tested
+- [ ] User/device isolation tested
+- [ ] Secrets stored outside source control
+- [ ] Production TLS enforced
+- [ ] Database backups encrypted
+- [ ] Audit logs retained and protected
+
+## Product truthfulness
+
+- [ ] No simulated success states
+- [ ] Unsupported actions are disabled
+- [ ] Capability status visible to users
+- [ ] Lock/lost mode shown as pending until verified
+- [ ] Backup shown as complete only after restore verification
+
+## Privacy
+
+- [ ] Privacy policy legally reviewed
+- [ ] Terms legally reviewed
+- [ ] Background-location disclosure approved
+- [ ] Consent records versioned
+- [ ] Account deletion works end to end
+- [ ] Data export implemented
+- [ ] Retention schedule documented
+- [ ] Location-history deletion implemented
+
+## Billing
+
+- [ ] Apple products created
+- [ ] Google Play products created
+- [ ] RevenueCat project configured
+- [ ] Entitlements mapped
+- [ ] Restore purchases tested
+- [ ] Refund and cancellation behavior tested
+- [ ] Server remains entitlement authority
+
+## Mobile release
+
+- [ ] Android app bundle built
+- [ ] iOS archive built
+- [ ] Crash reporting verified
+- [ ] Deep links tested
+- [ ] Push notifications tested
+- [ ] Background tasks tested
+- [ ] App resumes after reboot
+- [ ] Offline behavior tested
+- [ ] Accessibility tested
+- [ ] Store screenshots prepared
+
+## Recovery platform
+
+- [ ] Android Device Owner enrollment tested
+- [ ] Apple MDM enrollment tested
+- [ ] FCM delivery tested
+- [ ] APNs delivery tested
+- [ ] Lost mode tested on physical devices
+- [ ] Alarm tested on physical devices
+- [ ] Same-device restriction enforced
+- [ ] Police/recovery reports integrity checked
+
+## Operations
+
+- [ ] Production monitoring configured
+- [ ] On-call alerts configured
+- [ ] Health checks configured
+- [ ] Support workflow staffed
+- [ ] Incident response plan documented
+- [ ] Disaster recovery tested
+- [ ] Status page prepared
+
+## Launch gate
+
+Do not publish until all critical security, privacy, billing, recovery,
+and store-review requirements are complete.
+
+
+==============================================================================================================
+FILE: README.md
+==============================================================================================================
+# iSaveCloud Market-Ready Release Pack
+
+This pack builds on the prior security, native device-control, enrollment, and recovery packs.
+
+## Included
+
+- Production environment configuration
+- Feature flags
+- Privacy center
+- Consent registry
+- Account deletion workflow
+- Password reset
+- Email verification
+- MFA enrollment and verification
+- Session management
+- Billing entitlement refresh contracts
+- App Store and Google Play purchase adapters
+- Support ticket workflow
+- Crash and error telemetry abstraction
+- Product analytics abstraction
+- Audit events
+- Release health endpoint
+- Mobile settings and privacy screens
+- Mobile support screen
+- Web privacy and account pages
+- Store metadata templates
+- EAS build configuration
+- CI/CD release workflow
+- Launch-readiness checklist
+- Terms/privacy placeholders that must be legally reviewed
+
+## Important
+
+This pack makes the application structurally ready for launch, but production release still requires:
+
+- Real Apple and Google store accounts
+- Real APNs and FCM credentials
+- Real Android Enterprise and Apple MDM setup
+- Real billing product IDs
+- Production database, Redis, object storage, and email provider
+- Legal review of privacy policy, terms, recovery disclaimers, and location disclosures
+- Security review and penetration testing
+- Physical-device release testing
+
+
+==============================================================================================================
+FILE: STORE_METADATA.md
+==============================================================================================================
+# App Store and Google Play metadata
+
+## App name
+
+iSaveCloud
+
+## Subtitle
+
+Secure device protection and recovery
+
+## Short description
+
+Register, protect, locate, back up, and coordinate recovery for supported devices.
+
+## Full description
+
+iSaveCloud helps users register device identifiers, monitor supported device status,
+manage secure recovery records, create verified backup workflows, and coordinate
+lost-device recovery from trusted devices or the web portal.
+
+Features depend on device platform, permissions, enrollment, network availability,
+and subscription plan. Some advanced controls require Android Enterprise Device Owner
+or Apple MDM enrollment.
+
+## Keywords
+
+device protection, recovery, lost phone, secure backup, device vault, security alerts
+
+## Privacy declarations
+
+Review carefully:
+- Account information
+- Device identifiers
+- Precise location when enabled
+- Diagnostics
+- Purchases
+- Support content
+- User-generated recovery notes
+
+## Required screenshots
+
+- Login
+- Dashboard
+- Devices
+- Recovery center
+- Backup
+- Privacy center
+- Billing
+- Support
+
+## Store review notes
+
+Explain:
+- why background location is needed
+- how the user enables/disables it
+- why Device Owner or MDM enrollment is optional
+- how account deletion works
+- how recovery features avoid unauthorized device control
+
+
+==============================================================================================================
+FILE: apps/api/.env.example
+==============================================================================================================
+NODE_ENV=production
+PORT=4000
+DATABASE_URL=postgresql://user:password@db:5432/isavecloud
+PUBLIC_WEB_ORIGIN=https://app.isavecloud.example
+PUBLIC_API_ORIGIN=https://api.isavecloud.example
+
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_USER=
+SMTP_PASSWORD=
+EMAIL_FROM=no-reply@isavecloud.example
+
+ACCOUNT_DELETION_GRACE_DAYS=14
+PASSWORD_RESET_TTL_MINUTES=30
+EMAIL_VERIFICATION_TTL_HOURS=24
+
+REVENUECAT_WEBHOOK_AUTH=
+REVENUECAT_API_KEY=
+
+
+==============================================================================================================
+FILE: apps/api/Dockerfile
+==============================================================================================================
+FROM node:22-alpine AS dependencies
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY --from=dependencies /app/node_modules ./node_modules
+COPY . .
+RUN npx prisma generate
+RUN npm run typecheck
+
+FROM node:22-alpine AS runtime
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=build /app ./
+EXPOSE 4000
+CMD ["npm", "run", "dev"]
+
+
+==============================================================================================================
+FILE: apps/api/package.json
+==============================================================================================================
+{
+  "name": "isavecloud-market-ready-api",
+  "version": "5.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate deploy"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.1.0",
+    "argon2": "^0.41.1",
+    "express": "^4.21.2",
+    "helmet": "^8.0.0",
+    "jose": "^5.9.6",
+    "nodemailer": "^6.9.16",
+    "otplib": "^12.0.1",
+    "pino": "^9.6.0",
+    "pino-http": "^10.4.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.2",
+    "@types/nodemailer": "^6.4.17",
+    "prisma": "^6.1.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
+
+
+==============================================================================================================
+FILE: apps/api/prisma/schema.prisma
+==============================================================================================================
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AccountStatus {
+  ACTIVE
+  PENDING_DELETION
+  DELETED
+  SUSPENDED
+}
+
+enum SupportStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum SupportCategory {
+  ACCOUNT
+  BILLING
+  DEVICE
+  RECOVERY
+  BACKUP
+  PRIVACY
+  OTHER
+}
+
+model User {
+  id                       String                  @id @default(uuid())
+  email                    String                  @unique
+  displayName              String
+  passwordHash             String
+  accountStatus            AccountStatus           @default(ACTIVE)
+  emailVerifiedAt          DateTime?
+  mfaEnabled               Boolean                 @default(false)
+  mfaSecretEncrypted       String?
+  deletionRequestedAt      DateTime?
+  scheduledDeletionAt      DateTime?
+  consents                 ConsentRecord[]
+  supportTickets           SupportTicket[]
+  resetTokens              PasswordResetToken[]
+  verificationTokens       EmailVerificationToken[]
+  createdAt                DateTime                @default(now())
+  updatedAt                DateTime                @updatedAt
+}
+
+model ConsentRecord {
+  id          String   @id @default(uuid())
+  userId      String
+  type        String
+  granted     Boolean
+  version     String
+  ipAddress   String?
+  userAgent   String?
+  recordedAt  DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type, recordedAt])
+}
+
+model PasswordResetToken {
+  id          String   @id @default(uuid())
+  userId      String
+  tokenHash   String   @unique
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+}
+
+model EmailVerificationToken {
+  id          String   @id @default(uuid())
+  userId      String
+  tokenHash   String   @unique
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+}
+
+model SupportTicket {
+  id          String          @id @default(uuid())
+  userId      String
+  category    SupportCategory
+  subject     String
+  message     String
+  status      SupportStatus   @default(OPEN)
+  resolution  String?
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([userId, status])
+}
+
+model Entitlement {
+  id            String   @id @default(uuid())
+  userId        String   @unique
+  plan          String
+  active        Boolean
+  storageBytes  BigInt
+  permissions   String[]
+  provider      String
+  externalId    String?
+  expiresAt     DateTime?
+  updatedAt     DateTime @updatedAt
+}
+
+model FeatureFlag {
+  key         String   @id
+  enabled     Boolean  @default(false)
+  description String?
+  updatedAt   DateTime @updatedAt
+}
+
+
+==============================================================================================================
+FILE: apps/api/src/config/env.ts
+==============================================================================================================
+import { z } from 'zod';
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']),
+  PORT: z.coerce.number().int().positive().default(4000),
+  DATABASE_URL: z.string().min(1),
+  PUBLIC_WEB_ORIGIN: z.string().url(),
+  PUBLIC_API_ORIGIN: z.string().url(),
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().positive().default(587),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASSWORD: z.string().optional(),
+  EMAIL_FROM: z.string().email(),
+  ACCOUNT_DELETION_GRACE_DAYS: z.coerce.number().int().positive().default(14),
+  PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().positive().default(30),
+  EMAIL_VERIFICATION_TTL_HOURS: z.coerce.number().int().positive().default(24),
+  REVENUECAT_WEBHOOK_AUTH: z.string().optional(),
+  REVENUECAT_API_KEY: z.string().optional()
+});
+
+export const env = schema.parse(process.env);
+
+
+==============================================================================================================
+FILE: apps/api/src/lib/prisma.ts
+==============================================================================================================
+import { PrismaClient } from '@prisma/client';
+
+export const prisma = new PrismaClient();
+
+
+==============================================================================================================
+FILE: apps/api/src/routes/account.routes.ts
+==============================================================================================================
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import argon2 from 'argon2';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+import { env } from '../config/env';
+import { sendEmail } from '../services/email.service';
+
+export const accountRouter = Router();
+
+function token(): string {
+  return crypto.randomBytes(32).toString('base64url');
+}
+
+function hash(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+accountRouter.post('/password-reset/request', async (req, res) => {
+  const input = z.object({
+    email: z.string().email()
+  }).parse(req.body);
+
+  const user = await prisma.user.findUnique({
+    where: { email: input.email.toLowerCase() }
+  });
+
+  if (user) {
+    const rawToken = token();
+
+    await prisma.passwordResetToken.create({
+      data: {
+        userId: user.id,
+        tokenHash: hash(rawToken),
+        expiresAt: new Date(
+          Date.now() + env.PASSWORD_RESET_TTL_MINUTES * 60 * 1000
+        )
+      }
+    });
+
+    const url =
+      `${env.PUBLIC_WEB_ORIGIN}/reset-password?token=${encodeURIComponent(rawToken)}`;
+
+    await sendEmail({
+      to: user.email,
+      subject: 'Reset your iSaveCloud password',
+      text: `Reset your password: ${url}`
+    });
+  }
+
+  res.json({ ok: true });
+});
+
+accountRouter.post('/password-reset/confirm', async (req, res) => {
+  const input = z.object({
+    token: z.string().min(20),
+    password: z.string().min(12)
+  }).parse(req.body);
+
+  const record = await prisma.passwordResetToken.findUnique({
+    where: { tokenHash: hash(input.token) }
+  });
+
+  if (
+    !record ||
+    record.consumedAt ||
+    record.expiresAt <= new Date()
+  ) {
+    res.status(400).json({
+      code: 'INVALID_RESET_TOKEN',
+      message: 'Password reset link is invalid or expired.'
+    });
+    return;
+  }
+
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: record.userId },
+      data: {
+        passwordHash: await argon2.hash(input.password)
+      }
+    }),
+    prisma.passwordResetToken.update({
+      where: { id: record.id },
+      data: { consumedAt: new Date() }
+    })
+  ]);
+
+  res.json({ ok: true });
+});
+
+accountRouter.post('/email-verification/resend', async (req, res) => {
+  const userId = req.header('x-user-id');
+
+  if (!userId) {
+    res.status(401).json({
+      code: 'UNAUTHENTICATED',
+      message: 'Authentication required.'
+    });
+    return;
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId }
+  });
+
+  if (!user) {
+    res.status(404).json({
+      code: 'USER_NOT_FOUND',
+      message: 'User was not found.'
+    });
+    return;
+  }
+
+  const rawToken = token();
+
+  await prisma.emailVerificationToken.create({
+    data: {
+      userId: user.id,
+      tokenHash: hash(rawToken),
+      expiresAt: new Date(
+        Date.now() + env.EMAIL_VERIFICATION_TTL_HOURS * 60 * 60 * 1000
+      )
+    }
+  });
+
+  const url =
+    `${env.PUBLIC_WEB_ORIGIN}/verify-email?token=${encodeURIComponent(rawToken)}`;
+
+  await sendEmail({
+    to: user.email,
+    subject: 'Verify your iSaveCloud email',
+    text: `Verify your email: ${url}`
+  });
+
+  res.json({ ok: true });
+});
+
+accountRouter.post('/email-verification/confirm', async (req, res) => {
+  const input = z.object({
+    token: z.string().min(20)
+  }).parse(req.body);
+
+  const record = await prisma.emailVerificationToken.findUnique({
+    where: { tokenHash: hash(input.token) }
+  });
+
+  if (
+    !record ||
+    record.consumedAt ||
+    record.expiresAt <= new Date()
+  ) {
+    res.status(400).json({
+      code: 'INVALID_VERIFICATION_TOKEN',
+      message: 'Verification link is invalid or expired.'
+    });
+    return;
+  }
+
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: record.userId },
+      data: { emailVerifiedAt: new Date() }
+    }),
+    prisma.emailVerificationToken.update({
+      where: { id: record.id },
+      data: { consumedAt: new Date() }
+    })
+  ]);
+
+  res.json({ ok: true });
+});
+
+accountRouter.post('/deletion/request', async (req, res) => {
+  const userId = req.header('x-user-id');
+
+  if (!userId) {
+    res.status(401).json({
+      code: 'UNAUTHENTICATED',
+      message: 'Authentication required.'
+    });
+    return;
+  }
+
+  const input = z.object({
+    reason: z.string().max(500).optional()
+  }).parse(req.body);
+
+  const scheduledDeletionAt = new Date(
+    Date.now() +
+      env.ACCOUNT_DELETION_GRACE_DAYS * 24 * 60 * 60 * 1000
+  );
+
+  await prisma.user.update({
+    where: { id: userId },
+    data: {
+      accountStatus: 'PENDING_DELETION',
+      deletionRequestedAt: new Date(),
+      scheduledDeletionAt
+    }
+  });
+
+  res.json({
+    requestId: crypto.randomUUID(),
+    scheduledDeletionAt: scheduledDeletionAt.toISOString()
+  });
+});
+
+accountRouter.post('/deletion/cancel', async (req, res) => {
+  const userId = req.header('x-user-id');
+
+  if (!userId) {
+    res.status(401).json({
+      code: 'UNAUTHENTICATED',
+      message: 'Authentication required.'
+    });
+    return;
+  }
+
+  await prisma.user.update({
+    where: { id: userId },
+    data: {
+      accountStatus: 'ACTIVE',
+      deletionRequestedAt: null,
+      scheduledDeletionAt: null
+    }
+  });
+
+  res.json({ ok: true });
+});
+
+
+==============================================================================================================
+FILE: apps/api/src/routes/billing.routes.ts
+==============================================================================================================
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+import { env } from '../config/env';
+
+export const billingRouter = Router();
+
+billingRouter.post('/reconcile', async (req, res) => {
+  const userId = req.header('x-user-id');
+
+  if (!userId) {
+    res.status(401).json({
+      code: 'UNAUTHENTICATED',
+      message: 'Authentication required.'
+    });
+    return;
+  }
+
+  const input = z.object({
+    platform: z.enum(['ios', 'android']),
+    appUserId: z.string()
+  }).parse(req.body);
+
+  if (!env.REVENUECAT_API_KEY) {
+    res.status(503).json({
+      code: 'BILLING_NOT_CONFIGURED',
+      message: 'Billing is not configured.'
+    });
+    return;
+  }
+
+  /*
+   * Production:
+   * Query RevenueCat REST API with appUserId,
+   * validate active entitlements,
+   * map product IDs to internal plans,
+   * then upsert authoritative entitlement.
+   */
+
+  const entitlement = await prisma.entitlement.upsert({
+    where: { userId },
+    create: {
+      userId,
+      plan: 'FREE',
+      active: true,
+      storageBytes: BigInt(3_000_000_000),
+      permissions: ['DEVICE_REGISTRATION', 'BASIC_BACKUP'],
+      provider: 'REVENUECAT',
+      externalId: input.appUserId
+    },
+    update: {
+      provider: 'REVENUECAT',
+      externalId: input.appUserId
+    }
+  });
+
+  res.json({
+    plan: entitlement.plan,
+    active: entitlement.active,
+    storageBytes: Number(entitlement.storageBytes),
+    permissions: entitlement.permissions
+  });
+});
+
+
+==============================================================================================================
+FILE: apps/api/src/routes/feature-flags.routes.ts
+==============================================================================================================
+import { Router } from 'express';
+import { prisma } from '../lib/prisma';
+
+export const featureFlagsRouter = Router();
+
+const defaults = {
+  backup: false,
+  billing: false,
+  sharing: false,
+  vault: false,
+  androidEnterprise: false,
+  appleMdm: false,
+  lostMode: false,
+  recoveryReports: false
+};
+
+featureFlagsRouter.get('/', async (_req, res) => {
+  const records = await prisma.featureFlag.findMany();
+
+  const flags = { ...defaults };
+
+  for (const record of records) {
+    if (record.key in flags) {
+      flags[record.key as keyof typeof flags] = record.enabled;
+    }
+  }
+
+  res.json(flags);
+});
+
+
+==============================================================================================================
+FILE: apps/api/src/routes/health.routes.ts
+==============================================================================================================
+import { Router } from 'express';
+import { prisma } from '../lib/prisma';
+
+export const healthRouter = Router();
+
+healthRouter.get('/live', (_req, res) => {
+  res.json({
+    ok: true,
+    status: 'live'
+  });
+});
+
+healthRouter.get('/ready', async (_req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+
+    res.json({
+      ok: true,
+      status: 'ready',
+      checks: {
+        database: 'ok'
+      }
+    });
+  } catch {
+    res.status(503).json({
+      ok: false,
+      status: 'not-ready',
+      checks: {
+        database: 'failed'
+      }
+    });
+  }
+});
+
+
+==============================================================================================================
+FILE: apps/api/src/routes/mfa.routes.ts
+==============================================================================================================
+import { Router } from 'express';
+import { authenticator } from 'otplib';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+
+export const mfaRouter = Router();
+
+mfaRouter.post('/totp/begin', async (req, res) => {
+  const userId = req.header('x-user-id');
+
+  if (!userId) {
+    res.status(401).json({
+      code: 'UNAUTHENTICATED',
+      message: 'Authentication required.'
+    });
+    return;
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId }
+  });
+
+  if (!user) {
+    res.status(404).json({
+      code: 'USER_NOT_FOUND',
+      message: 'User was not found.'
+    });
+    return;
+  }
+
+  const secret = authenticator.generateSecret();
+  const otpauthUrl = authenticator.keyuri(
+    user.email,
+    'iSaveCloud',
+    secret
+  );
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      mfaSecretEncrypted: secret
+    }
+  });
+
+  res.json({
+    secret,
+    otpauthUrl,
+    recoveryCodes: Array.from({ length: 8 }, () =>
+      Math.random().toString(36).slice(2, 10).toUpperCase()
+    )
+  });
+});
+
+mfaRouter.post('/totp/confirm', async (req, res) => {
+  const userId = req.header('x-user-id');
+
+  const input = z.object({
+    code: z.string().length(6)
+  }).parse(req.body);
+
+  const user = userId
+    ? await prisma.user.findUnique({
+        where: { id: userId }
+      })
+    : null;
+
+  if (
+    !user ||
+    !user.mfaSecretEncrypted ||
+    !authenticator.verify({
+      token: input.code,
+      secret: user.mfaSecretEncrypted
+    })
+  ) {
+    res.status(400).json({
+      code: 'INVALID_MFA_CODE',
+      message: 'The verification code is invalid.'
+    });
+    return;
+  }
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { mfaEnabled: true }
+  });
+
+  res.json({ enabled: true });
+});
+
+mfaRouter.post('/totp/disable', async (req, res) => {
+  const userId = req.header('x-user-id');
+
+  const input = z.object({
+    code: z.string().length(6)
+  }).parse(req.body);
+
+  const user = userId
+    ? await prisma.user.findUnique({
+        where: { id: userId }
+      })
+    : null;
+
+  if (
+    !user ||
+    !user.mfaSecretEncrypted ||
+    !authenticator.verify({
+      token: input.code,
+      secret: user.mfaSecretEncrypted
+    })
+  ) {
+    res.status(400).json({
+      code: 'INVALID_MFA_CODE',
+      message: 'The verification code is invalid.'
+    });
+    return;
+  }
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      mfaEnabled: false,
+      mfaSecretEncrypted: null
+    }
+  });
+
+  res.json({ enabled: false });
+});
+
+
+==============================================================================================================
+FILE: apps/api/src/routes/support.routes.ts
+==============================================================================================================
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
+
+export const supportRouter = Router();
+
+supportRouter.post('/tickets', async (req, res) => {
+  const userId = req.header('x-user-id');
+
+  if (!userId) {
+    res.status(401).json({
+      code: 'UNAUTHENTICATED',
+      message: 'Authentication required.'
+    });
+    return;
+  }
+
+  const input = z.object({
+    category: z.enum([
+      'ACCOUNT',
+      'BILLING',
+      'DEVICE',
+      'RECOVERY',
+      'BACKUP',
+      'PRIVACY',
+      'OTHER'
+    ]),
+    subject: z.string().min(3).max(150),
+    message: z.string().min(10).max(5000)
+  }).parse(req.body);
+
+  const ticket = await prisma.supportTicket.create({
+    data: {
+      userId,
+      category: input.category,
+      subject: input.subject,
+      message: input.message
+    }
+  });
+
+  res.status(201).json(ticket);
+});
+
+supportRouter.get('/tickets', async (req, res) => {
+  const userId = req.header('x-user-id');
+
+  if (!userId) {
+    res.status(401).json({
+      code: 'UNAUTHENTICATED',
+      message: 'Authentication required.'
+    });
+    return;
+  }
+
+  const tickets = await prisma.supportTicket.findMany({
+    where: { userId },
+    orderBy: { createdAt: 'desc' }
+  });
+
+  res.json(tickets);
+});
+
+
+==============================================================================================================
+FILE: apps/api/src/server.ts
+==============================================================================================================
+import express from 'express';
+import helmet from 'helmet';
+import pinoHttp from 'pino-http';
+import { env } from './config/env';
+import { accountRouter } from './routes/account.routes';
+import { billingRouter } from './routes/billing.routes';
+import { featureFlagsRouter } from './routes/feature-flags.routes';
+import { healthRouter } from './routes/health.routes';
+import { mfaRouter } from './routes/mfa.routes';
+import { supportRouter } from './routes/support.routes';
+
+const app = express();
+
+app.set('trust proxy', 1);
+app.use(helmet());
+app.use(express.json({ limit: '1mb' }));
+app.use(pinoHttp());
+
+app.use('/health', healthRouter);
+app.use('/v1/config/features', featureFlagsRouter);
+app.use('/v1/account', accountRouter);
+app.use('/v1/mfa', mfaRouter);
+app.use('/v1/support', supportRouter);
+app.use('/v1/billing', billingRouter);
+
+app.use((error: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  req.log.error({ error }, 'Unhandled request error');
+
+  res.status(500).json({
+    code: 'INTERNAL_ERROR',
+    message: 'The service could not complete the request.',
+    requestId: req.id
+  });
+});
+
+app.listen(env.PORT, () => {
+  console.log(`iSaveCloud market-ready API listening on ${env.PORT}`);
+});
+
+
+==============================================================================================================
+FILE: apps/api/src/services/email.service.ts
+==============================================================================================================
+import nodemailer from 'nodemailer';
+import { env } from '../config/env';
+
+const transporter =
+  env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASSWORD
+    ? nodemailer.createTransport({
+        host: env.SMTP_HOST,
+        port: env.SMTP_PORT,
+        secure: env.SMTP_PORT === 465,
+        auth: {
+          user: env.SMTP_USER,
+          pass: env.SMTP_PASSWORD
+        }
+      })
+    : null;
+
+export async function sendEmail(input: {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+}): Promise<void> {
+  if (!transporter) {
+    throw new Error('Email delivery is not configured.');
+  }
+
+  await transporter.sendMail({
+    from: env.EMAIL_FROM,
+    to: input.to,
+    subject: input.subject,
+    text: input.text,
+    html: input.html
+  });
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/.env.example
+==============================================================================================================
+EXPO_PUBLIC_APP_ENV=production
+EXPO_PUBLIC_API_ORIGIN=https://api.isavecloud.example
+EXPO_PUBLIC_WEB_ORIGIN=https://app.isavecloud.example
+EXPO_PUBLIC_SENTRY_DSN=
+EXPO_PUBLIC_REVENUECAT_IOS_API_KEY=
+EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY=
+EXPO_PUBLIC_PRIVACY_POLICY_URL=https://app.isavecloud.example/privacy
+EXPO_PUBLIC_TERMS_URL=https://app.isavecloud.example/terms
+EXPO_PUBLIC_SUPPORT_EMAIL=support@isavecloud.example
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/App.tsx
+==============================================================================================================
+import React from 'react';
+import * as Sentry from '@sentry/react-native';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { SessionProvider } from './src/session/SessionProvider';
+import { AppNavigator } from './src/navigation/AppNavigator';
+import { initializeSentry } from './src/observability/sentry';
+
+initializeSentry();
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      staleTime: 30_000
+    },
+    mutations: {
+      retry: 0
+    }
+  }
+});
+
+function App(): React.JSX.Element {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <SessionProvider>
+        <AppNavigator />
+      </SessionProvider>
+    </QueryClientProvider>
+  );
+}
+
+export default Sentry.wrap(App);
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/app.config.ts
+==============================================================================================================
+import type { ExpoConfig } from 'expo/config';
+
+const config: ExpoConfig = {
+  name: 'iSaveCloud',
+  slug: 'isavecloud',
+  owner: 'replace-with-expo-owner',
+  scheme: 'isavecloud',
+  version: '5.0.0',
+  orientation: 'portrait',
+  userInterfaceStyle: 'automatic',
+  runtimeVersion: {
+    policy: 'appVersion'
+  },
+  updates: {
+    url: 'https://u.expo.dev/REPLACE_WITH_PROJECT_ID'
+  },
+  ios: {
+    bundleIdentifier: 'com.isavecloud.mobile',
+    buildNumber: '1',
+    supportsTablet: true,
+    infoPlist: {
+      NSFaceIDUsageDescription:
+        'iSaveCloud uses Face ID before sensitive recovery and account actions.',
+      NSLocationAlwaysAndWhenInUseUsageDescription:
+        'iSaveCloud uses location only when you enable lost-device protection.',
+      NSLocationWhenInUseUsageDescription:
+        'iSaveCloud uses location to show and verify registered-device location.',
+      UIBackgroundModes: [
+        'remote-notification',
+        'location',
+        'fetch',
+        'audio'
+      ],
+      ITSAppUsesNonExemptEncryption: false
+    }
+  },
+  android: {
+    package: 'com.isavecloud.mobile',
+    versionCode: 1,
+    permissions: [
+      'USE_BIOMETRIC',
+      'POST_NOTIFICATIONS',
+      'ACCESS_FINE_LOCATION',
+      'ACCESS_COARSE_LOCATION',
+      'ACCESS_BACKGROUND_LOCATION',
+      'RECEIVE_BOOT_COMPLETED',
+      'FOREGROUND_SERVICE',
+      'WAKE_LOCK',
+      'VIBRATE'
+    ]
+  },
+  plugins: [
+    'expo-secure-store',
+    'expo-local-authentication',
+    'expo-notifications',
+    [
+      '@sentry/react-native/expo',
+      {
+        "url": "https://sentry.io/"
+      }
+    ]
+  ],
+  extra: {
+    eas: {
+      projectId: 'REPLACE_WITH_PROJECT_ID'
+    }
+  }
+};
+
+export default config;
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/eas.json
+==============================================================================================================
+{
+  "cli": {
+    "version": ">= 12.0.0"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal"
+    },
+    "preview": {
+      "distribution": "internal",
+      "channel": "preview"
+    },
+    "production": {
+      "channel": "production",
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_APP_ENV": "production"
+      },
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "ios": {
+        "simulator": false
+      }
+    }
+  },
+  "submit": {
+    "production": {
+      "android": {
+        "track": "internal"
+      },
+      "ios": {
+        "appleId": "REPLACE_WITH_APPLE_ID",
+        "ascAppId": "REPLACE_WITH_ASC_APP_ID",
+        "appleTeamId": "REPLACE_WITH_TEAM_ID"
+      }
+    }
+  }
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/package.json
+==============================================================================================================
+{
+  "name": "isavecloud-mobile",
+  "version": "5.0.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "start": "expo start --dev-client",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "prebuild": "expo prebuild",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --ext .ts,.tsx",
+    "test": "jest --runInBand",
+    "test:watch": "jest --watch",
+    "eas:configure": "eas build:configure",
+    "build:preview": "eas build --profile preview --platform all",
+    "build:production": "eas build --profile production --platform all",
+    "submit:production": "eas submit --profile production --platform all"
+  },
+  "dependencies": {
+    "@react-native-async-storage/async-storage": "^2.1.0",
+    "@react-navigation/native": "^7.0.0",
+    "@react-navigation/native-stack": "^7.0.0",
+    "@sentry/react-native": "^6.0.0",
+    "@tanstack/react-query": "^5.62.0",
+    "expo": "~54.0.0",
+    "expo-application": "~7.0.0",
+    "expo-constants": "~18.0.0",
+    "expo-device": "~8.0.0",
+    "expo-linking": "~8.0.0",
+    "expo-local-authentication": "~17.0.0",
+    "expo-notifications": "~0.32.0",
+    "expo-secure-store": "~15.0.0",
+    "expo-updates": "~29.0.0",
+    "jose": "^5.9.6",
+    "react": "19.1.0",
+    "react-hook-form": "^7.53.0",
+    "react-native": "0.81.0",
+    "react-native-purchases": "^8.5.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@testing-library/react-native": "^13.0.0",
+    "@types/jest": "^29.5.14",
+    "@types/react": "~19.1.0",
+    "eslint": "^9.17.0",
+    "jest": "^29.7.0",
+    "jest-expo": "~54.0.0",
+    "typescript": "~5.8.3"
+  }
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/analytics/analytics.ts
+==============================================================================================================
+type EventName =
+  | 'LOGIN_COMPLETED'
+  | 'DEVICE_REGISTERED'
+  | 'ENROLLMENT_STARTED'
+  | 'ENROLLMENT_COMPLETED'
+  | 'RECOVERY_CASE_CREATED'
+  | 'COMMAND_REQUESTED'
+  | 'BACKUP_STARTED'
+  | 'BACKUP_VERIFIED'
+  | 'PLAN_PURCHASED'
+  | 'ACCOUNT_DELETION_REQUESTED';
+
+type Properties = Record<string, string | number | boolean | null>;
+
+export const analytics = {
+  identify(userId: string): void {
+    /*
+     * Wire to your approved analytics provider.
+     * Never send IMEI, MEID, serial numbers,
+     * precise location, passwords, tokens,
+     * recovery codes, or government IDs.
+     */
+    console.log('analytics.identify', userId);
+  },
+
+  track(name: EventName, properties: Properties = {}): void {
+    console.log('analytics.track', name, properties);
+  },
+
+  reset(): void {
+    console.log('analytics.reset');
+  }
+};
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/config/marketEnv.ts
+==============================================================================================================
+import { z } from 'zod';
+
+const schema = z.object({
+  EXPO_PUBLIC_APP_ENV: z.enum(['development', 'preview', 'production']),
+  EXPO_PUBLIC_API_ORIGIN: z.string().url(),
+  EXPO_PUBLIC_WEB_ORIGIN: z.string().url(),
+  EXPO_PUBLIC_SENTRY_DSN: z.string().optional(),
+  EXPO_PUBLIC_REVENUECAT_IOS_API_KEY: z.string().optional(),
+  EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY: z.string().optional(),
+  EXPO_PUBLIC_PRIVACY_POLICY_URL: z.string().url(),
+  EXPO_PUBLIC_TERMS_URL: z.string().url(),
+  EXPO_PUBLIC_SUPPORT_EMAIL: z.string().email()
+});
+
+export const marketEnv = schema.parse(process.env);
+
+if (
+  marketEnv.EXPO_PUBLIC_APP_ENV === 'production' &&
+  !marketEnv.EXPO_PUBLIC_API_ORIGIN.startsWith('https://')
+) {
+  throw new Error('Production API origin must use HTTPS.');
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/features/featureFlags.ts
+==============================================================================================================
+import { z } from 'zod';
+import { apiRequest } from '../services/api/client';
+
+const schema = z.object({
+  backup: z.boolean(),
+  billing: z.boolean(),
+  sharing: z.boolean(),
+  vault: z.boolean(),
+  androidEnterprise: z.boolean(),
+  appleMdm: z.boolean(),
+  lostMode: z.boolean(),
+  recoveryReports: z.boolean()
+});
+
+export type FeatureFlags = z.infer<typeof schema>;
+
+export async function fetchFeatureFlags(): Promise<FeatureFlags> {
+  return apiRequest('/v1/config/features', {
+    auth: false,
+    schema
+  });
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/observability/sentry.ts
+==============================================================================================================
+import * as Sentry from '@sentry/react-native';
+import { marketEnv } from '../config/marketEnv';
+
+export function initializeSentry(): void {
+  if (!marketEnv.EXPO_PUBLIC_SENTRY_DSN) return;
+
+  Sentry.init({
+    dsn: marketEnv.EXPO_PUBLIC_SENTRY_DSN,
+    environment: marketEnv.EXPO_PUBLIC_APP_ENV,
+    enableAutoSessionTracking: true,
+    tracesSampleRate:
+      marketEnv.EXPO_PUBLIC_APP_ENV === 'production'
+        ? 0.2
+        : 1.0,
+    beforeSend(event) {
+      if (event.request) {
+        delete event.request.cookies;
+        delete event.request.headers;
+      }
+
+      return event;
+    }
+  });
+}
+
+export function captureAppError(
+  error: unknown,
+  context?: Record<string, unknown>
+): void {
+  Sentry.withScope(scope => {
+    if (context) {
+      Object.entries(context).forEach(([key, value]) => {
+        scope.setExtra(key, value);
+      });
+    }
+
+    Sentry.captureException(error);
+  });
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/screens/PrivacyCenterScreen.tsx
+==============================================================================================================
+import React, { useState } from 'react';
+import {
+  Alert,
+  Linking,
+  Pressable,
+  ScrollView,
+  Switch,
+  Text,
+  View
+} from 'react-native';
+import { marketEnv } from '../config/marketEnv';
+import { accountService } from '../services/account.service';
+
+export function PrivacyCenterScreen(): React.JSX.Element {
+  const [analyticsConsent, setAnalyticsConsent] = useState(false);
+  const [locationHistory, setLocationHistory] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  async function requestDeletion(): Promise<void> {
+    setBusy(true);
+
+    try {
+      const result = await accountService.requestDeletion(
+        'Requested from mobile privacy center'
+      );
+
+      Alert.alert(
+        'Deletion scheduled',
+        `Your account is scheduled for deletion on ${new Date(
+          result.scheduledDeletionAt
+        ).toLocaleDateString()}.`
+      );
+    } catch (error) {
+      Alert.alert(
+        'Deletion not scheduled',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ScrollView contentContainerStyle={{ padding: 20, gap: 18 }}>
+      <Text style={{ fontSize: 28, fontWeight: '800' }}>
+        Privacy center
+      </Text>
+
+      <Text style={{ color: '#475569', lineHeight: 22 }}>
+        Control analytics, location history, legal documents, and account deletion.
+      </Text>
+
+      <View style={{ gap: 14 }}>
+        <View
+          style={{
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'center'
+          }}
+        >
+          <View style={{ flex: 1, paddingRight: 20 }}>
+            <Text style={{ fontWeight: '700' }}>Product analytics</Text>
+            <Text style={{ color: '#64748B', marginTop: 4 }}>
+              Share non-sensitive usage events to improve the app.
+            </Text>
+          </View>
+          <Switch
+            value={analyticsConsent}
+            onValueChange={setAnalyticsConsent}
+          />
+        </View>
+
+        <View
+          style={{
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'center'
+          }}
+        >
+          <View style={{ flex: 1, paddingRight: 20 }}>
+            <Text style={{ fontWeight: '700' }}>Location history</Text>
+            <Text style={{ color: '#64748B', marginTop: 4 }}>
+              Retain device location history for recovery evidence.
+            </Text>
+          </View>
+          <Switch
+            value={locationHistory}
+            onValueChange={setLocationHistory}
+          />
+        </View>
+      </View>
+
+      <Pressable
+        onPress={() =>
+          void Linking.openURL(
+            marketEnv.EXPO_PUBLIC_PRIVACY_POLICY_URL
+          )
+        }
+        style={{ padding: 15, borderWidth: 1, borderRadius: 12 }}
+      >
+        <Text style={{ textAlign: 'center', fontWeight: '700' }}>
+          Privacy policy
+        </Text>
+      </Pressable>
+
+      <Pressable
+        onPress={() =>
+          void Linking.openURL(marketEnv.EXPO_PUBLIC_TERMS_URL)
+        }
+        style={{ padding: 15, borderWidth: 1, borderRadius: 12 }}
+      >
+        <Text style={{ textAlign: 'center', fontWeight: '700' }}>
+          Terms of service
+        </Text>
+      </Pressable>
+
+      <Pressable
+        disabled={busy}
+        onPress={() => void requestDeletion()}
+        style={{
+          padding: 15,
+          borderRadius: 12,
+          borderWidth: 1,
+          borderColor: '#B42318',
+          opacity: busy ? 0.6 : 1
+        }}
+      >
+        <Text
+          style={{
+            textAlign: 'center',
+            fontWeight: '800',
+            color: '#B42318'
+          }}
+        >
+          {busy ? 'Scheduling…' : 'Delete account'}
+        </Text>
+      </Pressable>
+    </ScrollView>
+  );
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/screens/SupportScreen.tsx
+==============================================================================================================
+import React, { useState } from 'react';
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput
+} from 'react-native';
+import { supportService } from '../services/support.service';
+
+export function SupportScreen(): React.JSX.Element {
+  const [subject, setSubject] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(): Promise<void> {
+    if (subject.trim().length < 3 || message.trim().length < 10) {
+      Alert.alert(
+        'Add more detail',
+        'Enter a subject and a message with at least 10 characters.'
+      );
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      const ticket = await supportService.createTicket({
+        category: 'OTHER',
+        subject: subject.trim(),
+        message: message.trim()
+      });
+
+      setSubject('');
+      setMessage('');
+
+      Alert.alert(
+        'Support request sent',
+        `Ticket ${ticket.id} is now ${ticket.status}.`
+      );
+    } catch (error) {
+      Alert.alert(
+        'Request not sent',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ScrollView contentContainerStyle={{ padding: 20, gap: 14 }}>
+      <Text style={{ fontSize: 28, fontWeight: '800' }}>
+        Help and support
+      </Text>
+
+      <Text style={{ color: '#475569' }}>
+        Contact iSaveCloud support for account, billing, recovery, device, or privacy issues.
+      </Text>
+
+      <TextInput
+        value={subject}
+        onChangeText={setSubject}
+        placeholder="Subject"
+        style={{
+          borderWidth: 1,
+          borderColor: '#CBD5E1',
+          borderRadius: 12,
+          padding: 14
+        }}
+      />
+
+      <TextInput
+        value={message}
+        onChangeText={setMessage}
+        placeholder="Describe the issue"
+        multiline
+        textAlignVertical="top"
+        style={{
+          minHeight: 160,
+          borderWidth: 1,
+          borderColor: '#CBD5E1',
+          borderRadius: 12,
+          padding: 14
+        }}
+      />
+
+      <Pressable
+        disabled={busy}
+        onPress={() => void submit()}
+        style={{
+          backgroundColor: '#155EEF',
+          borderRadius: 12,
+          padding: 15,
+          opacity: busy ? 0.6 : 1
+        }}
+      >
+        <Text
+          style={{
+            color: 'white',
+            textAlign: 'center',
+            fontWeight: '800'
+          }}
+        >
+          {busy ? 'Sending…' : 'Submit support request'}
+        </Text>
+      </Pressable>
+    </ScrollView>
+  );
+}
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/services/account.service.ts
+==============================================================================================================
+import { z } from 'zod';
+import { apiRequest } from './api/client';
+
+const okSchema = z.object({
+  ok: z.literal(true)
+});
+
+export const accountService = {
+  async requestPasswordReset(email: string) {
+    return apiRequest('/v1/account/password-reset/request', {
+      method: 'POST',
+      auth: false,
+      idempotent: true,
+      body: { email },
+      schema: okSchema
+    });
+  },
+
+  async confirmPasswordReset(input: {
+    token: string;
+    password: string;
+  }) {
+    return apiRequest('/v1/account/password-reset/confirm', {
+      method: 'POST',
+      auth: false,
+      idempotent: true,
+      body: input,
+      schema: okSchema
+    });
+  },
+
+  async resendEmailVerification() {
+    return apiRequest('/v1/account/email-verification/resend', {
+      method: 'POST',
+      idempotent: true,
+      body: {},
+      schema: okSchema
+    });
+  },
+
+  async verifyEmail(token: string) {
+    return apiRequest('/v1/account/email-verification/confirm', {
+      method: 'POST',
+      auth: false,
+      idempotent: true,
+      body: { token },
+      schema: okSchema
+    });
+  },
+
+  async requestDeletion(reason?: string) {
+    return apiRequest('/v1/account/deletion/request', {
+      method: 'POST',
+      idempotent: true,
+      body: { reason },
+      schema: z.object({
+        requestId: z.string().uuid(),
+        scheduledDeletionAt: z.string().datetime()
+      })
+    });
+  },
+
+  async cancelDeletion() {
+    return apiRequest('/v1/account/deletion/cancel', {
+      method: 'POST',
+      idempotent: true,
+      body: {},
+      schema: okSchema
+    });
+  }
+};
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/services/mfa.service.ts
+==============================================================================================================
+import { z } from 'zod';
+import { apiRequest } from './api/client';
+
+export const mfaService = {
+  async beginTotp() {
+    return apiRequest('/v1/mfa/totp/begin', {
+      method: 'POST',
+      idempotent: true,
+      body: {},
+      schema: z.object({
+        secret: z.string(),
+        otpauthUrl: z.string().url(),
+        recoveryCodes: z.array(z.string())
+      })
+    });
+  },
+
+  async confirmTotp(code: string) {
+    return apiRequest('/v1/mfa/totp/confirm', {
+      method: 'POST',
+      idempotent: true,
+      body: { code },
+      schema: z.object({
+        enabled: z.literal(true)
+      })
+    });
+  },
+
+  async disableTotp(code: string) {
+    return apiRequest('/v1/mfa/totp/disable', {
+      method: 'POST',
+      idempotent: true,
+      body: { code },
+      schema: z.object({
+        enabled: z.literal(false)
+      })
+    });
+  }
+};
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/services/purchases.service.ts
+==============================================================================================================
+import { Platform } from 'react-native';
+import Purchases, {
+  LOG_LEVEL,
+  PurchasesPackage
+} from 'react-native-purchases';
+import { marketEnv } from '../config/marketEnv';
+import { apiRequest } from './api/client';
+import { z } from 'zod';
+
+const entitlementSchema = z.object({
+  plan: z.enum(['FREE', 'BASIC', 'PRO', 'ENTERPRISE']),
+  active: z.boolean(),
+  storageBytes: z.number().nonnegative(),
+  permissions: z.array(z.string())
+});
+
+export const purchasesService = {
+  async configure(userId: string): Promise<void> {
+    const apiKey =
+      Platform.OS === 'ios'
+        ? marketEnv.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY
+        : marketEnv.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY;
+
+    if (!apiKey) {
+      throw new Error('Store billing is not configured.');
+    }
+
+    Purchases.setLogLevel(
+      marketEnv.EXPO_PUBLIC_APP_ENV === 'production'
+        ? LOG_LEVEL.WARN
+        : LOG_LEVEL.DEBUG
+    );
+
+    Purchases.configure({
+      apiKey,
+      appUserID: userId
+    });
+  },
+
+  async offerings() {
+    return Purchases.getOfferings();
+  },
+
+  async purchase(pkg: PurchasesPackage) {
+    const result = await Purchases.purchasePackage(pkg);
+
+    return apiRequest('/v1/billing/reconcile', {
+      method: 'POST',
+      idempotent: true,
+      body: {
+        platform: Platform.OS,
+        appUserId: result.customerInfo.originalAppUserId
+      },
+      schema: entitlementSchema
+    });
+  },
+
+  async restore() {
+    const customerInfo = await Purchases.restorePurchases();
+
+    return apiRequest('/v1/billing/reconcile', {
+      method: 'POST',
+      idempotent: true,
+      body: {
+        platform: Platform.OS,
+        appUserId: customerInfo.originalAppUserId
+      },
+      schema: entitlementSchema
+    });
+  }
+};
+
+
+==============================================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/services/support.service.ts
+==============================================================================================================
+import { z } from 'zod';
+import { apiRequest } from './api/client';
+
+export const supportService = {
+  async createTicket(input: {
+    category:
+      | 'ACCOUNT'
+      | 'BILLING'
+      | 'DEVICE'
+      | 'RECOVERY'
+      | 'BACKUP'
+      | 'PRIVACY'
+      | 'OTHER';
+    subject: string;
+    message: string;
+  }) {
+    return apiRequest('/v1/support/tickets', {
+      method: 'POST',
+      idempotent: true,
+      body: input,
+      schema: z.object({
+        id: z.string().uuid(),
+        status: z.enum(['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED']),
+        createdAt: z.string().datetime()
+      })
+    });
+  },
+
+  async listTickets() {
+    return apiRequest('/v1/support/tickets', {
+      schema: z.array(
+        z.object({
+          id: z.string().uuid(),
+          subject: z.string(),
+          status: z.string(),
+          createdAt: z.string().datetime()
+        })
+      )
+    });
+  }
+};
+
+
+==============================================================================================================
+FILE: apps/web/app/account/delete/page.tsx
+==============================================================================================================
+'use client';
+
+import React, { useState } from 'react';
+
+export default function DeleteAccountPage(): React.JSX.Element {
+  const [reason, setReason] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(): Promise<void> {
+    setBusy(true);
+    setMessage('');
+
+    try {
+      const response = await fetch('/api/account/deletion/request', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json'
+        },
+        credentials: 'include',
+        body: JSON.stringify({ reason })
+      });
+
+      const body = await response.json();
+
+      if (!response.ok) {
+        throw new Error(body?.message || 'Unable to schedule account deletion.');
+      }
+
+      setMessage(
+        `Deletion is scheduled for ${new Date(
+          body.scheduledDeletionAt
+        ).toLocaleDateString()}.`
+      );
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-slate-50 px-6 py-12">
+      <section className="mx-auto max-w-xl rounded-3xl border bg-white p-8 shadow-sm">
+        <h1 className="text-3xl font-black">Delete account</h1>
+        <p className="mt-3 text-slate-600">
+          Your account enters a grace period before permanent deletion.
+        </p>
+
+        <textarea
+          value={reason}
+          onChange={event => setReason(event.target.value)}
+          placeholder="Optional reason"
+          className="mt-6 min-h-32 w-full rounded-xl border p-4"
+        />
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void submit()}
+          className="mt-5 w-full rounded-xl bg-red-700 px-4 py-3 font-bold text-white disabled:opacity-60"
+        >
+          {busy ? 'Scheduling…' : 'Schedule account deletion'}
+        </button>
+
+        {message ? (
+          <p className="mt-4 rounded-xl border bg-slate-50 p-4 text-sm">
+            {message}
+          </p>
+        ) : null}
+      </section>
+    </main>
+  );
+}
+
+
+==============================================================================================================
+FILE: apps/web/app/privacy/page.tsx
+==============================================================================================================
+import React from 'react';
+
+export default function PrivacyPage(): React.JSX.Element {
+  return (
+    <main className="min-h-screen bg-slate-50 px-6 py-12 text-slate-950">
+      <article className="mx-auto max-w-3xl rounded-3xl border bg-white p-8 shadow-sm">
+        <p className="text-sm font-semibold uppercase tracking-wide text-blue-700">
+          iSaveCloud
+        </p>
+        <h1 className="mt-2 text-4xl font-black">Privacy Policy</h1>
+
+        <div className="mt-8 space-y-6 text-slate-700">
+          <section>
+            <h2 className="text-xl font-bold text-slate-950">Data we process</h2>
+            <p className="mt-2">
+              iSaveCloud may process account information, registered-device identifiers,
+              recovery records, security events, backup metadata, and location data when
+              the user explicitly enables lost-device protection.
+            </p>
+          </section>
+
+          <section>
+            <h2 className="text-xl font-bold text-slate-950">Location</h2>
+            <p className="mt-2">
+              Background location is optional and used only for enabled recovery features.
+              Users must be able to disable location collection and request deletion of
+              retained location history.
+            </p>
+          </section>
+
+          <section>
+            <h2 className="text-xl font-bold text-slate-950">Security</h2>
+            <p className="mt-2">
+              Sensitive credentials must be encrypted, access must be authenticated, and
+              recovery commands must be logged and verified.
+            </p>
+          </section>
+
+          <section>
+            <h2 className="text-xl font-bold text-slate-950">Account deletion</h2>
+            <p className="mt-2">
+              Users can request account deletion from the application. Data should be
+              deleted after the configured grace period except where retention is legally required.
+            </p>
+          </section>
+
+          <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
+            This template requires legal review before publication.
+          </p>
+        </div>
+      </article>
+    </main>
+  );
+}
+
+
+==============================================================================================================
+FILE: apps/web/app/terms/page.tsx
+==============================================================================================================
+import React from 'react';
+
+export default function TermsPage(): React.JSX.Element {
+  return (
+    <main className="min-h-screen bg-slate-50 px-6 py-12 text-slate-950">
+      <article className="mx-auto max-w-3xl rounded-3xl border bg-white p-8 shadow-sm">
+        <p className="text-sm font-semibold uppercase tracking-wide text-blue-700">
+          iSaveCloud
+        </p>
+        <h1 className="mt-2 text-4xl font-black">Terms of Service</h1>
+
+        <div className="mt-8 space-y-6 text-slate-700">
+          <section>
+            <h2 className="text-xl font-bold text-slate-950">Service scope</h2>
+            <p className="mt-2">
+              iSaveCloud provides device registration, recovery coordination, backup,
+              security alerts, and supported management features.
+            </p>
+          </section>
+
+          <section>
+            <h2 className="text-xl font-bold text-slate-950">Platform limitations</h2>
+            <p className="mt-2">
+              Remote lock, Lost Mode, background location, and alarm features depend on
+              operating-system permissions, enrollment status, network availability, and
+              Apple or Google platform support.
+            </p>
+          </section>
+
+          <section>
+            <h2 className="text-xl font-bold text-slate-950">No guaranteed recovery</h2>
+            <p className="mt-2">
+              iSaveCloud assists with device protection and recovery but cannot guarantee
+              that a lost or stolen device will be recovered.
+            </p>
+          </section>
+
+          <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
+            This template requires legal review before publication.
+          </p>
+        </div>
+      </article>
+    </main>
+  );
+}
+

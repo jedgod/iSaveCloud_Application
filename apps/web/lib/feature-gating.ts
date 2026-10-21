@@ -1,4 +1,5 @@
 import {PLAN_CATALOG, normalizePlanId} from './plan-catalog';
+import {sessionStore} from './auth';
 
 export type Plan = 'free' | 'basic' | 'pro' | 'enterprise';
 
@@ -36,25 +37,10 @@ export function canUseFeature(plan: Plan, feature: string): boolean {
 }
 
 export function getPreferredPlanFromStorage(): Plan {
-  if (typeof window === 'undefined') {
+  const user = sessionStore.getUser();
+  if (!user) {
     return 'free';
   }
 
-  const raw =
-    localStorage.getItem('isavecloud.user') ||
-    sessionStorage.getItem('isavecloud.user');
-  if (!raw) {
-    return 'free';
-  }
-
-  try {
-    const user = JSON.parse(raw) as {
-      plan?: string;
-      planId?: string;
-      tier?: string;
-    };
-    return normalizePlan(user.plan || user.planId || user.tier || null);
-  } catch {
-    return 'free';
-  }
+  return normalizePlan(user.plan || user.planId || user.tier || null);
 }

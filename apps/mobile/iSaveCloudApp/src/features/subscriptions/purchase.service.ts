@@ -1,0 +1,2 @@
+import {requireFeature} from '../../config/features';import {apiRequest} from '../../services/api';import {createIdempotencyKey} from '../../services/idempotency';import {EntitlementsSchema} from './entitlements.service';
+export async function submitStoreReceipt(token:string,input:{platform:'ios'|'android';productId:string;receipt:string}){requireFeature('billing');return apiRequest('/billing/receipts/validate',{method:'POST',token,idempotencyKey:createIdempotencyKey(`receipt:${input.productId}`),body:input,schema:EntitlementsSchema})}

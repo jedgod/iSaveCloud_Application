@@ -1,0 +1,262 @@
+iSaveCloud Ownership Verification Correction Pack
+=================================================
+
+PURPOSE
+-------
+Correct the ownership-document workflow so that uploading a document,
+OCR extraction, or user confirmation DOES NOT automatically verify
+device ownership.
+
+CORE PRINCIPLE
+--------------
+Uploaded document        != Verified document
+OCR extraction           != Ownership verification
+User confirmation        != Staff/System verification
+Identifier supplied      != Identifier verified
+
+==================================================================
+1. DOCUMENT STATUS LIFECYCLE
+==================================================================
+
+type OwnershipDocumentStatus =
+  | "UPLOADED"
+  | "PROCESSING"
+  | "PENDING_REVIEW"
+  | "VERIFIED"
+  | "REJECTED"
+  | "NEEDS_MORE_INFORMATION";
+
+Workflow
+
+UPLOADED
+    ↓
+PROCESSING
+    ↓
+PENDING_REVIEW
+    ├── VERIFIED
+    ├── REJECTED
+    └── NEEDS_MORE_INFORMATION
+
+==================================================================
+2. OCR STATUS
+==================================================================
+
+type ExtractionStatus =
+  | "NOT_STARTED"
+  | "PROCESSING"
+  | "EXTRACTED"
+  | "FAILED";
+
+OCR only extracts metadata.
+
+OCR must never set ownership status to VERIFIED.
+
+==================================================================
+3. CONFIRMATION ENDPOINT
+==================================================================
+
+After user reviews OCR:
+
+UPDATE ownership_document_metadata
+SET
+    user_confirmed = TRUE,
+    confirmed_at = NOW(),
+    updated_at = NOW();
+
+UPDATE ownership_documents
+SET
+    verification_status = 'PENDING_REVIEW',
+    updated_at = NOW();
+
+Response
+
+{
+  "confirmed": true,
+  "verificationStatus": "PENDING_REVIEW",
+  "message":
+    "Document submitted for ownership verification."
+}
+
+==================================================================
+4. DOCUMENTS ARE VERIFIED INDEPENDENTLY
+==================================================================
+
+Receipt
+
+verification_status
+
+Invoice
+
+verification_status
+
+Warranty
+
+verification_status
+
+Device Box
+
+verification_status
+
+Device Photo
+
+verification_status
+
+Example
+
+Receipt      VERIFIED
+
+Invoice      PENDING_REVIEW
+
+Warranty     REJECTED
+
+Device Box   VERIFIED
+
+Device Photo UPLOADED
+
+Never share one verification state across all documents.
+
+==================================================================
+5. IDENTIFIER STATUS
+==================================================================
+
+type IdentifierEvidenceStatus =
+  | "NOT_PROVIDED"
+  | "USER_PROVIDED"
+  | "FORMAT_VALID"
+  | "MATCHED_TO_DOCUMENT"
+  | "STAFF_VERIFIED"
+  | "DUPLICATE_FLAGGED"
+  | "REJECTED";
+
+Serial Number
+
+IMEI 1
+
+IMEI 2
+
+EID
+
+ICCID
+
+must each maintain their own verification state.
+
+==================================================================
+6. REGISTRATION DECISION
+==================================================================
+
+Verified only when:
+
+Ownership score >= threshold
+
+AND
+
+Verified document exists
+
+OR
+
+Staff verified identifier exists
+
+Otherwise:
+
+PENDING_OWNERSHIP_VERIFICATION
+
+or
+
+UNDER_REVIEW
+
+==================================================================
+7. STAFF REVIEW
+==================================================================
+
+Staff may:
+
+Approve
+
+Reject
+
+Suspend
+
+Request More Information
+
+Staff cannot change ownership identifiers.
+
+==================================================================
+8. AUDIT EVENTS
+==================================================================
+
+DEVICE_REGISTRATION_STARTED
+
+DOCUMENT_UPLOADED
+
+OCR_COMPLETED
+
+OCR_USER_CONFIRMED
+
+DOCUMENT_PENDING_REVIEW
+
+DOCUMENT_VERIFIED
+
+DOCUMENT_REJECTED
+
+OWNERSHIP_SCORE_CALCULATED
+
+STAFF_REVIEW_STARTED
+
+STAFF_DECISION
+
+REGISTRATION_COMPLETED
+
+==================================================================
+9. DATABASE REQUIREMENTS
+==================================================================
+
+ownership_documents
+
+verification_status
+
+reviewed_by
+
+reviewed_at
+
+rejection_reason
+
+ownership_document_metadata
+
+user_confirmed
+
+confirmed_at
+
+ocr_confidence
+
+ownership_verification_events
+
+event_type
+
+metadata_json
+
+created_at
+
+==================================================================
+10. FINAL RULES
+==================================================================
+
+✓ Uploading a receipt does not verify ownership.
+
+✓ OCR extraction does not verify ownership.
+
+✓ User confirmation does not verify ownership.
+
+✓ Manual identifiers do not verify ownership.
+
+✓ Only the ownership verification engine or an authorized
+staff review may change:
+
+verification_status = VERIFIED
+
+✓ Device registration reaches VERIFIED only after the
+verification engine evaluates ownership evidence according
+to policy.
+
+This correction keeps electronic receipts, invoices,
+OCR extraction, identifier evidence, and device registration
+properly separated and prevents false ownership verification.

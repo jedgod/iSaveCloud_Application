@@ -6,8 +6,36 @@ function readHeader(req, name) {
   return String(headerValue || '').trim();
 }
 
+function getVerifiedUserId(req) {
+  const authUserId = String(req?.auth?.userId || '').trim();
+  if (authUserId) {
+    return authUserId;
+  }
+
+  const authHeader = readHeader(req, 'authorization');
+  if (!authHeader.startsWith('Bearer ')) {
+    return '';
+  }
+
+  try {
+    const decoded = verifyAccessToken(authHeader.slice('Bearer '.length));
+    return decoded?.sub != null ? String(decoded.sub).trim() : '';
+  } catch {
+    return '';
+  }
+}
+
 function resolveUserId(req, options = {}) {
-  const { body = null, fallback = 'local-user' } = options;
+  const { body = null, fallback = 'local-user', allowUnverifiedSources = false } = options;
+
+  const verifiedUserId = getVerifiedUserId(req);
+  if (verifiedUserId) {
+    return verifiedUserId;
+  }
+
+  if (!allowUnverifiedSources) {
+    return fallback;
+  }
 
   const headerUserId = readHeader(req, 'x-user-id');
   if (headerUserId && headerUserId !== 'local-user') {
@@ -24,18 +52,6 @@ function resolveUserId(req, options = {}) {
   const queryUserId = String(req?.query?.userId || '').trim();
   if (queryUserId) {
     return queryUserId;
-  }
-
-  const authHeader = readHeader(req, 'authorization');
-  if (authHeader.startsWith('Bearer ')) {
-    try {
-      const decoded = verifyAccessToken(authHeader.slice('Bearer '.length));
-      if (decoded?.sub != null) {
-        return String(decoded.sub).trim();
-      }
-    } catch {
-      // Fall back to local user for legacy/dev flows.
-    }
   }
 
   return fallback;

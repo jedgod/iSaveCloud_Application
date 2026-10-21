@@ -1,0 +1,421 @@
+iSaveCloud Mobile/Web Synchronization Parity Implementation Pack
+================================================================
+
+PURPOSE
+-------
+Close the remaining synchronization gaps between:
+- apps/mobile/iSaveCloudApp
+- apps/web
+- apps/api
+
+PRIORITY
+--------
+1. Fix unsupported offline queue jobs
+2. Add shared registrationMetadata
+3. Add web ownership-record client and panel
+4. Expand web profile parity
+5. Move contracts into shared package
+6. Add mobile-to-web integration tests
+7. Add SSE invalidation
+8. Add deployment consistency checks
+
+1. SHARED CONTRACTS
+-------------------
+Create:
+packages/shared-contracts/src/
+- users.ts
+- devices.ts
+- ownership.ts
+- backups.ts
+- recovery.ts
+- settings.ts
+- activity.ts
+- index.ts
+
+devices.ts:
+
+export type DeviceRegistrationStatus =
+  | "DRAFT"
+  | "PENDING_OWNERSHIP_VERIFICATION"
+  | "UNDER_REVIEW"
+  | "VERIFIED"
+  | "REJECTED"
+  | "SUSPENDED"
+  | "REMOVED";
+
+export type DeviceRegistrationMetadata = {
+  registrationStatus: DeviceRegistrationStatus;
+  ownershipScore: number | null;
+  ownershipType: "PERSONAL" | "BUSINESS" | "FAMILY" | null;
+  purchaseDate: string | null;
+  purchaseCountry: string | null;
+  carrier: string | null;
+  deviceColor: string | null;
+  purchasedCapacity: string | null;
+  serialNumberMasked: string | null;
+  imei1Masked: string | null;
+  imei2Masked: string | null;
+  eidMasked: string | null;
+  iccidMasked: string | null;
+  ownershipVerifiedAt: string | null;
+  registrationCertificateAvailable: boolean;
+};
+
+export type DeviceDetails = {
+  id: string;
+  displayName: string;
+  platform: "ios" | "android";
+  brand: string | null;
+  model: string | null;
+  modelNumber: string | null;
+  status: "ONLINE" | "OFFLINE" | "UNKNOWN";
+  lastSeenAt: string | null;
+  registrationMetadata: DeviceRegistrationMetadata | null;
+};
+
+ownership.ts:
+
+export type OwnershipDocument = {
+  id: string;
+  deviceId: string | null;
+  documentType:
+    | "RECEIPT"
+    | "INVOICE"
+    | "WARRANTY"
+    | "DEVICE_BOX_LABEL"
+    | "DEVICE_PHOTO"
+    | "OTHER";
+  originalName: string;
+  mimeType: string;
+  extractionStatus:
+    | "NOT_STARTED"
+    | "PROCESSING"
+    | "EXTRACTED"
+    | "FAILED";
+  verificationStatus:
+    | "UPLOADED"
+    | "PROCESSING"
+    | "PENDING_REVIEW"
+    | "VERIFIED"
+    | "REJECTED"
+    | "NEEDS_MORE_INFORMATION";
+  userConfirmed: boolean;
+  extractionConfidence: number | null;
+  createdAt: string;
+  reviewedAt: string | null;
+  rejectionReason: string | null;
+};
+
+users.ts:
+
+export type RegistrationProfile = {
+  firstName: string;
+  middleName: string | null;
+  lastName: string;
+  displayName: string | null;
+  dateOfBirth: string | null;
+  country: string | null;
+  stateOrProvince: string | null;
+  city: string | null;
+  preferredLanguage: string | null;
+  timeZone: string | null;
+  mobileNumber: string | null;
+  secondaryEmail: string | null;
+  avatarUrl: string | null;
+  emailVerified: boolean;
+  phoneVerified: boolean;
+};
+
+2. API DEVICE SERIALIZER
+------------------------
+Return registrationMetadata from the active API device route.
+
+function maskIdentifier(value) {
+  if (!value) return null;
+  const text = String(value);
+  if (text.length <= 4) return "••••";
+  return `${"•".repeat(Math.max(4, text.length - 4))}${text.slice(-4)}`;
+}
+
+function serializeDevice(row) {
+  return {
+    id: row.id,
+    displayName: row.display_name,
+    platform: row.platform,
+    brand: row.brand || null,
+    model: row.model || null,
+    modelNumber: row.model_number || null,
+    status: row.device_status || "UNKNOWN",
+    lastSeenAt: row.last_seen_at || null,
+    registrationMetadata: {
+      registrationStatus: row.registration_status || "DRAFT",
+      ownershipScore: row.ownership_score ?? null,
+      ownershipType: row.ownership_type || null,
+      purchaseDate: row.purchase_date || null,
+      purchaseCountry: row.purchase_country || null,
+      carrier: row.carrier || null,
+      deviceColor: row.device_color || null,
+      purchasedCapacity: row.purchased_capacity || null,
+      serialNumberMasked: maskIdentifier(row.serial_number_decrypted),
+      imei1Masked: maskIdentifier(row.imei1_decrypted),
+      imei2Masked: maskIdentifier(row.imei2_decrypted),
+      eidMasked: maskIdentifier(row.eid_decrypted),
+      iccidMasked: maskIdentifier(row.iccid_decrypted),
+      ownershipVerifiedAt: row.ownership_verified_at || null,
+      registrationCertificateAvailable:
+        Boolean(row.registration_certificate_available),
+    },
+  };
+}
+
+Do not return full identifiers in normal device responses.
+
+3. WEB OWNERSHIP CLIENT
+-----------------------
+Create:
+apps/web/src/lib/api/ownership-documents.api.ts
+
+export async function listOwnershipDocuments(deviceId: string) {
+  return apiClient.get(
+    `/api/v1/devices/${encodeURIComponent(deviceId)}/ownership-documents`,
+  );
+}
+
+export async function getOwnershipEvidenceTimeline(deviceId: string) {
+  return apiClient.get(
+    `/api/v1/devices/${encodeURIComponent(deviceId)}/ownership-evidence`,
+  );
+}
+
+export async function getOwnershipDocumentDownloadUrl(documentId: string) {
+  return apiClient.get(
+    `/api/v1/ownership-documents/${encodeURIComponent(documentId)}/download-url`,
+  );
+}
+
+4. WEB OWNERSHIP PANEL
+----------------------
+Add to Device Details:
+- Document type
+- File name
+- Upload date
+- Extraction status
+- User-confirmed status
+- Verification status
+- Confidence
+- Rejection/review reason
+- Authorized View/Download
+- Ownership evidence timeline
+
+Do not reuse "Generate Ownership Proof" for uploaded receipts/invoices.
+
+5. WEB REGISTRATION METADATA PANEL
+----------------------------------
+Display:
+- Registration status
+- Ownership score
+- Ownership type
+- Purchase date/country
+- Carrier
+- Device color/capacity
+- Masked Serial Number
+- Masked IMEI 1/2
+- Masked EID
+- Masked ICCID
+- Ownership verified date
+- Registration certificate availability
+
+6. WEB PROFILE PARITY
+---------------------
+Add API client:
+GET /api/v1/account/registration-profile
+PATCH /api/v1/account/registration-profile
+
+Expose:
+- First, middle, last, display name
+- Date of birth
+- Country
+- State/province
+- City
+- Language
+- Time zone
+- Mobile number
+- Secondary email
+- Avatar
+
+Keep emailVerified and phoneVerified read-only.
+
+7. FIX MOBILE OFFLINE QUEUE
+---------------------------
+Define:
+
+export type SyncJob =
+  | { type: "location-upload"; payload: LocationUploadPayload }
+  | { type: "backup-chunk"; payload: BackupChunkPayload }
+  | { type: "audit-event"; payload: AuditEventPayload };
+
+async function processSyncJob(job: SyncJob) {
+  switch (job.type) {
+    case "location-upload":
+      return uploadQueuedLocation(job.payload);
+    case "backup-chunk":
+      return uploadBackupChunk(job.payload);
+    case "audit-event":
+      return submitAuditEvent(job.payload);
+    default: {
+      const neverJob: never = job;
+      throw new Error(`Unsupported job: ${JSON.stringify(neverJob)}`);
+    }
+  }
+}
+
+backup-chunk handler:
+POST /api/v1/backups/:backupId/chunks
+with multipart chunk + checksum metadata.
+
+audit-event handler:
+POST /api/v1/mobile-audit-events
+with action, deviceId, metadata, occurredAt.
+
+Until implemented and tested, do not enqueue unsupported job types.
+
+8. CROSS-CLIENT INTEGRATION TESTS
+---------------------------------
+Test flow:
+- Create verified user/session
+- Submit mobile registration
+- Read devices through web API contract
+- Assert device appears
+- Assert registrationMetadata exists
+- Upload ownership document
+- Read ownership documents through web API contract
+- Assert same document and status
+- Verify cross-account access is rejected
+
+Required test cases:
+[ ] Mobile device registration appears on web.
+[ ] Registration metadata matches.
+[ ] Mobile ownership document appears on web.
+[ ] PENDING_REVIEW remains PENDING_REVIEW.
+[ ] Another user cannot read documents.
+[ ] Profile updates reflect on both clients.
+[ ] Backup/recovery settings reflect.
+[ ] Offline replay eventually reflects.
+
+9. SSE REAL-TIME INVALIDATION
+-----------------------------
+Add:
+GET /api/v1/events
+
+Events:
+- device.created
+- device.updated
+- device.registration.updated
+- ownership.document.created
+- ownership.document.updated
+- backup.updated
+- recovery.updated
+- activity.created
+
+Web:
+- Open EventSource
+- Invalidate ["devices"]
+- Invalidate ["device", deviceId]
+- Invalidate ["ownership-documents", deviceId]
+
+Keep 30-second polling temporarily as fallback.
+
+10. DEPLOYMENT CONSISTENCY
+--------------------------
+Add:
+GET /api/v1/runtime-info
+
+Response:
+{
+  "environment": "production",
+  "apiInstance": "isavecloud-api-prod",
+  "databaseFingerprint": "safe-hash",
+  "contractVersion": "2026.08.1"
+}
+
+Web and mobile startup checks must verify:
+- Expected environment
+- Expected contract version
+- Expected API origin
+- Expected database fingerprint
+
+Never expose DATABASE_URL or credentials.
+
+11. CANONICAL RUNTIME APPS
+--------------------------
+Create docs/CANONICAL_RUNTIME_APPS.md
+
+Canonical:
+- apps/mobile/iSaveCloudApp
+- apps/web
+- apps/api
+
+Archive:
+- generated packs
+- old prototypes
+- inactive page copies
+- examples
+
+CI should reject duplicate active route implementations.
+
+12. IMPLEMENTATION CHECKLIST
+----------------------------
+SHARED
+[ ] Create shared-contracts package.
+[ ] Replace duplicate local types.
+[ ] Export registrationMetadata and ownership types.
+
+API
+[ ] Serialize registrationMetadata.
+[ ] Mask identifiers.
+[ ] Add ownership readers.
+[ ] Add signed download URL endpoint.
+[ ] Add SSE endpoint.
+[ ] Add runtime-info.
+[ ] Add parity integration tests.
+
+WEB
+[ ] Add ownership client.
+[ ] Add ownership panel.
+[ ] Add registration metadata panel.
+[ ] Expand profile editor.
+[ ] Add timeline.
+[ ] Add audited reveal workflow separately.
+
+MOBILE
+[ ] Implement backup-chunk replay.
+[ ] Implement audit-event replay.
+[ ] Stop unsupported retries.
+[ ] Keep biometrics/tokens/installation secrets local.
+
+DEPLOYMENT
+[ ] Verify same API environment.
+[ ] Verify same contract version.
+[ ] Verify same database.
+[ ] Archive inactive copies.
+[ ] Test SSE through reverse proxy.
+
+FINAL TARGET
+------------
+Mobile writes and web reflects:
+- Account profile
+- Device registration
+- Registration metadata
+- Ownership receipts/invoices
+- Backup/recovery
+- Trusted contacts
+- Security settings
+- Support tickets
+- Activity
+- Offline location/jobs
+
+Local-only by design:
+- Biometrics
+- Secure tokens
+- Installation secrets
+- Local push credentials

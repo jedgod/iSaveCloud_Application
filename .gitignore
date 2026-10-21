@@ -57,7 +57,10 @@ yarn-error.log
 build-step*.log
 api-dev.*.log
 web-dev.*.log
+apps/api/api-local.*.log
 apps/web/web-dev.*.log
+apps/mobile/iSaveCloudApp/mobile-dev.*.log
+apps/mobile/iSaveCloudApp/mobile-localhost.*.log
 /trustedcards.png
 
 # fastlane
@@ -83,6 +86,10 @@ apps/web/web-dev.*.log
 .metro-health-check*
 .expo/
 mobile-expo.*.log
+apps/api/storage/
+
+# Local plaintext sign-in and recovery credentials
+/users-sign-in-acct.txt
 
 # testing
 /coverage

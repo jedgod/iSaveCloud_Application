@@ -1,0 +1,1418 @@
+================================================================================
+iSaveCloud Native AES-256-GCM Streaming Encryption Pack
+================================================================================
+
+Purpose
+-------
+This pack replaces the placeholder implementations of:
+
+- encryptFileForBackup()
+- decryptDownloadedFile()
+
+with a native chunked AES-256-GCM implementation for Android and iOS.
+
+The whole file is never loaded into memory. Each chunk is independently
+authenticated. The same binary format is used on both platforms.
+
+Security note
+-------------
+This implementation should still undergo independent cryptographic review,
+cross-platform test-vector validation, large-file testing, interruption testing,
+and secure key-lifecycle review before production release.
+
+================================================================================
+FILE: shared/ISCENC01_FORMAT.md
+================================================================================
+
+# ISCENC01 binary format
+
+All integers are unsigned big-endian.
+
+Header:
+- 8 bytes: ASCII magic "ISCENC01"
+- 1 byte: version = 1
+- 4 bytes: chunk size
+- 8 bytes: random nonce prefix
+- 8 bytes: original plaintext size
+
+Each record:
+- 4 bytes: chunk index
+- 4 bytes: plaintext length
+- 4 bytes: sealed length
+- N bytes: ciphertext followed by 16-byte AES-GCM tag
+
+Nonce:
+- 8-byte random per-file prefix
+- 4-byte chunk index
+
+AAD:
+- magic
+- version
+- chunk index
+- plaintext length
+- original plaintext size
+
+Decryptors must reject:
+- invalid magic or version
+- invalid chunk size
+- non-sequential chunk index
+- invalid record lengths
+- authentication failure
+- truncation
+- output larger than declared size
+- final output size mismatch
+- trailing bytes
+
+================================================================================
+FILE: apps/mobile/iSaveCloudApp/modules/isavecloud-crypto/expo-module.config.json
+================================================================================
+
+{
+  "platforms": ["android", "ios"],
+  "android": {
+    "modules": ["com.isavecloud.crypto.ISaveCloudCryptoModule"]
+  },
+  "ios": {
+    "modules": ["ISaveCloudCryptoModule"]
+  }
+}
+
+================================================================================
+FILE: apps/mobile/iSaveCloudApp/modules/isavecloud-crypto/src/index.ts
+================================================================================
+
+import { requireNativeModule } from 'expo-modules-core';
+
+export type EncryptResult = {
+  outputUri: string;
+  plaintextSha256: string;
+  encryptedSha256: string;
+  plaintextBytes: number;
+  encryptedBytes: number;
+  noncePrefixBase64: string;
+  chunkSize: number;
+  format: 'ISCENC01';
+};
+
+export type DecryptResult = {
+  outputUri: string;
+  plaintextSha256: string;
+  encryptedSha256: string;
+  plaintextBytes: number;
+  encryptedBytes: number;
+  format: 'ISCENC01';
+};
+
+type NativeCryptoModule = {
+  encryptFile(
+    sourceUri: string,
+    destinationUri: string,
+    keyBase64: string,
+    chunkSize: number
+  ): Promise<EncryptResult>;
+
+  decryptFile(
+    sourceUri: string,
+    destinationUri: string,
+    keyBase64: string
+  ): Promise<DecryptResult>;
+};
+
+export default requireNativeModule<NativeCryptoModule>('ISaveCloudCrypto');
+
+================================================================================
+FILE: Android - ISaveCloudCryptoModule.kt
+================================================================================
+
+package com.isavecloud.crypto
+
+import android.net.Uri
+import android.util.Base64
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.*
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+class ISaveCloudCryptoModule : Module() {
+  companion object {
+    private val MAGIC = "ISCENC01".toByteArray(Charsets.US_ASCII)
+    private const val VERSION: Byte = 1
+    private const val HEADER_SIZE = 29
+    private const val TAG_BITS = 128
+    private const val TAG_BYTES = 16
+    private const val MIN_CHUNK = 64 * 1024
+    private const val MAX_CHUNK = 16 * 1024 * 1024
+    private const val DEFAULT_CHUNK = 1024 * 1024
+  }
+
+  override fun definition() = ModuleDefinition {
+    Name("ISaveCloudCrypto")
+
+    AsyncFunction("encryptFile") {
+      sourceUri: String,
+      destinationUri: String,
+      keyBase64: String,
+      requestedChunkSize: Int ->
+
+      encryptFile(
+        sourceUri,
+        destinationUri,
+        keyBase64,
+        normalizeChunkSize(requestedChunkSize)
+      )
+    }
+
+    AsyncFunction("decryptFile") {
+      sourceUri: String,
+      destinationUri: String,
+      keyBase64: String ->
+
+      decryptFile(sourceUri, destinationUri, keyBase64)
+    }
+  }
+
+  private fun encryptFile(
+    sourceUri: String,
+    destinationUri: String,
+    keyBase64: String,
+    chunkSize: Int
+  ): Map<String, Any> {
+    val key = decodeKey(keyBase64)
+    val sourceLength = determineLength(sourceUri)
+
+    require(sourceLength >= 0L) {
+      "Unable to determine source file size."
+    }
+
+    ensureDestinationParent(destinationUri)
+
+    val noncePrefix = ByteArray(8).also {
+      SecureRandom().nextBytes(it)
+    }
+
+    val plainDigest = MessageDigest.getInstance("SHA-256")
+    val encryptedDigest = MessageDigest.getInstance("SHA-256")
+
+    var plainBytes = 0L
+    var encryptedBytes = 0L
+    var chunkIndex = 0
+
+    openInput(sourceUri).use { rawInput ->
+      BufferedInputStream(rawInput, chunkSize).use { input ->
+        openOutput(destinationUri).use { rawOutput ->
+          DigestingOutputStream(
+            BufferedOutputStream(rawOutput, chunkSize),
+            encryptedDigest
+          ).use { digestOutput ->
+            DataOutputStream(digestOutput).use { output ->
+              output.write(MAGIC)
+              output.writeByte(VERSION.toInt())
+              output.writeInt(chunkSize)
+              output.write(noncePrefix)
+              output.writeLong(sourceLength)
+
+              encryptedBytes += HEADER_SIZE
+
+              val buffer = ByteArray(chunkSize)
+
+              while (true) {
+                val read = readChunk(input, buffer)
+                if (read == 0) break
+
+                plainDigest.update(buffer, 0, read)
+
+                val nonce = buildNonce(noncePrefix, chunkIndex)
+                val aad = buildAad(chunkIndex, read, sourceLength)
+
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(
+                  Cipher.ENCRYPT_MODE,
+                  SecretKeySpec(key, "AES"),
+                  GCMParameterSpec(TAG_BITS, nonce)
+                )
+                cipher.updateAAD(aad)
+
+                val sealed = cipher.doFinal(buffer, 0, read)
+
+                require(sealed.size == read + TAG_BYTES) {
+                  "Unexpected sealed chunk length."
+                }
+
+                output.writeInt(chunkIndex)
+                output.writeInt(read)
+                output.writeInt(sealed.size)
+                output.write(sealed)
+
+                plainBytes += read.toLong()
+                encryptedBytes += 12L + sealed.size.toLong()
+                chunkIndex += 1
+              }
+
+              output.flush()
+            }
+          }
+        }
+      }
+    }
+
+    require(plainBytes == sourceLength) {
+      "Source file changed during encryption."
+    }
+
+    return mapOf(
+      "outputUri" to destinationUri,
+      "plaintextSha256" to plainDigest.digest().toHex(),
+      "encryptedSha256" to encryptedDigest.digest().toHex(),
+      "plaintextBytes" to plainBytes.toDouble(),
+      "encryptedBytes" to encryptedBytes.toDouble(),
+      "noncePrefixBase64" to Base64.encodeToString(noncePrefix, Base64.NO_WRAP),
+      "chunkSize" to chunkSize,
+      "format" to "ISCENC01"
+    )
+  }
+
+  private fun decryptFile(
+    sourceUri: String,
+    destinationUri: String,
+    keyBase64: String
+  ): Map<String, Any> {
+    val key = decodeKey(keyBase64)
+    ensureDestinationParent(destinationUri)
+
+    val plainDigest = MessageDigest.getInstance("SHA-256")
+    val encryptedDigest = MessageDigest.getInstance("SHA-256")
+
+    var plainBytes = 0L
+    var encryptedBytes = 0L
+    var expectedChunkIndex = 0
+
+    openInput(sourceUri).use { rawInput ->
+      DigestingInputStream(
+        BufferedInputStream(rawInput),
+        encryptedDigest
+      ).use { digestInput ->
+        DataInputStream(digestInput).use { input ->
+          val magic = ByteArray(8)
+          input.readFully(magic)
+
+          require(magic.contentEquals(MAGIC)) {
+            "Invalid encrypted file magic."
+          }
+
+          val version = input.readUnsignedByte()
+          require(version == VERSION.toInt()) {
+            "Unsupported encrypted file version."
+          }
+
+          val chunkSize = input.readInt()
+          require(chunkSize in MIN_CHUNK..MAX_CHUNK) {
+            "Invalid encrypted file chunk size."
+          }
+
+          val noncePrefix = ByteArray(8)
+          input.readFully(noncePrefix)
+
+          val originalSize = input.readLong()
+          require(originalSize >= 0L) {
+            "Invalid original file size."
+          }
+
+          encryptedBytes += HEADER_SIZE
+
+          openOutput(destinationUri).use { rawOutput ->
+            BufferedOutputStream(rawOutput, chunkSize).use { output ->
+              while (plainBytes < originalSize) {
+                val chunkIndex = try {
+                  input.readInt()
+                } catch (e: EOFException) {
+                  throw IllegalArgumentException(
+                    "Encrypted file ended before restore completed."
+                  )
+                }
+
+                val plainLength = input.readInt()
+                val sealedLength = input.readInt()
+
+                require(chunkIndex == expectedChunkIndex) {
+                  "Encrypted chunks are missing or out of order."
+                }
+
+                require(plainLength in 1..chunkSize) {
+                  "Invalid plaintext chunk length."
+                }
+
+                require(sealedLength == plainLength + TAG_BYTES) {
+                  "Invalid sealed chunk length."
+                }
+
+                require(plainBytes + plainLength.toLong() <= originalSize) {
+                  "Encrypted content exceeds declared size."
+                }
+
+                val sealed = ByteArray(sealedLength)
+                input.readFully(sealed)
+
+                val nonce = buildNonce(noncePrefix, chunkIndex)
+                val aad = buildAad(chunkIndex, plainLength, originalSize)
+
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(
+                  Cipher.DECRYPT_MODE,
+                  SecretKeySpec(key, "AES"),
+                  GCMParameterSpec(TAG_BITS, nonce)
+                )
+                cipher.updateAAD(aad)
+
+                val plaintext = try {
+                  cipher.doFinal(sealed)
+                } catch (e: AEADBadTagException) {
+                  throw SecurityException(
+                    "Encrypted file authentication failed.",
+                    e
+                  )
+                }
+
+                require(plaintext.size == plainLength)
+
+                output.write(plaintext)
+                plainDigest.update(plaintext)
+
+                plainBytes += plaintext.size.toLong()
+                encryptedBytes += 12L + sealedLength.toLong()
+                expectedChunkIndex += 1
+              }
+
+              output.flush()
+            }
+          }
+
+          require(plainBytes == originalSize) {
+            "Restored file size mismatch."
+          }
+
+          require(input.read() == -1) {
+            "Unexpected trailing encrypted data."
+          }
+        }
+      }
+    }
+
+    return mapOf(
+      "outputUri" to destinationUri,
+      "plaintextSha256" to plainDigest.digest().toHex(),
+      "encryptedSha256" to encryptedDigest.digest().toHex(),
+      "plaintextBytes" to plainBytes.toDouble(),
+      "encryptedBytes" to encryptedBytes.toDouble(),
+      "format" to "ISCENC01"
+    )
+  }
+
+  private fun normalizeChunkSize(value: Int): Int {
+    if (value == 0) return DEFAULT_CHUNK
+    require(value in MIN_CHUNK..MAX_CHUNK)
+    return value
+  }
+
+  private fun decodeKey(keyBase64: String): ByteArray {
+    val key = Base64.decode(keyBase64, Base64.NO_WRAP)
+    require(key.size == 32) {
+      "AES-256-GCM requires exactly 32 key bytes."
+    }
+    return key
+  }
+
+  private fun buildNonce(prefix: ByteArray, index: Int): ByteArray =
+    ByteArray(12).also { nonce ->
+      System.arraycopy(prefix, 0, nonce, 0, 8)
+      nonce[8] = (index ushr 24).toByte()
+      nonce[9] = (index ushr 16).toByte()
+      nonce[10] = (index ushr 8).toByte()
+      nonce[11] = index.toByte()
+    }
+
+  private fun buildAad(index: Int, length: Int, originalSize: Long): ByteArray {
+    val aad = ByteArray(25)
+    System.arraycopy(MAGIC, 0, aad, 0, 8)
+    aad[8] = VERSION
+    writeInt(aad, 9, index)
+    writeInt(aad, 13, length)
+    writeLong(aad, 17, originalSize)
+    return aad
+  }
+
+  private fun writeInt(target: ByteArray, offset: Int, value: Int) {
+    target[offset] = (value ushr 24).toByte()
+    target[offset + 1] = (value ushr 16).toByte()
+    target[offset + 2] = (value ushr 8).toByte()
+    target[offset + 3] = value.toByte()
+  }
+
+  private fun writeLong(target: ByteArray, offset: Int, value: Long) {
+    for (i in 0 until 8) {
+      target[offset + i] = (value ushr (56 - i * 8)).toByte()
+    }
+  }
+
+  private fun readChunk(input: InputStream, buffer: ByteArray): Int {
+    var total = 0
+
+    while (total < buffer.size) {
+      val read = input.read(buffer, total, buffer.size - total)
+      if (read == -1) break
+      if (read > 0) total += read
+    }
+
+    return total
+  }
+
+  private fun determineLength(uriString: String): Long {
+    val uri = Uri.parse(uriString)
+
+    return if (uri.scheme == "content") {
+      appContext.reactContext
+        ?.contentResolver
+        ?.openAssetFileDescriptor(uri, "r")
+        ?.use { it.length }
+        ?: -1L
+    } else {
+      File(uri.path ?: uriString).length()
+    }
+  }
+
+  private fun openInput(uriString: String): InputStream {
+    val uri = Uri.parse(uriString)
+
+    return if (uri.scheme == "content") {
+      appContext.reactContext
+        ?.contentResolver
+        ?.openInputStream(uri)
+        ?: throw IllegalArgumentException("Unable to open source URI.")
+    } else {
+      FileInputStream(File(uri.path ?: uriString))
+    }
+  }
+
+  private fun openOutput(uriString: String): OutputStream {
+    val uri = Uri.parse(uriString)
+
+    return if (uri.scheme == "content") {
+      appContext.reactContext
+        ?.contentResolver
+        ?.openOutputStream(uri, "w")
+        ?: throw IllegalArgumentException("Unable to open destination URI.")
+    } else {
+      FileOutputStream(File(uri.path ?: uriString))
+    }
+  }
+
+  private fun ensureDestinationParent(uriString: String) {
+    val uri = Uri.parse(uriString)
+
+    if (uri.scheme != "content") {
+      File(uri.path ?: uriString).parentFile?.mkdirs()
+    }
+  }
+
+  private fun ByteArray.toHex(): String =
+    joinToString("") { "%02x".format(it) }
+
+  private class DigestingOutputStream(
+    private val delegate: OutputStream,
+    private val digest: MessageDigest
+  ) : OutputStream() {
+    override fun write(value: Int) {
+      delegate.write(value)
+      digest.update(value.toByte())
+    }
+
+    override fun write(buffer: ByteArray, offset: Int, length: Int) {
+      delegate.write(buffer, offset, length)
+      digest.update(buffer, offset, length)
+    }
+
+    override fun flush() = delegate.flush()
+    override fun close() = delegate.close()
+  }
+
+  private class DigestingInputStream(
+    private val delegate: InputStream,
+    private val digest: MessageDigest
+  ) : InputStream() {
+    override fun read(): Int {
+      val value = delegate.read()
+      if (value >= 0) digest.update(value.toByte())
+      return value
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+      val count = delegate.read(buffer, offset, length)
+      if (count > 0) digest.update(buffer, offset, count)
+      return count
+    }
+
+    override fun close() = delegate.close()
+  }
+}
+
+================================================================================
+FILE: iOS - ISaveCloudCryptoModule.swift
+================================================================================
+
+import ExpoModulesCore
+import CryptoKit
+import Foundation
+import Security
+
+public final class ISaveCloudCryptoModule: Module {
+  private static let magic = Data("ISCENC01".utf8)
+  private static let version: UInt8 = 1
+  private static let headerSize = 29
+  private static let tagSize = 16
+  private static let minChunk = 64 * 1024
+  private static let maxChunk = 16 * 1024 * 1024
+  private static let defaultChunk = 1024 * 1024
+
+  public func definition() -> ModuleDefinition {
+    Name("ISaveCloudCrypto")
+
+    AsyncFunction("encryptFile") {
+      (
+        sourceUri: String,
+        destinationUri: String,
+        keyBase64: String,
+        requestedChunkSize: Int
+      ) async throws -> [String: Any] in
+
+      try Self.encryptFile(
+        sourceUri: sourceUri,
+        destinationUri: destinationUri,
+        keyBase64: keyBase64,
+        chunkSize: try Self.normalizeChunkSize(requestedChunkSize)
+      )
+    }
+
+    AsyncFunction("decryptFile") {
+      (
+        sourceUri: String,
+        destinationUri: String,
+        keyBase64: String
+      ) async throws -> [String: Any] in
+
+      try Self.decryptFile(
+        sourceUri: sourceUri,
+        destinationUri: destinationUri,
+        keyBase64: keyBase64
+      )
+    }
+  }
+
+  private static func encryptFile(
+    sourceUri: String,
+    destinationUri: String,
+    keyBase64: String,
+    chunkSize: Int
+  ) throws -> [String: Any] {
+    let source = try fileURL(sourceUri)
+    let destination = try fileURL(destinationUri)
+    let keyData = try decodeKey(keyBase64)
+    let key = SymmetricKey(data: keyData)
+
+    let attributes = try FileManager.default.attributesOfItem(
+      atPath: source.path
+    )
+
+    guard let size = attributes[.size] as? NSNumber else {
+      throw CryptoError.invalidFileSize
+    }
+
+    let originalSize = size.uint64Value
+
+    try FileManager.default.createDirectory(
+      at: destination.deletingLastPathComponent(),
+      withIntermediateDirectories: true
+    )
+
+    FileManager.default.createFile(
+      atPath: destination.path,
+      contents: nil
+    )
+
+    let input = try FileHandle(forReadingFrom: source)
+    let output = try FileHandle(forWritingTo: destination)
+
+    defer {
+      try? input.close()
+      try? output.close()
+    }
+
+    let noncePrefix = try randomBytes(count: 8)
+    var plainHasher = SHA256()
+    var encryptedHasher = SHA256()
+
+    var plainBytes: UInt64 = 0
+    var encryptedBytes: UInt64 = 0
+    var chunkIndex: UInt32 = 0
+
+    var header = Data()
+    header.append(magic)
+    header.append(version)
+    header.appendBE(UInt32(chunkSize))
+    header.append(noncePrefix)
+    header.appendBE(originalSize)
+
+    try output.write(contentsOf: header)
+    encryptedHasher.update(data: header)
+    encryptedBytes += UInt64(header.count)
+
+    while true {
+      let plaintext = try input.read(upToCount: chunkSize) ?? Data()
+      if plaintext.isEmpty { break }
+
+      plainHasher.update(data: plaintext)
+
+      var nonceData = Data()
+      nonceData.append(noncePrefix)
+      nonceData.appendBE(chunkIndex)
+
+      let nonce = try AES.GCM.Nonce(data: nonceData)
+
+      var aad = Data()
+      aad.append(magic)
+      aad.append(version)
+      aad.appendBE(chunkIndex)
+      aad.appendBE(UInt32(plaintext.count))
+      aad.appendBE(originalSize)
+
+      let sealed = try AES.GCM.seal(
+        plaintext,
+        using: key,
+        nonce: nonce,
+        authenticating: aad
+      )
+
+      let ciphertextAndTag = sealed.ciphertext + sealed.tag
+
+      guard ciphertextAndTag.count == plaintext.count + tagSize else {
+        throw CryptoError.invalidSealedLength
+      }
+
+      var record = Data()
+      record.appendBE(chunkIndex)
+      record.appendBE(UInt32(plaintext.count))
+      record.appendBE(UInt32(ciphertextAndTag.count))
+      record.append(ciphertextAndTag)
+
+      try output.write(contentsOf: record)
+      encryptedHasher.update(data: record)
+
+      plainBytes += UInt64(plaintext.count)
+      encryptedBytes += UInt64(record.count)
+      chunkIndex += 1
+    }
+
+    guard plainBytes == originalSize else {
+      throw CryptoError.sourceChanged
+    }
+
+    return [
+      "outputUri": destinationUri,
+      "plaintextSha256": plainHasher.finalize().hex,
+      "encryptedSha256": encryptedHasher.finalize().hex,
+      "plaintextBytes": Double(plainBytes),
+      "encryptedBytes": Double(encryptedBytes),
+      "noncePrefixBase64": noncePrefix.base64EncodedString(),
+      "chunkSize": chunkSize,
+      "format": "ISCENC01"
+    ]
+  }
+
+  private static func decryptFile(
+    sourceUri: String,
+    destinationUri: String,
+    keyBase64: String
+  ) throws -> [String: Any] {
+    let source = try fileURL(sourceUri)
+    let destination = try fileURL(destinationUri)
+    let keyData = try decodeKey(keyBase64)
+    let key = SymmetricKey(data: keyData)
+
+    try FileManager.default.createDirectory(
+      at: destination.deletingLastPathComponent(),
+      withIntermediateDirectories: true
+    )
+
+    FileManager.default.createFile(
+      atPath: destination.path,
+      contents: nil
+    )
+
+    let input = try FileHandle(forReadingFrom: source)
+    let output = try FileHandle(forWritingTo: destination)
+
+    defer {
+      try? input.close()
+      try? output.close()
+    }
+
+    var plainHasher = SHA256()
+    var encryptedHasher = SHA256()
+
+    let header = try readExactly(input, count: headerSize)
+    encryptedHasher.update(data: header)
+
+    var reader = DataReader(header)
+
+    guard try reader.readData(count: 8) == magic else {
+      throw CryptoError.invalidMagic
+    }
+
+    guard try reader.readUInt8() == version else {
+      throw CryptoError.unsupportedVersion
+    }
+
+    let chunkSize = Int(try reader.readUInt32())
+    guard chunkSize >= minChunk && chunkSize <= maxChunk else {
+      throw CryptoError.invalidChunkSize
+    }
+
+    let noncePrefix = try reader.readData(count: 8)
+    let originalSize = try reader.readUInt64()
+
+    var plainBytes: UInt64 = 0
+    var encryptedBytes = UInt64(header.count)
+    var expectedIndex: UInt32 = 0
+
+    while plainBytes < originalSize {
+      let recordHeader = try readExactly(input, count: 12)
+      encryptedHasher.update(data: recordHeader)
+
+      var recordReader = DataReader(recordHeader)
+      let index = try recordReader.readUInt32()
+      let plainLength = Int(try recordReader.readUInt32())
+      let sealedLength = Int(try recordReader.readUInt32())
+
+      guard index == expectedIndex else {
+        throw CryptoError.chunkOrderInvalid
+      }
+
+      guard plainLength > 0 && plainLength <= chunkSize else {
+        throw CryptoError.invalidPlainLength
+      }
+
+      guard sealedLength == plainLength + tagSize else {
+        throw CryptoError.invalidSealedLength
+      }
+
+      guard plainBytes + UInt64(plainLength) <= originalSize else {
+        throw CryptoError.declaredSizeExceeded
+      }
+
+      let sealedData = try readExactly(input, count: sealedLength)
+      encryptedHasher.update(data: sealedData)
+
+      let ciphertext = sealedData.prefix(plainLength)
+      let tag = sealedData.suffix(tagSize)
+
+      var nonceData = Data()
+      nonceData.append(noncePrefix)
+      nonceData.appendBE(index)
+
+      var aad = Data()
+      aad.append(magic)
+      aad.append(version)
+      aad.appendBE(index)
+      aad.appendBE(UInt32(plainLength))
+      aad.appendBE(originalSize)
+
+      let box = try AES.GCM.SealedBox(
+        nonce: AES.GCM.Nonce(data: nonceData),
+        ciphertext: ciphertext,
+        tag: tag
+      )
+
+      let plaintext: Data
+
+      do {
+        plaintext = try AES.GCM.open(
+          box,
+          using: key,
+          authenticating: aad
+        )
+      } catch {
+        throw CryptoError.authenticationFailed
+      }
+
+      guard plaintext.count == plainLength else {
+        throw CryptoError.invalidPlainLength
+      }
+
+      try output.write(contentsOf: plaintext)
+      plainHasher.update(data: plaintext)
+
+      plainBytes += UInt64(plaintext.count)
+      encryptedBytes += UInt64(recordHeader.count + sealedData.count)
+      expectedIndex += 1
+    }
+
+    guard plainBytes == originalSize else {
+      throw CryptoError.restoredSizeMismatch
+    }
+
+    let trailing = try input.read(upToCount: 1) ?? Data()
+    guard trailing.isEmpty else {
+      throw CryptoError.trailingData
+    }
+
+    return [
+      "outputUri": destinationUri,
+      "plaintextSha256": plainHasher.finalize().hex,
+      "encryptedSha256": encryptedHasher.finalize().hex,
+      "plaintextBytes": Double(plainBytes),
+      "encryptedBytes": Double(encryptedBytes),
+      "format": "ISCENC01"
+    ]
+  }
+
+  private static func normalizeChunkSize(_ value: Int) throws -> Int {
+    if value == 0 { return defaultChunk }
+    guard value >= minChunk && value <= maxChunk else {
+      throw CryptoError.invalidChunkSize
+    }
+    return value
+  }
+
+  private static func decodeKey(_ value: String) throws -> Data {
+    guard let key = Data(base64Encoded: value) else {
+      throw CryptoError.invalidKey
+    }
+
+    guard key.count == 32 else {
+      throw CryptoError.invalidKeyLength
+    }
+
+    return key
+  }
+
+  private static func randomBytes(count: Int) throws -> Data {
+    var bytes = [UInt8](repeating: 0, count: count)
+
+    guard SecRandomCopyBytes(
+      kSecRandomDefault,
+      count,
+      &bytes
+    ) == errSecSuccess else {
+      throw CryptoError.randomFailure
+    }
+
+    return Data(bytes)
+  }
+
+  private static func readExactly(
+    _ handle: FileHandle,
+    count: Int
+  ) throws -> Data {
+    let data = try handle.read(upToCount: count) ?? Data()
+
+    guard data.count == count else {
+      throw CryptoError.unexpectedEnd
+    }
+
+    return data
+  }
+
+  private static func fileURL(_ uri: String) throws -> URL {
+    guard let url = URL(string: uri), url.isFileURL else {
+      throw CryptoError.fileURLRequired
+    }
+    return url
+  }
+}
+
+private enum CryptoError: Error {
+  case invalidFileSize
+  case invalidMagic
+  case unsupportedVersion
+  case invalidChunkSize
+  case invalidPlainLength
+  case invalidSealedLength
+  case invalidKey
+  case invalidKeyLength
+  case chunkOrderInvalid
+  case declaredSizeExceeded
+  case authenticationFailed
+  case restoredSizeMismatch
+  case trailingData
+  case unexpectedEnd
+  case sourceChanged
+  case randomFailure
+  case fileURLRequired
+}
+
+private struct DataReader {
+  private let data: Data
+  private var offset = 0
+
+  init(_ data: Data) {
+    self.data = data
+  }
+
+  mutating func readData(count: Int) throws -> Data {
+    guard offset + count <= data.count else {
+      throw CryptoError.unexpectedEnd
+    }
+
+    defer { offset += count }
+    return data.subdata(in: offset..<(offset + count))
+  }
+
+  mutating func readUInt8() throws -> UInt8 {
+    try readData(count: 1).first!
+  }
+
+  mutating func readUInt32() throws -> UInt32 {
+    try readData(count: 4).reduce(0) {
+      ($0 << 8) | UInt32($1)
+    }
+  }
+
+  mutating func readUInt64() throws -> UInt64 {
+    try readData(count: 8).reduce(0) {
+      ($0 << 8) | UInt64($1)
+    }
+  }
+}
+
+private extension Data {
+  mutating func appendBE(_ value: UInt32) {
+    var copy = value.bigEndian
+    Swift.withUnsafeBytes(of: &copy) {
+      append(contentsOf: $0)
+    }
+  }
+
+  mutating func appendBE(_ value: UInt64) {
+    var copy = value.bigEndian
+    Swift.withUnsafeBytes(of: &copy) {
+      append(contentsOf: $0)
+    }
+  }
+}
+
+private extension SHA256.Digest {
+  var hex: String {
+    map { String(format: "%02x", $0) }.joined()
+  }
+}
+
+================================================================================
+FILE: apps/mobile/iSaveCloudApp/src/backup/crypto.service.ts
+================================================================================
+
+import * as Crypto from 'expo-crypto';
+import * as FileSystem from 'expo-file-system';
+import * as SecureStore from 'expo-secure-store';
+import NativeCrypto from '../../modules/isavecloud-crypto/src';
+
+const DEVICE_BACKUP_KEY = 'isavecloud.backup-master-key.v2';
+const DEFAULT_CHUNK_SIZE = 1024 * 1024;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+
+  for (let index = 0; index < bytes.length; index += 1) {
+    binary += String.fromCharCode(bytes[index]);
+  }
+
+  return globalThis.btoa(binary);
+}
+
+export async function getOrCreateBackupKey(): Promise<string> {
+  const existing = await SecureStore.getItemAsync(DEVICE_BACKUP_KEY);
+
+  if (existing) {
+    if (globalThis.atob(existing).length !== 32) {
+      throw new Error('Stored backup key has an invalid length.');
+    }
+
+    return existing;
+  }
+
+  const keyBase64 = bytesToBase64(Crypto.getRandomBytes(32));
+
+  await SecureStore.setItemAsync(
+    DEVICE_BACKUP_KEY,
+    keyBase64,
+    {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY
+    }
+  );
+
+  return keyBase64;
+}
+
+export async function encryptFileForBackup(
+  sourceUri: string,
+  keyBase64: string
+): Promise<{
+  encryptedUri: string;
+  plaintextSha256: string;
+  encryptedSha256: string;
+  plaintextBytes: number;
+  encryptedBytes: number;
+  noncePrefixBase64: string;
+  chunkSize: number;
+  format: 'ISCENC01';
+}> {
+  if (!FileSystem.cacheDirectory) {
+    throw new Error('Encryption cache directory is unavailable.');
+  }
+
+  const destination =
+    `${FileSystem.cacheDirectory}backup-${Crypto.randomUUID()}.iscenc`;
+
+  try {
+    const result = await NativeCrypto.encryptFile(
+      sourceUri,
+      destination,
+      keyBase64,
+      DEFAULT_CHUNK_SIZE
+    );
+
+    return {
+      encryptedUri: result.outputUri,
+      plaintextSha256: result.plaintextSha256,
+      encryptedSha256: result.encryptedSha256,
+      plaintextBytes: result.plaintextBytes,
+      encryptedBytes: result.encryptedBytes,
+      noncePrefixBase64: result.noncePrefixBase64,
+      chunkSize: result.chunkSize,
+      format: result.format
+    };
+  } catch (error) {
+    await FileSystem.deleteAsync(destination, { idempotent: true });
+    throw error;
+  }
+}
+
+export async function decryptDownloadedFile(
+  encryptedUri: string,
+  keyBase64: string
+): Promise<{
+  plainUri: string;
+  plaintextSha256: string;
+  encryptedSha256: string;
+  plaintextBytes: number;
+  encryptedBytes: number;
+  format: 'ISCENC01';
+}> {
+  if (!FileSystem.cacheDirectory) {
+    throw new Error('Decryption cache directory is unavailable.');
+  }
+
+  const destination =
+    `${FileSystem.cacheDirectory}restore-${Crypto.randomUUID()}.bin`;
+
+  try {
+    const result = await NativeCrypto.decryptFile(
+      encryptedUri,
+      destination,
+      keyBase64
+    );
+
+    return {
+      plainUri: result.outputUri,
+      plaintextSha256: result.plaintextSha256,
+      encryptedSha256: result.encryptedSha256,
+      plaintextBytes: result.plaintextBytes,
+      encryptedBytes: result.encryptedBytes,
+      format: result.format
+    };
+  } catch (error) {
+    await FileSystem.deleteAsync(destination, { idempotent: true });
+    throw error;
+  }
+}
+
+================================================================================
+FILE: backupRunner.patch.ts
+================================================================================
+
+import {
+  encryptFileForBackup,
+  getOrCreateBackupKey
+} from './crypto.service';
+
+const snapshotKeyBase64 = await getOrCreateBackupKey();
+const prepared = [];
+
+for (const file of discovered) {
+  const encrypted = await encryptFileForBackup(
+    file.localUri,
+    snapshotKeyBase64
+  );
+
+  prepared.push({
+    ...file,
+    plaintextHash: encrypted.plaintextSha256,
+    encryptedHash: encrypted.encryptedSha256,
+    plaintextSizeBytes: encrypted.plaintextBytes,
+    encryptedSizeBytes: encrypted.encryptedBytes,
+    encryptionFormat: encrypted.format,
+    encryptionChunkSize: encrypted.chunkSize,
+    noncePrefixBase64: encrypted.noncePrefixBase64,
+    encryptedUri: encrypted.encryptedUri
+  });
+}
+
+Important:
+- Use encryptedHash for object-storage verification.
+- Use encryptedSizeBytes for quota accounting and Content-Length.
+- Keep plaintextHash in authenticated protected manifest metadata.
+- Production should generate a random key for every snapshot.
+- Wrap that snapshot key for authorized devices and recovery credentials.
+- Never send the raw snapshot key to the API.
+
+================================================================================
+FILE: restoreRunner.patch.ts
+================================================================================
+
+import * as SecureStore from 'expo-secure-store';
+import { decryptDownloadedFile } from '../backup/crypto.service';
+
+const DEVICE_BACKUP_KEY = 'isavecloud.backup-master-key.v2';
+
+const keyBase64 = await SecureStore.getItemAsync(DEVICE_BACKUP_KEY);
+
+if (!keyBase64) {
+  throw new Error('Authorized backup decryption key is unavailable.');
+}
+
+const decrypted = await decryptDownloadedFile(
+  download.uri,
+  keyBase64
+);
+
+if (decrypted.plaintextSha256 !== target.file.plaintextHash) {
+  throw new Error('Restored plaintext integrity check failed.');
+}
+
+const destinationUri = await saveToApprovedDestination(
+  decrypted.plainUri,
+  target.file.relativePath
+);
+
+await restoreApi.completeItem({
+  restoreItemId: item.id,
+  destinationUri,
+  restoredHash: decrypted.plaintextSha256,
+  success: true
+});
+
+================================================================================
+FILE: Prisma crypto metadata patch
+================================================================================
+
+model BackupSnapshot {
+  id                   String   @id @default(uuid())
+  encryptionFormat     String   @default("ISCENC01")
+  encryptionVersion    Int      @default(1)
+  wrappedSnapshotKey   String?
+  keyWrapAlgorithm     String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+}
+
+model BackupFile {
+  id                    String   @id @default(uuid())
+  plaintextHash         String
+  encryptedHash         String
+  plaintextSizeBytes    BigInt
+  encryptedSizeBytes    BigInt
+  encryptionFormat      String   @default("ISCENC01")
+  encryptionChunkSize   Int
+  noncePrefixBase64     String
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+================================================================================
+FILE: API manifest validation patch
+================================================================================
+
+import { z } from 'zod';
+
+export const encryptedBackupFileSchema = z.object({
+  relativePath: z.string().min(1).max(2048),
+  displayName: z.string().min(1).max(512),
+  mimeType: z.string().min(1).max(255),
+
+  plaintextSizeBytes: z.number().int().nonnegative(),
+  encryptedSizeBytes: z.number().int().positive(),
+
+  plaintextHash: z.string().regex(/^[a-f0-9]{64}$/),
+  encryptedHash: z.string().regex(/^[a-f0-9]{64}$/),
+
+  encryptionFormat: z.literal('ISCENC01'),
+
+  encryptionChunkSize: z.number()
+    .int()
+    .min(64 * 1024)
+    .max(16 * 1024 * 1024),
+
+  noncePrefixBase64: z.string().min(12).max(24)
+});
+
+Object-storage completion must verify:
+- authenticated user ownership
+- active upload reservation
+- encrypted object size
+- encrypted SHA-256 hash
+
+Restore completion must verify:
+- plaintext SHA-256 equals protected manifest plaintextHash
+
+================================================================================
+FILE: Android build.gradle
+================================================================================
+
+plugins {
+  id 'com.android.library'
+  id 'org.jetbrains.kotlin.android'
+}
+
+group = 'com.isavecloud.crypto'
+version = '1.0.0'
+
+android {
+  namespace "com.isavecloud.crypto"
+
+  defaultConfig {
+    minSdkVersion 26
+    targetSdkVersion 35
+  }
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+}
+
+================================================================================
+FILE: iOS ISaveCloudCrypto.podspec
+================================================================================
+
+Pod::Spec.new do |s|
+  s.name = 'ISaveCloudCrypto'
+  s.version = '1.0.0'
+  s.summary = 'Native AES-256-GCM file encryption for iSaveCloud.'
+  s.description = 'Chunked authenticated file encryption and decryption.'
+  s.author = 'iSaveCloud'
+  s.homepage = 'https://isavecloud.example'
+  s.platforms = { :ios => '15.0' }
+  s.source = { :git => '' }
+  s.static_framework = true
+  s.dependency 'ExpoModulesCore'
+  s.source_files = '**/*.{h,m,mm,swift}'
+  s.swift_version = '5.9'
+end
+
+================================================================================
+FILE: INTEGRATION_STEPS.md
+================================================================================
+
+1. Place the native module in:
+
+   apps/mobile/iSaveCloudApp/modules/isavecloud-crypto
+
+2. Install Expo Modules Core:
+
+   npx expo install expo-modules-core
+
+3. Regenerate native projects:
+
+   npx expo prebuild --clean
+
+4. Build a development client:
+
+   eas build --profile development --platform android
+   eas build --profile development --platform ios
+
+5. Replace crypto.service.ts.
+
+6. Apply backupRunner.patch.ts.
+
+7. Apply restoreRunner.patch.ts.
+
+8. Add the Prisma encryption metadata fields.
+
+9. Run:
+
+   npx prisma migrate dev --name native_streaming_encryption
+
+10. Update object-storage upload verification to use:
+    - encryptedSizeBytes
+    - encryptedHash
+
+11. Update quota accounting to use encryptedSizeBytes.
+
+12. Generate a random 32-byte key per snapshot.
+
+13. Wrap the snapshot key with:
+    - current device public key
+    - user recovery public key
+    - approved replacement-device public key
+
+14. Store only wrapped keys on the server.
+
+15. Never store raw AES keys in PostgreSQL.
+
+16. Delete temporary plaintext and encrypted cache files after successful use.
+
+17. Add physical-device tests for large files and interrupted operations.
+
+================================================================================
+FILE: REQUIRED_TESTS.md
+================================================================================
+
+Cross-platform:
+- Android encrypt -> iOS decrypt
+- iOS encrypt -> Android decrypt
+
+File sizes:
+- empty file
+- 1 byte
+- below one chunk
+- exactly one chunk
+- one byte above one chunk
+- 100 MB
+- 5 GB
+
+Tamper tests:
+- wrong key
+- modified ciphertext
+- modified tag
+- modified nonce prefix
+- changed chunk index
+- removed chunk
+- truncated file
+- trailing bytes
+
+Operational tests:
+- app termination during encryption
+- app termination during decryption
+- insufficient storage
+- source changed during encryption
+- Android content URI
+- iOS file URI
+- background-task interruption
+
+Expected result:
+- tampering and wrong keys must fail authentication
+- reordered chunks must be rejected
+- truncation must be rejected
+- final plaintext size must match the header
+- plaintext SHA-256 must match the protected manifest

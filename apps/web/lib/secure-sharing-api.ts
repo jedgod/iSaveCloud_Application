@@ -1,9 +1,6 @@
-import {authSessionStore} from '@/lib/auth-client';
 import {
   buildLiveApiUrl,
   buildLiveEventStreamUrl,
-  getCurrentUserId,
-  getLiveAccessToken,
 } from '@/lib/live-api-client';
 import {emitModuleSync, subscribeModuleSync} from '@/lib/module-sync-bus';
 
@@ -16,31 +13,16 @@ function emitShareSync(event: string, payload?: Record<string, unknown>) {
   });
 }
 
-function getAccessToken(): string | null {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const sessionToken = authSessionStore.read()?.accessToken;
-  if (sessionToken) {
-    return sessionToken;
-  }
-  return getLiveAccessToken();
-}
-
 function authHeaders(): Record<string, string> {
-  const token = getAccessToken();
-  const userId = getCurrentUserId();
-
   return {
     'Content-Type': 'application/json',
-    'x-user-id': userId,
-    ...(token ? {Authorization: `Bearer ${token}`} : {}),
   };
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(buildLiveApiUrl(path), {
     cache: 'no-store',
+    credentials: 'same-origin',
     ...options,
     headers: {
       ...authHeaders(),
@@ -89,8 +71,7 @@ export async function extendShare(id: string) {
 }
 
 export function subscribeShareLive(onMessage: (data: any) => void) {
-  const userId = getCurrentUserId();
-  const url = buildLiveEventStreamUrl('/secure-sharing/live', {userId});
+  const url = buildLiveEventStreamUrl('/secure-sharing/live');
 
   const source = new EventSource(url);
 

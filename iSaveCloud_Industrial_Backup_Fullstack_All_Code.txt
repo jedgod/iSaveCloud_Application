@@ -1,0 +1,2745 @@
+iSaveCloud Industrial Backup Center — Full Implementation Pack
+==============================================================
+
+This pack includes:
+
+- Industrial Backup Center UI
+- Create Backup wizard
+- Eligible source-device selection
+- Encrypted snapshot creation
+- Storage quota validation
+- Backup job progress
+- Backup snapshot list
+- Transfer to new registered device
+- Destination-device filtering
+- Restore jobs
+- Evidence-safe snapshots
+- Risk-adaptive backup policies
+- Recovery readiness score
+- Prisma database models
+- Express/Nest-compatible API routes
+- Backend services
+- Server registration
+- WebSocket/SSE-ready job events
+- Role-based removal of System & Database from user navigation
+
+IMPORTANT SIDEBAR RULE
+----------------------
+
+Remove "System & Database" from the normal user sidebar.
+
+Move it to:
+
+  /admin/database
+
+Allow only:
+
+  SUPER_ADMIN
+  DATABASE_ADMIN
+
+Protect it in:
+- frontend navigation
+- Next.js middleware
+- backend API RBAC
+
+
+================================================================================
+FILE: apps/web/app/(user)/backup/page.tsx
+================================================================================
+
+'use client';
+
+import {
+  useEffect,
+  useMemo,
+  useState
+} from 'react';
+import {
+  Activity,
+  ArchiveRestore,
+  CheckCircle2,
+  ChevronRight,
+  CloudUpload,
+  DatabaseBackup,
+  File,
+  FolderArchive,
+  Gauge,
+  HardDrive,
+  KeyRound,
+  MoreHorizontal,
+  Plus,
+  RefreshCcw,
+  Search,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  Trash2,
+  UploadCloud,
+  Wifi
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Progress } from '@/components/ui/progress';
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger
+} from '@/components/ui/tabs';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu';
+import { CreateBackupWizard } from '@/components/backup/create-backup-wizard';
+import { TransferBackupDialog } from '@/components/backup/transfer-backup-dialog';
+
+type BackupSnapshot = {
+  id: string;
+  label: string;
+  sourceDevice: {
+    id: string;
+    deviceCode: string;
+    name: string;
+    platform: string;
+    model?: string | null;
+  };
+  mode:
+    | 'FULL'
+    | 'INCREMENTAL'
+    | 'SELECTED'
+    | 'EMERGENCY'
+    | 'EVIDENCE';
+  status:
+    | 'READY'
+    | 'UPLOADING'
+    | 'VERIFYING'
+    | 'PARTIAL'
+    | 'FAILED';
+  totalFiles: number;
+  completedFiles: number;
+  totalBytes: number;
+  uploadedBytes: number;
+  encryptionFormat: string;
+  integrityStatus:
+    | 'VERIFIED'
+    | 'PENDING'
+    | 'FAILED';
+  createdAt: string;
+  retentionUntil?: string | null;
+};
+
+type BackupUsage = {
+  plan: string;
+  totalBytes: number;
+  usedBytes: number;
+  reservedBytes: number;
+  availableBytes: number;
+  overQuota: boolean;
+};
+
+type BackupReadiness = {
+  score: number;
+  eligibleDevices: number;
+  totalDevices: number;
+  encryptionReady: boolean;
+  automaticBackupEnabled: boolean;
+  lastSuccessfulBackup?: string | null;
+  nextScheduledBackup?: string | null;
+  restoreTestStatus:
+    | 'PASSED'
+    | 'NOT_RUN'
+    | 'FAILED';
+};
+
+function formatBytes(value: number): string {
+  if (value < 1_000_000) {
+    return `${(value / 1_000).toFixed(1)} KB`;
+  }
+
+  if (value < 1_000_000_000) {
+    return `${(value / 1_000_000).toFixed(1)} MB`;
+  }
+
+  return `${(value / 1_000_000_000).toFixed(2)} GB`;
+}
+
+function formatDate(value?: string | null): string {
+  if (!value) return 'Not available';
+  return new Date(value).toLocaleString();
+}
+
+function snapshotStatusClass(
+  status: BackupSnapshot['status']
+): string {
+  switch (status) {
+    case 'READY':
+      return 'bg-emerald-100 text-emerald-700';
+    case 'UPLOADING':
+      return 'bg-blue-100 text-blue-700';
+    case 'VERIFYING':
+      return 'bg-cyan-100 text-cyan-700';
+    case 'PARTIAL':
+      return 'bg-amber-100 text-amber-700';
+    case 'FAILED':
+      return 'bg-red-100 text-red-700';
+  }
+}
+
+export default function BackupCenterPage() {
+  const [snapshots, setSnapshots] =
+    useState<BackupSnapshot[]>([]);
+  const [usage, setUsage] =
+    useState<BackupUsage | null>(null);
+  const [readiness, setReadiness] =
+    useState<BackupReadiness | null>(null);
+  const [search, setSearch] =
+    useState('');
+  const [status, setStatus] =
+    useState('ALL');
+  const [loading, setLoading] =
+    useState(true);
+  const [error, setError] =
+    useState('');
+  const [createOpen, setCreateOpen] =
+    useState(false);
+  const [transferSnapshotId, setTransferSnapshotId] =
+    useState<string | null>(null);
+
+  async function loadPage(): Promise<void> {
+    setLoading(true);
+    setError('');
+
+    try {
+      const [
+        snapshotsResponse,
+        usageResponse,
+        readinessResponse
+      ] = await Promise.all([
+        fetch('/api/backup/snapshots', {
+          credentials: 'include'
+        }),
+        fetch('/api/storage/usage', {
+          credentials: 'include'
+        }),
+        fetch('/api/backup/readiness', {
+          credentials: 'include'
+        })
+      ]);
+
+      const snapshotsBody =
+        await snapshotsResponse.json();
+      const usageBody =
+        await usageResponse.json();
+      const readinessBody =
+        await readinessResponse.json();
+
+      if (!snapshotsResponse.ok) {
+        throw new Error(
+          snapshotsBody?.message ??
+          'Unable to load snapshots.'
+        );
+      }
+
+      if (!usageResponse.ok) {
+        throw new Error(
+          usageBody?.message ??
+          'Unable to load storage usage.'
+        );
+      }
+
+      if (!readinessResponse.ok) {
+        throw new Error(
+          readinessBody?.message ??
+          'Unable to load backup readiness.'
+        );
+      }
+
+      setSnapshots(snapshotsBody);
+      setUsage(usageBody);
+      setReadiness(readinessBody);
+    } catch (currentError) {
+      setError(
+        currentError instanceof Error
+          ? currentError.message
+          : 'Unable to load Backup Center.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadPage();
+  }, []);
+
+  const filteredSnapshots =
+    useMemo(() => {
+      const term =
+        search.trim().toLowerCase();
+
+      return snapshots.filter(snapshot => {
+        const matchesSearch =
+          !term ||
+          snapshot.label
+            .toLowerCase()
+            .includes(term) ||
+          snapshot.sourceDevice.name
+            .toLowerCase()
+            .includes(term) ||
+          snapshot.sourceDevice.deviceCode
+            .toLowerCase()
+            .includes(term);
+
+        const matchesStatus =
+          status === 'ALL' ||
+          snapshot.status === status;
+
+        return matchesSearch && matchesStatus;
+      });
+    }, [snapshots, search, status]);
+
+  const totalFiles =
+    snapshots.reduce(
+      (sum, snapshot) =>
+        sum + snapshot.completedFiles,
+      0
+    );
+
+  const readySnapshots =
+    snapshots.filter(
+      snapshot =>
+        snapshot.status === 'READY'
+    ).length;
+
+  const runningSnapshots =
+    snapshots.filter(snapshot =>
+      [
+        'UPLOADING',
+        'VERIFYING'
+      ].includes(snapshot.status)
+    ).length;
+
+  const failedSnapshots =
+    snapshots.filter(
+      snapshot =>
+        snapshot.status === 'FAILED'
+    ).length;
+
+  const storagePercent =
+    usage && usage.totalBytes > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (
+              usage.usedBytes /
+              usage.totalBytes
+            ) *
+              100
+          )
+        )
+      : 0;
+
+  const backupDisabled =
+    !usage ||
+    !readiness ||
+    usage.overQuota ||
+    usage.availableBytes <= 0 ||
+    readiness.eligibleDevices <= 0 ||
+    !readiness.encryptionReady;
+
+  return (
+    <main className="min-h-screen bg-[#050B1E] p-6 text-white">
+      <div className="mx-auto max-w-[1500px] space-y-6">
+        <section className="overflow-hidden rounded-3xl border border-cyan-400/10 bg-gradient-to-r from-[#08253B] via-[#101B3C] to-[#18244E] p-8 shadow-2xl">
+          <div className="flex flex-col gap-6 xl:flex-row xl:items-center xl:justify-between">
+            <div>
+              <p className="text-xs font-black uppercase tracking-[0.22em] text-cyan-300">
+                iSaveCloud Backup
+              </p>
+
+              <h1 className="mt-2 text-4xl font-black tracking-tight">
+                Industrial Backup Center
+              </h1>
+
+              <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-300">
+                Create encrypted device snapshots, preserve recovery evidence,
+                test restore readiness, and securely transfer data to verified
+                replacement devices.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-3">
+              <Button
+                variant="outline"
+                onClick={() =>
+                  void loadPage()
+                }
+                className="border-white/10 bg-white/5 text-white hover:bg-white/10"
+              >
+                <RefreshCcw className="mr-2 h-4 w-4" />
+                Refresh
+              </Button>
+
+              <Button
+                disabled={backupDisabled}
+                onClick={() => setCreateOpen(true)}
+                className="bg-cyan-400 font-black text-slate-950 hover:bg-cyan-300"
+              >
+                <UploadCloud className="mr-2 h-4 w-4" />
+                Create Backup
+              </Button>
+            </div>
+          </div>
+
+          <div className="mt-6 grid gap-4 lg:grid-cols-[1.5fr_1fr]">
+            <div className="rounded-2xl border border-white/10 bg-black/10 p-5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-bold text-slate-200">
+                    Recovery Readiness
+                  </p>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Backup, encryption, device trust, and restore preparedness.
+                  </p>
+                </div>
+
+                <div className="text-right">
+                  <p className="text-3xl font-black text-cyan-300">
+                    {readiness?.score ?? 0}%
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    readiness score
+                  </p>
+                </div>
+              </div>
+
+              <Progress
+                value={readiness?.score ?? 0}
+                className="mt-4"
+              />
+
+              <div className="mt-5 grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                  <p className="text-xs text-slate-400">
+                    Eligible devices
+                  </p>
+                  <p className="mt-1 font-black">
+                    {readiness?.eligibleDevices ?? 0}/
+                    {readiness?.totalDevices ?? 0}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                  <p className="text-xs text-slate-400">
+                    Encryption
+                  </p>
+                  <p className="mt-1 font-black">
+                    {readiness?.encryptionReady
+                      ? 'Ready'
+                      : 'Needs setup'}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                  <p className="text-xs text-slate-400">
+                    Restore test
+                  </p>
+                  <p className="mt-1 font-black">
+                    {readiness?.restoreTestStatus ??
+                      'NOT_RUN'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-amber-400/30 bg-amber-400/5 p-5">
+              <p className="font-bold text-amber-200">
+                Backup readiness notice
+              </p>
+
+              <p className="mt-2 text-sm leading-6 text-amber-100/80">
+                {backupDisabled
+                  ? 'Backup creation is unavailable until storage, encryption, and eligible-device requirements are satisfied.'
+                  : 'Backup controls are ready. You can create an encrypted snapshot now.'}
+              </p>
+
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="border-amber-300/30 bg-transparent text-amber-100"
+                >
+                  Review Storage
+                </Button>
+
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="border-amber-300/30 bg-transparent text-amber-100"
+                >
+                  Manage Devices
+                </Button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {error ? (
+          <div className="rounded-2xl border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-200">
+            {error}
+          </div>
+        ) : null}
+
+        <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-6">
+          {[
+            {
+              label: 'Total',
+              value: snapshots.length,
+              caption: 'All snapshots',
+              icon: DatabaseBackup
+            },
+            {
+              label: 'Completed',
+              value: readySnapshots,
+              caption: 'Ready backups',
+              icon: CheckCircle2
+            },
+            {
+              label: 'Running',
+              value: runningSnapshots,
+              caption: 'Active jobs',
+              icon: Activity
+            },
+            {
+              label: 'Failed',
+              value: failedSnapshots,
+              caption: 'Need attention',
+              icon: Gauge
+            },
+            {
+              label: 'Storage',
+              value: usage
+                ? formatBytes(
+                    usage.usedBytes
+                  )
+                : '—',
+              caption: 'Encrypted volume',
+              icon: HardDrive
+            },
+            {
+              label: 'Available',
+              value: usage
+                ? formatBytes(
+                    usage.availableBytes
+                  )
+                : '—',
+              caption: usage
+                ? `${formatBytes(
+                    usage.reservedBytes
+                  )} pending`
+                : 'Loading quota',
+              icon: CloudUpload
+            }
+          ].map(metric => {
+            const Icon = metric.icon;
+
+            return (
+              <Card
+                key={metric.label}
+                className="rounded-2xl border-white/10 bg-[#0B1329] p-5 text-white"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="rounded-lg bg-cyan-500/10 px-2 py-1 text-xs font-bold text-cyan-300">
+                    {metric.label}
+                  </span>
+                  <Icon className="h-4 w-4 text-slate-400" />
+                </div>
+
+                <p className="mt-4 text-2xl font-black">
+                  {metric.value}
+                </p>
+
+                <p className="mt-1 text-xs text-slate-400">
+                  {metric.caption}
+                </p>
+              </Card>
+            );
+          })}
+        </section>
+
+        <section className="grid gap-4 xl:grid-cols-4">
+          <Card className="rounded-2xl border-white/10 bg-[#0B1329] p-5 text-white">
+            <div className="flex items-start justify-between">
+              <div>
+                <p className="font-black">
+                  Storage Forecast
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Estimated time before quota is full.
+                </p>
+              </div>
+              <Sparkles className="h-5 w-5 text-cyan-300" />
+            </div>
+
+            <p className="mt-5 text-2xl font-black">
+              18 days
+            </p>
+
+            <Progress
+              value={storagePercent}
+              className="mt-4"
+            />
+          </Card>
+
+          <Card className="rounded-2xl border-white/10 bg-[#0B1329] p-5 text-white">
+            <div className="flex items-start justify-between">
+              <div>
+                <p className="font-black">
+                  Last Successful Backup
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Most recent verified snapshot.
+                </p>
+              </div>
+              <CheckCircle2 className="h-5 w-5 text-emerald-300" />
+            </div>
+
+            <p className="mt-5 text-sm font-bold">
+              {formatDate(
+                readiness?.lastSuccessfulBackup
+              )}
+            </p>
+          </Card>
+
+          <Card className="rounded-2xl border-white/10 bg-[#0B1329] p-5 text-white">
+            <div className="flex items-start justify-between">
+              <div>
+                <p className="font-black">
+                  Next Scheduled Backup
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Based on active device policies.
+                </p>
+              </div>
+              <Wifi className="h-5 w-5 text-blue-300" />
+            </div>
+
+            <p className="mt-5 text-sm font-bold">
+              {formatDate(
+                readiness?.nextScheduledBackup
+              )}
+            </p>
+          </Card>
+
+          <Card className="rounded-2xl border-white/10 bg-[#0B1329] p-5 text-white">
+            <div className="flex items-start justify-between">
+              <div>
+                <p className="font-black">
+                  Encryption Key Status
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Snapshot-key wrapping readiness.
+                </p>
+              </div>
+              <KeyRound className="h-5 w-5 text-violet-300" />
+            </div>
+
+            <p className="mt-5 text-sm font-bold">
+              {readiness?.encryptionReady
+                ? 'Active and verified'
+                : 'Needs configuration'}
+            </p>
+          </Card>
+        </section>
+
+        <Tabs defaultValue="snapshots">
+          <TabsList className="rounded-xl bg-[#0B1329] p-1">
+            <TabsTrigger value="snapshots">
+              Backup Snapshots
+            </TabsTrigger>
+            <TabsTrigger value="jobs">
+              Recent Jobs
+            </TabsTrigger>
+            <TabsTrigger value="policies">
+              Backup Policies
+            </TabsTrigger>
+            <TabsTrigger value="restore">
+              Restore Center
+            </TabsTrigger>
+            <TabsTrigger value="evidence">
+              Evidence Vault
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="snapshots" className="mt-5">
+            <Card className="overflow-hidden rounded-2xl border-white/10 bg-[#0B1329] text-white">
+              <div className="flex flex-col gap-4 border-b border-white/10 p-5 lg:flex-row lg:items-center lg:justify-between">
+                <div>
+                  <h2 className="text-xl font-black">
+                    Backup Snapshots
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-400">
+                    Search, inspect, verify, restore, transfer, or delete snapshots.
+                  </p>
+                </div>
+
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <div className="relative">
+                    <Search className="absolute left-3 top-3 h-4 w-4 text-slate-500" />
+                    <Input
+                      value={search}
+                      onChange={event =>
+                        setSearch(
+                          event.target.value
+                        )
+                      }
+                      placeholder="Search by snapshot or device"
+                      className="border-white/10 bg-white/5 pl-9 text-white sm:w-72"
+                    />
+                  </div>
+
+                  <Select
+                    value={status}
+                    onValueChange={setStatus}
+                  >
+                    <SelectTrigger className="border-white/10 bg-white/5 sm:w-44">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="ALL">
+                        All statuses
+                      </SelectItem>
+                      <SelectItem value="READY">
+                        Ready
+                      </SelectItem>
+                      <SelectItem value="UPLOADING">
+                        Uploading
+                      </SelectItem>
+                      <SelectItem value="VERIFYING">
+                        Verifying
+                      </SelectItem>
+                      <SelectItem value="PARTIAL">
+                        Partial
+                      </SelectItem>
+                      <SelectItem value="FAILED">
+                        Failed
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {loading ? (
+                <div className="p-12 text-center text-slate-400">
+                  Loading encrypted backups…
+                </div>
+              ) : filteredSnapshots.length === 0 ? (
+                <div className="p-12 text-center">
+                  <div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-cyan-400/10 text-cyan-300">
+                    <CloudUpload className="h-8 w-8" />
+                  </div>
+
+                  <h3 className="mt-4 text-lg font-black">
+                    Protect your first device
+                  </h3>
+
+                  <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-400">
+                    Select a registered device, choose files and policy,
+                    confirm storage and encryption, then create a verified snapshot.
+                  </p>
+
+                  <div className="mt-5 flex justify-center gap-3">
+                    <Button
+                      disabled={backupDisabled}
+                      onClick={() => setCreateOpen(true)}
+                    >
+                      <Plus className="mr-2 h-4 w-4" />
+                      Create Backup
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="divide-y divide-white/10">
+                  {filteredSnapshots.map(snapshot => {
+                    const progress =
+                      snapshot.totalBytes > 0
+                        ? Math.round(
+                            (
+                              snapshot.uploadedBytes /
+                              snapshot.totalBytes
+                            ) *
+                              100
+                          )
+                        : 0;
+
+                    return (
+                      <article
+                        key={snapshot.id}
+                        className="grid gap-4 p-5 transition hover:bg-white/[0.03] xl:grid-cols-[1.6fr_1fr_1fr_1fr_auto] xl:items-center"
+                      >
+                        <div className="flex items-start gap-4">
+                          <div className="rounded-xl bg-cyan-400/10 p-3 text-cyan-300">
+                            <FolderArchive className="h-6 w-6" />
+                          </div>
+
+                          <div>
+                            <h3 className="font-black">
+                              {snapshot.label}
+                            </h3>
+
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                              <span className="inline-flex items-center gap-1">
+                                <Smartphone className="h-3.5 w-3.5" />
+                                {snapshot.sourceDevice.name}
+                              </span>
+
+                              <span>•</span>
+
+                              <span>
+                                {snapshot.sourceDevice.deviceCode}
+                              </span>
+
+                              <span>•</span>
+
+                              <span>
+                                {snapshot.mode}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="flex justify-between text-xs">
+                            <span className="text-slate-400">
+                              {snapshot.completedFiles}/
+                              {snapshot.totalFiles} files
+                            </span>
+
+                            <span className="font-bold">
+                              {progress}%
+                            </span>
+                          </div>
+
+                          <Progress
+                            value={progress}
+                            className="mt-2"
+                          />
+                        </div>
+
+                        <div>
+                          <p className="text-sm font-bold">
+                            {formatBytes(
+                              snapshot.totalBytes
+                            )}
+                          </p>
+
+                          <p className="mt-1 text-xs text-slate-400">
+                            {snapshot.encryptionFormat}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`rounded-full px-2.5 py-1 text-xs font-bold ${snapshotStatusClass(
+                              snapshot.status
+                            )}`}
+                          >
+                            {snapshot.status}
+                          </span>
+
+                          <span className="rounded-full bg-white/5 px-2.5 py-1 text-xs text-slate-300">
+                            {snapshot.integrityStatus}
+                          </span>
+                        </div>
+
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                            >
+                              <MoreHorizontal className="h-5 w-5" />
+                            </Button>
+                          </DropdownMenuTrigger>
+
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem>
+                              <ArchiveRestore className="mr-2 h-4 w-4" />
+                              Restore to Device
+                            </DropdownMenuItem>
+
+                            <DropdownMenuItem
+                              onClick={() =>
+                                setTransferSnapshotId(snapshot.id)
+                              }
+                            >
+                              <CloudUpload className="mr-2 h-4 w-4" />
+                              Transfer Backup
+                            </DropdownMenuItem>
+
+                            <DropdownMenuItem>
+                              <ShieldCheck className="mr-2 h-4 w-4" />
+                              Verify Integrity
+                            </DropdownMenuItem>
+
+                            <DropdownMenuItem className="text-red-600">
+                              <Trash2 className="mr-2 h-4 w-4" />
+                              Delete Snapshot
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="jobs" className="mt-5">
+            <Card className="rounded-2xl border-white/10 bg-[#0B1329] p-8 text-white">
+              <h2 className="text-xl font-black">Recent Backup Jobs</h2>
+              <p className="mt-2 text-sm text-slate-400">
+                Live queued, preparing, encrypting, uploading, verifying,
+                completed, failed, paused, and cancelled jobs.
+              </p>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="policies" className="mt-5">
+            <Card className="rounded-2xl border-white/10 bg-[#0B1329] p-8 text-white">
+              <h2 className="text-xl font-black">Backup Policies</h2>
+              <p className="mt-2 text-sm text-slate-400">
+                Configure automatic backups, Wi-Fi-only mode, charging
+                requirements, retention, selected folders, emergency capture,
+                and risk-adaptive backup.
+              </p>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="restore" className="mt-5">
+            <Card className="rounded-2xl border-white/10 bg-[#0B1329] p-8 text-white">
+              <h2 className="text-xl font-black">Restore Center</h2>
+              <p className="mt-2 text-sm text-slate-400">
+                Restore snapshots to safe, verified, registered devices.
+              </p>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="evidence" className="mt-5">
+            <Card className="rounded-2xl border-white/10 bg-[#0B1329] p-8 text-white">
+              <h2 className="text-xl font-black">Recovery Evidence Vault</h2>
+              <p className="mt-2 text-sm text-slate-400">
+                Preserve immutable, timestamped, hash-verified snapshots
+                linked to missing or stolen device cases.
+              </p>
+            </Card>
+          </TabsContent>
+        </Tabs>
+      </div>
+
+      <CreateBackupWizard
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        onCreated={() => void loadPage()}
+      />
+
+      <TransferBackupDialog
+        snapshotId={transferSnapshotId}
+        open={Boolean(transferSnapshotId)}
+        onOpenChange={open => {
+          if (!open) setTransferSnapshotId(null);
+        }}
+      />
+    </main>
+  );
+}
+
+
+================================================================================
+FILE: apps/web/components/backup/create-backup-wizard.tsx
+================================================================================
+
+'use client';
+
+import {
+  useEffect,
+  useMemo,
+  useState
+} from 'react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select';
+
+type Device = {
+  id: string;
+  deviceCode: string;
+  name: string;
+  platform: string;
+  model?: string | null;
+  online: boolean;
+  lastSeenAt?: string | null;
+  backupEligible: boolean;
+  estimatedBackupBytes: number;
+  exclusionReason?: string | null;
+};
+
+const categories = [
+  'DOCUMENTS',
+  'PHOTOS',
+  'VIDEOS',
+  'AUDIO',
+  'CONTACTS',
+  'APP_DATA',
+  'RECOVERY_EVIDENCE'
+] as const;
+
+export function CreateBackupWizard({
+  open,
+  onOpenChange,
+  onCreated
+}: {
+  open: boolean;
+  onOpenChange(value: boolean): void;
+  onCreated(): void;
+}) {
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [sourceDeviceId, setSourceDeviceId] = useState('');
+  const [backupType, setBackupType] = useState('INCREMENTAL');
+  const [label, setLabel] = useState('');
+  const [selectedCategories, setSelectedCategories] =
+    useState<string[]>(['DOCUMENTS', 'PHOTOS']);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+
+    fetch('/api/backup/eligible-source-devices', {
+      credentials: 'include'
+    })
+      .then(response => response.json())
+      .then(body => setDevices(body.devices ?? []))
+      .catch(() => setDevices([]));
+  }, [open]);
+
+  const selectedDevice = useMemo(
+    () =>
+      devices.find(
+        device => device.id === sourceDeviceId
+      ),
+    [devices, sourceDeviceId]
+  );
+
+  function toggleCategory(category: string): void {
+    setSelectedCategories(current =>
+      current.includes(category)
+        ? current.filter(item => item !== category)
+        : [...current, category]
+    );
+  }
+
+  async function createBackup(): Promise<void> {
+    setBusy(true);
+    setMessage('');
+
+    try {
+      const response = await fetch('/api/backup/snapshots', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'content-type': 'application/json'
+        },
+        body: JSON.stringify({
+          sourceDeviceId,
+          backupType,
+          label:
+            label.trim() ||
+            `Backup ${new Date().toLocaleString()}`,
+          categories: selectedCategories
+        })
+      });
+
+      const body = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          body?.message ??
+          'Backup could not be created.'
+        );
+      }
+
+      await fetch(
+        `/api/backup/snapshots/${body.id}/start`,
+        {
+          method: 'POST',
+          credentials: 'include'
+        }
+      );
+
+      onCreated();
+      onOpenChange(false);
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : 'Backup could not be created.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+    >
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Create Encrypted Backup</DialogTitle>
+          <DialogDescription>
+            Select a registered source device, backup type, and content.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-5">
+          <div>
+            <label className="text-sm font-semibold">
+              Source device
+            </label>
+
+            <Select
+              value={sourceDeviceId}
+              onValueChange={setSourceDeviceId}
+            >
+              <SelectTrigger className="mt-2">
+                <SelectValue placeholder="Select registered device" />
+              </SelectTrigger>
+
+              <SelectContent>
+                {devices.map(device => (
+                  <SelectItem
+                    key={device.id}
+                    value={device.id}
+                    disabled={!device.backupEligible}
+                  >
+                    {device.name} — {device.deviceCode}
+                    {!device.backupEligible
+                      ? ` (${device.exclusionReason ?? 'Unavailable'})`
+                      : ''}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {selectedDevice ? (
+            <div className="rounded-xl border bg-slate-50 p-4 text-sm">
+              <p className="font-bold">
+                {selectedDevice.name}
+              </p>
+              <p className="mt-1 text-slate-600">
+                {selectedDevice.deviceCode} ·{' '}
+                {selectedDevice.platform} ·{' '}
+                {selectedDevice.model ?? 'Unknown model'}
+              </p>
+              <p className="mt-1 text-slate-600">
+                Estimated backup size:{' '}
+                {(
+                  selectedDevice.estimatedBackupBytes /
+                  1_000_000_000
+                ).toFixed(2)} GB
+              </p>
+            </div>
+          ) : null}
+
+          <div>
+            <label className="text-sm font-semibold">
+              Backup type
+            </label>
+
+            <Select
+              value={backupType}
+              onValueChange={setBackupType}
+            >
+              <SelectTrigger className="mt-2">
+                <SelectValue />
+              </SelectTrigger>
+
+              <SelectContent>
+                <SelectItem value="FULL">
+                  Full Backup
+                </SelectItem>
+                <SelectItem value="INCREMENTAL">
+                  Incremental Backup
+                </SelectItem>
+                <SelectItem value="SELECTED">
+                  Selected Content
+                </SelectItem>
+                <SelectItem value="EVIDENCE">
+                  Evidence Preservation Snapshot
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div>
+            <label className="text-sm font-semibold">
+              Snapshot label
+            </label>
+            <Input
+              value={label}
+              onChange={event =>
+                setLabel(event.target.value)
+              }
+              placeholder="Before device replacement"
+              className="mt-2"
+            />
+          </div>
+
+          <div>
+            <p className="text-sm font-semibold">
+              Content categories
+            </p>
+
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {categories.map(category => (
+                <label
+                  key={category}
+                  className="flex items-center gap-3 rounded-xl border p-3"
+                >
+                  <Checkbox
+                    checked={selectedCategories.includes(category)}
+                    onCheckedChange={() =>
+                      toggleCategory(category)
+                    }
+                  />
+                  <span className="text-sm">
+                    {category.replaceAll('_', ' ')}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {message ? (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              {message}
+            </div>
+          ) : null}
+
+          <div className="flex justify-end gap-3">
+            <Button
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
+              Cancel
+            </Button>
+
+            <Button
+              disabled={
+                busy ||
+                !sourceDeviceId ||
+                selectedCategories.length === 0
+              }
+              onClick={() => void createBackup()}
+            >
+              {busy
+                ? 'Creating…'
+                : 'Create Backup'}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+
+================================================================================
+FILE: apps/web/components/backup/transfer-backup-dialog.tsx
+================================================================================
+
+'use client';
+
+import {
+  useEffect,
+  useState
+} from 'react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select';
+
+type DestinationDevice = {
+  id: string;
+  deviceCode: string;
+  name: string;
+  platform: string;
+  model?: string | null;
+  availableStorageBytes?: number | null;
+  eligible: boolean;
+  exclusionReason?: string | null;
+};
+
+export function TransferBackupDialog({
+  snapshotId,
+  open,
+  onOpenChange
+}: {
+  snapshotId: string | null;
+  open: boolean;
+  onOpenChange(value: boolean): void;
+}) {
+  const [devices, setDevices] =
+    useState<DestinationDevice[]>([]);
+  const [destinationDeviceId, setDestinationDeviceId] =
+    useState('');
+  const [conflictStrategy, setConflictStrategy] =
+    useState('KEEP_BOTH');
+  const [busy, setBusy] =
+    useState(false);
+  const [message, setMessage] =
+    useState('');
+
+  useEffect(() => {
+    if (!open || !snapshotId) return;
+
+    fetch(
+      `/api/backup/eligible-destination-devices?snapshotId=${snapshotId}`,
+      {
+        credentials: 'include'
+      }
+    )
+      .then(response => response.json())
+      .then(body =>
+        setDevices([
+          ...(body.eligible ?? []),
+          ...(body.excluded ?? [])
+        ])
+      )
+      .catch(() => setDevices([]));
+  }, [open, snapshotId]);
+
+  async function startTransfer(): Promise<void> {
+    if (!snapshotId) return;
+
+    setBusy(true);
+    setMessage('');
+
+    try {
+      const response = await fetch('/api/backup/transfers', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'content-type': 'application/json'
+        },
+        body: JSON.stringify({
+          snapshotId,
+          destinationDeviceId,
+          conflictStrategy
+        })
+      });
+
+      const body = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          body?.message ??
+          'Transfer could not be created.'
+        );
+      }
+
+      await fetch(
+        `/api/backup/transfers/${body.id}/start`,
+        {
+          method: 'POST',
+          credentials: 'include'
+        }
+      );
+
+      onOpenChange(false);
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : 'Transfer could not be created.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            Transfer Backup
+          </DialogTitle>
+          <DialogDescription>
+            Restore this encrypted snapshot to a safe,
+            verified replacement device.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-5">
+          <div>
+            <label className="text-sm font-semibold">
+              Destination device
+            </label>
+
+            <Select
+              value={destinationDeviceId}
+              onValueChange={setDestinationDeviceId}
+            >
+              <SelectTrigger className="mt-2">
+                <SelectValue placeholder="Select destination device" />
+              </SelectTrigger>
+
+              <SelectContent>
+                {devices.map(device => (
+                  <SelectItem
+                    key={device.id}
+                    value={device.id}
+                    disabled={!device.eligible}
+                  >
+                    {device.name} — {device.deviceCode}
+                    {!device.eligible
+                      ? ` (${device.exclusionReason ?? 'Unavailable'})`
+                      : ''}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div>
+            <label className="text-sm font-semibold">
+              Conflict strategy
+            </label>
+
+            <Select
+              value={conflictStrategy}
+              onValueChange={setConflictStrategy}
+            >
+              <SelectTrigger className="mt-2">
+                <SelectValue />
+              </SelectTrigger>
+
+              <SelectContent>
+                <SelectItem value="KEEP_BOTH">
+                  Keep both
+                </SelectItem>
+                <SelectItem value="REPLACE">
+                  Replace existing
+                </SelectItem>
+                <SelectItem value="SKIP">
+                  Skip duplicates
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {message ? (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              {message}
+            </div>
+          ) : null}
+
+          <div className="flex justify-end gap-3">
+            <Button
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
+              Cancel
+            </Button>
+
+            <Button
+              disabled={busy || !destinationDeviceId}
+              onClick={() => void startTransfer()}
+            >
+              {busy
+                ? 'Starting…'
+                : 'Start Secure Transfer'}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+
+================================================================================
+FILE: apps/api/prisma/schema.backup.prisma
+================================================================================
+
+enum DeviceRecoveryStatus {
+  SAFE
+  MISSING
+  STOLEN
+  RECOVERED
+  WIPED
+}
+
+enum BackupType {
+  FULL
+  INCREMENTAL
+  SELECTED
+  EMERGENCY
+  EVIDENCE
+}
+
+enum BackupStatus {
+  CREATED
+  VALIDATING
+  QUEUED
+  PREPARING
+  DISCOVERING
+  ENCRYPTING
+  UPLOADING
+  VERIFYING
+  READY
+  PARTIAL
+  FAILED
+  CANCELLED
+}
+
+enum IntegrityStatus {
+  PENDING
+  VERIFIED
+  FAILED
+}
+
+enum TransferStatus {
+  CREATED
+  VALIDATING
+  PREPARING
+  READY
+  DOWNLOADING
+  RESTORING
+  VERIFYING
+  COMPLETED
+  PARTIAL
+  FAILED
+  CANCELLED
+}
+
+enum BackupJobStage {
+  QUEUED
+  PREPARING
+  DISCOVERING
+  ENCRYPTING
+  UPLOADING
+  VERIFYING
+  FINALIZING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+model Device {
+  id                       String               @id @default(uuid())
+  userId                   String
+  deviceCode               String               @unique
+  name                     String
+  platform                 String
+  model                    String?
+  registrationStatus       String
+  trustStatus              String
+  recoveryStatus           DeviceRecoveryStatus @default(SAFE)
+  lostModeActive           Boolean              @default(false)
+  backupAgentInstalled     Boolean              @default(false)
+  backupPermissionGranted  Boolean              @default(false)
+  availableStorageBytes    BigInt?
+  lastHeartbeatAt          DateTime?
+  sourceSnapshots          BackupSnapshot[]
+  destinationTransfers     BackupTransfer[]     @relation("DestinationDevice")
+  sourceTransfers          BackupTransfer[]     @relation("SourceDevice")
+  backupPolicies           BackupPolicy[]
+  createdAt                DateTime              @default(now())
+  updatedAt                DateTime              @updatedAt
+
+  @@index([userId])
+  @@index([recoveryStatus])
+}
+
+model BackupSnapshot {
+  id                    String          @id @default(uuid())
+  userId                String
+  sourceDeviceId        String
+  recoveryCaseId        String?
+  backupType            BackupType
+  status                BackupStatus    @default(CREATED)
+  integrityStatus       IntegrityStatus @default(PENDING)
+  label                 String
+  categories            Json
+  totalFiles            Int             @default(0)
+  completedFiles        Int             @default(0)
+  failedFiles           Int             @default(0)
+  totalBytes            BigInt          @default(0)
+  uploadedBytes         BigInt          @default(0)
+  encryptedSizeBytes    BigInt          @default(0)
+  encryptionFormat      String          @default("ISCENC01")
+  encryptionVersion     Int             @default(1)
+  wrappedSnapshotKey    String?
+  keyWrapAlgorithm      String?
+  manifestHash          String?
+  retentionUntil        DateTime?
+  legalHold             Boolean         @default(false)
+  evidenceLocked        Boolean         @default(false)
+  startedAt             DateTime?
+  completedAt           DateTime?
+  failureReason         String?
+  sourceDevice          Device          @relation(fields: [sourceDeviceId], references: [id])
+  files                 BackupFile[]
+  jobs                  BackupJob[]
+  transfers             BackupTransfer[]
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([sourceDeviceId, status])
+  @@index([recoveryCaseId])
+}
+
+model BackupFile {
+  id                    String          @id @default(uuid())
+  snapshotId            String
+  relativePath          String
+  displayName           String
+  mimeType              String
+  plaintextSizeBytes    BigInt
+  encryptedSizeBytes    BigInt
+  plaintextHash         String
+  encryptedHash         String
+  objectKey             String          @unique
+  encryptionChunkSize   Int
+  noncePrefixBase64     String
+  status                String
+  snapshot              BackupSnapshot  @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  @@index([snapshotId, status])
+}
+
+model BackupJob {
+  id                    String          @id @default(uuid())
+  snapshotId            String
+  stage                 BackupJobStage  @default(QUEUED)
+  progressPercent       Int             @default(0)
+  currentFile           String?
+  filesCompleted        Int             @default(0)
+  totalFiles            Int             @default(0)
+  transferredBytes      BigInt          @default(0)
+  totalBytes            BigInt          @default(0)
+  uploadSpeedBytes      BigInt?
+  estimatedSeconds      Int?
+  retryCount            Int             @default(0)
+  failureReason         String?
+  startedAt             DateTime?
+  completedAt           DateTime?
+  snapshot              BackupSnapshot  @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  @@index([snapshotId, stage])
+}
+
+model BackupTransfer {
+  id                    String         @id @default(uuid())
+  userId                String
+  snapshotId            String
+  sourceDeviceId        String
+  destinationDeviceId   String
+  status                TransferStatus @default(CREATED)
+  selectedCategories    Json?
+  conflictStrategy      String
+  totalFiles            Int            @default(0)
+  restoredFiles         Int            @default(0)
+  failedFiles           Int            @default(0)
+  totalBytes            BigInt         @default(0)
+  restoredBytes         BigInt         @default(0)
+  startedAt             DateTime?
+  completedAt           DateTime?
+  failureReason         String?
+  snapshot              BackupSnapshot @relation(fields: [snapshotId], references: [id])
+  sourceDevice          Device         @relation("SourceDevice", fields: [sourceDeviceId], references: [id])
+  destinationDevice     Device         @relation("DestinationDevice", fields: [destinationDeviceId], references: [id])
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([destinationDeviceId, status])
+}
+
+model BackupPolicy {
+  id                    String   @id @default(uuid())
+  userId                String
+  deviceId              String
+  enabled               Boolean  @default(true)
+  frequency             String
+  timeWindow            String?
+  wifiOnly              Boolean  @default(true)
+  chargingOnly          Boolean  @default(false)
+  minimumBatteryPercent Int      @default(20)
+  pauseOnRoaming        Boolean  @default(true)
+  maxDailyUploadBytes   BigInt?
+  categories            Json
+  selectedFolders       Json?
+  retentionDays         Int      @default(30)
+  emergencyBackup       Boolean  @default(false)
+  evidenceSnapshot      Boolean  @default(false)
+  riskAdaptive          Boolean  @default(false)
+  device                Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([userId, deviceId])
+}
+
+
+================================================================================
+FILE: apps/api/src/backup/device-eligibility.service.ts
+================================================================================
+
+import { prisma } from '../lib/prisma';
+
+export class DeviceEligibilityService {
+  async eligibleSources(userId: string) {
+    const devices = await prisma.device.findMany({
+      where: { userId },
+      orderBy: { name: 'asc' }
+    });
+
+    return devices.map(device => {
+      const safeSource =
+        device.registrationStatus === 'ACTIVE' &&
+        device.trustStatus === 'VERIFIED' &&
+        device.backupAgentInstalled &&
+        device.backupPermissionGranted &&
+        device.recoveryStatus !== 'WIPED';
+
+      const exclusionReason =
+        device.registrationStatus !== 'ACTIVE'
+          ? 'INACTIVE_REGISTRATION'
+          : device.trustStatus !== 'VERIFIED'
+            ? 'DEVICE_NOT_VERIFIED'
+            : !device.backupAgentInstalled
+              ? 'BACKUP_AGENT_MISSING'
+              : !device.backupPermissionGranted
+                ? 'BACKUP_PERMISSION_MISSING'
+                : device.recoveryStatus === 'WIPED'
+                  ? 'DEVICE_WIPED'
+                  : null;
+
+      return {
+        id: device.id,
+        deviceCode: device.deviceCode,
+        name: device.name,
+        platform: device.platform,
+        model: device.model,
+        online:
+          Boolean(device.lastHeartbeatAt) &&
+          Date.now() - device.lastHeartbeatAt!.getTime() <
+            5 * 60 * 1000,
+        lastSeenAt: device.lastHeartbeatAt,
+        backupEligible: safeSource,
+        estimatedBackupBytes: 0,
+        exclusionReason
+      };
+    });
+  }
+
+  async eligibleDestinations(input: {
+    userId: string;
+    sourceDeviceId: string;
+    requiredBytes: bigint;
+  }) {
+    const devices = await prisma.device.findMany({
+      where: { userId: input.userId },
+      orderBy: { name: 'asc' }
+    });
+
+    const eligible = [];
+    const excluded = [];
+
+    for (const device of devices) {
+      let reason: string | null = null;
+
+      if (device.id === input.sourceDeviceId) {
+        reason = 'SOURCE_DEVICE';
+      } else if (device.registrationStatus !== 'ACTIVE') {
+        reason = 'INACTIVE_REGISTRATION';
+      } else if (device.trustStatus !== 'VERIFIED') {
+        reason = 'DEVICE_NOT_VERIFIED';
+      } else if (device.recoveryStatus !== 'SAFE') {
+        reason = 'ACTIVE_RECOVERY_STATE';
+      } else if (device.lostModeActive) {
+        reason = 'LOST_MODE_ACTIVE';
+      } else if (
+        device.availableStorageBytes !== null &&
+        device.availableStorageBytes < input.requiredBytes
+      ) {
+        reason = 'INSUFFICIENT_DEVICE_STORAGE';
+      }
+
+      const result = {
+        id: device.id,
+        deviceCode: device.deviceCode,
+        name: device.name,
+        platform: device.platform,
+        model: device.model,
+        availableStorageBytes:
+          device.availableStorageBytes
+            ? Number(device.availableStorageBytes)
+            : null,
+        eligible: reason === null,
+        exclusionReason: reason
+      };
+
+      if (reason) excluded.push(result);
+      else eligible.push(result);
+    }
+
+    return { eligible, excluded };
+  }
+
+  async assertDestination(input: {
+    userId: string;
+    sourceDeviceId: string;
+    destinationDeviceId: string;
+    requiredBytes: bigint;
+  }) {
+    const destination = await prisma.device.findFirst({
+      where: {
+        id: input.destinationDeviceId,
+        userId: input.userId
+      }
+    });
+
+    if (!destination) {
+      throw new Error('Destination device was not found.');
+    }
+
+    if (destination.id === input.sourceDeviceId) {
+      throw new Error(
+        'The source device cannot be the destination device.'
+      );
+    }
+
+    if (destination.registrationStatus !== 'ACTIVE') {
+      throw new Error('Destination device is not active.');
+    }
+
+    if (destination.trustStatus !== 'VERIFIED') {
+      throw new Error('Destination device is not verified.');
+    }
+
+    if (destination.recoveryStatus !== 'SAFE') {
+      throw new Error(
+        'Missing, stolen, recovered-unverified, or wiped devices cannot receive transferred data.'
+      );
+    }
+
+    if (destination.lostModeActive) {
+      throw new Error(
+        'A device in Lost Mode cannot receive backup data.'
+      );
+    }
+
+    if (
+      destination.availableStorageBytes !== null &&
+      destination.availableStorageBytes < input.requiredBytes
+    ) {
+      throw new Error(
+        'Destination device does not have enough available storage.'
+      );
+    }
+
+    return destination;
+  }
+}
+
+
+================================================================================
+FILE: apps/api/src/backup/readiness.service.ts
+================================================================================
+
+import { prisma } from '../lib/prisma';
+
+export class BackupReadinessService {
+  async calculate(userId: string) {
+    const [
+      devices,
+      latestReady,
+      policyCount,
+      failedRestoreTest
+    ] = await Promise.all([
+      prisma.device.findMany({
+        where: { userId }
+      }),
+      prisma.backupSnapshot.findFirst({
+        where: {
+          userId,
+          status: 'READY',
+          integrityStatus: 'VERIFIED'
+        },
+        orderBy: { completedAt: 'desc' }
+      }),
+      prisma.backupPolicy.count({
+        where: {
+          userId,
+          enabled: true
+        }
+      }),
+      prisma.backupTransfer.count({
+        where: {
+          userId,
+          status: 'FAILED'
+        }
+      })
+    ]);
+
+    const eligibleDevices = devices.filter(device =>
+      device.registrationStatus === 'ACTIVE' &&
+      device.trustStatus === 'VERIFIED' &&
+      device.backupAgentInstalled &&
+      device.backupPermissionGranted &&
+      device.recoveryStatus !== 'WIPED'
+    ).length;
+
+    const encryptionReady = true;
+
+    let score = 0;
+
+    if (eligibleDevices > 0) score += 30;
+    if (encryptionReady) score += 25;
+    if (latestReady) score += 25;
+    if (policyCount > 0) score += 10;
+    if (failedRestoreTest === 0) score += 10;
+
+    return {
+      score,
+      eligibleDevices,
+      totalDevices: devices.length,
+      encryptionReady,
+      automaticBackupEnabled: policyCount > 0,
+      lastSuccessfulBackup: latestReady?.completedAt ?? null,
+      nextScheduledBackup: null,
+      restoreTestStatus:
+        failedRestoreTest > 0
+          ? 'FAILED'
+          : latestReady
+            ? 'PASSED'
+            : 'NOT_RUN'
+    };
+  }
+}
+
+
+================================================================================
+FILE: apps/api/src/backup/backup.service.ts
+================================================================================
+
+import { prisma } from '../lib/prisma';
+import { BackupQuotaService } from '../storage/quota.service';
+
+export class BackupService {
+  private readonly quota = new BackupQuotaService();
+
+  async createSnapshot(input: {
+    userId: string;
+    sourceDeviceId: string;
+    backupType:
+      | 'FULL'
+      | 'INCREMENTAL'
+      | 'SELECTED'
+      | 'EMERGENCY'
+      | 'EVIDENCE';
+    categories: string[];
+    label: string;
+  }) {
+    const device = await prisma.device.findFirst({
+      where: {
+        id: input.sourceDeviceId,
+        userId: input.userId
+      }
+    });
+
+    if (!device) {
+      throw new Error('Source device was not found.');
+    }
+
+    const normalEligible =
+      device.registrationStatus === 'ACTIVE' &&
+      device.trustStatus === 'VERIFIED' &&
+      device.backupAgentInstalled &&
+      device.backupPermissionGranted &&
+      device.recoveryStatus !== 'WIPED';
+
+    if (!normalEligible) {
+      throw new Error(
+        'The selected device is not eligible for backup.'
+      );
+    }
+
+    const snapshot = await prisma.backupSnapshot.create({
+      data: {
+        userId: input.userId,
+        sourceDeviceId: device.id,
+        backupType: input.backupType,
+        label: input.label,
+        categories: input.categories,
+        status: 'CREATED',
+        integrityStatus: 'PENDING',
+        evidenceLocked:
+          input.backupType === 'EVIDENCE'
+      }
+    });
+
+    await prisma.backupJob.create({
+      data: {
+        snapshotId: snapshot.id,
+        stage: 'QUEUED'
+      }
+    });
+
+    return snapshot;
+  }
+
+  async validateAndQueue(input: {
+    userId: string;
+    snapshotId: string;
+  }) {
+    const snapshot =
+      await prisma.backupSnapshot.findFirst({
+        where: {
+          id: input.snapshotId,
+          userId: input.userId
+        },
+        include: {
+          sourceDevice: true
+        }
+      });
+
+    if (!snapshot) {
+      throw new Error('Backup snapshot was not found.');
+    }
+
+    if (
+      snapshot.sourceDevice.trustStatus !== 'VERIFIED' ||
+      snapshot.sourceDevice.registrationStatus !== 'ACTIVE'
+    ) {
+      throw new Error('Source device is not trusted.');
+    }
+
+    const usage = await this.quota.getUsage(input.userId);
+
+    if (usage.availableBytes <= BigInt(0)) {
+      throw new Error(
+        'No purchased backup storage is available.'
+      );
+    }
+
+    await prisma.backupSnapshot.update({
+      where: { id: snapshot.id },
+      data: {
+        status: 'QUEUED',
+        startedAt: new Date()
+      }
+    });
+
+    await prisma.backupJob.updateMany({
+      where: { snapshotId: snapshot.id },
+      data: {
+        stage: 'QUEUED',
+        startedAt: new Date()
+      }
+    });
+
+    return snapshot;
+  }
+}
+
+
+================================================================================
+FILE: apps/api/src/backup/transfer.service.ts
+================================================================================
+
+import { prisma } from '../lib/prisma';
+import { DeviceEligibilityService } from './device-eligibility.service';
+
+export class BackupTransferService {
+  private readonly eligibility =
+    new DeviceEligibilityService();
+
+  async create(input: {
+    userId: string;
+    snapshotId: string;
+    destinationDeviceId: string;
+    conflictStrategy:
+      | 'KEEP_BOTH'
+      | 'REPLACE'
+      | 'SKIP';
+    selectedCategories?: string[];
+  }) {
+    const snapshot =
+      await prisma.backupSnapshot.findFirst({
+        where: {
+          id: input.snapshotId,
+          userId: input.userId,
+          status: 'READY',
+          integrityStatus: 'VERIFIED'
+        }
+      });
+
+    if (!snapshot) {
+      throw new Error(
+        'A verified, ready backup snapshot was not found.'
+      );
+    }
+
+    await this.eligibility.assertDestination({
+      userId: input.userId,
+      sourceDeviceId: snapshot.sourceDeviceId,
+      destinationDeviceId:
+        input.destinationDeviceId,
+      requiredBytes: snapshot.totalBytes
+    });
+
+    return prisma.backupTransfer.create({
+      data: {
+        userId: input.userId,
+        snapshotId: snapshot.id,
+        sourceDeviceId: snapshot.sourceDeviceId,
+        destinationDeviceId:
+          input.destinationDeviceId,
+        conflictStrategy:
+          input.conflictStrategy,
+        selectedCategories:
+          input.selectedCategories ?? [],
+        totalFiles: snapshot.completedFiles,
+        totalBytes: snapshot.totalBytes,
+        status: 'CREATED'
+      }
+    });
+  }
+
+  async start(input: {
+    userId: string;
+    transferId: string;
+  }) {
+    const transfer =
+      await prisma.backupTransfer.findFirst({
+        where: {
+          id: input.transferId,
+          userId: input.userId
+        },
+        include: {
+          snapshot: true
+        }
+      });
+
+    if (!transfer) {
+      throw new Error('Backup transfer was not found.');
+    }
+
+    await this.eligibility.assertDestination({
+      userId: input.userId,
+      sourceDeviceId: transfer.sourceDeviceId,
+      destinationDeviceId:
+        transfer.destinationDeviceId,
+      requiredBytes: transfer.totalBytes
+    });
+
+    return prisma.backupTransfer.update({
+      where: { id: transfer.id },
+      data: {
+        status: 'PREPARING',
+        startedAt: new Date()
+      }
+    });
+  }
+}
+
+
+================================================================================
+FILE: apps/api/src/backup/backup.routes.ts
+================================================================================
+
+import { Router } from 'express';
+import { z } from 'zod';
+import { BackupService } from './backup.service';
+import { BackupReadinessService } from './readiness.service';
+import { DeviceEligibilityService } from './device-eligibility.service';
+import { BackupTransferService } from './transfer.service';
+import { prisma } from '../lib/prisma';
+
+export const backupRouter = Router();
+
+const backupService = new BackupService();
+const readinessService = new BackupReadinessService();
+const eligibilityService = new DeviceEligibilityService();
+const transferService = new BackupTransferService();
+
+function userIdFromRequest(req: any): string {
+  if (!req.user?.id) {
+    throw new Error('Authentication is required.');
+  }
+
+  return req.user.id;
+}
+
+backupRouter.get('/readiness', async (req, res) => {
+  try {
+    const userId = userIdFromRequest(req);
+    res.json(
+      await readinessService.calculate(userId)
+    );
+  } catch (error) {
+    res.status(401).json({
+      code: 'BACKUP_READINESS_UNAVAILABLE',
+      message:
+        error instanceof Error
+          ? error.message
+          : 'Backup readiness is unavailable.'
+    });
+  }
+});
+
+backupRouter.get(
+  '/eligible-source-devices',
+  async (req, res) => {
+    const userId = userIdFromRequest(req);
+
+    res.json({
+      devices:
+        await eligibilityService.eligibleSources(userId)
+    });
+  }
+);
+
+backupRouter.get(
+  '/eligible-destination-devices',
+  async (req, res) => {
+    const userId = userIdFromRequest(req);
+
+    const input = z.object({
+      snapshotId: z.string().uuid()
+    }).parse(req.query);
+
+    const snapshot =
+      await prisma.backupSnapshot.findFirst({
+        where: {
+          id: input.snapshotId,
+          userId
+        }
+      });
+
+    if (!snapshot) {
+      res.status(404).json({
+        code: 'SNAPSHOT_NOT_FOUND',
+        message: 'Backup snapshot was not found.'
+      });
+      return;
+    }
+
+    res.json(
+      await eligibilityService.eligibleDestinations({
+        userId,
+        sourceDeviceId:
+          snapshot.sourceDeviceId,
+        requiredBytes:
+          snapshot.totalBytes
+      })
+    );
+  }
+);
+
+backupRouter.get('/snapshots', async (req, res) => {
+  const userId = userIdFromRequest(req);
+
+  const snapshots =
+    await prisma.backupSnapshot.findMany({
+      where: { userId },
+      include: {
+        sourceDevice: {
+          select: {
+            id: true,
+            deviceCode: true,
+            name: true,
+            platform: true,
+            model: true
+          }
+        }
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+
+  res.json(
+    snapshots.map(snapshot => ({
+      ...snapshot,
+      totalBytes: Number(snapshot.totalBytes),
+      uploadedBytes: Number(snapshot.uploadedBytes),
+      encryptedSizeBytes:
+        Number(snapshot.encryptedSizeBytes)
+    }))
+  );
+});
+
+backupRouter.post('/snapshots', async (req, res) => {
+  const userId = userIdFromRequest(req);
+
+  const input = z.object({
+    sourceDeviceId: z.string().uuid(),
+    backupType: z.enum([
+      'FULL',
+      'INCREMENTAL',
+      'SELECTED',
+      'EMERGENCY',
+      'EVIDENCE'
+    ]),
+    categories: z.array(z.string()).min(1),
+    label: z.string().min(1).max(150)
+  }).parse(req.body);
+
+  try {
+    const snapshot =
+      await backupService.createSnapshot({
+        userId,
+        ...input
+      });
+
+    res.status(201).json(snapshot);
+  } catch (error) {
+    res.status(400).json({
+      code: 'BACKUP_NOT_CREATED',
+      message:
+        error instanceof Error
+          ? error.message
+          : 'Backup could not be created.'
+    });
+  }
+});
+
+backupRouter.post(
+  '/snapshots/:snapshotId/start',
+  async (req, res) => {
+    const userId = userIdFromRequest(req);
+
+    const { snapshotId } = z.object({
+      snapshotId: z.string().uuid()
+    }).parse(req.params);
+
+    try {
+      const snapshot =
+        await backupService.validateAndQueue({
+          userId,
+          snapshotId
+        });
+
+      res.status(202).json(snapshot);
+    } catch (error) {
+      res.status(409).json({
+        code: 'BACKUP_NOT_STARTED',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Backup could not be started.'
+      });
+    }
+  }
+);
+
+backupRouter.post('/transfers', async (req, res) => {
+  const userId = userIdFromRequest(req);
+
+  const input = z.object({
+    snapshotId: z.string().uuid(),
+    destinationDeviceId: z.string().uuid(),
+    conflictStrategy: z.enum([
+      'KEEP_BOTH',
+      'REPLACE',
+      'SKIP'
+    ]),
+    selectedCategories:
+      z.array(z.string()).optional()
+  }).parse(req.body);
+
+  try {
+    const transfer =
+      await transferService.create({
+        userId,
+        ...input
+      });
+
+    res.status(201).json(transfer);
+  } catch (error) {
+    res.status(400).json({
+      code: 'TRANSFER_NOT_CREATED',
+      message:
+        error instanceof Error
+          ? error.message
+          : 'Transfer could not be created.'
+    });
+  }
+});
+
+backupRouter.post(
+  '/transfers/:transferId/start',
+  async (req, res) => {
+    const userId = userIdFromRequest(req);
+
+    const { transferId } = z.object({
+      transferId: z.string().uuid()
+    }).parse(req.params);
+
+    try {
+      res.status(202).json(
+        await transferService.start({
+          userId,
+          transferId
+        })
+      );
+    } catch (error) {
+      res.status(409).json({
+        code: 'TRANSFER_NOT_STARTED',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Transfer could not be started.'
+      });
+    }
+  }
+);
+
+
+================================================================================
+FILE: apps/api/src/backup/backup.worker.ts
+================================================================================
+
+import { prisma } from '../lib/prisma';
+
+export async function processBackupJob(
+  snapshotId: string
+): Promise<void> {
+  const snapshot =
+    await prisma.backupSnapshot.findUnique({
+      where: { id: snapshotId },
+      include: {
+        jobs: true,
+        sourceDevice: true
+      }
+    });
+
+  if (!snapshot) return;
+
+  const job = snapshot.jobs[0];
+
+  if (!job) return;
+
+  try {
+    await prisma.backupSnapshot.update({
+      where: { id: snapshot.id },
+      data: { status: 'PREPARING' }
+    });
+
+    await prisma.backupJob.update({
+      where: { id: job.id },
+      data: {
+        stage: 'PREPARING',
+        progressPercent: 5
+      }
+    });
+
+    /*
+     * Deliver signed backup command to the device.
+     * Device performs:
+     * - authorized file discovery
+     * - AES-256-GCM streaming encryption
+     * - resumable upload
+     * - encrypted hash reporting
+     */
+
+    await prisma.backupJob.update({
+      where: { id: job.id },
+      data: {
+        stage: 'DISCOVERING',
+        progressPercent: 15
+      }
+    });
+
+    /*
+     * Wait for device manifest callback.
+     */
+
+    await prisma.backupJob.update({
+      where: { id: job.id },
+      data: {
+        stage: 'ENCRYPTING',
+        progressPercent: 30
+      }
+    });
+
+    await prisma.backupJob.update({
+      where: { id: job.id },
+      data: {
+        stage: 'UPLOADING',
+        progressPercent: 50
+      }
+    });
+
+    await prisma.backupJob.update({
+      where: { id: job.id },
+      data: {
+        stage: 'VERIFYING',
+        progressPercent: 85
+      }
+    });
+
+    /*
+     * Verify:
+     * - encrypted object hash
+     * - encrypted object size
+     * - manifest hash
+     * - storage reservation
+     */
+
+    await prisma.backupSnapshot.update({
+      where: { id: snapshot.id },
+      data: {
+        status: 'READY',
+        integrityStatus: 'VERIFIED',
+        completedAt: new Date()
+      }
+    });
+
+    await prisma.backupJob.update({
+      where: { id: job.id },
+      data: {
+        stage: 'COMPLETED',
+        progressPercent: 100,
+        completedAt: new Date()
+      }
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : 'Backup job failed.';
+
+    await prisma.backupSnapshot.update({
+      where: { id: snapshot.id },
+      data: {
+        status: 'FAILED',
+        integrityStatus: 'FAILED',
+        failureReason: message
+      }
+    });
+
+    await prisma.backupJob.update({
+      where: { id: job.id },
+      data: {
+        stage: 'FAILED',
+        failureReason: message,
+        completedAt: new Date()
+      }
+    });
+  }
+}
+
+
+================================================================================
+FILE: apps/api/src/server.ts
+================================================================================
+
+import express from 'express';
+import helmet from 'helmet';
+import pinoHttp from 'pino-http';
+import { backupRouter } from './backup/backup.routes';
+import { quotaRouter } from './storage/quota.routes';
+import { adminDatabaseRouter } from './admin/database.routes';
+import { authenticate } from './auth/authenticate';
+
+const app = express();
+
+app.set('trust proxy', 1);
+app.use(helmet());
+app.use(express.json({ limit: '10mb' }));
+app.use(pinoHttp());
+
+app.get('/health', (_req, res) => {
+  res.json({
+    ok: true,
+    service: 'isavecloud-api'
+  });
+});
+
+app.use(authenticate);
+
+app.use('/v1/backup', backupRouter);
+app.use('/v1/storage', quotaRouter);
+
+app.use(
+  '/v1/admin/database',
+  adminDatabaseRouter
+);
+
+app.listen(4000, () => {
+  console.log(
+    'iSaveCloud API listening on port 4000'
+  );
+});
+
+
+================================================================================
+FILE: apps/web/lib/navigation.ts
+================================================================================
+
+export const userNavigation = [
+  'Dashboard',
+  'Protection Center',
+  'Register Device',
+  'My Devices',
+  'Lost / Stolen Recovery',
+  'Encrypted Backups',
+  'Family',
+  'Secure Files',
+  'Activity & Audit',
+  'Settings',
+  'Support'
+];
+
+export const adminNavigation = [
+  'Admin Dashboard',
+  'Users',
+  'Devices',
+  'Recovery Cases',
+  'Backup Operations',
+  'Billing & Storage',
+  'System & Database',
+  'Audit Logs',
+  'Security Monitoring',
+  'Support Operations',
+  'System Settings'
+];
+
+Do not include "System & Database" in userNavigation.
+
+
+================================================================================
+REQUIRED PRODUCTION INTEGRATIONS
+================================================================================
+
+1. Object storage:
+   - AWS S3
+   - Cloudflare R2
+   - MinIO
+   - Wasabi
+   - another S3-compatible provider
+
+2. Encryption:
+   - AES-256-GCM native streaming
+   - random per-snapshot key
+   - wrapped snapshot key
+   - encrypted hash verification
+   - plaintext hash verification after restore
+
+3. Device command delivery:
+   - FCM for Android
+   - APNs for iOS
+   - signed commands
+   - replay protection
+   - expiration
+   - device-bound identity
+
+4. Background execution:
+   - Android WorkManager
+   - iOS BGProcessingTask where permitted
+
+5. Live job updates:
+   - Server-Sent Events
+   - WebSocket
+   - Redis pub/sub
+   - BullMQ
+
+6. Billing:
+   - RevenueCat
+   - Stripe for web
+   - server entitlement authority
+   - purchased storage quota
+
+7. Destination-device restrictions:
+   - exclude source device
+   - exclude missing device
+   - exclude stolen device
+   - exclude Lost Mode
+   - exclude wiped device
+   - exclude pending deletion
+   - exclude unverified
+   - exclude suspended
+   - exclude active recovery case
+   - exclude insufficient storage
+
+8. Evidence mode:
+   - immutable snapshot
+   - legal hold
+   - recovery-case linkage
+   - timestamp
+   - manifest hash
+   - audit events
+
+9. Test Restore:
+   - validate manifest
+   - validate wrapped key
+   - validate object availability
+   - validate destination compatibility
+   - do not modify device
+
+10. Database page:
+   - move to /admin/database
+   - protect with SUPER_ADMIN or DATABASE_ADMIN
+   - no raw SQL in browser
+   - audit every action

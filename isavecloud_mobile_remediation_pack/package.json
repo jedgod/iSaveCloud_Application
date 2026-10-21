@@ -1,0 +1,7 @@
+{
+  "name":"@isavecloud/mobile-remediation","version":"1.0.0","private":true,
+  "scripts":{"start":"expo start","android":"expo run:android","ios":"expo run:ios","typecheck":"tsc --noEmit","lint":"eslint . --ext .ts,.tsx","test":"jest --runInBand"},
+  "dependencies":{"@react-navigation/native":"^7.0.0","@react-navigation/native-stack":"^7.0.0","@tanstack/react-query":"^5.60.0","expo":"^53.0.0","expo-crypto":"^14.1.0","expo-local-authentication":"^16.0.0","expo-location":"^18.1.0","expo-secure-store":"^14.2.0","expo-sqlite":"^15.2.0","expo-task-manager":"^13.1.0","react":"^19.0.0","react-native":"^0.79.0","react-native-safe-area-context":"^5.4.0","react-native-screens":"^4.11.0","zod":"^3.24.0"},
+  "devDependencies":{"@types/jest":"^29.5.0","@types/react":"^19.0.0","jest":"^29.7.0","jest-expo":"^53.0.0","typescript":"^5.8.0"},
+  "jest":{"preset":"jest-expo"}
+}

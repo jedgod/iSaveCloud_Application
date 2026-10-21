@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "iSaveCloud",
+    "slug": "isavecloud-mobile",
+    "scheme": "isavecloud",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "assetBundlePatterns": ["**/*"]
+  }
+}

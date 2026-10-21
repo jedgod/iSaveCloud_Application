@@ -1,0 +1,193 @@
+iSaveCloud - Create Account Process
+
+STEP 1 - CREATE YOUR ACCOUNT
+- First Name *
+- Middle Name (Optional)
+- Last Name *
+- Preferred Display Name (Optional)
+- Date of Birth *
+- Gender (Optional)
+- Country *
+- State / Province *
+- City *
+- Preferred Language *
+- Time Zone *
+
+STEP 2 - CONTACT INFORMATION
+- Email Address *
+- Confirm Email *
+- Country Code *
+- Mobile Number *
+- Confirm Mobile Number *
+- Secondary Email (Optional)
+- Secondary Phone (Optional)
+
+STEP 3 - SECURE LOGIN
+- Username (Optional)
+- Password *
+- Confirm Password *
+Password Rules:
+- Minimum 12 characters
+- Uppercase
+- Lowercase
+- Number
+- Special Character
+- Password Strength Meter
+
+STEP 4 - ACCOUNT VERIFICATION
+- Email Verification Code
+- SMS Verification Code
+- Email Verified Status
+- Phone Verified Status
+
+STEP 5 - RECOVERY SECURITY
+- Create 6-digit Recovery PIN
+- Confirm Recovery PIN
+- Auto-generated Recovery Secret (display once)
+
+STEP 6 - MULTI-FACTOR AUTHENTICATION
+- Authenticator App
+- Security Passkey
+- Recovery Codes
+- QR Code
+- Manual Key
+
+STEP 7 - DEVICE REGISTRATION
+Auto Detect:
+- Brand
+- Manufacturer
+- Model
+- Device Name
+- OS
+- OS Version
+- IMEI (where available)
+- Serial Number (where available)
+- Device Identifier
+- Installation ID
+- App Version
+Auto Generate:
+- Unique Device ID
+
+STEP 8 - DEVICE OWNERSHIP
+- Device Fingerprint
+- Hardware Identifier
+- Installation Identifier
+Ownership:
+- Personal
+- Business
+- Family
+- Device Alias
+
+STEP 9 - TRUSTED CONTACTS
+- Full Name
+- Relationship
+- Mobile Number
+- Email
+(Maximum 5 contacts)
+
+STEP 10 - EMERGENCY INFORMATION (OPTIONAL)
+- Medical Notes
+- Blood Group
+- Allergies
+- Doctor Name
+- Emergency Contact
+
+STEP 11 - IDENTITY VERIFICATION
+- Passport
+- Driver License
+- National ID
+- Residence Permit
+Uploads:
+- Front
+- Back
+- Passport-style Photo
+- Selfie
+
+STEP 12 - RECOVERY PREFERENCES
+- SIM Change Alerts
+- Offline Alerts
+- Battery Alerts
+- Device Movement Alerts
+- Login Alerts
+- New Device Alerts
+- Trusted Device Approval
+- Push MFA
+
+STEP 13 - CLOUD BACKUP
+Mode:
+- Automatic
+- Wi-Fi Only
+- Cellular + Wi-Fi
+- Manual
+Frequency:
+- Daily
+- Weekly
+- Monthly
+Include:
+- Recovery Records
+- Device Configuration
+- Security Settings
+- Trusted Contacts
+- Recovery Documents
+
+STEP 14 - PERMISSIONS
+- Location
+- Notifications
+- Camera
+- Storage
+- Bluetooth
+- NFC
+- Biometrics
+- Background Refresh
+
+STEP 15 - PRIVACY & LEGAL
+Required:
+- Accept Terms
+- Accept Privacy Policy
+- Accept Recovery Limitations
+- Consent to Encrypted Storage
+Optional:
+- Product Updates
+
+STEP 16 - SUBSCRIPTION
+- Free
+- Basic
+- Premium
+- Enterprise
+
+STEP 17 - ACCOUNT SUMMARY
+- Account Details
+- Security Status
+- Device Details
+- Trusted Contacts
+- Subscription
+
+STEP 18 - ACCOUNT CREATED
+Display:
+- User ID
+- Unique Device ID
+- Registration Date
+- Registered Device
+- Subscription
+- Backup Status
+Buttons:
+- Dashboard
+- Register Another Device
+- Download Recovery PDF
+- Download Recovery Codes
+- Security Center
+
+SERVER GENERATED
+- User ID
+- Unique Device ID
+- Installation ID
+- Recovery Secret
+- API Device Token
+- Refresh Token
+- Encryption Keys
+- Backup Vault ID
+- Registration Timestamp
+- Registration IP
+- Device Fingerprint
+- Initial Risk Score
+- Audit Log

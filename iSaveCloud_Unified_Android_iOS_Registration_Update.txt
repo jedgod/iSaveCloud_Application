@@ -1,0 +1,531 @@
+iSaveCloud Unified Android + iOS Registration Update
+====================================================
+
+GOAL
+----
+Use one shared registration wizard for Android and iOS while allowing each
+platform to auto-detect only the information permitted by its operating system.
+
+SHARED MOBILE FLOW
+------------------
+1. Detect Device
+2. Review Auto-Detected Details
+3. Enter or Scan Restricted Identifiers
+4. Upload Ownership Proof
+5. Review and Confirm Ownership
+6. Complete Registration
+
+PLATFORM DETECTION
+------------------
+Use React Native Platform.OS:
+
+import { Platform } from "react-native";
+
+if (Platform.OS === "ios") {
+  return detectIosDevice();
+}
+
+if (Platform.OS === "android") {
+  return detectAndroidDevice();
+}
+
+throw new Error("Only Android and iOS are supported.");
+
+SAFE AUTO-DETECTION MATRIX
+--------------------------
+Field                              iOS          Android
+Manufacturer                       Yes          Yes
+Brand                              Yes          Yes
+Device Name                        Yes          Yes
+Model Name                         Yes          Yes
+Model Identifier                   Yes          Yes
+OS Family / Version                Yes          Yes
+Android API Level                  N/A          Yes
+identifierForVendor                Yes          No
+Installation ID                    Yes          Yes
+App-Scoped Fingerprint             Yes          Yes
+Application ID                     Yes          Yes
+App Version / Build                Yes          Yes
+Language / Region / Time Zone      Yes          Yes
+Battery Level / Charging           Yes          Yes
+Total / Available Storage          Yes          Yes
+Network Type / Connectivity        Yes          Yes
+Notification Permission           Yes          Yes
+Push Token                         With consent With consent
+
+RESTRICTED IDENTIFIERS
+----------------------
+The following must not be treated as safely auto-detectable in an ordinary
+consumer app:
+
+- Serial Number
+- IMEI 1
+- IMEI 2
+- EID
+- ICCID
+
+These fields must support:
+- Manual Entry
+- Camera Scan
+- OCR extraction when a tested OCR module is installed
+- User review and confirmation
+
+INSTALL
+-------
+npx expo install expo-device expo-application expo-battery
+npx expo install expo-file-system expo-network expo-localization
+npx expo install expo-notifications expo-secure-store expo-crypto
+npx expo install expo-image-picker expo-document-picker
+
+FILE STRUCTURE
+--------------
+src/device-registration/
+  registration.types.ts
+  detect-device.ts
+  detect-ios-device.ts
+  detect-android-device.ts
+  installation-id.ts
+  device-fingerprint.ts
+  registration.validation.ts
+  registration.service.ts
+
+src/screens/
+  RegisterDeviceScreen.tsx
+
+SHARED TYPES
+------------
+export type RegistrationStep =
+  | "DETECT"
+  | "MANUAL"
+  | "PROOF"
+  | "REVIEW"
+  | "SUBMITTING"
+  | "COMPLETE";
+
+export type AutoDetectedDevice = {
+  platform: "ios" | "android";
+  manufacturer: string | null;
+  brand: string | null;
+  deviceName: string | null;
+  deviceType: string;
+  modelName: string | null;
+  modelIdentifier: string | null;
+  osName: string;
+  osVersion: string | null;
+  apiLevel: number | null;
+
+  installationId: string;
+  deviceFingerprint: string;
+  vendorIdentifier: string | null;
+  appIdentifier: string | null;
+  appVersion: string | null;
+  buildNumber: string | null;
+
+  language: string | null;
+  region: string | null;
+  timeZone: string | null;
+
+  batteryLevel: number | null;
+  batteryState: string | null;
+  isCharging: boolean | null;
+
+  totalStorageBytes: number | null;
+  availableStorageBytes: number | null;
+
+  networkType: string | null;
+  isInternetConnected: boolean | null;
+
+  notificationsEnabled: boolean;
+  pushToken: string | null;
+  detectedAt: string;
+};
+
+export type ManualDeviceIdentifiers = {
+  serialNumber: string;
+  imei1: string;
+  imei2: string;
+  eid: string;
+  iccid: string;
+  carrier: string;
+  purchaseDate: string;
+  purchaseCountry: string;
+  deviceColor: string;
+  purchasedCapacity: string;
+  notes: string;
+};
+
+export type OwnershipProof = {
+  receiptUri: string | null;
+  invoiceUri: string | null;
+  warrantyUri: string | null;
+  devicePhotoUri: string | null;
+  deviceBoxPhotoUri: string | null;
+};
+
+INSTALLATION ID
+---------------
+import * as SecureStore from "expo-secure-store";
+import * as Crypto from "expo-crypto";
+
+const KEY = "isavecloud.mobileInstallationId";
+
+export async function getOrCreateInstallationId() {
+  const existing = await SecureStore.getItemAsync(KEY);
+
+  if (existing) return existing;
+
+  const id = Crypto.randomUUID();
+
+  await SecureStore.setItemAsync(KEY, id, {
+    keychainAccessible:
+      SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  });
+
+  return id;
+}
+
+APP-SCOPED FINGERPRINT
+----------------------
+import * as Crypto from "expo-crypto";
+
+export async function createAppScopedFingerprint(input: {
+  platform: "ios" | "android";
+  installationId: string;
+  manufacturer?: string | null;
+  modelIdentifier?: string | null;
+  appIdentifier?: string | null;
+}) {
+  const value = [
+    input.platform,
+    input.installationId,
+    input.manufacturer ?? "unknown",
+    input.modelIdentifier ?? "unknown",
+    input.appIdentifier ?? "unknown",
+  ].join("|");
+
+  return Crypto.digestStringAsync(
+    Crypto.CryptoDigestAlgorithm.SHA256,
+    value,
+  );
+}
+
+Do not label this as an IMEI, serial number, or permanent hardware ID.
+
+PLATFORM ROUTER
+---------------
+import { Platform } from "react-native";
+import { detectIosDevice } from "./detect-ios-device";
+import { detectAndroidDevice } from "./detect-android-device";
+
+export async function detectCurrentMobileDevice() {
+  if (Platform.OS === "ios") {
+    return detectIosDevice();
+  }
+
+  if (Platform.OS === "android") {
+    return detectAndroidDevice();
+  }
+
+  throw new Error(
+    "Device registration is available only on Android and iOS.",
+  );
+}
+
+IOS DETECTOR
+------------
+Use:
+- expo-device
+- expo-application
+- expo-battery
+- expo-file-system
+- expo-network
+- expo-localization
+- expo-notifications
+
+Core iOS values:
+
+const vendorIdentifier =
+  await Application.getIosIdForVendorAsync()
+    .catch(() => null);
+
+const modelIdentifier = Device.modelId ?? null;
+
+Return:
+- manufacturer: "Apple"
+- brand: "Apple"
+- deviceName: Device.deviceName
+- modelName: Device.modelName
+- modelIdentifier
+- osName: Device.osName || "iOS"
+- osVersion: Device.osVersion
+- vendorIdentifier
+- installationId
+- appIdentifier
+- appVersion
+- buildNumber
+- battery
+- storage
+- network
+- language
+- region
+- time zone
+- notification state
+- push token when granted
+
+ANDROID DETECTOR
+----------------
+Use the same Expo modules.
+
+Return:
+- manufacturer: Device.manufacturer
+- brand: Device.brand
+- deviceName: Device.deviceName
+- modelName: Device.modelName
+- modelIdentifier: Device.modelId || Device.modelName
+- osName: Device.osName || "Android"
+- osVersion: Device.osVersion
+- apiLevel: Device.platformApiLevel
+- installationId
+- app fingerprint
+- app ID/version/build
+- battery and charging
+- storage
+- network
+- locale/time zone
+- notification state
+- push token when granted
+
+AUTO-RUN ON MOUNT
+-----------------
+const [detected, setDetected] =
+  useState<AutoDetectedDevice | null>(null);
+
+const [loading, setLoading] = useState(false);
+
+useEffect(() => {
+  void runDetection();
+}, []);
+
+async function runDetection() {
+  setLoading(true);
+
+  try {
+    const result = await detectCurrentMobileDevice();
+    setDetected(result);
+  } catch (error) {
+    Alert.alert(
+      "Device detection failed",
+      error instanceof Error
+        ? error.message
+        : "Please try again.",
+    );
+  } finally {
+    setLoading(false);
+  }
+}
+
+SHARED WIZARD STATE
+-------------------
+const [step, setStep] =
+  useState<RegistrationStep>("DETECT");
+
+The Android branch must not render a separate flat screen.
+Both platforms must use the same step and progress components.
+
+MANUAL IDENTIFIER SECTION
+-------------------------
+Render on both Android and iOS:
+
+Serial Number
+[ Enter Manually ] [ Scan ]
+
+IMEI 1
+[ Enter Manually ] [ Scan ]
+
+IMEI 2
+[ Enter Manually ] [ Scan ]
+
+EID
+[ Enter Manually ] [ Scan ]
+
+ICCID
+[ Enter Manually ] [ Scan ]
+
+Carrier
+Purchase Date
+Purchase Country
+Device Color
+Purchased Capacity
+
+Display:
+
+"Android and iOS protect these hardware and SIM identifiers. Enter them
+manually or scan the device settings, box, or purchase document."
+
+OWNERSHIP PROOF
+---------------
+Use expo-document-picker and expo-image-picker.
+
+Allow:
+- Purchase Receipt
+- Invoice
+- Warranty Card
+- Device Photograph
+- Device Box Label
+
+Do not use plain URL text fields as the primary upload UX.
+
+OWNERSHIP CONFIRMATION FIX
+--------------------------
+Render this checkbox for both Android and iOS:
+
+[ ] I confirm that I own or am authorized to register this device.
+
+The shared save() function must not require a flag that Android cannot set.
+
+VALIDATION
+----------
+function hasText(value?: string | null) {
+  return Boolean(value?.trim());
+}
+
+function hasOwnershipProof(payload) {
+  return (
+    hasText(payload.manual.serialNumber) ||
+    hasText(payload.manual.imei1) ||
+    hasText(payload.manual.imei2) ||
+    hasText(payload.proof.receiptUri) ||
+    hasText(payload.proof.invoiceUri) ||
+    hasText(payload.proof.deviceBoxPhotoUri)
+  );
+}
+
+if (!payload.ownershipConfirmed) {
+  throw new Error(
+    "Confirm that you own or are authorized to register this device.",
+  );
+}
+
+const status = hasOwnershipProof(payload)
+  ? "VERIFIED"
+  : "PENDING_OWNERSHIP_VERIFICATION";
+
+Allow Save as Draft when proof is not yet available.
+
+BACKEND ENDPOINT
+----------------
+POST /api/v1/devices/register-mobile
+
+Backend requirements:
+1. Authenticate the account.
+2. Parse multipart metadata and files.
+3. Never trust client userId.
+4. Validate platform.
+5. Detect duplicate installation ID/fingerprint.
+6. Generate iSaveCloud Device ID server-side.
+7. Encrypt restricted identifiers.
+8. Store files in protected object storage.
+9. Set VERIFIED or PENDING_OWNERSHIP_VERIFICATION.
+10. Write audit event.
+11. Return registration result.
+
+Example:
+
+{
+  "id": "device_123",
+  "uniqueDeviceId": "ISC-D-202608-A84F92",
+  "displayName": "Jerry's Galaxy S25",
+  "registrationStatus": "VERIFIED",
+  "registeredAt": "2026-08-02T19:30:00.000Z"
+}
+
+COMPLETION SCREEN
+-----------------
+Render for both platforms:
+
+Device Registration Complete
+
+- Device Name
+- iSaveCloud Device ID
+- Registration Status
+- Registered Date
+
+Buttons:
+- Go to Dashboard
+- Register Another Device
+- View Device Details
+- Download Registration PDF (when backend PDF route is ready)
+
+APP.TSX INTEGRATION
+-------------------
+Keep the current state-driven navigation.
+
+Add:
+REGISTER_DEVICE
+
+Render:
+
+if (screen === "REGISTER_DEVICE") {
+  return (
+    <RegisterDeviceScreen
+      onCancel={() => setScreen("DASHBOARD")}
+      onRegistered={(device) => {
+        setSelectedDeviceId(device.id);
+        setScreen("DASHBOARD");
+      }}
+    />
+  );
+}
+
+TEST CHECKLIST
+--------------
+ANDROID
+[ ] Wizard appears.
+[ ] Detector runs automatically.
+[ ] Android-specific details appear.
+[ ] Manual identifier fields appear.
+[ ] Ownership uploads appear.
+[ ] Ownership checkbox appears.
+[ ] Save no longer always fails.
+[ ] Draft and verified registration work.
+[ ] Completion screen appears.
+
+iOS
+[ ] Wizard appears.
+[ ] Detector runs automatically.
+[ ] identifierForVendor appears.
+[ ] iOS model identifier appears.
+[ ] Restricted identifiers remain manual.
+[ ] Real upload controls appear.
+[ ] Ownership confirmation works.
+[ ] Completion actions appear.
+
+CROSS-PLATFORM
+[ ] Same wizard steps.
+[ ] Same progress bar.
+[ ] Same validation.
+[ ] Same API.
+[ ] Same completion states.
+[ ] No restricted identifier is falsely marked auto-detected.
+[ ] Audit event is created.
+[ ] Proof files are private.
+
+FINAL FLOW
+----------
+Platform detected
+    ↓
+iOS or Android safe detector
+    ↓
+Review detected details
+    ↓
+Manual / OCR identifiers
+    ↓
+Ownership proof upload
+    ↓
+Review and confirmation
+    ↓
+VERIFIED or PENDING verification
+    ↓
+Completion screen
+    ↓
+Dashboard or Device Details

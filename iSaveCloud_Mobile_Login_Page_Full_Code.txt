@@ -1,0 +1,1359 @@
+================================================================================
+iSaveCloud Mobile — Production Login Page
+Target stack: Expo + React Native + Expo Router + TypeScript
+Design target: dark navy/blue security-cloud login screen shown in the reference
+================================================================================
+
+INSTALL
+-------
+npx expo install expo-linear-gradient expo-blur expo-secure-store
+npx expo install @expo/vector-icons
+npm install react-hook-form zod @hookform/resolvers
+
+FILES
+-----
+1. app/(auth)/login.tsx
+2. src/services/auth.service.ts
+3. src/components/auth/ISaveCloudLogo.tsx
+4. src/components/auth/SecurityFeatureChip.tsx
+5. src/components/auth/StatCard.tsx
+6. src/components/auth/AuthBottomNavigation.tsx
+7. src/theme/colors.ts
+8. .env.example
+
+===============================================================================
+FILE: src/theme/colors.ts
+===============================================================================
+
+export const colors = {
+  background: "#031329",
+  backgroundDeep: "#020B18",
+  surfaceDark: "#10213C",
+  surfaceDarkSoft: "rgba(25, 43, 72, 0.76)",
+  primary: "#2166F3",
+  primaryBright: "#2F79FF",
+  primarySoft: "#EAF2FF",
+  cyan: "#41C7FF",
+  success: "#18C96E",
+  white: "#FFFFFF",
+  textPrimary: "#0E2B54",
+  textSecondary: "#687792",
+  textOnDark: "#F7FAFF",
+  textOnDarkMuted: "#B8C5DA",
+  border: "#D8E1EF",
+  borderDark: "rgba(255,255,255,0.10)",
+  danger: "#E35050",
+} as const;
+
+===============================================================================
+FILE: src/components/auth/ISaveCloudLogo.tsx
+===============================================================================
+
+import React from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
+
+type Props = {
+  compact?: boolean;
+};
+
+export function ISaveCloudLogo({ compact = false }: Props) {
+  return (
+    <View style={styles.row}>
+      <LinearGradient
+        colors={["#1E6BFF", "#45C8FF"]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={[styles.iconWrap, compact && styles.iconWrapCompact]}
+      >
+        <Ionicons
+          name="cloud-outline"
+          size={compact ? 36 : 48}
+          color="#FFFFFF"
+        />
+        <View style={[styles.shield, compact && styles.shieldCompact]}>
+          <Ionicons
+            name="shield-checkmark"
+            size={compact ? 20 : 26}
+            color="#99E5FF"
+          />
+        </View>
+      </LinearGradient>
+
+      <Text style={[styles.wordmark, compact && styles.wordmarkCompact]}>
+        <Text style={styles.wordmarkLight}>iSave</Text>
+        <Text style={styles.wordmarkBlue}>Cloud</Text>
+      </Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  iconWrap: {
+    width: 150,
+    height: 72,
+    borderRadius: 28,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "visible",
+  },
+  iconWrapCompact: {
+    width: 92,
+    height: 52,
+    borderRadius: 20,
+  },
+  shield: {
+    position: "absolute",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  shieldCompact: {},
+  wordmark: {
+    marginLeft: -14,
+    fontSize: 38,
+    fontWeight: "800",
+    letterSpacing: -1.4,
+  },
+  wordmarkCompact: {
+    marginLeft: -8,
+    fontSize: 28,
+  },
+  wordmarkLight: {
+    color: "#FFFFFF",
+  },
+  wordmarkBlue: {
+    color: "#3A86FF",
+  },
+});
+
+===============================================================================
+FILE: src/components/auth/SecurityFeatureChip.tsx
+===============================================================================
+
+import React from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+
+type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
+
+type Props = {
+  icon: IoniconName;
+  title: string;
+};
+
+export function SecurityFeatureChip({ icon, title }: Props) {
+  return (
+    <View style={styles.container}>
+      <Ionicons name={icon} size={24} color="#FFFFFF" />
+      <Text style={styles.text}>{title}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    minHeight: 66,
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderRadius: 30,
+    backgroundColor: "rgba(31, 63, 108, 0.48)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.05)",
+  },
+  text: {
+    flexShrink: 1,
+    color: "#F7FAFF",
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: "600",
+  },
+});
+
+===============================================================================
+FILE: src/components/auth/StatCard.tsx
+===============================================================================
+
+import React from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
+
+type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
+
+type Props = {
+  icon: IoniconName;
+  value: string;
+  label: string;
+  variant?: "blue" | "green";
+};
+
+export function StatCard({
+  icon,
+  value,
+  label,
+  variant = "blue",
+}: Props) {
+  const gradient =
+    variant === "green"
+      ? (["#0EAD68", "#19D681"] as const)
+      : (["#2466EB", "#41A7FF"] as const);
+
+  return (
+    <View style={styles.card}>
+      <LinearGradient colors={gradient} style={styles.iconCircle}>
+        <Ionicons name={icon} size={26} color="#FFFFFF" />
+      </LinearGradient>
+
+      <View style={styles.copy}>
+        <Text style={styles.value}>{value}</Text>
+        <Text style={styles.label}>{label}</Text>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    flex: 1,
+    minHeight: 112,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    paddingHorizontal: 18,
+    borderRadius: 24,
+    backgroundColor: "rgba(23, 43, 73, 0.90)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.08)",
+  },
+  iconCircle: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  copy: {
+    flex: 1,
+  },
+  value: {
+    color: "#FFFFFF",
+    fontSize: 30,
+    lineHeight: 34,
+    fontWeight: "900",
+    letterSpacing: -0.7,
+  },
+  label: {
+    marginTop: 5,
+    color: "#C8D4E6",
+    fontSize: 14,
+    fontWeight: "500",
+  },
+});
+
+===============================================================================
+FILE: src/components/auth/AuthBottomNavigation.tsx
+===============================================================================
+
+import React from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
+import { router } from "expo-router";
+
+type ItemProps = {
+  icon: React.ComponentProps<typeof Ionicons>["name"];
+  label: string;
+  active?: boolean;
+  onPress: () => void;
+};
+
+function NavItem({ icon, label, active, onPress }: ItemProps) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => [styles.item, pressed && styles.pressed]}
+    >
+      <Ionicons
+        name={icon}
+        size={25}
+        color={active ? "#3185FF" : "#D4DDED"}
+      />
+      <Text style={[styles.itemText, active && styles.itemTextActive]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+export function AuthBottomNavigation() {
+  return (
+    <View style={styles.container}>
+      <NavItem
+        icon="lock-closed"
+        label="Login"
+        active
+        onPress={() => undefined}
+      />
+      <NavItem
+        icon="shield-checkmark-outline"
+        label="Shield"
+        onPress={() => router.push("/shield" as never)}
+      />
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="iSaveCloud home"
+        onPress={() => router.push("/" as never)}
+        style={({ pressed }) => [
+          styles.centerButtonOuter,
+          pressed && styles.pressed,
+        ]}
+      >
+        <LinearGradient
+          colors={["#3893FF", "#1F59E8"]}
+          style={styles.centerButton}
+        >
+          <Ionicons name="cloud-outline" size={42} color="#FFFFFF" />
+          <Ionicons
+            name="lock-closed"
+            size={16}
+            color="#FFFFFF"
+            style={styles.centerLock}
+          />
+        </LinearGradient>
+      </Pressable>
+
+      <NavItem
+        icon="phone-portrait-outline"
+        label="Devices"
+        onPress={() => router.push("/devices" as never)}
+      />
+      <NavItem
+        icon="headset-outline"
+        label="Support"
+        onPress={() => router.push("/support" as never)}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    height: 102,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 10,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    backgroundColor: "rgba(10, 29, 58, 0.98)",
+    borderTopWidth: 1,
+    borderTopColor: "rgba(255,255,255,0.06)",
+  },
+  item: {
+    width: 62,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  itemText: {
+    color: "#D4DDED",
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  itemTextActive: {
+    color: "#3185FF",
+  },
+  centerButtonOuter: {
+    width: 82,
+    height: 82,
+    marginTop: -39,
+    borderRadius: 41,
+    padding: 4,
+    backgroundColor: "#12396D",
+    shadowColor: "#2D7CFF",
+    shadowOpacity: 0.42,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 15,
+  },
+  centerButton: {
+    flex: 1,
+    borderRadius: 37,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  centerLock: {
+    position: "absolute",
+  },
+  pressed: {
+    opacity: 0.72,
+    transform: [{ scale: 0.98 }],
+  },
+});
+
+===============================================================================
+FILE: src/services/auth.service.ts
+===============================================================================
+
+import * as SecureStore from "expo-secure-store";
+
+const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://127.0.0.1:4000";
+
+export type LoginInput = {
+  email: string;
+  password: string;
+};
+
+export type LoginResponse = {
+  accessToken: string;
+  refreshToken?: string;
+  user: {
+    id: string;
+    email: string;
+    fullName?: string;
+    role?: string;
+  };
+  requiresMfa?: boolean;
+  mfaChallengeId?: string;
+};
+
+type ApiErrorPayload = {
+  message?: string | string[];
+  error?: string;
+};
+
+export class AuthError extends Error {
+  constructor(
+    message: string,
+    public readonly status?: number,
+  ) {
+    super(message);
+    this.name = "AuthError";
+  }
+}
+
+export async function login(input: LoginInput): Promise<LoginResponse> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15_000);
+
+  try {
+    const response = await fetch(`${API_URL}/api/v1/auth/login`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        email: input.email.trim().toLowerCase(),
+        password: input.password,
+        client: {
+          platform: "mobile",
+          app: "iSaveCloud",
+        },
+      }),
+      signal: controller.signal,
+    });
+
+    const payload = (await response.json().catch(() => null)) as
+      | LoginResponse
+      | ApiErrorPayload
+      | null;
+
+    if (!response.ok) {
+      const message =
+        payload && "message" in payload
+          ? Array.isArray(payload.message)
+            ? payload.message[0]
+            : payload.message
+          : undefined;
+
+      throw new AuthError(
+        message || "Unable to sign in. Check your email and password.",
+        response.status,
+      );
+    }
+
+    const result = payload as LoginResponse;
+
+    if (!result?.accessToken || !result?.user) {
+      throw new AuthError("The server returned an incomplete login response.");
+    }
+
+    await SecureStore.setItemAsync("isavecloud.accessToken", result.accessToken, {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
+
+    if (result.refreshToken) {
+      await SecureStore.setItemAsync(
+        "isavecloud.refreshToken",
+        result.refreshToken,
+        {
+          keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+        },
+      );
+    }
+
+    await SecureStore.setItemAsync(
+      "isavecloud.user",
+      JSON.stringify(result.user),
+      {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      },
+    );
+
+    return result;
+  } catch (error) {
+    if (error instanceof AuthError) throw error;
+
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new AuthError("The login request timed out. Please try again.");
+    }
+
+    throw new AuthError(
+      "Unable to reach iSaveCloud. Check your internet connection.",
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+===============================================================================
+FILE: app/(auth)/login.tsx
+===============================================================================
+
+import React, { useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Dimensions,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
+import { Ionicons } from "@expo/vector-icons";
+import { router } from "expo-router";
+import { useForm, Controller } from "react-hook-form";
+import { z } from "zod";
+import { zodResolver } from "@hookform/resolvers/zod";
+
+import { ISaveCloudLogo } from "../../src/components/auth/ISaveCloudLogo";
+import { SecurityFeatureChip } from "../../src/components/auth/SecurityFeatureChip";
+import { StatCard } from "../../src/components/auth/StatCard";
+import { AuthBottomNavigation } from "../../src/components/auth/AuthBottomNavigation";
+import { AuthError, login } from "../../src/services/auth.service";
+import { colors } from "../../src/theme/colors";
+
+const schema = z.object({
+  email: z.string().trim().email("Enter a valid email address."),
+  password: z.string().min(8, "Password must contain at least 8 characters."),
+});
+
+type FormValues = z.infer<typeof schema>;
+
+const { width: SCREEN_WIDTH } = Dimensions.get("window");
+const IS_SMALL = SCREEN_WIDTH < 380;
+
+export default function LoginScreen() {
+  const passwordRef = useRef<TextInput>(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [selectedTab, setSelectedTab] = useState<"login" | "create">("login");
+
+  const {
+    control,
+    handleSubmit,
+    setError,
+    formState: { errors, isSubmitting },
+  } = useForm<FormValues>({
+    resolver: zodResolver(schema),
+    defaultValues: {
+      email: "",
+      password: "",
+    },
+    mode: "onTouched",
+  });
+
+  const heroSubtitle = useMemo(
+    () => "Secure your devices, protect your data, and recover what matters.",
+    [],
+  );
+
+  async function onSubmit(values: FormValues) {
+    Keyboard.dismiss();
+
+    try {
+      const result = await login(values);
+
+      if (result.requiresMfa && result.mfaChallengeId) {
+        router.replace({
+          pathname: "/(auth)/mfa" as never,
+          params: {
+            challengeId: result.mfaChallengeId,
+          },
+        });
+        return;
+      }
+
+      router.replace("/(tabs)/dashboard" as never);
+    } catch (error) {
+      const message =
+        error instanceof AuthError
+          ? error.message
+          : "Login failed. Please try again.";
+
+      if (error instanceof AuthError && error.status === 401) {
+        setError("password", { message });
+      } else {
+        Alert.alert("Unable to sign in", message);
+      }
+    }
+  }
+
+  function openCreateAccount() {
+    setSelectedTab("create");
+    router.push("/(auth)/create-account" as never);
+  }
+
+  return (
+    <View style={styles.root}>
+      <StatusBar barStyle="light-content" />
+
+      <LinearGradient
+        colors={["#031A39", "#020C1C", "#03152C"]}
+        locations={[0, 0.56, 1]}
+        style={StyleSheet.absoluteFill}
+      />
+
+      <View pointerEvents="none" style={styles.decorTopRight} />
+      <View pointerEvents="none" style={styles.decorBottomLeft} />
+      <View pointerEvents="none" style={styles.glowOne} />
+      <View pointerEvents="none" style={styles.glowTwo} />
+
+      <SafeAreaView style={styles.safeArea}>
+        <KeyboardAvoidingView
+          style={styles.keyboardAvoider}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.hero}>
+              <View style={styles.heroTopRow}>
+                <View style={styles.heroCopy}>
+                  <ISaveCloudLogo compact={IS_SMALL} />
+
+                  <Text style={styles.heroSubtitle}>{heroSubtitle}</Text>
+                </View>
+
+                <View style={styles.cloudArtwork}>
+                  <LinearGradient
+                    colors={["rgba(44,129,255,0.60)", "rgba(15,43,91,0.26)"]}
+                    style={styles.cloudGlow}
+                  >
+                    <Ionicons
+                      name="cloud"
+                      size={IS_SMALL ? 76 : 98}
+                      color="#1965D7"
+                    />
+                    <Ionicons
+                      name="shield-checkmark"
+                      size={IS_SMALL ? 50 : 64}
+                      color="#58C9FF"
+                      style={styles.heroShield}
+                    />
+                    <Ionicons
+                      name="lock-closed"
+                      size={IS_SMALL ? 19 : 23}
+                      color="#DFF8FF"
+                      style={styles.heroLock}
+                    />
+                  </LinearGradient>
+                </View>
+              </View>
+
+              <View style={styles.featureRow}>
+                <SecurityFeatureChip
+                  icon="shield-checkmark-outline"
+                  title={"AES-256\nEncryption"}
+                />
+                <SecurityFeatureChip
+                  icon="scan-circle-outline"
+                  title={"Device\nRecovery"}
+                />
+                <SecurityFeatureChip
+                  icon="wifi-outline"
+                  title={"Offline\nReady"}
+                />
+              </View>
+
+              <View style={styles.statsRow}>
+                <StatCard
+                  icon="shield-checkmark-outline"
+                  value="99.9%"
+                  label="Protected sessions"
+                />
+                <StatCard
+                  icon="time-outline"
+                  value="24/7"
+                  label="Recovery visibility"
+                  variant="green"
+                />
+              </View>
+            </View>
+
+            <View style={styles.formCard}>
+              <View style={styles.tabs}>
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: selectedTab === "login" }}
+                  onPress={() => setSelectedTab("login")}
+                  style={styles.tabPressable}
+                >
+                  {selectedTab === "login" ? (
+                    <LinearGradient
+                      colors={["#2878FF", "#1759EE"]}
+                      style={styles.activeTab}
+                    >
+                      <Text style={styles.activeTabText}>Login</Text>
+                    </LinearGradient>
+                  ) : (
+                    <Text style={styles.inactiveTabText}>Login</Text>
+                  )}
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: selectedTab === "create" }}
+                  onPress={openCreateAccount}
+                  style={styles.tabPressable}
+                >
+                  {selectedTab === "create" ? (
+                    <LinearGradient
+                      colors={["#2878FF", "#1759EE"]}
+                      style={styles.activeTab}
+                    >
+                      <Text style={styles.activeTabText}>Create Account</Text>
+                    </LinearGradient>
+                  ) : (
+                    <Text style={styles.inactiveTabText}>Create Account</Text>
+                  )}
+                </Pressable>
+              </View>
+
+              <View style={styles.fieldGroup}>
+                <Text style={styles.label}>Email Address</Text>
+
+                <Controller
+                  control={control}
+                  name="email"
+                  render={({ field: { onChange, onBlur, value } }) => (
+                    <View
+                      style={[
+                        styles.inputContainer,
+                        errors.email && styles.inputContainerError,
+                      ]}
+                    >
+                      <Ionicons
+                        name="mail-outline"
+                        size={22}
+                        color="#7A889F"
+                      />
+                      <TextInput
+                        value={value}
+                        onChangeText={onChange}
+                        onBlur={onBlur}
+                        placeholder="Enter your email"
+                        placeholderTextColor="#8391A9"
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        textContentType="emailAddress"
+                        autoComplete="email"
+                        returnKeyType="next"
+                        onSubmitEditing={() => passwordRef.current?.focus()}
+                        style={styles.input}
+                      />
+                    </View>
+                  )}
+                />
+
+                {errors.email?.message ? (
+                  <Text style={styles.errorText}>{errors.email.message}</Text>
+                ) : null}
+              </View>
+
+              <View style={styles.fieldGroup}>
+                <Text style={styles.label}>Password</Text>
+
+                <Controller
+                  control={control}
+                  name="password"
+                  render={({ field: { onChange, onBlur, value } }) => (
+                    <View
+                      style={[
+                        styles.inputContainer,
+                        errors.password && styles.inputContainerError,
+                      ]}
+                    >
+                      <Ionicons
+                        name="lock-closed-outline"
+                        size={22}
+                        color="#7A889F"
+                      />
+                      <TextInput
+                        ref={passwordRef}
+                        value={value}
+                        onChangeText={onChange}
+                        onBlur={onBlur}
+                        placeholder="Enter your password"
+                        placeholderTextColor="#8391A9"
+                        secureTextEntry={!showPassword}
+                        textContentType="password"
+                        autoComplete="password"
+                        returnKeyType="done"
+                        onSubmitEditing={handleSubmit(onSubmit)}
+                        style={styles.input}
+                      />
+
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          showPassword ? "Hide password" : "Show password"
+                        }
+                        onPress={() => setShowPassword((current) => !current)}
+                        hitSlop={12}
+                        style={styles.eyeButton}
+                      >
+                        <Ionicons
+                          name={
+                            showPassword
+                              ? "eye-off-outline"
+                              : "eye-outline"
+                          }
+                          size={23}
+                          color="#66758D"
+                        />
+                      </Pressable>
+                    </View>
+                  )}
+                />
+
+                <View style={styles.passwordMetaRow}>
+                  <View style={styles.errorSlot}>
+                    {errors.password?.message ? (
+                      <Text style={styles.errorText}>
+                        {errors.password.message}
+                      </Text>
+                    ) : null}
+                  </View>
+
+                  <Pressable
+                    onPress={() =>
+                      router.push("/(auth)/forgot-password" as never)
+                    }
+                    hitSlop={8}
+                  >
+                    <Text style={styles.forgotText}>Forgot password?</Text>
+                  </Pressable>
+                </View>
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Login to iSaveCloud"
+                disabled={isSubmitting}
+                onPress={handleSubmit(onSubmit)}
+                style={({ pressed }) => [
+                  styles.loginPressable,
+                  pressed && !isSubmitting && styles.buttonPressed,
+                  isSubmitting && styles.buttonDisabled,
+                ]}
+              >
+                <LinearGradient
+                  colors={["#377BFF", "#1658EE"]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.loginButton}
+                >
+                  {isSubmitting ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <>
+                      <Ionicons
+                        name="lock-closed-outline"
+                        size={21}
+                        color="#FFFFFF"
+                      />
+                      <Text style={styles.loginButtonText}>Login</Text>
+                    </>
+                  )}
+                </LinearGradient>
+              </Pressable>
+
+              <View style={styles.dividerRow}>
+                <View style={styles.divider} />
+                <Text style={styles.dividerText}>or continue with</Text>
+                <View style={styles.divider} />
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Continue with Google"
+                onPress={() => Alert.alert("Google sign-in", "Connect your Google OAuth flow here.")}
+                style={({ pressed }) => [
+                  styles.socialButton,
+                  pressed && styles.socialPressed,
+                ]}
+              >
+                <Text style={styles.googleMark}>G</Text>
+                <Text style={styles.socialText}>Continue with Google</Text>
+              </Pressable>
+
+              {Platform.OS === "ios" ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Continue with Apple"
+                  onPress={() => Alert.alert("Apple sign-in", "Connect your Apple OAuth flow here.")}
+                  style={({ pressed }) => [
+                    styles.socialButton,
+                    pressed && styles.socialPressed,
+                  ]}
+                >
+                  <Ionicons name="logo-apple" size={25} color="#050505" />
+                  <Text style={styles.socialText}>Continue with Apple</Text>
+                </Pressable>
+              ) : null}
+
+              <View style={styles.securityNote}>
+                <Ionicons
+                  name="lock-closed-outline"
+                  size={14}
+                  color="#A4B1C5"
+                />
+                <Text style={styles.securityNoteText}>
+                  End-to-end protected access
+                </Text>
+                <Text style={styles.securityDot}>•</Text>
+                <Text style={styles.securityNoteText}>
+                  Recovery-ready sign in
+                </Text>
+              </View>
+            </View>
+          </ScrollView>
+
+          <AuthBottomNavigation />
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  safeArea: {
+    flex: 1,
+  },
+  keyboardAvoider: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingTop: Platform.OS === "android" ? 22 : 8,
+    paddingHorizontal: 20,
+    paddingBottom: 28,
+  },
+  decorTopRight: {
+    position: "absolute",
+    top: -92,
+    right: -102,
+    width: 330,
+    height: 300,
+    borderRadius: 150,
+    backgroundColor: "rgba(21, 68, 138, 0.20)",
+    transform: [{ rotate: "11deg" }],
+  },
+  decorBottomLeft: {
+    position: "absolute",
+    left: -120,
+    bottom: 100,
+    width: 250,
+    height: 250,
+    borderRadius: 125,
+    backgroundColor: "rgba(4, 92, 121, 0.20)",
+  },
+  glowOne: {
+    position: "absolute",
+    top: 130,
+    right: -20,
+    width: 240,
+    height: 240,
+    borderRadius: 120,
+    backgroundColor: "rgba(30, 112, 255, 0.08)",
+  },
+  glowTwo: {
+    position: "absolute",
+    top: 390,
+    left: 30,
+    width: 150,
+    height: 150,
+    borderRadius: 75,
+    backgroundColor: "rgba(10, 91, 255, 0.05)",
+  },
+  hero: {
+    gap: 20,
+  },
+  heroTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: IS_SMALL ? 180 : 208,
+  },
+  heroCopy: {
+    flex: 1.18,
+    zIndex: 2,
+  },
+  heroSubtitle: {
+    marginTop: 16,
+    maxWidth: 260,
+    color: "#D5DFED",
+    fontSize: IS_SMALL ? 18 : 20,
+    lineHeight: IS_SMALL ? 27 : 30,
+    fontWeight: "400",
+  },
+  cloudArtwork: {
+    flex: 0.82,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cloudGlow: {
+    width: IS_SMALL ? 145 : 178,
+    height: IS_SMALL ? 145 : 178,
+    borderRadius: IS_SMALL ? 73 : 89,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "rgba(82, 172, 255, 0.22)",
+    shadowColor: "#1D73FF",
+    shadowOpacity: 0.54,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 10,
+  },
+  heroShield: {
+    position: "absolute",
+  },
+  heroLock: {
+    position: "absolute",
+  },
+  featureRow: {
+    flexDirection: "row",
+    gap: 9,
+  },
+  statsRow: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  formCard: {
+    marginTop: 26,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 24,
+    borderRadius: 32,
+    backgroundColor: "#FFFFFF",
+    shadowColor: "#000000",
+    shadowOpacity: 0.22,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 12,
+  },
+  tabs: {
+    height: 58,
+    flexDirection: "row",
+    padding: 4,
+    borderRadius: 18,
+    backgroundColor: "#EEF3FB",
+  },
+  tabPressable: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 14,
+    overflow: "hidden",
+  },
+  activeTab: {
+    width: "100%",
+    height: "100%",
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 14,
+  },
+  activeTabText: {
+    color: "#FFFFFF",
+    fontSize: 17,
+    fontWeight: "800",
+  },
+  inactiveTabText: {
+    color: "#13335D",
+    fontSize: 16,
+    fontWeight: "800",
+  },
+  fieldGroup: {
+    marginTop: 24,
+  },
+  label: {
+    marginBottom: 9,
+    color: "#17355E",
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  inputContainer: {
+    minHeight: 62,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 17,
+    borderRadius: 17,
+    borderWidth: 1.2,
+    borderColor: "#D4DDEB",
+    backgroundColor: "#FFFFFF",
+  },
+  inputContainerError: {
+    borderColor: colors.danger,
+  },
+  input: {
+    flex: 1,
+    minHeight: 60,
+    marginLeft: 13,
+    color: "#132B4D",
+    fontSize: 17,
+    fontWeight: "500",
+  },
+  eyeButton: {
+    width: 40,
+    height: 40,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  passwordMetaRow: {
+    minHeight: 32,
+    marginTop: 8,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+  },
+  errorSlot: {
+    flex: 1,
+    paddingRight: 12,
+  },
+  errorText: {
+    color: colors.danger,
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: "600",
+  },
+  forgotText: {
+    color: "#1760E8",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  loginPressable: {
+    marginTop: 12,
+    borderRadius: 17,
+    overflow: "hidden",
+    shadowColor: "#1760E8",
+    shadowOpacity: 0.34,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 7 },
+    elevation: 8,
+  },
+  loginButton: {
+    minHeight: 62,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 11,
+    borderRadius: 17,
+  },
+  loginButtonText: {
+    color: "#FFFFFF",
+    fontSize: 18,
+    fontWeight: "900",
+  },
+  buttonPressed: {
+    opacity: 0.84,
+    transform: [{ scale: 0.995 }],
+  },
+  buttonDisabled: {
+    opacity: 0.62,
+  },
+  dividerRow: {
+    marginVertical: 24,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+  },
+  divider: {
+    flex: 1,
+    height: 1,
+    backgroundColor: "#E0E6F0",
+  },
+  dividerText: {
+    color: "#697790",
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  socialButton: {
+    minHeight: 58,
+    marginBottom: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 13,
+    borderRadius: 16,
+    borderWidth: 1.2,
+    borderColor: "#D9E0EA",
+    backgroundColor: "#FFFFFF",
+  },
+  socialPressed: {
+    backgroundColor: "#F5F8FC",
+    transform: [{ scale: 0.995 }],
+  },
+  socialText: {
+    color: "#121212",
+    fontSize: 16,
+    fontWeight: "700",
+  },
+  googleMark: {
+    color: "#4285F4",
+    fontSize: 25,
+    fontWeight: "900",
+  },
+  securityNote: {
+    marginTop: 17,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  securityNoteText: {
+    color: "#77859B",
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  securityDot: {
+    color: "#A9B4C3",
+    fontSize: 12,
+  },
+});
+
+===============================================================================
+FILE: .env.example
+===============================================================================
+
+EXPO_PUBLIC_API_URL=http://127.0.0.1:4000
+
+For an Android emulator, use:
+EXPO_PUBLIC_API_URL=http://10.0.2.2:4000
+
+For a physical device, use your computer's LAN IP:
+EXPO_PUBLIC_API_URL=http://192.168.1.100:4000
+
+===============================================================================
+OPTIONAL: app/_layout.tsx ROUTE PROTECTION EXAMPLE
+===============================================================================
+
+import { Stack } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+
+export default function RootLayout() {
+  return (
+    <>
+      <StatusBar style="light" />
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="(auth)" />
+        <Stack.Screen name="(tabs)" />
+      </Stack>
+    </>
+  );
+}
+
+===============================================================================
+EXPECTED LOGIN API CONTRACT
+===============================================================================
+
+POST /api/v1/auth/login
+
+Request:
+{
+  "email": "user@example.com",
+  "password": "strong-password",
+  "client": {
+    "platform": "mobile",
+    "app": "iSaveCloud"
+  }
+}
+
+Success:
+{
+  "accessToken": "short-lived-access-token",
+  "refreshToken": "rotating-refresh-token",
+  "user": {
+    "id": "usr_123",
+    "email": "user@example.com",
+    "fullName": "User Name",
+    "role": "USER"
+  },
+  "requiresMfa": false
+}
+
+MFA required:
+{
+  "accessToken": "temporary-mfa-token",
+  "user": {
+    "id": "usr_123",
+    "email": "user@example.com"
+  },
+  "requiresMfa": true,
+  "mfaChallengeId": "mfa_123"
+}
+
+===============================================================================
+IMPLEMENTATION NOTES
+===============================================================================
+
+1. Keep refresh tokens rotating and revocable on the server.
+2. Never store passwords, PINs, OTPs, or decrypted secrets locally.
+3. expo-secure-store stores only session tokens and the minimum user summary.
+4. Replace the Google/Apple placeholder alerts with real OAuth providers.
+5. On production builds, require HTTPS and certificate-valid API endpoints.
+6. Add rate limiting, device/session registration, audit logging, and MFA.
+7. Replace "/shield", "/devices", and "/support" routes if your project uses
+   different Expo Router paths.
+8. For the closest visual match, use a device width of 390–430 logical pixels.
+9. The layout is responsive and becomes more compact below 380 pixels.
+10. The top artwork is generated from gradients and Ionicons, so no extra image
+    asset is required.

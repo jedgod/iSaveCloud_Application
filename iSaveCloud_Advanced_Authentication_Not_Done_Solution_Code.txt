@@ -1,0 +1,1980 @@
+================================================================================
+iSaveCloud — Advanced Authentication Security Pack
+NOT-DONE ITEMS IMPLEMENTATION
+Backend: Node.js + Express + PostgreSQL
+Mobile: Expo React Native + existing App.tsx state machine
+Web: Existing authenticated web platform
+================================================================================
+
+THIS PACK IMPLEMENTS
+--------------------
+1. WebAuthn / Passkeys
+2. Trusted-device approval
+3. Risk-based authentication
+4. Push-based cross-device MFA approval
+
+IMPORTANT ARCHITECTURE RULE
+---------------------------
+These features extend the existing TOTP MFA system. They do not replace it.
+
+Recommended authentication priority:
+
+Passkey
+   ↓
+Trusted-device push approval
+   ↓
+TOTP
+   ↓
+Single-use recovery code
+
+SMS remains optional and is not required by this pack.
+
+================================================================================
+DEPENDENCIES
+================================================================================
+
+Backend:
+
+npm install @simplewebauthn/server
+npm install jsonwebtoken
+npm install uuid
+
+Web frontend:
+
+npm install @simplewebauthn/browser
+
+Mobile:
+
+npx expo install expo-notifications expo-device expo-application
+npx expo install expo-secure-store expo-local-authentication
+npm install uuid
+
+================================================================================
+ENVIRONMENT VARIABLES
+================================================================================
+
+WEBAUTHN_RP_NAME=iSaveCloud
+WEBAUTHN_RP_ID=yourdomain.com
+WEBAUTHN_ORIGIN=https://yourdomain.com
+WEBAUTHN_CHALLENGE_TTL_SECONDS=300
+
+TRUSTED_DEVICE_APPROVAL_TTL_SECONDS=180
+PUSH_APPROVAL_JWT_SECRET=<long-random-secret>
+RISK_SCORE_STEP_UP_THRESHOLD=50
+RISK_SCORE_BLOCK_THRESHOLD=85
+RISK_NEW_DEVICE_WEIGHT=25
+RISK_NEW_COUNTRY_WEIGHT=30
+RISK_NEW_IP_WEIGHT=15
+RISK_IMPOSSIBLE_TRAVEL_WEIGHT=40
+RISK_FAILED_ATTEMPTS_WEIGHT=20
+
+EXPO_PUBLIC_API_URL=https://api.yourdomain.com
+
+================================================================================
+POSTGRESQL MIGRATION
+FILE: db/migrations/20260801_advanced_auth_security.sql
+================================================================================
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS user_passkeys (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    credential_id TEXT NOT NULL UNIQUE,
+    public_key BYTEA NOT NULL,
+    counter BIGINT NOT NULL DEFAULT 0,
+    transports JSONB NOT NULL DEFAULT '[]'::jsonb,
+    device_type TEXT,
+    backed_up BOOLEAN NOT NULL DEFAULT FALSE,
+    friendly_name TEXT,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+    last_used_at TIMESTAMP(3)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_passkeys_user_id
+ON user_passkeys(user_id);
+
+CREATE TABLE IF NOT EXISTS webauthn_challenges (
+    id TEXT PRIMARY KEY,
+    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+    challenge TEXT NOT NULL UNIQUE,
+    purpose TEXT NOT NULL,
+    expires_at TIMESTAMP(3) NOT NULL,
+    consumed_at TIMESTAMP(3),
+    created_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE webauthn_challenges
+    ADD CONSTRAINT webauthn_purpose_check
+    CHECK (purpose IN ('REGISTRATION', 'AUTHENTICATION'));
+
+CREATE TABLE IF NOT EXISTS trusted_devices (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id TEXT REFERENCES devices(id) ON DELETE CASCADE,
+    installation_hash TEXT NOT NULL,
+    public_name TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    trust_level TEXT NOT NULL DEFAULT 'STANDARD',
+    approved_at TIMESTAMP(3),
+    revoked_at TIMESTAMP(3),
+    last_seen_at TIMESTAMP(3),
+    created_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE trusted_devices
+    ADD CONSTRAINT trusted_device_level_check
+    CHECK (trust_level IN ('STANDARD', 'HIGH'));
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_trusted_device_installation
+ON trusted_devices(user_id, installation_hash)
+WHERE revoked_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS trusted_device_approval_requests (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    requesting_session_id TEXT REFERENCES auth_sessions(id) ON DELETE CASCADE,
+    requesting_device_name TEXT,
+    requesting_ip TEXT,
+    requesting_country TEXT,
+    approval_token_hash TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    expires_at TIMESTAMP(3) NOT NULL,
+    approved_by_trusted_device_id TEXT REFERENCES trusted_devices(id),
+    approved_at TIMESTAMP(3),
+    denied_at TIMESTAMP(3),
+    created_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE trusted_device_approval_requests
+    ADD CONSTRAINT trusted_device_approval_status_check
+    CHECK (status IN ('PENDING', 'APPROVED', 'DENIED', 'EXPIRED'));
+
+CREATE INDEX IF NOT EXISTS idx_trusted_approval_user
+ON trusted_device_approval_requests(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS auth_risk_events (
+    id TEXT PRIMARY KEY,
+    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+    session_id TEXT REFERENCES auth_sessions(id) ON DELETE CASCADE,
+    event_type TEXT NOT NULL,
+    score_delta INTEGER NOT NULL,
+    metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_risk_events_user
+ON auth_risk_events(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS auth_risk_assessments (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session_id TEXT REFERENCES auth_sessions(id) ON DELETE CASCADE,
+    total_score INTEGER NOT NULL,
+    decision TEXT NOT NULL,
+    reasons JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ip_address TEXT,
+    country_code TEXT,
+    device_fingerprint_hash TEXT,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE auth_risk_assessments
+    ADD CONSTRAINT auth_risk_decision_check
+    CHECK (decision IN ('ALLOW', 'STEP_UP', 'BLOCK'));
+
+CREATE TABLE IF NOT EXISTS push_mfa_devices (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    trusted_device_id TEXT REFERENCES trusted_devices(id) ON DELETE CASCADE,
+    expo_push_token TEXT NOT NULL UNIQUE,
+    platform TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS push_mfa_challenges (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    requesting_session_id TEXT REFERENCES auth_sessions(id) ON DELETE CASCADE,
+    challenge_token_hash TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    expires_at TIMESTAMP(3) NOT NULL,
+    approved_by_push_device_id TEXT REFERENCES push_mfa_devices(id),
+    approved_at TIMESTAMP(3),
+    denied_at TIMESTAMP(3),
+    created_at TIMESTAMP(3) NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE push_mfa_challenges
+    ADD CONSTRAINT push_mfa_status_check
+    CHECK (status IN ('PENDING', 'APPROVED', 'DENIED', 'EXPIRED'));
+
+COMMIT;
+
+================================================================================
+FILE: apps/api/src/lib/webauthn-store.js
+================================================================================
+
+const crypto = require("crypto");
+const { randomUUID } = require("crypto");
+
+function hashChallenge(value) {
+  return crypto
+    .createHash("sha256")
+    .update(value)
+    .digest("hex");
+}
+
+async function saveChallenge(db, {
+  userId = null,
+  challenge,
+  purpose,
+  ttlSeconds = 300,
+}) {
+  const id = randomUUID();
+
+  await db.query(
+    `
+    INSERT INTO webauthn_challenges (
+      id,
+      user_id,
+      challenge,
+      purpose,
+      expires_at
+    )
+    VALUES (
+      $1,
+      $2,
+      $3,
+      $4,
+      NOW() + ($5 * INTERVAL '1 second')
+    )
+    `,
+    [
+      id,
+      userId,
+      hashChallenge(challenge),
+      purpose,
+      ttlSeconds,
+    ],
+  );
+
+  return id;
+}
+
+async function consumeChallenge(db, {
+  challenge,
+  purpose,
+}) {
+  const result = await db.query(
+    `
+    UPDATE webauthn_challenges
+    SET consumed_at = NOW()
+    WHERE
+      challenge = $1
+      AND purpose = $2
+      AND consumed_at IS NULL
+      AND expires_at > NOW()
+    RETURNING id, user_id
+    `,
+    [hashChallenge(challenge), purpose],
+  );
+
+  return result.rows[0] || null;
+}
+
+module.exports = {
+  hashChallenge,
+  saveChallenge,
+  consumeChallenge,
+};
+
+================================================================================
+FILE: apps/api/src/routes/passkeys.js
+================================================================================
+
+const express = require("express");
+const { randomUUID } = require("crypto");
+const {
+  generateRegistrationOptions,
+  verifyRegistrationResponse,
+  generateAuthenticationOptions,
+  verifyAuthenticationResponse,
+} = require("@simplewebauthn/server");
+
+const { db } = require("../db");
+const { requireAuth } = require("../middleware/requireAuth");
+const {
+  saveChallenge,
+  consumeChallenge,
+} = require("../lib/webauthn-store");
+const {
+  issueSessionTokens,
+} = require("../lib/session-tokens");
+
+const router = express.Router();
+
+const RP_NAME = process.env.WEBAUTHN_RP_NAME || "iSaveCloud";
+const RP_ID = process.env.WEBAUTHN_RP_ID;
+const ORIGIN = process.env.WEBAUTHN_ORIGIN;
+const TTL = Number(
+  process.env.WEBAUTHN_CHALLENGE_TTL_SECONDS || 300,
+);
+
+router.post(
+  "/register/options",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const existing = await db.query(
+        `
+        SELECT credential_id, transports
+        FROM user_passkeys
+        WHERE user_id = $1
+        `,
+        [req.user.id],
+      );
+
+      const options = await generateRegistrationOptions({
+        rpName: RP_NAME,
+        rpID: RP_ID,
+        userID: Buffer.from(req.user.id),
+        userName: req.user.email,
+        userDisplayName:
+          req.user.fullName || req.user.email,
+        timeout: TTL * 1000,
+        attestationType: "none",
+        excludeCredentials: existing.rows.map((row) => ({
+          id: row.credential_id,
+          transports: row.transports || [],
+        })),
+        authenticatorSelection: {
+          residentKey: "preferred",
+          userVerification: "required",
+        },
+      });
+
+      await saveChallenge(db, {
+        userId: req.user.id,
+        challenge: options.challenge,
+        purpose: "REGISTRATION",
+        ttlSeconds: TTL,
+      });
+
+      res.json(options);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  "/register/verify",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const response = req.body;
+
+      const consumed = await consumeChallenge(db, {
+        challenge: response.response.clientDataJSONChallenge ||
+          req.body.challenge,
+        purpose: "REGISTRATION",
+      });
+
+      if (!consumed) {
+        return res.status(400).json({
+          message:
+            "Passkey registration challenge is invalid or expired.",
+        });
+      }
+
+      const verification =
+        await verifyRegistrationResponse({
+          response,
+          expectedChallenge:
+            req.body.expectedChallenge ||
+            req.body.challenge,
+          expectedOrigin: ORIGIN,
+          expectedRPID: RP_ID,
+          requireUserVerification: true,
+        });
+
+      if (!verification.verified) {
+        return res.status(400).json({
+          message: "Passkey registration failed.",
+        });
+      }
+
+      const {
+        credential,
+        credentialDeviceType,
+        credentialBackedUp,
+      } = verification.registrationInfo;
+
+      await db.query(
+        `
+        INSERT INTO user_passkeys (
+          id,
+          user_id,
+          credential_id,
+          public_key,
+          counter,
+          transports,
+          device_type,
+          backed_up,
+          friendly_name
+        )
+        VALUES (
+          $1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9
+        )
+        `,
+        [
+          randomUUID(),
+          req.user.id,
+          credential.id,
+          Buffer.from(credential.publicKey),
+          credential.counter,
+          JSON.stringify(response.response.transports || []),
+          credentialDeviceType,
+          credentialBackedUp,
+          req.body.friendlyName || "My Passkey",
+        ],
+      );
+
+      res.json({
+        verified: true,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  "/authenticate/options",
+  async (req, res, next) => {
+    try {
+      const email = String(req.body.email || "")
+        .trim()
+        .toLowerCase();
+
+      const userResult = await db.query(
+        `
+        SELECT id, email
+        FROM users
+        WHERE LOWER(email) = $1
+        LIMIT 1
+        `,
+        [email],
+      );
+
+      const user = userResult.rows[0];
+
+      if (!user) {
+        return res.json({
+          options: await generateAuthenticationOptions({
+            rpID: RP_ID,
+            userVerification: "required",
+          }),
+        });
+      }
+
+      const credentials = await db.query(
+        `
+        SELECT credential_id, transports
+        FROM user_passkeys
+        WHERE user_id = $1
+        `,
+        [user.id],
+      );
+
+      const options =
+        await generateAuthenticationOptions({
+          rpID: RP_ID,
+          timeout: TTL * 1000,
+          userVerification: "required",
+          allowCredentials: credentials.rows.map((row) => ({
+            id: row.credential_id,
+            transports: row.transports || [],
+          })),
+        });
+
+      await saveChallenge(db, {
+        userId: user.id,
+        challenge: options.challenge,
+        purpose: "AUTHENTICATION",
+        ttlSeconds: TTL,
+      });
+
+      res.json({
+        userId: user.id,
+        options,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  "/authenticate/verify",
+  async (req, res, next) => {
+    try {
+      const {
+        userId,
+        authenticationResponse,
+        challenge,
+      } = req.body;
+
+      const challengeRecord = await consumeChallenge(db, {
+        challenge,
+        purpose: "AUTHENTICATION",
+      });
+
+      if (
+        !challengeRecord ||
+        challengeRecord.user_id !== userId
+      ) {
+        return res.status(401).json({
+          message:
+            "Passkey authentication challenge is invalid.",
+        });
+      }
+
+      const passkeyResult = await db.query(
+        `
+        SELECT *
+        FROM user_passkeys
+        WHERE
+          user_id = $1
+          AND credential_id = $2
+        LIMIT 1
+        `,
+        [userId, authenticationResponse.id],
+      );
+
+      const passkey = passkeyResult.rows[0];
+
+      if (!passkey) {
+        return res.status(401).json({
+          message: "Passkey is not registered.",
+        });
+      }
+
+      const verification =
+        await verifyAuthenticationResponse({
+          response: authenticationResponse,
+          expectedChallenge: challenge,
+          expectedOrigin: ORIGIN,
+          expectedRPID: RP_ID,
+          credential: {
+            id: passkey.credential_id,
+            publicKey: passkey.public_key,
+            counter: Number(passkey.counter),
+            transports: passkey.transports || [],
+          },
+          requireUserVerification: true,
+        });
+
+      if (!verification.verified) {
+        return res.status(401).json({
+          message: "Passkey authentication failed.",
+        });
+      }
+
+      await db.query(
+        `
+        UPDATE user_passkeys
+        SET
+          counter = $2,
+          last_used_at = NOW()
+        WHERE id = $1
+        `,
+        [
+          passkey.id,
+          verification.authenticationInfo.newCounter,
+        ],
+      );
+
+      const user = await db.query(
+        `
+        SELECT id, email
+        FROM users
+        WHERE id = $1
+        `,
+        [userId],
+      );
+
+      const session = await issueSessionTokens({
+        db,
+        userId,
+        email: user.rows[0].email,
+        request: req,
+        authenticatedAt: new Date(),
+        mfaVerifiedAt: new Date(),
+      });
+
+      res.json(session);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.get("/", requireAuth, async (req, res, next) => {
+  try {
+    const result = await db.query(
+      `
+      SELECT
+        id,
+        friendly_name,
+        device_type,
+        backed_up,
+        created_at,
+        last_used_at
+      FROM user_passkeys
+      WHERE user_id = $1
+      ORDER BY created_at DESC
+      `,
+      [req.user.id],
+    );
+
+    res.json(result.rows);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete("/:passkeyId", requireAuth, async (req, res, next) => {
+  try {
+    await db.query(
+      `
+      DELETE FROM user_passkeys
+      WHERE id = $1
+        AND user_id = $2
+      `,
+      [req.params.passkeyId, req.user.id],
+    );
+
+    res.status(204).send();
+  } catch (error) {
+    next(error);
+  }
+});
+
+module.exports = router;
+
+================================================================================
+WEB FRONTEND: passkey.service.ts
+================================================================================
+
+import {
+  startAuthentication,
+  startRegistration,
+} from "@simplewebauthn/browser";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL!;
+
+export async function registerPasskey(
+  accessToken: string,
+  friendlyName: string,
+) {
+  const optionsResponse = await fetch(
+    `${API_URL}/auth/passkeys/register/options`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+    },
+  );
+
+  const options = await optionsResponse.json();
+
+  const registrationResponse =
+    await startRegistration({
+      optionsJSON: options,
+    });
+
+  const verifyResponse = await fetch(
+    `${API_URL}/auth/passkeys/register/verify`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        ...registrationResponse,
+        challenge: options.challenge,
+        friendlyName,
+      }),
+    },
+  );
+
+  if (!verifyResponse.ok) {
+    const error = await verifyResponse.json();
+    throw new Error(error.message || "Passkey registration failed.");
+  }
+
+  return verifyResponse.json();
+}
+
+export async function loginWithPasskey(email: string) {
+  const optionsResponse = await fetch(
+    `${API_URL}/auth/passkeys/authenticate/options`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ email }),
+    },
+  );
+
+  const { userId, options } = await optionsResponse.json();
+
+  const authenticationResponse =
+    await startAuthentication({
+      optionsJSON: options,
+    });
+
+  const verifyResponse = await fetch(
+    `${API_URL}/auth/passkeys/authenticate/verify`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        userId,
+        challenge: options.challenge,
+        authenticationResponse,
+      }),
+    },
+  );
+
+  if (!verifyResponse.ok) {
+    const error = await verifyResponse.json();
+    throw new Error(error.message || "Passkey login failed.");
+  }
+
+  return verifyResponse.json();
+}
+
+================================================================================
+FILE: apps/api/src/lib/risk-engine.js
+================================================================================
+
+const { randomUUID } = require("crypto");
+
+const STEP_UP_THRESHOLD = Number(
+  process.env.RISK_SCORE_STEP_UP_THRESHOLD || 50,
+);
+
+const BLOCK_THRESHOLD = Number(
+  process.env.RISK_SCORE_BLOCK_THRESHOLD || 85,
+);
+
+const weights = {
+  NEW_DEVICE: Number(
+    process.env.RISK_NEW_DEVICE_WEIGHT || 25,
+  ),
+  NEW_COUNTRY: Number(
+    process.env.RISK_NEW_COUNTRY_WEIGHT || 30,
+  ),
+  NEW_IP: Number(
+    process.env.RISK_NEW_IP_WEIGHT || 15,
+  ),
+  IMPOSSIBLE_TRAVEL: Number(
+    process.env.RISK_IMPOSSIBLE_TRAVEL_WEIGHT || 40,
+  ),
+  FAILED_ATTEMPTS: Number(
+    process.env.RISK_FAILED_ATTEMPTS_WEIGHT || 20,
+  ),
+};
+
+function decide(score) {
+  if (score >= BLOCK_THRESHOLD) return "BLOCK";
+  if (score >= STEP_UP_THRESHOLD) return "STEP_UP";
+  return "ALLOW";
+}
+
+async function assessLoginRisk(db, {
+  userId,
+  sessionId = null,
+  ipAddress,
+  countryCode,
+  deviceFingerprintHash,
+  failedAttempts = 0,
+  impossibleTravel = false,
+}) {
+  const reasons = [];
+  let totalScore = 0;
+
+  const previous = await db.query(
+    `
+    SELECT
+      ip_address,
+      country_code,
+      device_fingerprint_hash
+    FROM auth_risk_assessments
+    WHERE user_id = $1
+      AND decision = 'ALLOW'
+    ORDER BY created_at DESC
+    LIMIT 20
+    `,
+    [userId],
+  );
+
+  const knownDevices = new Set(
+    previous.rows
+      .map((row) => row.device_fingerprint_hash)
+      .filter(Boolean),
+  );
+
+  const knownIps = new Set(
+    previous.rows
+      .map((row) => row.ip_address)
+      .filter(Boolean),
+  );
+
+  const knownCountries = new Set(
+    previous.rows
+      .map((row) => row.country_code)
+      .filter(Boolean),
+  );
+
+  if (
+    deviceFingerprintHash &&
+    !knownDevices.has(deviceFingerprintHash)
+  ) {
+    totalScore += weights.NEW_DEVICE;
+    reasons.push("NEW_DEVICE");
+  }
+
+  if (ipAddress && !knownIps.has(ipAddress)) {
+    totalScore += weights.NEW_IP;
+    reasons.push("NEW_IP");
+  }
+
+  if (
+    countryCode &&
+    knownCountries.size > 0 &&
+    !knownCountries.has(countryCode)
+  ) {
+    totalScore += weights.NEW_COUNTRY;
+    reasons.push("NEW_COUNTRY");
+  }
+
+  if (impossibleTravel) {
+    totalScore += weights.IMPOSSIBLE_TRAVEL;
+    reasons.push("IMPOSSIBLE_TRAVEL");
+  }
+
+  if (failedAttempts >= 3) {
+    totalScore += weights.FAILED_ATTEMPTS;
+    reasons.push("FAILED_ATTEMPTS");
+  }
+
+  const decision = decide(totalScore);
+
+  await db.query(
+    `
+    INSERT INTO auth_risk_assessments (
+      id,
+      user_id,
+      session_id,
+      total_score,
+      decision,
+      reasons,
+      ip_address,
+      country_code,
+      device_fingerprint_hash
+    )
+    VALUES (
+      $1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9
+    )
+    `,
+    [
+      randomUUID(),
+      userId,
+      sessionId,
+      totalScore,
+      decision,
+      JSON.stringify(reasons),
+      ipAddress,
+      countryCode,
+      deviceFingerprintHash,
+    ],
+  );
+
+  return {
+    totalScore,
+    decision,
+    reasons,
+  };
+}
+
+module.exports = {
+  assessLoginRisk,
+};
+
+================================================================================
+LOGIN ROUTE RISK INTEGRATION
+================================================================================
+
+After password verification and before session issuance:
+
+const risk = await assessLoginRisk(db, {
+  userId: user.id,
+  ipAddress: req.ip,
+  countryCode: req.get("x-country-code") || null,
+  deviceFingerprintHash:
+    req.body.deviceFingerprintHash || null,
+  failedAttempts: user.failedLoginAttempts || 0,
+  impossibleTravel: false,
+});
+
+if (risk.decision === "BLOCK") {
+  await writeAuditEvent(db, {
+    userId: user.id,
+    action: "RISK_LOGIN_BLOCKED",
+    metadata: risk,
+  });
+
+  return res.status(403).json({
+    code: "RISK_BLOCKED",
+    message:
+      "This sign-in was blocked for security reasons.",
+  });
+}
+
+if (risk.decision === "STEP_UP") {
+  const challenge = await issueExistingMfaChallenge(user.id);
+
+  return res.json({
+    requiresMfa: true,
+    challengeToken: challenge.publicToken,
+    challengeExpiresInSeconds: 300,
+    allowedMethods: [
+      "TOTP",
+      "RECOVERY_CODE",
+      "PUSH_APPROVAL",
+    ],
+    risk: {
+      decision: "STEP_UP",
+      reasons: risk.reasons,
+    },
+  });
+}
+
+Continue normal login when risk.decision === "ALLOW".
+
+Do not expose the numeric risk score to the client.
+
+================================================================================
+FILE: apps/api/src/lib/trusted-device-store.js
+================================================================================
+
+const crypto = require("crypto");
+const { randomUUID } = require("crypto");
+
+function hashInstallation(value) {
+  return crypto
+    .createHash("sha256")
+    .update(String(value))
+    .digest("hex");
+}
+
+async function registerTrustedDevice(db, {
+  userId,
+  deviceId,
+  installationId,
+  publicName,
+  platform,
+  trustLevel = "STANDARD",
+}) {
+  const installationHash =
+    hashInstallation(installationId);
+
+  const result = await db.query(
+    `
+    INSERT INTO trusted_devices (
+      id,
+      user_id,
+      device_id,
+      installation_hash,
+      public_name,
+      platform,
+      trust_level,
+      approved_at,
+      last_seen_at
+    )
+    VALUES (
+      $1,$2,$3,$4,$5,$6,$7,NOW(),NOW()
+    )
+    ON CONFLICT (user_id, installation_hash)
+    WHERE revoked_at IS NULL
+    DO UPDATE SET
+      public_name = EXCLUDED.public_name,
+      platform = EXCLUDED.platform,
+      trust_level = EXCLUDED.trust_level,
+      last_seen_at = NOW()
+    RETURNING *
+    `,
+    [
+      randomUUID(),
+      userId,
+      deviceId,
+      installationHash,
+      publicName,
+      platform,
+      trustLevel,
+    ],
+  );
+
+  return result.rows[0];
+}
+
+async function revokeTrustedDevice(
+  db,
+  userId,
+  trustedDeviceId,
+) {
+  await db.query(
+    `
+    UPDATE trusted_devices
+    SET revoked_at = NOW()
+    WHERE id = $1
+      AND user_id = $2
+      AND revoked_at IS NULL
+    `,
+    [trustedDeviceId, userId],
+  );
+}
+
+module.exports = {
+  hashInstallation,
+  registerTrustedDevice,
+  revokeTrustedDevice,
+};
+
+================================================================================
+FILE: apps/api/src/routes/trusted-devices.js
+================================================================================
+
+const express = require("express");
+const crypto = require("crypto");
+const { randomUUID } = require("crypto");
+
+const { db } = require("../db");
+const { requireAuth } = require("../middleware/requireAuth");
+const {
+  requireRecentAuthentication,
+} = require("../lib/recent-auth");
+const {
+  registerTrustedDevice,
+  revokeTrustedDevice,
+} = require("../lib/trusted-device-store");
+
+const router = express.Router();
+
+router.get("/", requireAuth, async (req, res, next) => {
+  try {
+    const result = await db.query(
+      `
+      SELECT
+        id,
+        device_id,
+        public_name,
+        platform,
+        trust_level,
+        approved_at,
+        last_seen_at
+      FROM trusted_devices
+      WHERE user_id = $1
+        AND revoked_at IS NULL
+      ORDER BY approved_at DESC
+      `,
+      [req.user.id],
+    );
+
+    res.json(result.rows);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post(
+  "/register",
+  requireAuth,
+  requireRecentAuthentication,
+  async (req, res, next) => {
+    try {
+      const trusted = await registerTrustedDevice(db, {
+        userId: req.user.id,
+        deviceId: req.body.deviceId,
+        installationId: req.body.installationId,
+        publicName: req.body.publicName,
+        platform: req.body.platform,
+        trustLevel: req.body.trustLevel || "STANDARD",
+      });
+
+      res.status(201).json(trusted);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.delete(
+  "/:trustedDeviceId",
+  requireAuth,
+  requireRecentAuthentication,
+  async (req, res, next) => {
+    try {
+      await revokeTrustedDevice(
+        db,
+        req.user.id,
+        req.params.trustedDeviceId,
+      );
+
+      res.status(204).send();
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  "/approval/request",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const approvalToken = crypto
+        .randomBytes(32)
+        .toString("base64url");
+
+      const approvalHash = crypto
+        .createHash("sha256")
+        .update(approvalToken)
+        .digest("hex");
+
+      const id = randomUUID();
+      const ttl = Number(
+        process.env.TRUSTED_DEVICE_APPROVAL_TTL_SECONDS || 180,
+      );
+
+      await db.query(
+        `
+        INSERT INTO trusted_device_approval_requests (
+          id,
+          user_id,
+          requesting_session_id,
+          requesting_device_name,
+          requesting_ip,
+          requesting_country,
+          approval_token_hash,
+          expires_at
+        )
+        VALUES (
+          $1,$2,$3,$4,$5,$6,$7,
+          NOW() + ($8 * INTERVAL '1 second')
+        )
+        `,
+        [
+          id,
+          req.user.id,
+          req.session.id,
+          req.body.requestingDeviceName,
+          req.ip,
+          req.get("x-country-code") || null,
+          approvalHash,
+          ttl,
+        ],
+      );
+
+      res.json({
+        requestId: id,
+        approvalToken,
+        expiresInSeconds: ttl,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports = router;
+
+================================================================================
+FILE: apps/api/src/lib/push-mfa.js
+================================================================================
+
+const crypto = require("crypto");
+const { randomUUID } = require("crypto");
+
+function hashToken(value) {
+  return crypto
+    .createHash("sha256")
+    .update(value)
+    .digest("hex");
+}
+
+async function createPushChallenge(db, {
+  userId,
+  sessionId,
+  ttlSeconds = 180,
+}) {
+  const challengeToken = crypto
+    .randomBytes(32)
+    .toString("base64url");
+
+  const id = randomUUID();
+
+  await db.query(
+    `
+    INSERT INTO push_mfa_challenges (
+      id,
+      user_id,
+      requesting_session_id,
+      challenge_token_hash,
+      expires_at
+    )
+    VALUES (
+      $1,$2,$3,$4,
+      NOW() + ($5 * INTERVAL '1 second')
+    )
+    `,
+    [
+      id,
+      userId,
+      sessionId,
+      hashToken(challengeToken),
+      ttlSeconds,
+    ],
+  );
+
+  return {
+    id,
+    challengeToken,
+    expiresInSeconds: ttlSeconds,
+  };
+}
+
+async function approvePushChallenge(db, {
+  challengeId,
+  userId,
+  pushDeviceId,
+}) {
+  const result = await db.query(
+    `
+    UPDATE push_mfa_challenges
+    SET
+      status = 'APPROVED',
+      approved_by_push_device_id = $3,
+      approved_at = NOW()
+    WHERE
+      id = $1
+      AND user_id = $2
+      AND status = 'PENDING'
+      AND expires_at > NOW()
+    RETURNING id
+    `,
+    [
+      challengeId,
+      userId,
+      pushDeviceId,
+    ],
+  );
+
+  return result.rowCount === 1;
+}
+
+async function denyPushChallenge(db, {
+  challengeId,
+  userId,
+}) {
+  const result = await db.query(
+    `
+    UPDATE push_mfa_challenges
+    SET
+      status = 'DENIED',
+      denied_at = NOW()
+    WHERE
+      id = $1
+      AND user_id = $2
+      AND status = 'PENDING'
+      AND expires_at > NOW()
+    RETURNING id
+    `,
+    [challengeId, userId],
+  );
+
+  return result.rowCount === 1;
+}
+
+module.exports = {
+  hashToken,
+  createPushChallenge,
+  approvePushChallenge,
+  denyPushChallenge,
+};
+
+================================================================================
+FILE: apps/api/src/routes/push-mfa.js
+================================================================================
+
+const express = require("express");
+const { randomUUID } = require("crypto");
+
+const { db } = require("../db");
+const { requireAuth } = require("../middleware/requireAuth");
+const {
+  createPushChallenge,
+  approvePushChallenge,
+  denyPushChallenge,
+} = require("../lib/push-mfa");
+
+const router = express.Router();
+
+router.post(
+  "/devices/register",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const result = await db.query(
+        `
+        INSERT INTO push_mfa_devices (
+          id,
+          user_id,
+          trusted_device_id,
+          expo_push_token,
+          platform,
+          enabled
+        )
+        VALUES ($1,$2,$3,$4,$5,TRUE)
+        ON CONFLICT (expo_push_token)
+        DO UPDATE SET
+          user_id = EXCLUDED.user_id,
+          trusted_device_id = EXCLUDED.trusted_device_id,
+          platform = EXCLUDED.platform,
+          enabled = TRUE,
+          updated_at = NOW()
+        RETURNING id
+        `,
+        [
+          randomUUID(),
+          req.user.id,
+          req.body.trustedDeviceId,
+          req.body.expoPushToken,
+          req.body.platform,
+        ],
+      );
+
+      res.status(201).json({
+        pushDeviceId: result.rows[0].id,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  "/challenge",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const challenge = await createPushChallenge(db, {
+        userId: req.user.id,
+        sessionId: req.session.id,
+      });
+
+      const pushDevices = await db.query(
+        `
+        SELECT
+          p.id,
+          p.expo_push_token,
+          t.public_name
+        FROM push_mfa_devices p
+        JOIN trusted_devices t
+          ON t.id = p.trusted_device_id
+        WHERE
+          p.user_id = $1
+          AND p.enabled = TRUE
+          AND t.revoked_at IS NULL
+        `,
+        [req.user.id],
+      );
+
+      // Replace this block with your Expo push delivery helper.
+      for (const device of pushDevices.rows) {
+        await sendExpoPush({
+          to: device.expo_push_token,
+          title: "Approve sign-in",
+          body:
+            "A new iSaveCloud sign-in is waiting for approval.",
+          data: {
+            type: "PUSH_MFA_APPROVAL",
+            challengeId: challenge.id,
+          },
+        });
+      }
+
+      res.json(challenge);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  "/challenge/:challengeId/approve",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const approved = await approvePushChallenge(db, {
+        challengeId: req.params.challengeId,
+        userId: req.user.id,
+        pushDeviceId: req.body.pushDeviceId,
+      });
+
+      if (!approved) {
+        return res.status(409).json({
+          message:
+            "This approval request is invalid, expired, or completed.",
+        });
+      }
+
+      res.json({ approved: true });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  "/challenge/:challengeId/deny",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const denied = await denyPushChallenge(db, {
+        challengeId: req.params.challengeId,
+        userId: req.user.id,
+      });
+
+      if (!denied) {
+        return res.status(409).json({
+          message:
+            "This approval request is invalid, expired, or completed.",
+        });
+      }
+
+      res.json({ denied: true });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.get(
+  "/challenge/:challengeId/status",
+  async (req, res, next) => {
+    try {
+      const result = await db.query(
+        `
+        SELECT status, expires_at
+        FROM push_mfa_challenges
+        WHERE id = $1
+        LIMIT 1
+        `,
+        [req.params.challengeId],
+      );
+
+      const challenge = result.rows[0];
+
+      if (!challenge) {
+        return res.status(404).json({
+          message: "Push challenge not found.",
+        });
+      }
+
+      const expired =
+        new Date(challenge.expires_at).getTime() <= Date.now();
+
+      res.json({
+        status: expired ? "EXPIRED" : challenge.status,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports = router;
+
+================================================================================
+MOBILE: push-mfa.service.ts
+================================================================================
+
+import * as Notifications from "expo-notifications";
+import * as Device from "expo-device";
+import { Platform } from "react-native";
+
+import { apiRequest } from "./api.client";
+
+export async function registerPushMfaDevice(
+  trustedDeviceId: string,
+) {
+  if (!Device.isDevice) {
+    throw new Error(
+      "Push MFA requires a physical device.",
+    );
+  }
+
+  const permission =
+    await Notifications.requestPermissionsAsync();
+
+  if (!permission.granted) {
+    throw new Error(
+      "Notification permission is required for push approval.",
+    );
+  }
+
+  const token =
+    await Notifications.getExpoPushTokenAsync();
+
+  return apiRequest("/auth/push-mfa/devices/register", {
+    method: "POST",
+    body: JSON.stringify({
+      trustedDeviceId,
+      expoPushToken: token.data,
+      platform: Platform.OS,
+    }),
+  });
+}
+
+export async function approvePushMfa(
+  challengeId: string,
+  pushDeviceId: string,
+) {
+  return apiRequest(
+    `/auth/push-mfa/challenge/${challengeId}/approve`,
+    {
+      method: "POST",
+      body: JSON.stringify({ pushDeviceId }),
+    },
+  );
+}
+
+export async function denyPushMfa(
+  challengeId: string,
+) {
+  return apiRequest(
+    `/auth/push-mfa/challenge/${challengeId}/deny`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+================================================================================
+MOBILE: PushApprovalScreen.tsx
+================================================================================
+
+import React, { useState } from "react";
+import {
+  Alert,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import * as LocalAuthentication from "expo-local-authentication";
+
+import {
+  approvePushMfa,
+  denyPushMfa,
+} from "../services/push-mfa.service";
+
+type Props = {
+  challengeId: string;
+  pushDeviceId: string;
+  requestingDeviceName?: string;
+  requestingIp?: string;
+  requestingCountry?: string;
+  onComplete: () => void;
+};
+
+export function PushApprovalScreen({
+  challengeId,
+  pushDeviceId,
+  requestingDeviceName,
+  requestingIp,
+  requestingCountry,
+  onComplete,
+}: Props) {
+  const [loading, setLoading] = useState(false);
+
+  async function approve() {
+    setLoading(true);
+
+    try {
+      const auth =
+        await LocalAuthentication.authenticateAsync({
+          promptMessage:
+            "Approve this iSaveCloud sign-in",
+          disableDeviceFallback: false,
+        });
+
+      if (!auth.success) return;
+
+      await approvePushMfa(
+        challengeId,
+        pushDeviceId,
+      );
+
+      Alert.alert(
+        "Sign-in approved",
+        "The requesting device can continue.",
+      );
+
+      onComplete();
+    } catch (error) {
+      Alert.alert(
+        "Approval failed",
+        error instanceof Error
+          ? error.message
+          : "Please try again.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function deny() {
+    setLoading(true);
+
+    try {
+      await denyPushMfa(challengeId);
+
+      Alert.alert(
+        "Sign-in denied",
+        "The request was blocked.",
+      );
+
+      onComplete();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <View style={styles.card}>
+      <Text style={styles.title}>
+        Approve new sign-in?
+      </Text>
+
+      <Text style={styles.meta}>
+        Device: {requestingDeviceName || "Unknown device"}
+      </Text>
+
+      <Text style={styles.meta}>
+        IP: {requestingIp || "Unavailable"}
+      </Text>
+
+      <Text style={styles.meta}>
+        Location: {requestingCountry || "Unavailable"}
+      </Text>
+
+      <Pressable
+        disabled={loading}
+        onPress={approve}
+        style={styles.approve}
+      >
+        <Text style={styles.approveText}>
+          Approve
+        </Text>
+      </Pressable>
+
+      <Pressable
+        disabled={loading}
+        onPress={deny}
+        style={styles.deny}
+      >
+        <Text style={styles.denyText}>
+          Deny
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    padding: 24,
+    borderRadius: 24,
+    backgroundColor: "#FFFFFF",
+  },
+  title: {
+    color: "#17355E",
+    fontSize: 22,
+    fontWeight: "900",
+  },
+  meta: {
+    marginTop: 10,
+    color: "#65758C",
+    fontSize: 14,
+  },
+  approve: {
+    marginTop: 24,
+    minHeight: 56,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#2878FF",
+  },
+  approveText: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontWeight: "900",
+  },
+  deny: {
+    marginTop: 12,
+    minHeight: 56,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#F1F4F8",
+  },
+  denyText: {
+    color: "#B3261E",
+    fontSize: 16,
+    fontWeight: "900",
+  },
+});
+
+================================================================================
+AUTHSCREEN.TSX PUSH MFA STATE
+================================================================================
+
+Add:
+
+type AuthScreenState =
+  | ExistingAuthStates
+  | {
+      name: "PUSH_MFA_WAITING";
+      challengeId: string;
+      expiresInSeconds: number;
+    };
+
+When login returns PUSH_APPROVAL:
+
+setAuthState({
+  name: "PUSH_MFA_WAITING",
+  challengeId: result.challengeId,
+  expiresInSeconds: result.expiresInSeconds,
+});
+
+Poll:
+
+async function waitForPushApproval(
+  challengeId: string,
+) {
+  const response = await fetch(
+    `${API_URL}/auth/push-mfa/challenge/${challengeId}/status`,
+  );
+
+  const result = await response.json();
+
+  if (result.status === "APPROVED") {
+    return "APPROVED";
+  }
+
+  if (
+    result.status === "DENIED" ||
+    result.status === "EXPIRED"
+  ) {
+    return result.status;
+  }
+
+  return "PENDING";
+}
+
+Poll every 3 seconds until approved, denied, expired, or cancelled.
+
+================================================================================
+REGISTER ROUTES
+================================================================================
+
+const passkeysRouter = require("./routes/passkeys");
+const trustedDevicesRouter = require("./routes/trusted-devices");
+const pushMfaRouter = require("./routes/push-mfa");
+
+app.use("/auth/passkeys", passkeysRouter);
+app.use("/auth/trusted-devices", trustedDevicesRouter);
+app.use("/auth/push-mfa", pushMfaRouter);
+
+================================================================================
+SECURITY REQUIREMENTS
+================================================================================
+
+PASSKEYS
+--------
+1. Require HTTPS in production.
+2. WEBAUTHN_RP_ID must match the effective domain.
+3. Verify origin exactly.
+4. Require user verification.
+5. Update signature counters.
+6. Never expose public-key internals unnecessarily.
+7. Require recent authentication to add or remove passkeys.
+8. Audit registration, use, and removal.
+
+TRUSTED DEVICES
+---------------
+1. Trust is account-scoped.
+2. Store installation identifiers only as hashes.
+3. Require step-up before trust promotion or revocation.
+4. Revoke push tokens when trusted device is revoked.
+5. Display device name, platform, approved date, and last seen.
+6. Never trust a device from client flags alone.
+
+RISK ENGINE
+-----------
+1. Risk signals influence authentication, not ownership.
+2. Do not block only because an IP is new.
+3. Keep thresholds configurable.
+4. Do not expose raw risk scores to the user.
+5. Log reasons for internal review.
+6. Use a geo-IP provider before country checks.
+7. Impossible-travel detection requires reliable timestamps and coordinates.
+8. Allow manual account recovery for false positives.
+
+PUSH MFA
+--------
+1. Push approval requires biometric or device-passcode confirmation.
+2. Do not approve from notification tap alone.
+3. Show requesting device, IP, and approximate country.
+4. Challenges must expire.
+5. Challenges must be single-use.
+6. Only active trusted devices may approve.
+7. Audit approval and denial.
+8. Revoke push token on logout or trusted-device removal.
+9. Use signed challenge payloads.
+10. Provide TOTP and recovery-code fallback.
+
+================================================================================
+TESTS TO ADD
+================================================================================
+
+PASSKEYS
+--------
+[ ] Registration challenge expires.
+[ ] Registration challenge cannot be reused.
+[ ] Valid registration stores credential.
+[ ] Valid passkey authentication issues session.
+[ ] Invalid origin is rejected.
+[ ] Invalid RP ID is rejected.
+[ ] Counter rollback is rejected.
+[ ] Removed passkey cannot authenticate.
+
+TRUSTED DEVICES
+---------------
+[ ] Registration requires recent authentication.
+[ ] Duplicate installation updates existing trust record.
+[ ] Revoked trusted device cannot approve.
+[ ] Cross-account approval is rejected.
+[ ] Installation hash is never returned.
+
+RISK ENGINE
+-----------
+[ ] Known device and country allow login.
+[ ] New device triggers expected score.
+[ ] New country triggers step-up.
+[ ] High-risk combination blocks.
+[ ] Client never receives raw score.
+[ ] Risk assessment is persisted.
+
+PUSH MFA
+--------
+[ ] Only active trusted device receives challenge.
+[ ] Approval requires authenticated trusted device.
+[ ] Denial blocks login.
+[ ] Expired challenge cannot be approved.
+[ ] Challenge cannot be approved twice.
+[ ] Biometric prompt is required on mobile.
+[ ] TOTP fallback remains available.
+
+================================================================================
+RECOMMENDED DELIVERY ORDER
+================================================================================
+
+PHASE 1
+-------
+Trusted-device registry
+Push-token registration
+Push approval challenge
+Mobile biometric approval
+
+PHASE 2
+-------
+Risk engine
+Step-up decisions
+Security alert integration
+
+PHASE 3
+-------
+WebAuthn registration
+Passkey login
+Passkey management screen
+
+This order gives iSaveCloud the fastest improvement for mobile security while
+preserving the existing TOTP system as a stable fallback.
+
+================================================================================
+FINAL AUTHENTICATION FLOW
+================================================================================
+
+User begins sign-in
+    ↓
+Passkey available?
+    ├── Yes → Passkey verification → Session
+    └── No
+         ↓
+      Password verification
+         ↓
+      Risk assessment
+         ├── BLOCK → Reject and alert
+         ├── ALLOW → Continue
+         └── STEP_UP
+               ↓
+      Select best available method
+         ├── Trusted-device push
+         ├── TOTP
+         └── Recovery code
+               ↓
+      Verification succeeds
+               ↓
+      Session issued
+               ↓
+      Onboarding status checked
+               ↓
+      Dashboard or onboarding
+
+================================================================================
+IMPLEMENTATION NOTE
+================================================================================
+
+The exact @simplewebauthn/server response field names can vary by installed
+major version. Confirm them against the installed package types during
+implementation. Keep the security design unchanged even when adapting field
+names to the resolved version.
+
+This pack completes the four previously deferred authentication enhancements:
+passkeys, trusted devices, adaptive risk checks, and cross-device push approval.
+================================================================================

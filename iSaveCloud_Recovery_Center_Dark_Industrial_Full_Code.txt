@@ -1,0 +1,2128 @@
+================================================================================
+iSaveCloud Mobile — Recovery Center Dark Industrial UI
+Full Expo React Native Implementation Pack
+================================================================================
+
+PURPOSE
+-------
+This pack implements a production-style Recovery Center page matching the
+new dark iSaveCloud design.
+
+INCLUDED
+--------
+- Dark industrial iSaveCloud branding
+- Compact vector shield/cloud logo
+- Active case summary
+- SAFE status indicator
+- Live Location panel
+- Same-device recovery restrictions
+- Active recovery cases list
+- View All action
+- Bottom navigation with Recovery selected
+- Pull-to-refresh
+- API-backed data loading
+- Safe-area support
+- Empty, loading, and error states
+- TypeScript contracts
+- Reusable components
+
+STACK
+-----
+- Expo React Native
+- TypeScript
+- @expo/vector-icons
+- expo-linear-gradient
+- react-native-safe-area-context
+- react-native-svg
+
+INSTALL
+-------
+npx expo install expo-linear-gradient @expo/vector-icons
+npx expo install react-native-safe-area-context react-native-svg
+
+RECOMMENDED STRUCTURE
+---------------------
+apps/mobile/iSaveCloudApp/
+├── src/
+│   ├── components/recovery/
+│   │   ├── ISaveCloudRecoveryLogo.tsx
+│   │   ├── ActiveCaseSummary.tsx
+│   │   ├── LiveLocationCard.tsx
+│   │   ├── RecoveryCaseCard.tsx
+│   │   └── RecoveryBottomNavigation.tsx
+│   ├── screens/
+│   │   └── RecoveryCenterScreen.tsx
+│   ├── services/
+│   │   └── recovery-center.service.ts
+│   ├── theme/
+│   │   └── recovery.theme.ts
+│   └── types/
+│       └── recovery-center.types.ts
+└── App.tsx
+
+================================================================================
+FILE: src/theme/recovery.theme.ts
+================================================================================
+
+export const recoveryTheme = {
+  colors: {
+    background: "#03101F",
+    backgroundDeep: "#020B16",
+    surface: "#0B1A2D",
+    surfaceElevated: "#0F2137",
+    surfaceSoft: "#10233C",
+    border: "#1B3453",
+
+    primary: "#2E6BFF",
+    primaryBright: "#3B7CFF",
+    primaryMuted: "#17376E",
+
+    textPrimary: "#FFFFFF",
+    textSecondary: "#B8C5D9",
+    textMuted: "#7F91AB",
+
+    success: "#16D97C",
+    successSoft: "#062C22",
+    warning: "#FFAA00",
+    warningSoft: "#342309",
+    danger: "#FF4D4F",
+    dangerSoft: "#3A1114",
+
+    mapLight: "#BFD9FF",
+    mapMid: "#89B7FF",
+    mapDark: "#285EC5",
+  },
+
+  radius: {
+    small: 12,
+    medium: 18,
+    large: 24,
+    xlarge: 30,
+  },
+} as const;
+
+================================================================================
+FILE: src/types/recovery-center.types.ts
+================================================================================
+
+export type RecoveryCaseStatus =
+  | "OPEN"
+  | "INVESTIGATING"
+  | "RECOVERED"
+  | "CLOSED"
+  | "SUSPENDED";
+
+export type RecoveryCaseSummary = {
+  id: string;
+  caseNumber: string;
+  status: RecoveryCaseStatus;
+  deviceId: string;
+  deviceName: string;
+  updatedAt: string;
+};
+
+export type RecoveryLocation = {
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number | null;
+  address: string | null;
+  recordedAt: string;
+};
+
+export type RecoveryCenterData = {
+  currentDevice: {
+    id: string;
+    displayName: string;
+    isCurrentInstallation: boolean;
+  };
+
+  activeCase: RecoveryCaseSummary | null;
+
+  liveLocation: {
+    status:
+      | "WAITING"
+      | "AVAILABLE"
+      | "STALE"
+      | "DENIED";
+    location: RecoveryLocation | null;
+  };
+
+  cases: RecoveryCaseSummary[];
+  unreadNotifications: number;
+};
+
+================================================================================
+FILE: src/services/recovery-center.service.ts
+================================================================================
+
+import type {
+  RecoveryCenterData,
+} from "../types/recovery-center.types";
+
+const API_URL =
+  process.env.EXPO_PUBLIC_API_URL ??
+  "http://127.0.0.1:4000";
+
+async function request<T>(
+  path: string,
+  accessToken: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const response = await fetch(
+    `${API_URL}${path}`,
+    {
+      ...init,
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        Authorization:
+          `Bearer ${accessToken}`,
+        ...(init.headers || {}),
+      },
+    },
+  );
+
+  const payload =
+    await response.json().catch(
+      () => null,
+    );
+
+  if (!response.ok) {
+    throw new Error(
+      payload?.message ??
+        "The request failed.",
+    );
+  }
+
+  return payload;
+}
+
+export async function loadRecoveryCenter(
+  accessToken: string,
+): Promise<RecoveryCenterData> {
+  return request(
+    "/api/v1/recovery-center/mobile",
+    accessToken,
+  );
+}
+
+export async function refreshCurrentLocation(
+  accessToken: string,
+  deviceId: string,
+) {
+  return request(
+    `/api/v1/devices/${encodeURIComponent(
+      deviceId,
+    )}/location/update`,
+    accessToken,
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+export const recoveryFallback:
+RecoveryCenterData = {
+  currentDevice: {
+    id: "device-current",
+    displayName:
+      "This mobile device",
+    isCurrentInstallation:
+      true,
+  },
+
+  activeCase: null,
+
+  liveLocation: {
+    status: "WAITING",
+    location: null,
+  },
+
+  cases: [
+    {
+      id: "case-1",
+      caseNumber:
+        "RC-2026-001",
+      status:
+        "INVESTIGATING",
+      deviceId:
+        "device-1",
+      deviceName:
+        "Galaxy A03s",
+      updatedAt:
+        "2026-07-14T10:30:00.000Z",
+    },
+    {
+      id: "case-2",
+      caseNumber:
+        "RC-2026-002",
+      status:
+        "OPEN",
+      deviceId:
+        "device-2",
+      deviceName:
+        "iPhone 15 Pro",
+      updatedAt:
+        "2026-07-13T16:20:00.000Z",
+    },
+  ],
+
+  unreadNotifications: 3,
+};
+
+================================================================================
+FILE: src/components/recovery/ISaveCloudRecoveryLogo.tsx
+================================================================================
+
+import React from "react";
+import {
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import Svg, {
+  Defs,
+  LinearGradient,
+  Path,
+  Stop,
+} from "react-native-svg";
+import {
+  recoveryTheme,
+} from "../../theme/recovery.theme";
+
+export function ISaveCloudRecoveryLogo() {
+  return (
+    <View style={styles.row}>
+      <Svg
+        width={42}
+        height={42}
+        viewBox="0 0 64 64"
+      >
+        <Defs>
+          <LinearGradient
+            id="cloud"
+            x1="0"
+            y1="0"
+            x2="1"
+            y2="1"
+          >
+            <Stop
+              offset="0"
+              stopColor="#4A8DFF"
+            />
+            <Stop
+              offset="1"
+              stopColor="#2157FF"
+            />
+          </LinearGradient>
+
+          <LinearGradient
+            id="shield"
+            x1="0"
+            y1="0"
+            x2="1"
+            y2="1"
+          >
+            <Stop
+              offset="0"
+              stopColor="#7EC8FF"
+            />
+            <Stop
+              offset="1"
+              stopColor="#31E0FF"
+            />
+          </LinearGradient>
+        </Defs>
+
+        <Path
+          d="M17 45h30c8 0 13-5 13-12s-5-12-12-12h-1C44 13 38 9 30 9c-9 0-16 6-18 14C5 24 2 28 2 34c0 7 6 11 15 11z"
+          fill="url(#cloud)"
+        />
+
+        <Path
+          d="M32 18l11 5v8c0 8-5 14-11 17-6-3-11-9-11-17v-8l11-5z"
+          fill="url(#shield)"
+        />
+
+        <Path
+          d="M29 31v-2a3 3 0 016 0v2"
+          fill="none"
+          stroke="#06234F"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+        />
+
+        <Path
+          d="M27 31h10v8H27z"
+          fill="#06234F"
+        />
+      </Svg>
+
+      <Text style={styles.wordmark}>
+        iSave
+        <Text style={styles.blue}>
+          Cloud
+        </Text>
+      </Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+
+  wordmark: {
+    marginLeft: 10,
+    color:
+      recoveryTheme.colors
+        .textPrimary,
+    fontSize: 27,
+    fontWeight: "900",
+    letterSpacing: -0.9,
+  },
+
+  blue: {
+    color:
+      recoveryTheme.colors
+        .primaryBright,
+  },
+});
+
+================================================================================
+FILE: src/components/recovery/ActiveCaseSummary.tsx
+================================================================================
+
+import React from "react";
+import {
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  Ionicons,
+} from "@expo/vector-icons";
+import type {
+  RecoveryCaseSummary,
+} from "../../types/recovery-center.types";
+import {
+  recoveryTheme,
+} from "../../theme/recovery.theme";
+
+type Props = {
+  activeCase:
+    | RecoveryCaseSummary
+    | null;
+  currentDeviceName: string;
+};
+
+export function ActiveCaseSummary({
+  activeCase,
+  currentDeviceName,
+}: Props) {
+  const safe =
+    !activeCase;
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.copy}>
+        <Text style={styles.eyebrow}>
+          ACTIVE CASE
+        </Text>
+
+        <Text style={styles.title}>
+          {safe
+            ? "No active case"
+            : `Case #${activeCase.caseNumber}`}
+        </Text>
+
+        <Text style={styles.subtitle}>
+          {safe
+            ? currentDeviceName
+            : activeCase.deviceName}
+        </Text>
+      </View>
+
+      <View
+        style={[
+          styles.badge,
+          {
+            backgroundColor:
+              safe
+                ? recoveryTheme.colors
+                    .danger
+                : recoveryTheme.colors
+                    .warning,
+          },
+        ]}
+      >
+        <Text style={styles.badgeText}>
+          {safe
+            ? "SAFE"
+            : activeCase.status}
+        </Text>
+      </View>
+
+      <Ionicons
+        name="shield-checkmark-outline"
+        size={110}
+        color="rgba(46,107,255,0.08)"
+        style={styles.watermark}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    minHeight: 200,
+    padding: 22,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    borderRadius:
+      recoveryTheme.radius.large,
+    borderWidth: 1,
+    borderColor:
+      recoveryTheme.colors
+        .primaryMuted,
+    backgroundColor:
+      recoveryTheme.colors.surface,
+    overflow: "hidden",
+  },
+
+  copy: {
+    flex: 1,
+  },
+
+  eyebrow: {
+    color:
+      recoveryTheme.colors
+        .primaryBright,
+    fontSize: 14,
+    fontWeight: "900",
+  },
+
+  title: {
+    marginTop: 24,
+    color:
+      recoveryTheme.colors
+        .textPrimary,
+    fontSize: 27,
+    fontWeight: "900",
+  },
+
+  subtitle: {
+    marginTop: 10,
+    color:
+      recoveryTheme.colors
+        .textSecondary,
+    fontSize: 17,
+  },
+
+  badge: {
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: 999,
+  },
+
+  badgeText: {
+    color:
+      recoveryTheme.colors
+        .textPrimary,
+    fontSize: 13,
+    fontWeight: "900",
+  },
+
+  watermark: {
+    position: "absolute",
+    right: 34,
+    bottom: 8,
+  },
+});
+
+================================================================================
+FILE: src/components/recovery/LiveLocationCard.tsx
+================================================================================
+
+import React from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  LinearGradient,
+} from "expo-linear-gradient";
+import {
+  Ionicons,
+} from "@expo/vector-icons";
+import type {
+  RecoveryCenterData,
+} from "../../types/recovery-center.types";
+import {
+  recoveryTheme,
+} from "../../theme/recovery.theme";
+
+type Props = {
+  liveLocation:
+    RecoveryCenterData["liveLocation"];
+  isCurrentInstallation: boolean;
+  onRefreshLocation: () => void;
+};
+
+export function LiveLocationCard({
+  liveLocation,
+  isCurrentInstallation,
+  onRefreshLocation,
+}: Props) {
+  const hasLocation =
+    Boolean(
+      liveLocation.location,
+    );
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.title}>
+            Live Location
+          </Text>
+
+          <View style={styles.statusRow}>
+            <View
+              style={[
+                styles.dot,
+                {
+                  backgroundColor:
+                    hasLocation
+                      ? recoveryTheme.colors
+                          .success
+                      : recoveryTheme.colors
+                          .success,
+                },
+              ]}
+            />
+
+            <Text style={styles.statusText}>
+              {hasLocation
+                ? "Location available"
+                : "Waiting for signal"}
+            </Text>
+          </View>
+        </View>
+
+        <Pressable
+          onPress={
+            onRefreshLocation
+          }
+          style={({ pressed }) => [
+            styles.refreshButton,
+            pressed &&
+              styles.pressed,
+          ]}
+        >
+          <Ionicons
+            name="refresh"
+            size={20}
+            color={
+              recoveryTheme.colors
+                .primaryBright
+            }
+          />
+        </Pressable>
+      </View>
+
+      <LinearGradient
+        colors={[
+          recoveryTheme.colors
+            .mapLight,
+          recoveryTheme.colors
+            .mapMid,
+        ]}
+        style={styles.map}
+      >
+        <Ionicons
+          name="locate"
+          size={70}
+          color={
+            recoveryTheme.colors
+              .primary
+          }
+        />
+
+        <Text style={styles.mapText}>
+          {hasLocation
+            ? liveLocation.location
+                ?.address ??
+              "Location captured"
+            : "No location signal yet"}
+        </Text>
+
+        {hasLocation ? (
+          <Text style={styles.coordinates}>
+            {liveLocation.location
+              ?.latitude.toFixed(
+                5,
+              )}
+            ,{" "}
+            {liveLocation.location
+              ?.longitude.toFixed(
+                5,
+              )}
+          </Text>
+        ) : null}
+      </LinearGradient>
+
+      <View style={styles.note}>
+        <Text style={styles.noteText}>
+          {isCurrentInstallation
+            ? "This device can report and show its own location. Remote Lock, Lost Mode, and remote locate commands are reserved for other registered devices."
+            : "This registered device can receive secure location, Lost Mode, and recovery commands where supported."}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    borderRadius:
+      recoveryTheme.radius.large,
+    borderWidth: 1,
+    borderColor:
+      recoveryTheme.colors.border,
+    backgroundColor:
+      recoveryTheme.colors.surface,
+    overflow: "hidden",
+  },
+
+  header: {
+    minHeight: 120,
+    padding: 22,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent:
+      "space-between",
+  },
+
+  title: {
+    color:
+      recoveryTheme.colors
+        .textPrimary,
+    fontSize: 24,
+    fontWeight: "900",
+  },
+
+  statusRow: {
+    marginTop: 10,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+
+  dot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+
+  statusText: {
+    marginLeft: 9,
+    color:
+      recoveryTheme.colors
+        .textSecondary,
+    fontSize: 15,
+  },
+
+  refreshButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor:
+      recoveryTheme.colors.border,
+    backgroundColor:
+      recoveryTheme.colors
+        .surfaceElevated,
+  },
+
+  pressed: {
+    opacity: 0.72,
+  },
+
+  map: {
+    minHeight: 360,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  mapText: {
+    marginTop: 18,
+    color:
+      recoveryTheme.colors
+        .mapDark,
+    fontSize: 18,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+
+  coordinates: {
+    marginTop: 8,
+    color:
+      recoveryTheme.colors
+        .mapDark,
+    fontSize: 13,
+  },
+
+  note: {
+    minHeight: 130,
+    padding: 22,
+    justifyContent: "center",
+    backgroundColor:
+      recoveryTheme.colors
+        .surfaceElevated,
+  },
+
+  noteText: {
+    color:
+      recoveryTheme.colors
+        .textSecondary,
+    fontSize: 14,
+    lineHeight: 22,
+  },
+});
+
+================================================================================
+FILE: src/components/recovery/RecoveryCaseCard.tsx
+================================================================================
+
+import React from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  Ionicons,
+} from "@expo/vector-icons";
+import type {
+  RecoveryCaseSummary,
+} from "../../types/recovery-center.types";
+import {
+  recoveryTheme,
+} from "../../theme/recovery.theme";
+
+type Props = {
+  item: RecoveryCaseSummary;
+  onPress: () => void;
+};
+
+function statusColor(
+  status:
+    RecoveryCaseSummary["status"],
+) {
+  switch (status) {
+    case "OPEN":
+      return recoveryTheme.colors
+        .success;
+    case "INVESTIGATING":
+      return recoveryTheme.colors
+        .warning;
+    case "RECOVERED":
+      return recoveryTheme.colors
+        .primaryBright;
+    case "CLOSED":
+      return recoveryTheme.colors
+        .textMuted;
+    case "SUSPENDED":
+      return recoveryTheme.colors
+        .danger;
+  }
+}
+
+export function RecoveryCaseCard({
+  item,
+  onPress,
+}: Props) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.row,
+        pressed &&
+          styles.pressed,
+      ]}
+    >
+      <View style={styles.iconWrap}>
+        <Ionicons
+          name="folder-open"
+          size={24}
+          color={
+            recoveryTheme.colors
+              .textPrimary
+          }
+        />
+      </View>
+
+      <View style={styles.copy}>
+        <Text style={styles.title}>
+          Case #{item.caseNumber}
+        </Text>
+
+        <Text style={styles.statusLine}>
+          Status:{" "}
+          <Text
+            style={{
+              color: statusColor(
+                item.status,
+              ),
+            }}
+          >
+            {formatStatus(
+              item.status,
+            )}
+          </Text>
+        </Text>
+
+        <Text style={styles.updated}>
+          Updated:{" "}
+          {new Date(
+            item.updatedAt,
+          ).toLocaleString()}
+        </Text>
+      </View>
+
+      <Ionicons
+        name="chevron-forward"
+        size={24}
+        color={
+          recoveryTheme.colors
+            .textMuted
+        }
+      />
+    </Pressable>
+  );
+}
+
+function formatStatus(
+  status: string,
+) {
+  return status
+    .toLowerCase()
+    .replace(
+      /\b\w/g,
+      (char) =>
+        char.toUpperCase(),
+    );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    minHeight: 130,
+    flexDirection: "row",
+    alignItems: "center",
+    borderBottomWidth: 1,
+    borderBottomColor:
+      recoveryTheme.colors.border,
+  },
+
+  pressed: {
+    opacity: 0.74,
+  },
+
+  iconWrap: {
+    width: 56,
+    height: 56,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      recoveryTheme.colors.primary,
+  },
+
+  copy: {
+    flex: 1,
+    marginLeft: 16,
+  },
+
+  title: {
+    color:
+      recoveryTheme.colors
+        .textPrimary,
+    fontSize: 19,
+    fontWeight: "900",
+  },
+
+  statusLine: {
+    marginTop: 8,
+    color:
+      recoveryTheme.colors
+        .textSecondary,
+    fontSize: 14,
+  },
+
+  updated: {
+    marginTop: 6,
+    color:
+      recoveryTheme.colors
+        .textMuted,
+    fontSize: 13,
+  },
+});
+
+================================================================================
+FILE: src/components/recovery/RecoveryBottomNavigation.tsx
+================================================================================
+
+import React from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  Ionicons,
+} from "@expo/vector-icons";
+import {
+  recoveryTheme,
+} from "../../theme/recovery.theme";
+
+export type RecoveryTab =
+  | "DASHBOARD"
+  | "DEVICES"
+  | "RECOVERY"
+  | "FAMILY"
+  | "MORE";
+
+type Props = {
+  activeTab: RecoveryTab;
+  onChange: (
+    tab: RecoveryTab,
+  ) => void;
+};
+
+const tabs: Array<{
+  id: RecoveryTab;
+  icon:
+    | keyof typeof Ionicons.glyphMap;
+  label: string;
+}> = [
+  {
+    id: "DASHBOARD",
+    icon: "home-outline",
+    label: "Dashboard",
+  },
+  {
+    id: "DEVICES",
+    icon:
+      "phone-portrait-outline",
+    label: "Devices",
+  },
+  {
+    id: "RECOVERY",
+    icon: "locate",
+    label: "Recovery",
+  },
+  {
+    id: "FAMILY",
+    icon: "people-outline",
+    label: "Family",
+  },
+  {
+    id: "MORE",
+    icon: "menu-outline",
+    label: "More",
+  },
+];
+
+export function RecoveryBottomNavigation({
+  activeTab,
+  onChange,
+}: Props) {
+  return (
+    <View style={styles.nav}>
+      {tabs.map((tab) => {
+        const selected =
+          tab.id === activeTab;
+
+        return (
+          <Pressable
+            key={tab.id}
+            onPress={() =>
+              onChange(tab.id)
+            }
+            style={[
+              styles.item,
+              selected &&
+                styles.itemActive,
+            ]}
+          >
+            <Ionicons
+              name={tab.icon}
+              size={25}
+              color={
+                selected
+                  ? recoveryTheme.colors
+                      .primaryBright
+                  : recoveryTheme.colors
+                      .textMuted
+              }
+            />
+
+            <Text
+              style={[
+                styles.label,
+                selected &&
+                  styles.labelActive,
+              ]}
+            >
+              {tab.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  nav: {
+    flexDirection: "row",
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    paddingBottom: 10,
+    borderRadius:
+      recoveryTheme.radius.large,
+    borderWidth: 1,
+    borderColor:
+      recoveryTheme.colors.border,
+    backgroundColor:
+      recoveryTheme.colors.surface,
+  },
+
+  item: {
+    flex: 1,
+    minHeight: 66,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 16,
+  },
+
+  itemActive: {
+    backgroundColor:
+      recoveryTheme.colors
+        .primaryMuted,
+  },
+
+  label: {
+    marginTop: 5,
+    color:
+      recoveryTheme.colors
+        .textMuted,
+    fontSize: 10,
+    fontWeight: "700",
+  },
+
+  labelActive: {
+    color:
+      recoveryTheme.colors
+        .primaryBright,
+  },
+});
+
+================================================================================
+FILE: src/screens/RecoveryCenterScreen.tsx
+================================================================================
+
+import React, {
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+import {
+  LinearGradient,
+} from "expo-linear-gradient";
+import {
+  Ionicons,
+} from "@expo/vector-icons";
+
+import type {
+  RecoveryCenterData,
+} from "../types/recovery-center.types";
+import {
+  loadRecoveryCenter,
+  recoveryFallback,
+  refreshCurrentLocation,
+} from "../services/recovery-center.service";
+import {
+  recoveryTheme,
+} from "../theme/recovery.theme";
+import {
+  ISaveCloudRecoveryLogo,
+} from "../components/recovery/ISaveCloudRecoveryLogo";
+import {
+  ActiveCaseSummary,
+} from "../components/recovery/ActiveCaseSummary";
+import {
+  LiveLocationCard,
+} from "../components/recovery/LiveLocationCard";
+import {
+  RecoveryCaseCard,
+} from "../components/recovery/RecoveryCaseCard";
+import {
+  RecoveryBottomNavigation,
+  type RecoveryTab,
+} from "../components/recovery/RecoveryBottomNavigation";
+
+type ScreenName =
+  | "DASHBOARD"
+  | "DEVICES"
+  | "RECOVERY"
+  | "FAMILY"
+  | "MORE"
+  | "RECOVERY_CASE"
+  | "ALL_CASES"
+  | "ACTIVITY";
+
+type Props = {
+  accessToken?: string | null;
+  onNavigate?: (
+    screen: ScreenName,
+    id?: string,
+  ) => void;
+};
+
+export function RecoveryCenterScreen({
+  accessToken,
+  onNavigate,
+}: Props) {
+  const insets =
+    useSafeAreaInsets();
+
+  const [data, setData] =
+    useState<RecoveryCenterData>(
+      recoveryFallback,
+    );
+
+  const [loading, setLoading] =
+    useState(false);
+
+  const [refreshing, setRefreshing] =
+    useState(false);
+
+  const [activeTab, setActiveTab] =
+    useState<RecoveryTab>(
+      "RECOVERY",
+    );
+
+  const load =
+    useCallback(
+      async (
+        manual = false,
+      ) => {
+        if (!accessToken) {
+          setData(
+            recoveryFallback,
+          );
+          return;
+        }
+
+        manual
+          ? setRefreshing(true)
+          : setLoading(true);
+
+        try {
+          setData(
+            await loadRecoveryCenter(
+              accessToken,
+            ),
+          );
+        } catch (error) {
+          Alert.alert(
+            "Unable to load Recovery Center",
+            error instanceof Error
+              ? error.message
+              : "Please try again.",
+          );
+        } finally {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      },
+      [accessToken],
+    );
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function handleRefreshLocation() {
+    if (!accessToken) {
+      Alert.alert(
+        "Location update",
+        "Development fallback mode is active.",
+      );
+      return;
+    }
+
+    try {
+      await refreshCurrentLocation(
+        accessToken,
+        data.currentDevice.id,
+      );
+
+      await load(true);
+    } catch (error) {
+      Alert.alert(
+        "Location unavailable",
+        error instanceof Error
+          ? error.message
+          : "Please try again.",
+      );
+    }
+  }
+
+  const changeTab =
+    (tab: RecoveryTab) => {
+      setActiveTab(tab);
+
+      if (
+        tab !== "RECOVERY"
+      ) {
+        onNavigate?.(tab);
+      }
+    };
+
+  return (
+    <View style={styles.root}>
+      <LinearGradient
+        colors={[
+          recoveryTheme.colors
+            .background,
+          recoveryTheme.colors
+            .backgroundDeep,
+        ]}
+        style={StyleSheet.absoluteFill}
+      />
+
+      <SafeAreaView
+        style={styles.safe}
+        edges={[
+          "top",
+          "left",
+          "right",
+        ]}
+      >
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.content,
+            {
+              paddingBottom:
+                insets.bottom + 130,
+            },
+          ]}
+          refreshControl={
+            <RefreshControl
+              refreshing={
+                refreshing
+              }
+              onRefresh={() =>
+                void load(true)
+              }
+              tintColor={
+                recoveryTheme.colors
+                  .primaryBright
+              }
+            />
+          }
+        >
+          <View style={styles.headerRow}>
+            <ISaveCloudRecoveryLogo />
+
+            <Pressable
+              style={styles.bell}
+              onPress={() =>
+                onNavigate?.(
+                  "ACTIVITY",
+                )
+              }
+            >
+              <Ionicons
+                name="notifications-outline"
+                size={24}
+                color={
+                  recoveryTheme.colors
+                    .textPrimary
+                }
+              />
+
+              {data.unreadNotifications >
+              0 ? (
+                <View style={styles.badge}>
+                  <Text style={styles.badgeText}>
+                    {
+                      data.unreadNotifications
+                    }
+                  </Text>
+                </View>
+              ) : null}
+            </Pressable>
+          </View>
+
+          <Text style={styles.heading}>
+            Recovery Center
+          </Text>
+
+          <Text style={styles.subtitle}>
+            Cases, location history, reports, evidence, and contacts.
+          </Text>
+
+          <ActiveCaseSummary
+            activeCase={
+              data.activeCase
+            }
+            currentDeviceName={
+              data.currentDevice
+                .displayName
+            }
+          />
+
+          <LiveLocationCard
+            liveLocation={
+              data.liveLocation
+            }
+            isCurrentInstallation={
+              data.currentDevice
+                .isCurrentInstallation
+            }
+            onRefreshLocation={
+              handleRefreshLocation
+            }
+          />
+
+          <View style={styles.casesCard}>
+            <View style={styles.casesHeader}>
+              <Text style={styles.sectionTitle}>
+                Active Cases
+              </Text>
+
+              <Pressable
+                onPress={() =>
+                  onNavigate?.(
+                    "ALL_CASES",
+                  )
+                }
+              >
+                <Text style={styles.link}>
+                  View All
+                </Text>
+              </Pressable>
+            </View>
+
+            {data.cases.length === 0 ? (
+              <View style={styles.empty}>
+                <Ionicons
+                  name="folder-open-outline"
+                  size={38}
+                  color={
+                    recoveryTheme.colors
+                      .primaryBright
+                  }
+                />
+
+                <Text style={styles.emptyTitle}>
+                  No recovery cases
+                </Text>
+
+                <Text style={styles.emptyText}>
+                  Recovery cases will appear here when Lost Mode or a recovery workflow is started.
+                </Text>
+              </View>
+            ) : (
+              data.cases.map(
+                (item) => (
+                  <RecoveryCaseCard
+                    key={item.id}
+                    item={item}
+                    onPress={() =>
+                      onNavigate?.(
+                        "RECOVERY_CASE",
+                        item.id,
+                      )
+                    }
+                  />
+                ),
+              )
+            )}
+          </View>
+        </ScrollView>
+
+        <View
+          style={[
+            styles.bottomDock,
+            {
+              paddingBottom:
+                Math.max(
+                  insets.bottom,
+                  8,
+                ),
+            },
+          ]}
+        >
+          <RecoveryBottomNavigation
+            activeTab={
+              activeTab
+            }
+            onChange={
+              changeTab
+            }
+          />
+        </View>
+
+        {loading ? (
+          <View style={styles.loading}>
+            <ActivityIndicator
+              size="large"
+              color={
+                recoveryTheme.colors
+                  .primaryBright
+              }
+            />
+          </View>
+        ) : null}
+      </SafeAreaView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+
+  safe: {
+    flex: 1,
+  },
+
+  content: {
+    paddingHorizontal: 18,
+    paddingTop: 8,
+    gap: 18,
+  },
+
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent:
+      "space-between",
+  },
+
+  bell: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor:
+      recoveryTheme.colors.border,
+    backgroundColor:
+      recoveryTheme.colors.surface,
+  },
+
+  badge: {
+    position: "absolute",
+    right: -2,
+    top: -3,
+    minWidth: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      recoveryTheme.colors.danger,
+  },
+
+  badgeText: {
+    color:
+      recoveryTheme.colors
+        .textPrimary,
+    fontSize: 11,
+    fontWeight: "900",
+  },
+
+  heading: {
+    marginTop: 14,
+    color:
+      recoveryTheme.colors
+        .textPrimary,
+    fontSize: 38,
+    fontWeight: "900",
+    letterSpacing: -1,
+  },
+
+  subtitle: {
+    marginTop: -8,
+    color:
+      recoveryTheme.colors
+        .textSecondary,
+    fontSize: 17,
+    lineHeight: 25,
+  },
+
+  casesCard: {
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 8,
+    borderRadius:
+      recoveryTheme.radius.large,
+    borderWidth: 1,
+    borderColor:
+      recoveryTheme.colors.border,
+    backgroundColor:
+      recoveryTheme.colors.surface,
+  },
+
+  casesHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent:
+      "space-between",
+  },
+
+  sectionTitle: {
+    color:
+      recoveryTheme.colors
+        .textPrimary,
+    fontSize: 24,
+    fontWeight: "900",
+  },
+
+  link: {
+    color:
+      recoveryTheme.colors
+        .primaryBright,
+    fontSize: 14,
+    fontWeight: "900",
+  },
+
+  empty: {
+    minHeight: 220,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  emptyTitle: {
+    marginTop: 14,
+    color:
+      recoveryTheme.colors
+        .textPrimary,
+    fontSize: 19,
+    fontWeight: "900",
+  },
+
+  emptyText: {
+    maxWidth: 290,
+    marginTop: 8,
+    color:
+      recoveryTheme.colors
+        .textSecondary,
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: "center",
+  },
+
+  bottomDock: {
+    position: "absolute",
+    left: 18,
+    right: 18,
+    bottom: 0,
+  },
+
+  loading: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      "rgba(2, 11, 22, 0.48)",
+  },
+});
+
+================================================================================
+FILE: App.tsx INTEGRATION
+================================================================================
+
+import React, {
+  useState,
+} from "react";
+import {
+  StatusBar,
+  Text,
+  View,
+} from "react-native";
+import {
+  SafeAreaProvider,
+} from "react-native-safe-area-context";
+
+import {
+  RecoveryCenterScreen,
+} from "./src/screens/RecoveryCenterScreen";
+
+type AppScreen =
+  | "DASHBOARD"
+  | "DEVICES"
+  | "RECOVERY"
+  | "FAMILY"
+  | "MORE"
+  | "RECOVERY_CASE"
+  | "ALL_CASES"
+  | "ACTIVITY";
+
+export default function App() {
+  const [screen, setScreen] =
+    useState<AppScreen>(
+      "RECOVERY",
+    );
+
+  const [selectedCaseId, setSelectedCaseId] =
+    useState<string | null>(
+      null,
+    );
+
+  const accessToken = null;
+
+  return (
+    <SafeAreaProvider>
+      <StatusBar
+        barStyle="light-content"
+        backgroundColor="#03101F"
+      />
+
+      {screen ===
+      "RECOVERY" ? (
+        <RecoveryCenterScreen
+          accessToken={
+            accessToken
+          }
+          onNavigate={(
+            nextScreen,
+            id,
+          ) => {
+            if (id) {
+              setSelectedCaseId(
+                id,
+              );
+            }
+
+            setScreen(nextScreen);
+          }}
+        />
+      ) : (
+        <View
+          style={{
+            flex: 1,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor:
+              "#03101F",
+          }}
+        >
+          <Text
+            style={{
+              color: "#FFFFFF",
+              fontSize: 22,
+              fontWeight:
+                "900",
+            }}
+          >
+            {screen}
+          </Text>
+
+          {selectedCaseId ? (
+            <Text
+              style={{
+                marginTop: 10,
+                color:
+                  "#B8C5D9",
+              }}
+            >
+              {selectedCaseId}
+            </Text>
+          ) : null}
+        </View>
+      )}
+    </SafeAreaProvider>
+  );
+}
+
+================================================================================
+BACKEND RESPONSE CONTRACT
+================================================================================
+
+GET /api/v1/recovery-center/mobile
+
+{
+  "currentDevice": {
+    "id": "device-current",
+    "displayName": "This mobile device",
+    "isCurrentInstallation": true
+  },
+
+  "activeCase": null,
+
+  "liveLocation": {
+    "status": "WAITING",
+    "location": null
+  },
+
+  "cases": [
+    {
+      "id": "case-1",
+      "caseNumber": "RC-2026-001",
+      "status": "INVESTIGATING",
+      "deviceId": "device-1",
+      "deviceName": "Galaxy A03s",
+      "updatedAt": "2026-07-14T10:30:00.000Z"
+    },
+    {
+      "id": "case-2",
+      "caseNumber": "RC-2026-002",
+      "status": "OPEN",
+      "deviceId": "device-2",
+      "deviceName": "iPhone 15 Pro",
+      "updatedAt": "2026-07-13T16:20:00.000Z"
+    }
+  ],
+
+  "unreadNotifications": 3
+}
+
+================================================================================
+BACKEND ROUTE EXAMPLE
+FILE: apps/api/src/routes/recovery-center-mobile.js
+================================================================================
+
+const express =
+  require("express");
+const { db } =
+  require("../db");
+const {
+  requireAuth,
+} =
+  require("../middleware/requireAuth");
+
+const router =
+  express.Router();
+
+router.get(
+  "/recovery-center/mobile",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const userId =
+        req.user.id;
+
+      const [
+        currentDeviceResult,
+        activeCaseResult,
+        casesResult,
+        notificationsResult,
+      ] = await Promise.all([
+        db.query(
+          `
+          SELECT
+            id,
+            display_name,
+            is_current_installation
+          FROM devices
+          WHERE user_id = $1
+            AND is_current_installation = TRUE
+            AND registration_status <> 'REMOVED'
+          LIMIT 1
+          `,
+          [userId],
+        ),
+
+        db.query(
+          `
+          SELECT
+            rc.id,
+            rc.case_number,
+            rc.status,
+            rc.device_id,
+            rc.updated_at,
+            d.display_name
+          FROM recovery_cases rc
+          JOIN devices d
+            ON d.id = rc.device_id
+          WHERE rc.user_id = $1
+            AND rc.status IN (
+              'OPEN',
+              'INVESTIGATING'
+            )
+          ORDER BY rc.updated_at DESC
+          LIMIT 1
+          `,
+          [userId],
+        ),
+
+        db.query(
+          `
+          SELECT
+            rc.id,
+            rc.case_number,
+            rc.status,
+            rc.device_id,
+            rc.updated_at,
+            d.display_name
+          FROM recovery_cases rc
+          JOIN devices d
+            ON d.id = rc.device_id
+          WHERE rc.user_id = $1
+          ORDER BY rc.updated_at DESC
+          LIMIT 10
+          `,
+          [userId],
+        ),
+
+        db.query(
+          `
+          SELECT COUNT(*)::int AS count
+          FROM notifications
+          WHERE user_id = $1
+            AND read_at IS NULL
+          `,
+          [userId],
+        ),
+      ]);
+
+      const currentDevice =
+        currentDeviceResult.rows[0] ||
+        null;
+
+      let latestLocation =
+        null;
+
+      if (currentDevice) {
+        const locationResult =
+          await db.query(
+            `
+            SELECT
+              latitude,
+              longitude,
+              accuracy_meters,
+              address,
+              recorded_at
+            FROM device_locations
+            WHERE device_id = $1
+              AND user_id = $2
+            ORDER BY recorded_at DESC
+            LIMIT 1
+            `,
+            [
+              currentDevice.id,
+              userId,
+            ],
+          );
+
+        latestLocation =
+          locationResult.rows[0] ||
+          null;
+      }
+
+      const activeCase =
+        activeCaseResult.rows[0];
+
+      res.json({
+        currentDevice:
+          currentDevice
+            ? {
+                id:
+                  currentDevice.id,
+                displayName:
+                  currentDevice
+                    .display_name,
+                isCurrentInstallation:
+                  Boolean(
+                    currentDevice
+                      .is_current_installation,
+                  ),
+              }
+            : {
+                id:
+                  "unregistered",
+                displayName:
+                  "This mobile device",
+                isCurrentInstallation:
+                  true,
+              },
+
+        activeCase:
+          activeCase
+            ? {
+                id:
+                  activeCase.id,
+                caseNumber:
+                  activeCase
+                    .case_number,
+                status:
+                  activeCase.status,
+                deviceId:
+                  activeCase
+                    .device_id,
+                deviceName:
+                  activeCase
+                    .display_name,
+                updatedAt:
+                  activeCase
+                    .updated_at,
+              }
+            : null,
+
+        liveLocation: {
+          status:
+            latestLocation
+              ? "AVAILABLE"
+              : "WAITING",
+
+          location:
+            latestLocation
+              ? {
+                  latitude:
+                    Number(
+                      latestLocation
+                        .latitude,
+                    ),
+                  longitude:
+                    Number(
+                      latestLocation
+                        .longitude,
+                    ),
+                  accuracyMeters:
+                    latestLocation
+                      .accuracy_meters,
+                  address:
+                    latestLocation
+                      .address,
+                  recordedAt:
+                    latestLocation
+                      .recorded_at,
+                }
+              : null,
+        },
+
+        cases:
+          casesResult.rows.map(
+            (row) => ({
+              id: row.id,
+              caseNumber:
+                row.case_number,
+              status:
+                row.status,
+              deviceId:
+                row.device_id,
+              deviceName:
+                row.display_name,
+              updatedAt:
+                row.updated_at,
+            }),
+          ),
+
+        unreadNotifications:
+          Number(
+            notificationsResult
+              .rows[0]
+              ?.count || 0,
+          ),
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports =
+  router;
+
+Mount:
+
+const recoveryCenterMobile =
+  require("./routes/recovery-center-mobile");
+
+app.use(
+  "/api/v1",
+  recoveryCenterMobile,
+);
+
+================================================================================
+SAME-DEVICE SAFETY RULE
+================================================================================
+
+For the phone currently running iSaveCloud:
+
+ALLOW
+-----
+- Show its own location
+- Update its location
+- View activity
+- View recovery readiness
+- Report device recovered
+- Backup
+- Update recovery settings
+
+DENY
+----
+- Remote Lock
+- Lost Mode
+- Remote Locate command
+- Play Alarm
+- Erase
+- Factory Reset
+
+The UI explains this rule, but the API must enforce it independently.
+
+================================================================================
+PRODUCTION CHECKLIST
+================================================================================
+
+[ ] Install dependencies.
+[ ] Replace accessToken = null with the real session token.
+[ ] Mount the mobile Recovery Center API route.
+[ ] Confirm real recovery_cases and device_locations table names.
+[ ] Connect View All and Recovery Case detail screens.
+[ ] Connect current location update endpoint.
+[ ] Test current-device restrictions.
+[ ] Test no-location state.
+[ ] Test available-location state.
+[ ] Test open, investigating, recovered, closed, and suspended cases.
+[ ] Test pull-to-refresh.
+[ ] Test Android and iPhone safe areas.
+[ ] Verify bottom navigation does not overlap system controls.
+[ ] Verify every recovery action is authenticated and audited.
+[ ] Replace fallback data after live API verification.
+
+================================================================================
+END OF PACK
+================================================================================

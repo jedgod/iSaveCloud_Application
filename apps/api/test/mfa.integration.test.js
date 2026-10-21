@@ -1,0 +1,349 @@
+const request = require('supertest');
+const crypto = require('crypto');
+
+const { buildApp } = require('../src/index');
+const { pool: appPool } = require('../src/db');
+const { testDb, resetTestDatabase, closeTestDatabase } = require('./helpers/test-db');
+const { encryptSecret } = require('../src/lib/mfa-crypto');
+const totp = require('../src/lib/totp');
+const mfaStore = require('../src/lib/mfa-store');
+const authModule = require('../src/routes/auth');
+
+describe('MFA integration', () => {
+  let app;
+  let user;
+  let secret;
+
+  beforeAll(async () => {
+    process.env.MFA_ENCRYPTION_KEY_V1 = process.env.MFA_ENCRYPTION_KEY_V1 || crypto.randomBytes(32).toString('base64');
+    process.env.MFA_ACTIVE_KEY_VERSION = '1';
+
+    app = buildApp();
+
+    // The users/auth_sessions tables are bootstrapped lazily by the app
+    // itself the first time an auth route runs; do that once up front so
+    // the raw fixture inserts below can rely on every column existing.
+    await authModule.ensureAuthColumns();
+    await authModule.ensureSessionSchema();
+  });
+
+  beforeEach(async () => {
+    await resetTestDatabase();
+
+    const passwordHash = await authModule.hashPassword('Correct-Horse-Battery-Staple-1!');
+
+    const userResult = await testDb.query(
+      `INSERT INTO users (id, email, password_hash, email_verified) VALUES ($1, $2, $3, TRUE) RETURNING id, email`,
+      [crypto.randomUUID(), 'mfa-test@example.com', passwordHash]
+    );
+
+    user = userResult.rows[0];
+    secret = totp.generateSecret();
+
+    const encrypted = encryptSecret(secret);
+
+    await testDb.query(
+      `
+        INSERT INTO user_mfa_settings (
+          user_id, enabled, method, totp_secret_ciphertext, totp_secret_iv, totp_secret_tag, encryption_key_version, enrolled_at
+        )
+        VALUES ($1, TRUE, 'TOTP', $2, $3, $4, $5, NOW())
+      `,
+      [user.id, encrypted.ciphertext, encrypted.iv, encrypted.tag, encrypted.keyVersion]
+    );
+  });
+
+  afterAll(async () => {
+    await appPool.end();
+    await closeTestDatabase();
+  });
+
+  // expiresInMs may be negative to create an already-expired challenge; when
+  // it is, created_at is pushed back far enough to still satisfy the
+  // mfa_expiry_after_creation CHECK constraint (expires_at > created_at).
+  async function insertChallenge({ userId = user.id, expiresInMs = 5 * 60 * 1000, consumedAt = null, attempts = 0 } = {}) {
+    const challengeToken = crypto.randomBytes(32).toString('base64url');
+    const expiresAt = new Date(Date.now() + expiresInMs);
+    const createdAt = expiresInMs < 0 ? new Date(expiresAt.getTime() - 60_000) : new Date();
+
+    await testDb.query(
+      `
+        INSERT INTO auth_mfa_challenges (id, user_id, challenge_hash, expires_at, consumed_at, attempts, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `,
+      [crypto.randomUUID(), userId, mfaStore.hashValue(challengeToken), expiresAt, consumedAt, attempts, createdAt]
+    );
+
+    return challengeToken;
+  }
+
+  test('correct TOTP consumes challenge and issues a session', async () => {
+    const challengeToken = await insertChallenge();
+    const token = await totp.generateToken(secret);
+
+    const response = await request(app).post('/api/auth/mfa/verify').send({ challengeToken, code: token });
+
+    expect(response.status).toBe(200);
+    expect(response.body.requiresMfa).toBe(false);
+    expect(response.body.accessToken).toBeTruthy();
+    expect(response.body.refreshToken).toBeTruthy();
+
+    const row = await testDb.query(`SELECT consumed_at FROM auth_mfa_challenges WHERE challenge_hash = $1`, [mfaStore.hashValue(challengeToken)]);
+    expect(row.rows[0].consumed_at).toBeTruthy();
+  });
+
+  test('incorrect TOTP does not issue a session and increments attempts', async () => {
+    const challengeToken = await insertChallenge();
+
+    const response = await request(app).post('/api/auth/mfa/verify').send({ challengeToken, code: '000000' });
+
+    expect(response.status).toBe(401);
+    expect(response.body.accessToken).toBeUndefined();
+
+    const row = await testDb.query(`SELECT attempts, consumed_at FROM auth_mfa_challenges WHERE challenge_hash = $1`, [mfaStore.hashValue(challengeToken)]);
+    expect(row.rows[0].attempts).toBe(1);
+    expect(row.rows[0].consumed_at).toBeNull();
+  });
+
+  test('consumed challenge cannot be reused', async () => {
+    const challengeToken = await insertChallenge({ consumedAt: new Date() });
+    const token = await totp.generateToken(secret);
+
+    const response = await request(app).post('/api/auth/mfa/verify').send({ challengeToken, code: token });
+
+    expect(response.status).toBe(401);
+  });
+
+  test('expired challenge is rejected', async () => {
+    const challengeToken = await insertChallenge({ expiresInMs: -60_000 });
+    const token = await totp.generateToken(secret);
+
+    const response = await request(app).post('/api/auth/mfa/verify').send({ challengeToken, code: token });
+
+    expect(response.status).toBe(401);
+  });
+
+  test('attempt limit is enforced', async () => {
+    const challengeToken = await insertChallenge({ attempts: 5 });
+    const token = await totp.generateToken(secret);
+
+    const response = await request(app).post('/api/auth/mfa/verify').send({ challengeToken, code: token });
+
+    expect(response.status).toBe(429);
+  });
+
+  test('recovery code works exactly once', async () => {
+    const recoveryCode = 'ABCD-EFGH-IJKL';
+
+    await testDb.query(`INSERT INTO user_mfa_recovery_codes (id, user_id, code_hash) VALUES ($1, $2, $3)`, [
+      crypto.randomUUID(),
+      user.id,
+      mfaStore.hashRecoveryCode(recoveryCode),
+    ]);
+
+    const firstChallenge = await insertChallenge();
+    const first = await request(app).post('/api/auth/mfa/verify').send({ challengeToken: firstChallenge, code: recoveryCode });
+    expect(first.status).toBe(200);
+
+    const secondChallenge = await insertChallenge();
+    const second = await request(app).post('/api/auth/mfa/verify').send({ challengeToken: secondChallenge, code: recoveryCode });
+    expect(second.status).toBe(401);
+  });
+
+  test('concurrent verification of the same challenge only succeeds once', async () => {
+    const challengeToken = await insertChallenge();
+    const token = await totp.generateToken(secret);
+
+    const [first, second] = await Promise.all([
+      request(app).post('/api/auth/mfa/verify').send({ challengeToken, code: token }),
+      request(app).post('/api/auth/mfa/verify').send({ challengeToken, code: token }),
+    ]);
+
+    const statuses = [first.status, second.status].sort();
+    expect(statuses).toEqual([200, 401]);
+  });
+
+  test('successful verification writes an audit event visible to the dashboard feed', async () => {
+    const challengeToken = await insertChallenge();
+    const token = await totp.generateToken(secret);
+
+    const response = await request(app).post('/api/auth/mfa/verify').send({ challengeToken, code: token });
+    expect(response.status).toBe(200);
+
+    const audit = await testDb.query(
+      `SELECT action, severity FROM device_audit_logs WHERE "userId" = $1 AND action = 'MFA_VERIFICATION_SUCCEEDED'`,
+      [user.id]
+    );
+    expect(audit.rowCount).toBe(1);
+  });
+
+  test('status endpoint exposes only safe fields', async () => {
+    const challengeToken = await insertChallenge();
+    const token = await totp.generateToken(secret);
+    const verifyResponse = await request(app).post('/api/auth/mfa/verify').send({ challengeToken, code: token });
+    expect(verifyResponse.status).toBe(200);
+
+    const statusResponse = await request(app).get('/api/auth/mfa/status').set('Authorization', `Bearer ${verifyResponse.body.accessToken}`);
+
+    expect(statusResponse.status).toBe(200);
+    expect(Object.keys(statusResponse.body).sort()).toEqual(
+      ['enabled', 'enrolledAt', 'lastVerifiedAt', 'method', 'remainingRecoveryCodes'].sort()
+    );
+    expect(statusResponse.body.enabled).toBe(true);
+    expect(statusResponse.body).not.toHaveProperty('totpSecretCiphertext');
+    expect(statusResponse.body).not.toHaveProperty('encryptionKeyVersion');
+  });
+
+  test('login issues only a challenge, never tokens, when MFA is enabled', async () => {
+    const response = await request(app)
+      .post('/api/auth/login')
+      .send({ email: user.email, password: 'Correct-Horse-Battery-Staple-1!' });
+
+    expect(response.status).toBe(200);
+    expect(response.body.requiresMfa).toBe(true);
+    expect(response.body.challengeToken).toBeTruthy();
+    expect(response.body.accessToken).toBeUndefined();
+    expect(response.body.refreshToken).toBeUndefined();
+  });
+
+  test('a second login invalidates the previous active challenge', async () => {
+    const first = await request(app).post('/api/auth/login').send({ email: user.email, password: 'Correct-Horse-Battery-Staple-1!' });
+    expect(first.status).toBe(200);
+    const firstToken = first.body.challengeToken;
+
+    const second = await request(app).post('/api/auth/login').send({ email: user.email, password: 'Correct-Horse-Battery-Staple-1!' });
+    expect(second.status).toBe(200);
+    expect(second.body.challengeToken).not.toBe(firstToken);
+
+    const code = await totp.generateToken(secret);
+    const verifyWithOldChallenge = await request(app).post('/api/auth/mfa/verify').send({ challengeToken: firstToken, code });
+
+    expect(verifyWithOldChallenge.status).toBe(401);
+  });
+
+  test('login without MFA enabled returns a normal session', async () => {
+    await testDb.query(`UPDATE user_mfa_settings SET enabled = FALSE WHERE user_id = $1`, [user.id]);
+
+    const response = await request(app)
+      .post('/api/auth/login')
+      .send({ email: user.email, password: 'Correct-Horse-Battery-Staple-1!' });
+
+    expect(response.status).toBe(200);
+    expect(response.body.requiresMfa).toBe(false);
+    expect(response.body.accessToken).toBeTruthy();
+  });
+
+  test('password reset preserves MFA and revokes all sessions', async () => {
+    const challengeToken = await insertChallenge();
+    const token = await totp.generateToken(secret);
+    const verifyResponse = await request(app).post('/api/auth/mfa/verify').send({ challengeToken, code: token });
+    expect(verifyResponse.status).toBe(200);
+
+    const activeSessions = await testDb.query(`SELECT id FROM auth_sessions WHERE "userId" = $1 AND revoked_at IS NULL`, [user.id]);
+    expect(activeSessions.rowCount).toBeGreaterThan(0);
+
+    const resetToken = crypto.randomBytes(32).toString('hex');
+    await testDb.query(
+      `INSERT INTO password_reset_tokens (id, user_id, token, expires_at) VALUES ($1, $2, $3, NOW() + INTERVAL '30 minutes')`,
+      [crypto.randomUUID(), user.id, resetToken]
+    );
+
+    const resetResponse = await request(app).post('/api/auth/reset-password').send({ token: resetToken, password: 'A-New-Password-2!' });
+    expect(resetResponse.status).toBe(200);
+
+    const settings = await testDb.query(`SELECT enabled FROM user_mfa_settings WHERE user_id = $1`, [user.id]);
+    expect(settings.rows[0].enabled).toBe(true);
+
+    const sessionsAfterReset = await testDb.query(`SELECT id FROM auth_sessions WHERE "userId" = $1 AND revoked_at IS NULL`, [user.id]);
+    expect(sessionsAfterReset.rowCount).toBe(0);
+  });
+
+  async function loginAndVerify() {
+    const challengeToken = await insertChallenge();
+    const token = await totp.generateToken(secret);
+    const verifyResponse = await request(app).post('/api/auth/mfa/verify').send({ challengeToken, code: token });
+    expect(verifyResponse.status).toBe(200);
+    return verifyResponse.body;
+  }
+
+  async function expireStepUp(sessionId) {
+    await testDb.query(`UPDATE auth_sessions SET last_step_up_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, [sessionId]);
+  }
+
+  describe('session step-up', () => {
+    test('reauthenticate refreshes step-up for the current session', async () => {
+      const session = await loginAndVerify();
+      await expireStepUp(session.sessionId);
+
+      const before = await testDb.query(`SELECT last_step_up_at FROM auth_sessions WHERE id = $1`, [session.sessionId]);
+
+      const response = await request(app)
+        .post('/api/auth/reauthenticate')
+        .set('Authorization', `Bearer ${session.accessToken}`)
+        .send({ password: 'Correct-Horse-Battery-Staple-1!' });
+
+      expect(response.status).toBe(200);
+
+      const after = await testDb.query(`SELECT last_step_up_at FROM auth_sessions WHERE id = $1`, [session.sessionId]);
+      expect(new Date(after.rows[0].last_step_up_at).getTime()).toBeGreaterThan(new Date(before.rows[0].last_step_up_at).getTime());
+    });
+
+    test('reauthenticate rejects an incorrect password', async () => {
+      const session = await loginAndVerify();
+
+      const response = await request(app)
+        .post('/api/auth/reauthenticate')
+        .set('Authorization', `Bearer ${session.accessToken}`)
+        .send({ password: 'definitely-wrong' });
+
+      expect(response.status).toBe(401);
+    });
+
+    test('disable is rejected without recent step-up and succeeds after reauthenticate', async () => {
+      const session = await loginAndVerify();
+      await expireStepUp(session.sessionId);
+
+      const blocked = await request(app).post('/api/auth/mfa/disable').set('Authorization', `Bearer ${session.accessToken}`).send({});
+      expect(blocked.status).toBe(403);
+      expect(blocked.body.code).toBe('STEP_UP_REQUIRED');
+
+      const reauth = await request(app)
+        .post('/api/auth/reauthenticate')
+        .set('Authorization', `Bearer ${session.accessToken}`)
+        .send({ password: 'Correct-Horse-Battery-Staple-1!' });
+      expect(reauth.status).toBe(200);
+
+      const allowed = await request(app).post('/api/auth/mfa/disable').set('Authorization', `Bearer ${session.accessToken}`).send({});
+      expect(allowed.status).toBe(200);
+
+      const settings = await testDb.query(`SELECT enabled FROM user_mfa_settings WHERE user_id = $1`, [user.id]);
+      expect(settings.rows[0].enabled).toBe(false);
+    });
+
+    test('recovery-codes/regenerate is rejected without recent step-up and succeeds after reauthenticate', async () => {
+      const session = await loginAndVerify();
+      await expireStepUp(session.sessionId);
+      const code = await totp.generateToken(secret);
+
+      const blocked = await request(app)
+        .post('/api/auth/mfa/recovery-codes/regenerate')
+        .set('Authorization', `Bearer ${session.accessToken}`)
+        .send({ code });
+      expect(blocked.status).toBe(403);
+      expect(blocked.body.code).toBe('STEP_UP_REQUIRED');
+
+      const reauth = await request(app)
+        .post('/api/auth/reauthenticate')
+        .set('Authorization', `Bearer ${session.accessToken}`)
+        .send({ password: 'Correct-Horse-Battery-Staple-1!' });
+      expect(reauth.status).toBe(200);
+
+      const allowed = await request(app)
+        .post('/api/auth/mfa/recovery-codes/regenerate')
+        .set('Authorization', `Bearer ${session.accessToken}`)
+        .send({ code });
+      expect(allowed.status).toBe(200);
+      expect(allowed.body.recoveryCodes).toHaveLength(10);
+    });
+  });
+});

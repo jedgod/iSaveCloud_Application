@@ -1,9 +1,12 @@
 import {NextResponse} from 'next/server';
+import {createHmac} from 'node:crypto';
 import {setSessionCookies} from '@/lib/auth-cookies';
 import {allowLocalAuthFallback, getBackendBases} from '@/lib/backend-bases';
 
-const DEMO_EMAIL = 'jwonder@isavecloud.com';
-const DEMO_PASSWORD = 'Etikese86';
+const DEMO_EMAIL = String(process.env.DEMO_EMAIL || '')
+  .trim()
+  .toLowerCase();
+const DEMO_PASSWORD = String(process.env.DEMO_PASSWORD || '');
 
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -12,12 +15,13 @@ function isValidEmail(email: string): boolean {
 function buildSession(email: string) {
   const now = Date.now();
   const localPart = email.split('@')[0] || 'user';
+  const accessToken = buildSignedDevelopmentToken(email);
 
   return {
-    accessToken: `local-token-${now}`,
+    accessToken,
     refreshToken: `local-refresh-${now}`,
     user: {
-      id: `usr_${now}`,
+      id: 'local-demo-user',
       name: email === DEMO_EMAIL ? 'Jerry Wonder' : localPart,
       email,
       role: 'user',
@@ -35,9 +39,34 @@ function buildSession(email: string) {
   };
 }
 
+function buildSignedDevelopmentToken(email: string): string {
+  const secret = process.env.JWT_SECRET || process.env.AUTH_TOKEN_SECRET;
+  if (!secret) {
+    throw new Error('JWT_SECRET is required for local development tokens');
+  }
+  const payload = Buffer.from(
+    JSON.stringify({
+      sub: 'local-demo-user',
+      email,
+      planId: 'free',
+      tier: 'FREE',
+      demo: true,
+      exp: Math.floor(Date.now() / 1000) + 15 * 60,
+    }),
+  ).toString('base64url');
+  const signature = createHmac('sha256', secret)
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${signature}`;
+}
+
 function canUseLocalAccountFallback(email: string, password: string): boolean {
   return (
-    allowLocalAuthFallback() && email === DEMO_EMAIL && password === DEMO_PASSWORD
+    allowLocalAuthFallback() &&
+    DEMO_EMAIL.length > 3 &&
+    DEMO_PASSWORD.length >= 12 &&
+    email === DEMO_EMAIL &&
+    password === DEMO_PASSWORD
   );
 }
 
@@ -76,7 +105,7 @@ export async function POST(req: Request) {
       }
 
       // Keep credential errors explicit, but continue failover for upstream failures.
-      if (response.status < 500 && email !== DEMO_EMAIL) {
+      if (response.status < 500) {
         return setSessionCookies(
           NextResponse.json(data, {status: response.status}),
           data,

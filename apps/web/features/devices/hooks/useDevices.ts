@@ -9,6 +9,8 @@ import type {
   DeviceCommand,
   DeviceAuditLog,
   DeviceHeartbeat,
+  DeviceSecurityEvent,
+  DeviceStorageEvent,
 } from '../types/device.types';
 
 export function useDevices() {
@@ -75,6 +77,14 @@ export function useDevices() {
     return deviceApi.heartbeats(deviceId);
   }
 
+  async function getSecurityEvents(deviceId: string): Promise<DeviceSecurityEvent[]> {
+    return deviceApi.securityEvents(deviceId);
+  }
+
+  async function getStorageEvents(deviceId: string): Promise<DeviceStorageEvent[]> {
+    return deviceApi.storageEvents(deviceId);
+  }
+
   const stats = useMemo(() => {
     return {
       total: devices.length,
@@ -102,5 +112,7 @@ export function useDevices() {
     getCommands,
     getAuditLogs,
     getHeartbeats,
+    getSecurityEvents,
+    getStorageEvents,
   };
 }

@@ -1,0 +1,2253 @@
+================================================================================
+iSaveCloud — Mobile/Web Synchronization Parity
+FULL IMPLEMENTATION PACKS 1–3
+================================================================================
+
+PACK 1 — @isavecloud/shared-contracts
+PACK 2 — apps/api synchronization parity implementation
+PACK 3 — apps/web synchronization parity implementation
+
+Target stack
+------------
+- TypeScript
+- Next.js App Router
+- React Query
+- Shadcn-compatible UI
+- Node.js + Express
+- PostgreSQL
+- Existing bearer-token authentication
+- Existing canonical runtime apps:
+  apps/mobile/iSaveCloudApp
+  apps/web
+  apps/api
+
+IMPORTANT
+---------
+This pack is designed to be adapted into the existing repository. Replace local
+database helper imports, authentication middleware imports, and object-storage
+adapters with the exact names already used in the project.
+
+================================================================================
+PACK 1 — SHARED CONTRACTS
+================================================================================
+
+FILE: packages/shared-contracts/package.json
+--------------------------------------------
+
+{
+  "name": "@isavecloud/shared-contracts",
+  "version": "1.0.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
+  }
+}
+
+FILE: packages/shared-contracts/tsconfig.json
+---------------------------------------------
+
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "declaration": true,
+    "declarationMap": true,
+    "outDir": "dist",
+    "rootDir": "src",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "src/**/*.ts"
+  ]
+}
+
+FILE: packages/shared-contracts/src/auth.ts
+-------------------------------------------
+
+export type AuthenticatedUser = {
+  id: string;
+  email: string;
+  displayName: string | null;
+  emailVerified: boolean;
+  phoneVerified: boolean;
+};
+
+export type AuthSession = {
+  accessToken: string;
+  refreshToken: string;
+  user: AuthenticatedUser;
+};
+
+export type RuntimeInfo = {
+  environment: string;
+  apiInstance: string;
+  databaseFingerprint: string;
+  contractVersion: string;
+};
+
+FILE: packages/shared-contracts/src/users.ts
+--------------------------------------------
+
+export type RegistrationProfile = {
+  firstName: string;
+  middleName: string | null;
+  lastName: string;
+  displayName: string | null;
+  dateOfBirth: string | null;
+  country: string | null;
+  stateOrProvince: string | null;
+  city: string | null;
+  preferredLanguage: string | null;
+  timeZone: string | null;
+  mobileNumber: string | null;
+  secondaryEmail: string | null;
+  avatarUrl: string | null;
+  emailVerified: boolean;
+  phoneVerified: boolean;
+};
+
+export type UpdateRegistrationProfileInput = Partial<
+  Pick<
+    RegistrationProfile,
+    | "firstName"
+    | "middleName"
+    | "lastName"
+    | "displayName"
+    | "dateOfBirth"
+    | "country"
+    | "stateOrProvince"
+    | "city"
+    | "preferredLanguage"
+    | "timeZone"
+    | "mobileNumber"
+    | "secondaryEmail"
+    | "avatarUrl"
+  >
+>;
+
+FILE: packages/shared-contracts/src/devices.ts
+----------------------------------------------
+
+export type DevicePlatform =
+  | "ios"
+  | "android";
+
+export type DeviceRegistrationStatus =
+  | "DRAFT"
+  | "PENDING_OWNERSHIP_VERIFICATION"
+  | "UNDER_REVIEW"
+  | "VERIFIED"
+  | "REJECTED"
+  | "SUSPENDED"
+  | "REMOVED";
+
+export type DeviceOwnershipType =
+  | "PERSONAL"
+  | "BUSINESS"
+  | "FAMILY";
+
+export type DeviceConnectionStatus =
+  | "ONLINE"
+  | "OFFLINE"
+  | "UNKNOWN";
+
+export type DeviceRegistrationMetadata = {
+  registrationStatus: DeviceRegistrationStatus;
+  ownershipScore: number | null;
+  ownershipType: DeviceOwnershipType | null;
+  purchaseDate: string | null;
+  purchaseCountry: string | null;
+  carrier: string | null;
+  deviceColor: string | null;
+  purchasedCapacity: string | null;
+  serialNumberMasked: string | null;
+  imei1Masked: string | null;
+  imei2Masked: string | null;
+  eidMasked: string | null;
+  iccidMasked: string | null;
+  ownershipVerifiedAt: string | null;
+  registrationCertificateAvailable: boolean;
+};
+
+export type DeviceSummary = {
+  id: string;
+  uniqueDeviceId: string;
+  displayName: string;
+  platform: DevicePlatform;
+  brand: string | null;
+  model: string | null;
+  modelNumber: string | null;
+  status: DeviceConnectionStatus;
+  lastSeenAt: string | null;
+  registrationMetadata: DeviceRegistrationMetadata | null;
+};
+
+export type DeviceDetails = DeviceSummary & {
+  osVersion: string | null;
+  appVersion: string | null;
+  batteryLevel: number | null;
+  charging: boolean | null;
+  storageAvailableBytes: number | null;
+  storageTotalBytes: number | null;
+  networkType: string | null;
+  notificationStatus: string | null;
+  backupStatus: string | null;
+};
+
+FILE: packages/shared-contracts/src/ownership.ts
+------------------------------------------------
+
+export type OwnershipDocumentType =
+  | "RECEIPT"
+  | "INVOICE"
+  | "WARRANTY"
+  | "DEVICE_BOX_LABEL"
+  | "DEVICE_PHOTO"
+  | "OTHER";
+
+export type OwnershipExtractionStatus =
+  | "NOT_STARTED"
+  | "PROCESSING"
+  | "EXTRACTED"
+  | "FAILED";
+
+export type OwnershipVerificationStatus =
+  | "UPLOADED"
+  | "PROCESSING"
+  | "PENDING_REVIEW"
+  | "VERIFIED"
+  | "REJECTED"
+  | "NEEDS_MORE_INFORMATION";
+
+export type OwnershipDocument = {
+  id: string;
+  deviceId: string | null;
+  documentType: OwnershipDocumentType;
+  originalName: string;
+  mimeType: string;
+  extractionStatus: OwnershipExtractionStatus;
+  verificationStatus: OwnershipVerificationStatus;
+  userConfirmed: boolean;
+  extractionConfidence: number | null;
+  createdAt: string;
+  reviewedAt: string | null;
+  rejectionReason: string | null;
+};
+
+export type OwnershipEvidenceEvent = {
+  id: string;
+  deviceId: string;
+  documentId: string | null;
+  eventType: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+};
+
+export type OwnershipDownloadUrl = {
+  url: string;
+  expiresAt: string;
+};
+
+FILE: packages/shared-contracts/src/backups.ts
+---------------------------------------------
+
+export type BackupStatus =
+  | "NOT_CONFIGURED"
+  | "PENDING"
+  | "RUNNING"
+  | "COMPLETED"
+  | "FAILED";
+
+export type BackupSummary = {
+  deviceId: string;
+  status: BackupStatus;
+  lastBackupAt: string | null;
+  bytesStored: number;
+};
+
+FILE: packages/shared-contracts/src/recovery.ts
+----------------------------------------------
+
+export type RecoveryReadiness = {
+  score: number;
+  ready: boolean;
+  checks: {
+    recoveryPin: boolean;
+    biometrics: boolean;
+    trustedContacts: boolean;
+    locationPermission: boolean;
+    notificationPermission: boolean;
+    backupEnabled: boolean;
+    simChangeAlerts: boolean;
+    offlineAlerts: boolean;
+    pushMfa: boolean;
+    recoverySecretSaved: boolean;
+  };
+};
+
+FILE: packages/shared-contracts/src/settings.ts
+----------------------------------------------
+
+export type SecurityPreferences = {
+  simChangeAlerts: boolean;
+  offlineAlerts: boolean;
+  batteryAlerts: boolean;
+  loginAlerts: boolean;
+  trustedDeviceApproval: boolean;
+  pushMfa: boolean;
+};
+
+FILE: packages/shared-contracts/src/activity.ts
+----------------------------------------------
+
+export type ActivityEvent = {
+  id: string;
+  action: string;
+  deviceId: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+};
+
+FILE: packages/shared-contracts/src/index.ts
+--------------------------------------------
+
+export * from "./auth";
+export * from "./users";
+export * from "./devices";
+export * from "./ownership";
+export * from "./backups";
+export * from "./recovery";
+export * from "./settings";
+export * from "./activity";
+
+================================================================================
+PACK 2 — API IMPLEMENTATION
+================================================================================
+
+REQUIRED DATABASE MIGRATION
+---------------------------
+
+FILE: apps/api/db/migrations/20260802_web_mobile_parity.sql
+
+BEGIN;
+
+ALTER TABLE devices
+  ADD COLUMN IF NOT EXISTS ownership_type TEXT,
+  ADD COLUMN IF NOT EXISTS purchase_date DATE,
+  ADD COLUMN IF NOT EXISTS purchase_country TEXT,
+  ADD COLUMN IF NOT EXISTS carrier TEXT,
+  ADD COLUMN IF NOT EXISTS device_color TEXT,
+  ADD COLUMN IF NOT EXISTS purchased_capacity TEXT,
+  ADD COLUMN IF NOT EXISTS ownership_score INTEGER DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS ownership_verified_at TIMESTAMP(3),
+  ADD COLUMN IF NOT EXISTS registration_certificate_available BOOLEAN DEFAULT FALSE;
+
+CREATE INDEX IF NOT EXISTS idx_devices_user_status
+ON devices(user_id, registration_status);
+
+CREATE INDEX IF NOT EXISTS idx_ownership_documents_device
+ON ownership_documents(device_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_ownership_events_device
+ON ownership_verification_events(device_id, created_at DESC);
+
+COMMIT;
+
+FILE: apps/api/src/lib/identifier-mask.js
+-----------------------------------------
+
+function maskIdentifier(value) {
+  if (!value) return null;
+
+  const normalized = String(value).trim();
+
+  if (!normalized) return null;
+
+  if (normalized.length <= 4) {
+    return "••••";
+  }
+
+  return `${"•".repeat(
+    Math.max(4, normalized.length - 4),
+  )}${normalized.slice(-4)}`;
+}
+
+module.exports = {
+  maskIdentifier,
+};
+
+FILE: apps/api/src/serializers/device.serializer.js
+---------------------------------------------------
+
+const {
+  maskIdentifier,
+} = require("../lib/identifier-mask");
+
+function serializeDevice(row) {
+  return {
+    id: row.id,
+    uniqueDeviceId: row.unique_device_id,
+    displayName: row.display_name,
+    platform: row.platform,
+    brand: row.brand || null,
+    model: row.model || null,
+    modelNumber: row.model_number || null,
+    status: row.device_status || "UNKNOWN",
+    lastSeenAt: row.last_seen_at || null,
+
+    osVersion: row.os_version || null,
+    appVersion: row.app_version || null,
+    batteryLevel: row.battery_level ?? null,
+    charging: row.charging ?? null,
+    storageAvailableBytes:
+      row.storage_available_bytes ?? null,
+    storageTotalBytes:
+      row.storage_total_bytes ?? null,
+    networkType: row.network_type || null,
+    notificationStatus:
+      row.notification_status || null,
+    backupStatus: row.backup_status || null,
+
+    registrationMetadata: {
+      registrationStatus:
+        row.registration_status || "DRAFT",
+      ownershipScore:
+        row.ownership_score ?? null,
+      ownershipType:
+        row.ownership_type || null,
+      purchaseDate:
+        row.purchase_date || null,
+      purchaseCountry:
+        row.purchase_country || null,
+      carrier:
+        row.carrier || null,
+      deviceColor:
+        row.device_color || null,
+      purchasedCapacity:
+        row.purchased_capacity || null,
+
+      serialNumberMasked:
+        maskIdentifier(
+          row.serial_number_decrypted,
+        ),
+
+      imei1Masked:
+        maskIdentifier(
+          row.imei1_decrypted,
+        ),
+
+      imei2Masked:
+        maskIdentifier(
+          row.imei2_decrypted,
+        ),
+
+      eidMasked:
+        maskIdentifier(
+          row.eid_decrypted,
+        ),
+
+      iccidMasked:
+        maskIdentifier(
+          row.iccid_decrypted,
+        ),
+
+      ownershipVerifiedAt:
+        row.ownership_verified_at || null,
+
+      registrationCertificateAvailable:
+        Boolean(
+          row.registration_certificate_available,
+        ),
+    },
+  };
+}
+
+module.exports = {
+  serializeDevice,
+};
+
+FILE: apps/api/src/routes/devices.js
+------------------------------------
+
+const express = require("express");
+const { db } = require("../db");
+const {
+  requireAuth,
+} = require("../middleware/requireAuth");
+const {
+  serializeDevice,
+} = require("../serializers/device.serializer");
+
+const router = express.Router();
+
+router.get(
+  "/devices",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const result = await db.query(
+        `
+        SELECT
+          d.*,
+          latest.battery_level,
+          latest.charging,
+          latest.storage_available_bytes,
+          latest.storage_total_bytes,
+          latest.network_type,
+          latest.app_version,
+          latest.os_version,
+          latest.notification_status,
+          latest.backup_status
+        FROM devices d
+        LEFT JOIN LATERAL (
+          SELECT *
+          FROM device_heartbeats h
+          WHERE h.device_id = d.id
+          ORDER BY h.recorded_at DESC
+          LIMIT 1
+        ) latest ON TRUE
+        WHERE d.user_id = $1
+          AND d.registration_status <> 'REMOVED'
+        ORDER BY d.created_at DESC
+        `,
+        [req.user.id],
+      );
+
+      res.json(
+        result.rows.map(serializeDevice),
+      );
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.get(
+  "/devices/:deviceId",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const result = await db.query(
+        `
+        SELECT
+          d.*,
+          latest.battery_level,
+          latest.charging,
+          latest.storage_available_bytes,
+          latest.storage_total_bytes,
+          latest.network_type,
+          latest.app_version,
+          latest.os_version,
+          latest.notification_status,
+          latest.backup_status
+        FROM devices d
+        LEFT JOIN LATERAL (
+          SELECT *
+          FROM device_heartbeats h
+          WHERE h.device_id = d.id
+          ORDER BY h.recorded_at DESC
+          LIMIT 1
+        ) latest ON TRUE
+        WHERE d.id = $1
+          AND d.user_id = $2
+        LIMIT 1
+        `,
+        [
+          req.params.deviceId,
+          req.user.id,
+        ],
+      );
+
+      if (!result.rows[0]) {
+        return res.status(404).json({
+          message: "Device not found.",
+        });
+      }
+
+      res.json(
+        serializeDevice(result.rows[0]),
+      );
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports = router;
+
+FILE: apps/api/src/serializers/ownership.serializer.js
+------------------------------------------------------
+
+function serializeOwnershipDocument(row) {
+  return {
+    id: row.id,
+    deviceId: row.device_id || null,
+    documentType: row.document_type,
+    originalName: row.original_name,
+    mimeType: row.mime_type,
+    extractionStatus:
+      row.processing_status === "UPLOADED"
+        ? "NOT_STARTED"
+        : row.processing_status,
+    verificationStatus:
+      row.verification_status,
+    userConfirmed:
+      Boolean(row.user_confirmed),
+    extractionConfidence:
+      row.extraction_confidence == null
+        ? null
+        : Number(row.extraction_confidence),
+    createdAt:
+      row.created_at,
+    reviewedAt:
+      row.reviewed_at || null,
+    rejectionReason:
+      row.rejection_reason || null,
+  };
+}
+
+function serializeOwnershipEvent(row) {
+  return {
+    id: row.id,
+    deviceId: row.device_id,
+    documentId: row.document_id || null,
+    eventType: row.event_type,
+    metadata: row.metadata_json || {},
+    createdAt: row.created_at,
+  };
+}
+
+module.exports = {
+  serializeOwnershipDocument,
+  serializeOwnershipEvent,
+};
+
+FILE: apps/api/src/routes/ownership-reader.js
+---------------------------------------------
+
+const express = require("express");
+const {
+  randomUUID,
+} = require("crypto");
+const { db } = require("../db");
+const {
+  requireAuth,
+} = require("../middleware/requireAuth");
+const {
+  serializeOwnershipDocument,
+  serializeOwnershipEvent,
+} = require(
+  "../serializers/ownership.serializer",
+);
+
+const router = express.Router();
+
+router.get(
+  "/devices/:deviceId/ownership-documents",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const device = await db.query(
+        `
+        SELECT id
+        FROM devices
+        WHERE id = $1
+          AND user_id = $2
+        LIMIT 1
+        `,
+        [
+          req.params.deviceId,
+          req.user.id,
+        ],
+      );
+
+      if (!device.rows[0]) {
+        return res.status(404).json({
+          message: "Device not found.",
+        });
+      }
+
+      const result = await db.query(
+        `
+        SELECT
+          d.*,
+          m.user_confirmed,
+          m.extraction_confidence
+        FROM ownership_documents d
+        LEFT JOIN ownership_document_metadata m
+          ON m.document_id = d.id
+        WHERE d.device_id = $1
+          AND d.user_id = $2
+        ORDER BY d.created_at DESC
+        `,
+        [
+          req.params.deviceId,
+          req.user.id,
+        ],
+      );
+
+      res.json(
+        result.rows.map(
+          serializeOwnershipDocument,
+        ),
+      );
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.get(
+  "/devices/:deviceId/ownership-evidence",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const device = await db.query(
+        `
+        SELECT id
+        FROM devices
+        WHERE id = $1
+          AND user_id = $2
+        LIMIT 1
+        `,
+        [
+          req.params.deviceId,
+          req.user.id,
+        ],
+      );
+
+      if (!device.rows[0]) {
+        return res.status(404).json({
+          message: "Device not found.",
+        });
+      }
+
+      const result = await db.query(
+        `
+        SELECT *
+        FROM ownership_verification_events
+        WHERE device_id = $1
+        ORDER BY created_at DESC
+        `,
+        [req.params.deviceId],
+      );
+
+      res.json(
+        result.rows.map(
+          serializeOwnershipEvent,
+        ),
+      );
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.get(
+  "/ownership-documents/:documentId/download-url",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const result = await db.query(
+        `
+        SELECT *
+        FROM ownership_documents
+        WHERE id = $1
+          AND user_id = $2
+        LIMIT 1
+        `,
+        [
+          req.params.documentId,
+          req.user.id,
+        ],
+      );
+
+      const document = result.rows[0];
+
+      if (!document) {
+        return res.status(404).json({
+          message:
+            "Ownership document not found.",
+        });
+      }
+
+      const expiresInSeconds = 300;
+
+      const url =
+        await req.app.locals.objectStorage
+          .createSignedDownloadUrl({
+            key: document.object_storage_key,
+            expiresInSeconds,
+          });
+
+      await db.query(
+        `
+        INSERT INTO ownership_verification_events (
+          id,
+          user_id,
+          device_id,
+          document_id,
+          event_type,
+          metadata_json
+        )
+        VALUES (
+          $1,$2,$3,$4,
+          'OWNERSHIP_DOCUMENT_DOWNLOAD_AUTHORIZED',
+          $5::jsonb
+        )
+        `,
+        [
+          randomUUID(),
+          req.user.id,
+          document.device_id,
+          document.id,
+          JSON.stringify({
+            expiresInSeconds,
+          }),
+        ],
+      );
+
+      res.json({
+        url,
+        expiresAt:
+          new Date(
+            Date.now() +
+              expiresInSeconds * 1000,
+          ).toISOString(),
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports = router;
+
+FILE: apps/api/src/routes/profile.js
+------------------------------------
+
+const express = require("express");
+const { db } = require("../db");
+const {
+  requireAuth,
+} = require("../middleware/requireAuth");
+
+const router = express.Router();
+
+function serializeProfile(row) {
+  return {
+    firstName:
+      row.first_name || "",
+    middleName:
+      row.middle_name || null,
+    lastName:
+      row.last_name || "",
+    displayName:
+      row.display_name || null,
+    dateOfBirth:
+      row.date_of_birth || null,
+    country:
+      row.country || null,
+    stateOrProvince:
+      row.state_or_province || null,
+    city:
+      row.city || null,
+    preferredLanguage:
+      row.preferred_language || null,
+    timeZone:
+      row.time_zone || null,
+    mobileNumber:
+      row.mobile_number || null,
+    secondaryEmail:
+      row.secondary_email || null,
+    avatarUrl:
+      row.avatar_url || null,
+    emailVerified:
+      Boolean(row.email_verified),
+    phoneVerified:
+      Boolean(row.phone_verified),
+  };
+}
+
+router.get(
+  "/account/registration-profile",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const result = await db.query(
+        `
+        SELECT
+          rp.*,
+          u.email_verified,
+          u.phone_verified
+        FROM registration_profile rp
+        JOIN users u ON u.id = rp.user_id
+        WHERE rp.user_id = $1
+        LIMIT 1
+        `,
+        [req.user.id],
+      );
+
+      if (!result.rows[0]) {
+        return res.status(404).json({
+          message:
+            "Registration profile not found.",
+        });
+      }
+
+      res.json(
+        serializeProfile(result.rows[0]),
+      );
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.patch(
+  "/account/registration-profile",
+  requireAuth,
+  async (req, res, next) => {
+    try {
+      const input = req.body;
+
+      const result = await db.query(
+        `
+        UPDATE registration_profile
+        SET
+          first_name =
+            COALESCE($2, first_name),
+          middle_name =
+            COALESCE($3, middle_name),
+          last_name =
+            COALESCE($4, last_name),
+          display_name =
+            COALESCE($5, display_name),
+          date_of_birth =
+            COALESCE($6, date_of_birth),
+          country =
+            COALESCE($7, country),
+          state_or_province =
+            COALESCE($8, state_or_province),
+          city =
+            COALESCE($9, city),
+          preferred_language =
+            COALESCE($10, preferred_language),
+          time_zone =
+            COALESCE($11, time_zone),
+          mobile_number =
+            COALESCE($12, mobile_number),
+          secondary_email =
+            COALESCE($13, secondary_email),
+          avatar_url =
+            COALESCE($14, avatar_url),
+          updated_at = NOW()
+        WHERE user_id = $1
+        RETURNING *
+        `,
+        [
+          req.user.id,
+          input.firstName ?? null,
+          input.middleName ?? null,
+          input.lastName ?? null,
+          input.displayName ?? null,
+          input.dateOfBirth ?? null,
+          input.country ?? null,
+          input.stateOrProvince ?? null,
+          input.city ?? null,
+          input.preferredLanguage ?? null,
+          input.timeZone ?? null,
+          input.mobileNumber ?? null,
+          input.secondaryEmail ?? null,
+          input.avatarUrl ?? null,
+        ],
+      );
+
+      const verified = await db.query(
+        `
+        SELECT
+          email_verified,
+          phone_verified
+        FROM users
+        WHERE id = $1
+        `,
+        [req.user.id],
+      );
+
+      res.json(
+        serializeProfile({
+          ...result.rows[0],
+          ...verified.rows[0],
+        }),
+      );
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports = router;
+
+FILE: apps/api/src/routes/runtime-info.js
+-----------------------------------------
+
+const express = require("express");
+const crypto = require("crypto");
+
+const router = express.Router();
+
+function fingerprint(value) {
+  return crypto
+    .createHash("sha256")
+    .update(value)
+    .digest("hex")
+    .slice(0, 12);
+}
+
+router.get(
+  "/runtime-info",
+  (req, res) => {
+    res.json({
+      environment:
+        process.env.APP_ENV ||
+        process.env.NODE_ENV ||
+        "development",
+      apiInstance:
+        process.env.API_INSTANCE_NAME ||
+        "isavecloud-api-local",
+      databaseFingerprint:
+        fingerprint(
+          process.env.DATABASE_IDENTITY ||
+            process.env.DATABASE_URL ||
+            "unknown",
+        ),
+      contractVersion:
+        process.env.CONTRACT_VERSION ||
+        "2026.08.1",
+    });
+  },
+);
+
+module.exports = router;
+
+FILE: apps/api/src/routes/events.js
+-----------------------------------
+
+const express = require("express");
+const {
+  requireAuth,
+} = require("../middleware/requireAuth");
+
+const router = express.Router();
+const clientsByUser = new Map();
+
+router.get(
+  "/events",
+  requireAuth,
+  (req, res) => {
+    res.setHeader(
+      "Content-Type",
+      "text/event-stream",
+    );
+    res.setHeader(
+      "Cache-Control",
+      "no-cache",
+    );
+    res.setHeader(
+      "Connection",
+      "keep-alive",
+    );
+
+    res.flushHeaders();
+
+    const userId = req.user.id;
+    const clients =
+      clientsByUser.get(userId) ||
+      new Set();
+
+    clients.add(res);
+    clientsByUser.set(userId, clients);
+
+    res.write(
+      `event: connected\ndata: ${JSON.stringify(
+        { connected: true },
+      )}\n\n`,
+    );
+
+    const heartbeat = setInterval(() => {
+      res.write(
+        `event: heartbeat\ndata: ${JSON.stringify(
+          {
+            at:
+              new Date().toISOString(),
+          },
+        )}\n\n`,
+      );
+    }, 25000);
+
+    req.on("close", () => {
+      clearInterval(heartbeat);
+      clients.delete(res);
+
+      if (clients.size === 0) {
+        clientsByUser.delete(userId);
+      }
+    });
+  },
+);
+
+function publishUserEvent(
+  userId,
+  eventName,
+  payload,
+) {
+  const clients =
+    clientsByUser.get(userId);
+
+  if (!clients) return;
+
+  const message =
+    `event: ${eventName}\n` +
+    `data: ${JSON.stringify(payload)}\n\n`;
+
+  for (const response of clients) {
+    response.write(message);
+  }
+}
+
+module.exports = {
+  eventsRouter: router,
+  publishUserEvent,
+};
+
+REGISTER ROUTES IN buildApp()
+-----------------------------
+
+const devicesRouter =
+  require("./routes/devices");
+const ownershipReaderRouter =
+  require("./routes/ownership-reader");
+const profileRouter =
+  require("./routes/profile");
+const runtimeInfoRouter =
+  require("./routes/runtime-info");
+const {
+  eventsRouter,
+} = require("./routes/events");
+
+app.use("/api/v1", devicesRouter);
+app.use("/api/v1", ownershipReaderRouter);
+app.use("/api/v1", profileRouter);
+app.use("/api/v1", runtimeInfoRouter);
+app.use("/api/v1", eventsRouter);
+
+================================================================================
+PACK 3 — WEB IMPLEMENTATION
+================================================================================
+
+INSTALL
+-------
+
+npm install @tanstack/react-query
+npm install @isavecloud/shared-contracts
+
+FILE: apps/web/src/lib/api/api-client.ts
+----------------------------------------
+
+const API_URL =
+  process.env.NEXT_PUBLIC_API_URL!;
+
+async function getAccessToken() {
+  if (typeof window === "undefined") {
+    return null;
+  }
+
+  return window.localStorage.getItem(
+    "isavecloud.accessToken",
+  );
+}
+
+async function request<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const accessToken =
+    await getAccessToken();
+
+  const response = await fetch(
+    `${API_URL}${path}`,
+    {
+      ...init,
+      headers: {
+        Accept: "application/json",
+        ...(init.body &&
+        !(init.body instanceof FormData)
+          ? {
+              "Content-Type":
+                "application/json",
+            }
+          : {}),
+        ...(accessToken
+          ? {
+              Authorization:
+                `Bearer ${accessToken}`,
+            }
+          : {}),
+        ...(init.headers || {}),
+      },
+      cache: "no-store",
+    },
+  );
+
+  const result =
+    await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new Error(
+      result?.message ||
+        "The request failed.",
+    );
+  }
+
+  return result;
+}
+
+export const apiClient = {
+  get<T>(path: string) {
+    return request<T>(path);
+  },
+
+  post<T>(
+    path: string,
+    body?: unknown,
+  ) {
+    return request<T>(path, {
+      method: "POST",
+      body:
+        body instanceof FormData
+          ? body
+          : JSON.stringify(body ?? {}),
+    });
+  },
+
+  patch<T>(
+    path: string,
+    body: unknown,
+  ) {
+    return request<T>(path, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  },
+};
+
+FILE: apps/web/src/lib/api/devices.api.ts
+-----------------------------------------
+
+import type {
+  DeviceDetails,
+  DeviceSummary,
+} from "@isavecloud/shared-contracts";
+import { apiClient } from "./api-client";
+
+export function listDevices():
+Promise<DeviceSummary[]> {
+  return apiClient.get(
+    "/api/v1/devices",
+  );
+}
+
+export function getDevice(
+  deviceId: string,
+): Promise<DeviceDetails> {
+  return apiClient.get(
+    `/api/v1/devices/${encodeURIComponent(
+      deviceId,
+    )}`,
+  );
+}
+
+FILE: apps/web/src/lib/api/ownership-documents.api.ts
+-----------------------------------------------------
+
+import type {
+  OwnershipDocument,
+  OwnershipDownloadUrl,
+  OwnershipEvidenceEvent,
+} from "@isavecloud/shared-contracts";
+import { apiClient } from "./api-client";
+
+export function listOwnershipDocuments(
+  deviceId: string,
+): Promise<OwnershipDocument[]> {
+  return apiClient.get(
+    `/api/v1/devices/${encodeURIComponent(
+      deviceId,
+    )}/ownership-documents`,
+  );
+}
+
+export function getOwnershipEvidenceTimeline(
+  deviceId: string,
+): Promise<OwnershipEvidenceEvent[]> {
+  return apiClient.get(
+    `/api/v1/devices/${encodeURIComponent(
+      deviceId,
+    )}/ownership-evidence`,
+  );
+}
+
+export function getOwnershipDocumentDownloadUrl(
+  documentId: string,
+): Promise<OwnershipDownloadUrl> {
+  return apiClient.get(
+    `/api/v1/ownership-documents/${encodeURIComponent(
+      documentId,
+    )}/download-url`,
+  );
+}
+
+FILE: apps/web/src/lib/api/profile.api.ts
+-----------------------------------------
+
+import type {
+  RegistrationProfile,
+  UpdateRegistrationProfileInput,
+} from "@isavecloud/shared-contracts";
+import { apiClient } from "./api-client";
+
+export function getRegistrationProfile():
+Promise<RegistrationProfile> {
+  return apiClient.get(
+    "/api/v1/account/registration-profile",
+  );
+}
+
+export function updateRegistrationProfile(
+  input: UpdateRegistrationProfileInput,
+): Promise<RegistrationProfile> {
+  return apiClient.patch(
+    "/api/v1/account/registration-profile",
+    input,
+  );
+}
+
+FILE: apps/web/src/components/devices/RegistrationMetadataPanel.tsx
+-------------------------------------------------------------------
+
+import type {
+  DeviceRegistrationMetadata,
+} from "@isavecloud/shared-contracts";
+
+type Props = {
+  metadata:
+    | DeviceRegistrationMetadata
+    | null;
+};
+
+function formatValue(
+  value: string | number | null,
+) {
+  if (
+    value === null ||
+    value === ""
+  ) {
+    return "Unavailable";
+  }
+
+  return String(value);
+}
+
+export function RegistrationMetadataPanel({
+  metadata,
+}: Props) {
+  if (!metadata) {
+    return (
+      <section className="rounded-2xl border bg-white p-5">
+        <h2 className="text-lg font-semibold">
+          Registration Details
+        </h2>
+        <p className="mt-3 text-sm text-muted-foreground">
+          No registration metadata is available.
+        </p>
+      </section>
+    );
+  }
+
+  const rows = [
+    [
+      "Status",
+      metadata.registrationStatus.replace(
+        /_/g,
+        " ",
+      ),
+    ],
+    [
+      "Ownership score",
+      metadata.ownershipScore == null
+        ? "Unavailable"
+        : `${metadata.ownershipScore}%`,
+    ],
+    [
+      "Ownership type",
+      formatValue(
+        metadata.ownershipType,
+      ),
+    ],
+    [
+      "Purchase date",
+      formatValue(
+        metadata.purchaseDate,
+      ),
+    ],
+    [
+      "Purchase country",
+      formatValue(
+        metadata.purchaseCountry,
+      ),
+    ],
+    [
+      "Carrier",
+      formatValue(metadata.carrier),
+    ],
+    [
+      "Color",
+      formatValue(
+        metadata.deviceColor,
+      ),
+    ],
+    [
+      "Capacity",
+      formatValue(
+        metadata.purchasedCapacity,
+      ),
+    ],
+    [
+      "Serial Number",
+      formatValue(
+        metadata.serialNumberMasked,
+      ),
+    ],
+    [
+      "IMEI 1",
+      formatValue(
+        metadata.imei1Masked,
+      ),
+    ],
+    [
+      "IMEI 2",
+      formatValue(
+        metadata.imei2Masked,
+      ),
+    ],
+    [
+      "EID",
+      formatValue(
+        metadata.eidMasked,
+      ),
+    ],
+    [
+      "ICCID",
+      formatValue(
+        metadata.iccidMasked,
+      ),
+    ],
+  ];
+
+  return (
+    <section className="rounded-2xl border bg-white p-5">
+      <h2 className="text-lg font-semibold">
+        Registration Details
+      </h2>
+
+      <dl className="mt-5 grid gap-4 sm:grid-cols-2">
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-xs text-muted-foreground">
+              {label}
+            </dt>
+            <dd className="mt-1 text-sm font-medium">
+              {value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+FILE: apps/web/src/components/devices/OwnershipRecordsPanel.tsx
+---------------------------------------------------------------
+
+"use client";
+
+import * as React from "react";
+import type {
+  OwnershipDocument,
+} from "@isavecloud/shared-contracts";
+import {
+  getOwnershipDocumentDownloadUrl,
+  listOwnershipDocuments,
+} from "@/lib/api/ownership-documents.api";
+
+type Props = {
+  deviceId: string;
+};
+
+function pretty(value: string) {
+  return value
+    .replace(/_/g, " ")
+    .toLowerCase()
+    .replace(
+      /\b\w/g,
+      (char) => char.toUpperCase(),
+    );
+}
+
+export function OwnershipRecordsPanel({
+  deviceId,
+}: Props) {
+  const [documents, setDocuments] =
+    React.useState<
+      OwnershipDocument[]
+    >([]);
+
+  const [loading, setLoading] =
+    React.useState(true);
+
+  const [error, setError] =
+    React.useState<
+      string | null
+    >(null);
+
+  const load =
+    React.useCallback(
+      async () => {
+        setLoading(true);
+        setError(null);
+
+        try {
+          const result =
+            await listOwnershipDocuments(
+              deviceId,
+            );
+
+          setDocuments(result);
+        } catch (error) {
+          setError(
+            error instanceof Error
+              ? error.message
+              : "Unable to load ownership records.",
+          );
+        } finally {
+          setLoading(false);
+        }
+      },
+      [deviceId],
+    );
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function openDocument(
+    documentId: string,
+  ) {
+    try {
+      const result =
+        await getOwnershipDocumentDownloadUrl(
+          documentId,
+        );
+
+      window.open(
+        result.url,
+        "_blank",
+        "noopener,noreferrer",
+      );
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Unable to open document.",
+      );
+    }
+  }
+
+  return (
+    <section className="rounded-2xl border bg-white p-5">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-semibold">
+            Ownership Records
+          </h2>
+
+          <p className="mt-1 text-sm text-muted-foreground">
+            Receipts, invoices, device-box labels,
+            and verification history.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="rounded-lg border px-3 py-2 text-sm"
+        >
+          Refresh
+        </button>
+      </div>
+
+      {loading ? (
+        <p className="mt-5 text-sm">
+          Loading ownership records...
+        </p>
+      ) : error ? (
+        <p className="mt-5 text-sm text-red-600">
+          {error}
+        </p>
+      ) : documents.length === 0 ? (
+        <p className="mt-5 text-sm text-muted-foreground">
+          No ownership documents are available.
+        </p>
+      ) : (
+        <div className="mt-5 space-y-3">
+          {documents.map(
+            (document) => (
+              <article
+                key={document.id}
+                className="rounded-xl border p-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="font-medium">
+                      {pretty(
+                        document.documentType,
+                      )}
+                    </p>
+
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      {document.originalName}
+                    </p>
+                  </div>
+
+                  <span className="rounded-full border px-3 py-1 text-xs font-medium">
+                    {pretty(
+                      document.verificationStatus,
+                    )}
+                  </span>
+                </div>
+
+                <dl className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <dt className="text-xs text-muted-foreground">
+                      Extraction
+                    </dt>
+                    <dd className="text-sm font-medium">
+                      {pretty(
+                        document.extractionStatus,
+                      )}
+                    </dd>
+                  </div>
+
+                  <div>
+                    <dt className="text-xs text-muted-foreground">
+                      User confirmed
+                    </dt>
+                    <dd className="text-sm font-medium">
+                      {document.userConfirmed
+                        ? "Yes"
+                        : "No"}
+                    </dd>
+                  </div>
+
+                  <div>
+                    <dt className="text-xs text-muted-foreground">
+                      Uploaded
+                    </dt>
+                    <dd className="text-sm font-medium">
+                      {new Date(
+                        document.createdAt,
+                      ).toLocaleString()}
+                    </dd>
+                  </div>
+
+                  <div>
+                    <dt className="text-xs text-muted-foreground">
+                      Confidence
+                    </dt>
+                    <dd className="text-sm font-medium">
+                      {document.extractionConfidence == null
+                        ? "Unavailable"
+                        : `${Math.round(
+                            document.extractionConfidence *
+                              100,
+                          )}%`}
+                    </dd>
+                  </div>
+                </dl>
+
+                {document.rejectionReason ? (
+                  <p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+                    {document.rejectionReason}
+                  </p>
+                ) : null}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    void openDocument(
+                      document.id,
+                    )
+                  }
+                  className="mt-4 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white"
+                >
+                  View / Download
+                </button>
+              </article>
+            ),
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+FILE: apps/web/src/components/devices/OwnershipTimeline.tsx
+----------------------------------------------------------
+
+"use client";
+
+import * as React from "react";
+import type {
+  OwnershipEvidenceEvent,
+} from "@isavecloud/shared-contracts";
+import {
+  getOwnershipEvidenceTimeline,
+} from "@/lib/api/ownership-documents.api";
+
+export function OwnershipTimeline({
+  deviceId,
+}: {
+  deviceId: string;
+}) {
+  const [items, setItems] =
+    React.useState<
+      OwnershipEvidenceEvent[]
+    >([]);
+
+  React.useEffect(() => {
+    void getOwnershipEvidenceTimeline(
+      deviceId,
+    ).then(setItems);
+  }, [deviceId]);
+
+  return (
+    <section className="rounded-2xl border bg-white p-5">
+      <h2 className="text-lg font-semibold">
+        Ownership Evidence Timeline
+      </h2>
+
+      <div className="mt-5 space-y-4">
+        {items.map((item) => (
+          <div
+            key={item.id}
+            className="border-l-2 border-blue-200 pl-4"
+          >
+            <p className="font-medium">
+              {item.eventType.replace(
+                /_/g,
+                " ",
+              )}
+            </p>
+
+            <p className="mt-1 text-sm text-muted-foreground">
+              {new Date(
+                item.createdAt,
+              ).toLocaleString()}
+            </p>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+FILE: apps/web/src/app/devices/[deviceId]/page.tsx
+--------------------------------------------------
+
+"use client";
+
+import * as React from "react";
+import { useParams } from "next/navigation";
+import type {
+  DeviceDetails,
+} from "@isavecloud/shared-contracts";
+import {
+  getDevice,
+} from "@/lib/api/devices.api";
+import {
+  RegistrationMetadataPanel,
+} from "@/components/devices/RegistrationMetadataPanel";
+import {
+  OwnershipRecordsPanel,
+} from "@/components/devices/OwnershipRecordsPanel";
+import {
+  OwnershipTimeline,
+} from "@/components/devices/OwnershipTimeline";
+
+export default function DeviceDetailsPage() {
+  const params =
+    useParams<{
+      deviceId: string;
+    }>();
+
+  const [device, setDevice] =
+    React.useState<
+      DeviceDetails | null
+    >(null);
+
+  const [error, setError] =
+    React.useState<
+      string | null
+    >(null);
+
+  React.useEffect(() => {
+    void getDevice(
+      params.deviceId,
+    )
+      .then(setDevice)
+      .catch((error) =>
+        setError(
+          error instanceof Error
+            ? error.message
+            : "Unable to load device.",
+        ),
+      );
+  }, [params.deviceId]);
+
+  if (error) {
+    return (
+      <main className="p-6">
+        <p className="text-red-600">
+          {error}
+        </p>
+      </main>
+    );
+  }
+
+  if (!device) {
+    return (
+      <main className="p-6">
+        Loading device...
+      </main>
+    );
+  }
+
+  return (
+    <main className="space-y-6 p-6">
+      <header>
+        <h1 className="text-2xl font-bold">
+          {device.displayName}
+        </h1>
+
+        <p className="mt-1 text-sm text-muted-foreground">
+          {device.uniqueDeviceId}
+        </p>
+      </header>
+
+      <RegistrationMetadataPanel
+        metadata={
+          device.registrationMetadata
+        }
+      />
+
+      <OwnershipRecordsPanel
+        deviceId={device.id}
+      />
+
+      <OwnershipTimeline
+        deviceId={device.id}
+      />
+    </main>
+  );
+}
+
+FILE: apps/web/src/app/settings/profile/page.tsx
+------------------------------------------------
+
+"use client";
+
+import * as React from "react";
+import type {
+  RegistrationProfile,
+} from "@isavecloud/shared-contracts";
+import {
+  getRegistrationProfile,
+  updateRegistrationProfile,
+} from "@/lib/api/profile.api";
+
+export default function ProfileSettingsPage() {
+  const [profile, setProfile] =
+    React.useState<
+      RegistrationProfile | null
+    >(null);
+
+  const [saving, setSaving] =
+    React.useState(false);
+
+  React.useEffect(() => {
+    void getRegistrationProfile()
+      .then(setProfile);
+  }, []);
+
+  if (!profile) {
+    return (
+      <main className="p-6">
+        Loading profile...
+      </main>
+    );
+  }
+
+  function update(
+    key: keyof RegistrationProfile,
+    value: string,
+  ) {
+    setProfile({
+      ...profile!,
+      [key]: value,
+    });
+  }
+
+  async function save() {
+    setSaving(true);
+
+    try {
+      const updated =
+        await updateRegistrationProfile({
+          firstName: profile.firstName,
+          middleName: profile.middleName,
+          lastName: profile.lastName,
+          displayName: profile.displayName,
+          dateOfBirth: profile.dateOfBirth,
+          country: profile.country,
+          stateOrProvince:
+            profile.stateOrProvince,
+          city: profile.city,
+          preferredLanguage:
+            profile.preferredLanguage,
+          timeZone: profile.timeZone,
+          mobileNumber:
+            profile.mobileNumber,
+          secondaryEmail:
+            profile.secondaryEmail,
+          avatarUrl: profile.avatarUrl,
+        });
+
+      setProfile(updated);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const fields = [
+    ["firstName", "First Name"],
+    ["middleName", "Middle Name"],
+    ["lastName", "Last Name"],
+    ["displayName", "Display Name"],
+    ["dateOfBirth", "Date of Birth"],
+    ["country", "Country"],
+    ["stateOrProvince", "State / Province"],
+    ["city", "City"],
+    ["preferredLanguage", "Preferred Language"],
+    ["timeZone", "Time Zone"],
+    ["mobileNumber", "Mobile Number"],
+    ["secondaryEmail", "Secondary Email"],
+    ["avatarUrl", "Avatar URL"],
+  ] as const;
+
+  return (
+    <main className="max-w-3xl p-6">
+      <h1 className="text-2xl font-bold">
+        Profile Settings
+      </h1>
+
+      <div className="mt-6 grid gap-4 sm:grid-cols-2">
+        {fields.map(
+          ([key, label]) => (
+            <label
+              key={key}
+              className="grid gap-2"
+            >
+              <span className="text-sm font-medium">
+                {label}
+              </span>
+
+              <input
+                value={
+                  profile[key] == null
+                    ? ""
+                    : String(
+                        profile[key],
+                      )
+                }
+                onChange={(event) =>
+                  update(
+                    key,
+                    event.target.value,
+                  )
+                }
+                className="rounded-lg border px-3 py-2"
+              />
+            </label>
+          ),
+        )}
+      </div>
+
+      <div className="mt-6 rounded-xl border p-4">
+        <p className="text-sm">
+          Email verified:{" "}
+          {profile.emailVerified
+            ? "Yes"
+            : "No"}
+        </p>
+
+        <p className="mt-2 text-sm">
+          Phone verified:{" "}
+          {profile.phoneVerified
+            ? "Yes"
+            : "No"}
+        </p>
+      </div>
+
+      <button
+        type="button"
+        onClick={() => void save()}
+        disabled={saving}
+        className="mt-6 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white"
+      >
+        {saving
+          ? "Saving..."
+          : "Save Profile"}
+      </button>
+    </main>
+  );
+}
+
+FILE: apps/web/src/hooks/useRealtimeSync.ts
+-------------------------------------------
+
+"use client";
+
+import { useEffect } from "react";
+import {
+  useQueryClient,
+} from "@tanstack/react-query";
+
+export function useRealtimeSync() {
+  const queryClient =
+    useQueryClient();
+
+  useEffect(() => {
+    const eventSource =
+      new EventSource(
+        `${process.env.NEXT_PUBLIC_API_URL}/api/v1/events`,
+        {
+          withCredentials: true,
+        },
+      );
+
+    function handleDeviceEvent(
+      event: MessageEvent,
+    ) {
+      const payload =
+        JSON.parse(event.data);
+
+      void queryClient.invalidateQueries({
+        queryKey: ["devices"],
+      });
+
+      if (payload.deviceId) {
+        void queryClient.invalidateQueries({
+          queryKey: [
+            "device",
+            payload.deviceId,
+          ],
+        });
+
+        void queryClient.invalidateQueries({
+          queryKey: [
+            "ownership-documents",
+            payload.deviceId,
+          ],
+        });
+      }
+    }
+
+    [
+      "device.created",
+      "device.updated",
+      "device.registration.updated",
+      "ownership.document.created",
+      "ownership.document.updated",
+      "backup.updated",
+      "recovery.updated",
+      "activity.created",
+    ].forEach((name) => {
+      eventSource.addEventListener(
+        name,
+        handleDeviceEvent,
+      );
+    });
+
+    return () => {
+      eventSource.close();
+    };
+  }, [queryClient]);
+}
+
+FILE: apps/web/src/lib/runtime.ts
+---------------------------------
+
+import type {
+  RuntimeInfo,
+} from "@isavecloud/shared-contracts";
+
+export async function verifyRuntimeEnvironment():
+Promise<RuntimeInfo> {
+  const response = await fetch(
+    `${process.env.NEXT_PUBLIC_API_URL}/api/v1/runtime-info`,
+    {
+      cache: "no-store",
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      "Unable to read API runtime information.",
+    );
+  }
+
+  const runtime =
+    await response.json();
+
+  const expectedEnvironment =
+    process.env
+      .NEXT_PUBLIC_EXPECTED_ENVIRONMENT;
+
+  const expectedContract =
+    process.env
+      .NEXT_PUBLIC_CONTRACT_VERSION;
+
+  if (
+    expectedEnvironment &&
+    runtime.environment !==
+      expectedEnvironment
+  ) {
+    throw new Error(
+      `Environment mismatch: expected ${expectedEnvironment}, received ${runtime.environment}.`,
+    );
+  }
+
+  if (
+    expectedContract &&
+    runtime.contractVersion !==
+      expectedContract
+  ) {
+    throw new Error(
+      `Contract mismatch: expected ${expectedContract}, received ${runtime.contractVersion}.`,
+    );
+  }
+
+  return runtime;
+}
+
+================================================================================
+ROOT WORKSPACE CONFIGURATION
+================================================================================
+
+FILE: package.json workspace additions
+---------------------------------------
+
+{
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build:contracts": "npm --workspace @isavecloud/shared-contracts run build",
+    "typecheck:contracts": "npm --workspace @isavecloud/shared-contracts run typecheck"
+  }
+}
+
+================================================================================
+IMPLEMENTATION CHECKLIST
+================================================================================
+
+PACK 1
+------
+[ ] Create shared-contracts package.
+[ ] Run npm install.
+[ ] Build shared contracts.
+[ ] Replace duplicate local types.
+
+PACK 2
+------
+[ ] Apply SQL migration.
+[ ] Add device serializer.
+[ ] Add ownership serializers/readers.
+[ ] Add profile route.
+[ ] Add runtime-info route.
+[ ] Add SSE route.
+[ ] Register routes in buildApp().
+[ ] Verify objectStorage signed URL adapter.
+
+PACK 3
+------
+[ ] Add web API clients.
+[ ] Add registration metadata panel.
+[ ] Add ownership records panel.
+[ ] Add ownership timeline.
+[ ] Replace device details page.
+[ ] Expand profile settings page.
+[ ] Add React Query provider if missing.
+[ ] Add useRealtimeSync to authenticated web layout.
+[ ] Configure environment variables.
+
+ENVIRONMENT VARIABLES
+---------------------
+NEXT_PUBLIC_API_URL=https://api.example.com
+NEXT_PUBLIC_EXPECTED_ENVIRONMENT=production
+NEXT_PUBLIC_CONTRACT_VERSION=2026.08.1
+
+APP_ENV=production
+API_INSTANCE_NAME=isavecloud-api-prod
+DATABASE_IDENTITY=isavecloud-production
+CONTRACT_VERSION=2026.08.1
+
+================================================================================
+FINAL RESULT
+================================================================================
+
+After Packs 1–3 are integrated:
+
+- Mobile-created devices appear on web.
+- registrationMetadata is typed and displayed.
+- Receipts and invoices are readable on web.
+- Ownership status remains independent per document.
+- Web profile fields match mobile registration profile fields.
+- Serial/IMEI/EID/ICCID values stay masked.
+- Download access is signed and audited.
+- Web can invalidate device data from SSE events.
+- Web and API can detect deployment environment drift.
+================================================================================

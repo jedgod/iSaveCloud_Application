@@ -1,7 +1,7 @@
 import {authSessionStore} from '@/lib/auth-client';
-import {sessionStore} from '@/lib/auth';
 
 const DEFAULT_API_URL = '/api';
+let refreshPromise: Promise<boolean> | null = null;
 
 function trimTrailingSlash(value: string): string {
   return value.replace(/\/+$/, '');
@@ -33,15 +33,7 @@ export function getLiveApiBaseUrl(): string {
 }
 
 export function getLiveAccessToken(): string | null {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-
-  const sessionToken = authSessionStore.read()?.accessToken;
-  if (sessionToken) {
-    return sessionToken;
-  }
-  return sessionStore.getAccessToken();
+  return null;
 }
 
 export function getCurrentUserId(): string {
@@ -67,18 +59,28 @@ export async function liveRequest<T>(
   path: string,
   options?: RequestInit,
 ): Promise<T> {
-  const token = getLiveAccessToken();
-  const userId = getCurrentUserId();
-
-  const response = await fetch(buildLiveApiUrl(path), {
+  const request = () => fetch(buildLiveApiUrl(path), {
     ...options,
+    credentials: 'same-origin',
     headers: {
-      'Content-Type': 'application/json',
-      'x-user-id': userId,
-      ...(token ? {Authorization: `Bearer ${token}`} : {}),
+      ...(options?.body == null ? {} : {'Content-Type': 'application/json'}),
       ...(options?.headers ?? {}),
     },
   });
+
+  let response = await request();
+
+  if (response.status === 401) {
+    if (!refreshPromise) {
+      refreshPromise = refreshLiveSession().finally(() => {
+        refreshPromise = null;
+      });
+    }
+    const refreshed = await refreshPromise;
+    if (refreshed) {
+      response = await request();
+    }
+  }
 
   if (!response.ok) {
     throw new Error(await response.text());
@@ -89,6 +91,33 @@ export async function liveRequest<T>(
   }
 
   return (await response.json()) as T;
+}
+
+async function refreshLiveSession(): Promise<boolean> {
+  const response = await fetch('/api/auth/refresh', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: '{}',
+    credentials: 'same-origin',
+  });
+
+  if (!response.ok) {
+    return false;
+  }
+
+  const payload = await response.json().catch(() => null);
+  const modernSession = authSessionStore.read();
+  if (modernSession?.user) {
+    authSessionStore.save({
+      ...modernSession,
+      sessionId:
+        typeof payload?.sessionId === 'string'
+          ? payload.sessionId
+          : modernSession.sessionId,
+    });
+  }
+
+  return true;
 }
 
 export function buildLiveEventStreamUrl(

@@ -1,0 +1,13 @@
+# Release checklist
+- No simulated success behind visible features
+- HTTPS-only production API
+- Rotating, revocable refresh tokens
+- Biometric gates for sensitive actions
+- Server-assigned device trust
+- Verified command execution lifecycle
+- Backup integrity and restore tests pass
+- Store receipts validated server-side
+- API-enforced entitlements
+- Location opt-in, disclosure, retention and deletion
+- Password reset, email verification, MFA and account deletion
+- Passing typecheck, lint, tests and Android/iOS release builds

@@ -5,8 +5,10 @@ const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const { PassThrough } = require('stream');
 const { pool } = require('../db');
 const { resolveUserId } = require('../lib/request-user');
+const { requireAuth } = require('../middleware/auth');
 
 const router = Router();
+router.use(requireAuth);
 
 const COLUMN_COMPAT_MAP = {
   user_id: '"userId"',
@@ -132,6 +134,9 @@ async function getClient() {
 }
 
 function getUserId(req) {
+  if (req.auth?.userId) {
+    return String(req.auth.userId);
+  }
   return resolveUserId(req);
 }
 
@@ -211,6 +216,9 @@ function mapCase(row) {
     deviceId: row.device_id,
     type: row.type,
     status: row.status,
+    lostModeTriggeredFrom: row.lost_mode_triggered_from || undefined,
+    lostModeTargetDeviceId: row.lost_mode_target_device_id || undefined,
+    policeReportReady: Boolean(row.police_report_ready),
     policeCaseNo: row.police_case_no || undefined,
     description: row.description || undefined,
     lastKnownLocation: row.last_known_location || null,
@@ -602,6 +610,21 @@ async function loadRecoveryCase(client, caseId, userId) {
 async function loadLostModeSession(client, recoveryCaseId) {
   const result = await client.query('SELECT * FROM lost_mode_sessions WHERE recovery_case_id = $1', [recoveryCaseId]);
   return result.rows[0] || null;
+}
+
+async function ensureRecoveryMobileMetadataColumns(client) {
+  await client.query(`
+    ALTER TABLE recovery_cases
+    ADD COLUMN IF NOT EXISTS lost_mode_triggered_from TEXT
+  `);
+  await client.query(`
+    ALTER TABLE recovery_cases
+    ADD COLUMN IF NOT EXISTS lost_mode_target_device_id TEXT
+  `);
+  await client.query(`
+    ALTER TABLE recovery_cases
+    ADD COLUMN IF NOT EXISTS police_report_ready BOOLEAN DEFAULT false
+  `);
 }
 
 function mapLostModeSession(row) {
@@ -2693,6 +2716,7 @@ router.post('/recovery/cases/:id/lost-mode', async (req, res) => {
 
   try {
     await client.query('BEGIN');
+    await ensureRecoveryMobileMetadataColumns(client);
 
     const recoveryCase = await loadRecoveryCase(client, recoveryCaseId, userId);
     if (!recoveryCase) {
@@ -2842,10 +2866,19 @@ router.post('/recovery/cases/:id/lost-mode', async (req, res) => {
     await client.query(
       `
         UPDATE recovery_cases
-        SET status = 'LOST_MODE_ACTIVE', type = 'STOLEN'
+        SET status = 'LOST_MODE_ACTIVE',
+            type = 'STOLEN',
+            lost_mode_triggered_from = $2,
+            lost_mode_target_device_id = $3,
+            police_report_ready = $4
         WHERE id = $1
       `,
-      [recoveryCaseId],
+      [
+        recoveryCaseId,
+        'desktop_web',
+        recoveryCase.device_id,
+        Boolean(settings.generatePoliceCase),
+      ],
     );
 
     await client.query(

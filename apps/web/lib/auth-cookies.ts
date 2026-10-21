@@ -1,7 +1,6 @@
 export const ACCESS_TOKEN_COOKIE = 'isavecloud_accessToken';
 export const REFRESH_TOKEN_COOKIE = 'isavecloud_refreshToken';
-const LEGACY_ACCESS_TOKEN_COOKIE = 'isavecloud.accessToken';
-const LEGACY_REFRESH_TOKEN_COOKIE = 'isavecloud.refreshToken';
+export const SESSION_ID_COOKIE = 'isavecloud_sessionId';
 
 function baseCookieOptions(maxAge?: number) {
   return {
@@ -13,8 +12,8 @@ function baseCookieOptions(maxAge?: number) {
   };
 }
 
-export function setSessionCookies(
-  response: {
+export function setSessionCookies<
+  T extends {
     cookies: {
       set: (
         name: string,
@@ -23,20 +22,22 @@ export function setSessionCookies(
       ) => void;
     };
   },
-  payload: {accessToken?: string; token?: string; refreshToken?: string},
+>(
+  response: T,
+  payload: {
+    accessToken?: string;
+    token?: string;
+    refreshToken?: string;
+    sessionId?: string;
+  },
   rememberMe = true,
-) {
+): T {
   const accessToken = payload.accessToken || payload.token;
   const maxAge = rememberMe ? 60 * 60 * 24 * 7 : undefined;
 
   if (accessToken) {
     response.cookies.set(
       ACCESS_TOKEN_COOKIE,
-      accessToken,
-      baseCookieOptions(maxAge),
-    );
-    response.cookies.set(
-      LEGACY_ACCESS_TOKEN_COOKIE,
       accessToken,
       baseCookieOptions(maxAge),
     );
@@ -48,9 +49,12 @@ export function setSessionCookies(
       payload.refreshToken,
       baseCookieOptions(maxAge),
     );
+  }
+
+  if (payload.sessionId) {
     response.cookies.set(
-      LEGACY_REFRESH_TOKEN_COOKIE,
-      payload.refreshToken,
+      SESSION_ID_COOKIE,
+      payload.sessionId,
       baseCookieOptions(maxAge),
     );
   }
@@ -71,17 +75,12 @@ export function clearSessionCookies<
 >(response: T): T {
   response.cookies.set(ACCESS_TOKEN_COOKIE, '', baseCookieOptions(0));
   response.cookies.set(REFRESH_TOKEN_COOKIE, '', baseCookieOptions(0));
-  response.cookies.set(LEGACY_ACCESS_TOKEN_COOKIE, '', baseCookieOptions(0));
-  response.cookies.set(LEGACY_REFRESH_TOKEN_COOKIE, '', baseCookieOptions(0));
+  response.cookies.set(SESSION_ID_COOKIE, '', baseCookieOptions(0));
   return response;
 }
 
 export function getAccessTokenFromCookies(source: {
   get: (name: string) => {value?: string} | undefined;
 }) {
-  return (
-    source.get(ACCESS_TOKEN_COOKIE)?.value ||
-    source.get(LEGACY_ACCESS_TOKEN_COOKIE)?.value ||
-    null
-  );
+  return source.get(ACCESS_TOKEN_COOKIE)?.value || null;
 }

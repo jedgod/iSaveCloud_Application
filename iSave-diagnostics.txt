@@ -1,0 +1,196 @@
+iSaveCloud Application Diagnostics and Remediation Report
+==========================================================
+
+Report date: 2026-07-13
+Workspace: C:\Users\cj_wo\OneDrive\Desktop\iSaveCloudApp_FS_NATIVE
+Scope: Web application, mobile application, API integration, navigation,
+authentication, backup/recovery, database administration, and launch workflow.
+
+EXECUTIVE RESULT
+----------------
+
+The apparent "missing pages" problem was primarily caused by navigation errors,
+subscription middleware redirecting free/demo users away from existing pages,
+and mobile feature flags that disabled newly added backup and billing screens.
+Those problems have been corrected. New multipurpose Protection, Activity, and
+Support pages were added; existing protected pages are now visible after login;
+settings and the new mobile screens use live API endpoints; and the composed
+backup routers now authenticate correctly.
+
+The web and API integration was tested with a newly registered normal account.
+Protected pages and the associated APIs returned HTTP 200 after login. Database
+administration routes were secured. Web and mobile TypeScript checks pass.
+
+PROBLEMS FOUND AND SOLUTIONS APPLIED
+------------------------------------
+
+1. Existing pages appeared missing or old
+
+Cause:
+- Plan middleware redirected /backup, /sharing, and /vault before users could
+  see their upgraded interfaces.
+- The sidebar omitted important destinations and incorrectly used the vault as
+  the Support destination.
+- Activity was not available as a dedicated page.
+
+Solution:
+- Authenticated users can now open backup, sharing, and vault pages. Paid
+  operations remain protected by page/API entitlement checks.
+- Sidebar navigation now exposes Protection Center, Devices, Recovery, Backup,
+  Family, Secure Files, Activity, Database, Settings, Vault, and Support.
+- Added /protection, /activity, and /support as multipurpose live pages.
+- Added all new routes to authentication middleware.
+
+2. No unified stolen-device and backup workspace
+
+Solution:
+- Added /protection, a unified Protection Center showing live device, recovery,
+  backup, activity, and storage data with direct links to each workflow.
+- Existing /recovery remains the detailed lost/stolen-device workflow.
+- Existing /backup remains the encrypted-backup workflow.
+
+3. Frontend features were not fully wired to the API
+
+Cause:
+- Web Settings explicitly saved only to browser state.
+- Activity and Support had no dedicated web clients.
+- Backup routers repeated authentication middleware and rejected an already
+  authenticated request with "Session is no longer active."
+
+Solution:
+- Settings now loads and PATCHes /api/mobile/settings.
+- Activity loads /api/mobile/activity.
+- Support loads /api/mobile/support and creates tickets through
+  /api/mobile/support/tickets.
+- Authentication middleware is now idempotent within one request, fixing the
+  composed backup router without weakening token validation.
+
+4. Mobile upgrades were present but not active
+
+Cause:
+- The mobile .env file was missing.
+- Backup and billing feature flags were false in .env.example.
+- AutoBackupScreen and PlansScreen were placeholders.
+
+Solution:
+- Created the local mobile .env with backup and billing enabled.
+- Updated .env.example so new installations enable those modules.
+- AutoBackupScreen now loads devices, backups, and storage quota and submits
+  live backup jobs with idempotency protection.
+- PlansScreen now loads billing context and starts server checkout.
+- Dashboard navigation now renders the real backup and billing screens.
+
+5. Database administration endpoints were exposed
+
+Cause:
+- Database status and initialization routes were publicly reachable.
+
+Solution:
+- Database status now requires authentication.
+- Database initialization requires authentication plus enterprise entitlement.
+- The public database check returns only minimal clock/availability data.
+
+6. Insecure built-in demonstration credentials
+
+Cause:
+- Demo credentials and permissive demo-token behavior were embedded in source.
+
+Solution:
+- Removed hard-coded credentials.
+- Demo authentication is disabled by default, controlled by environment values,
+  rejected in production, requires a strong password, and uses explicit demo
+  token claims. Normal registration/login is the supported default.
+
+7. AES-256-GCM native streaming protection
+
+Status:
+- Native Android/iOS streaming encryption code and backup manifest metadata are
+  integrated. TypeScript integration passes.
+- A native Android Gradle compile was attempted after restoring the official
+  React Native package files and Gradle plugin damaged by a prior interrupted
+  npm install. Gradle did not complete within five minutes while operating in
+  the OneDrive tree. Native release verification therefore remains required
+  from a fully local, non-synchronized checkout.
+
+8. OneDrive prevents deterministic production builds
+
+Cause:
+- Next.js production build failed with EINVAL/readlink on its generated cache.
+- After the verified cache was removed, the retry stalled in filesystem work.
+- Android Gradle likewise stalled while OneDrive-managed dependencies were read.
+
+Solution/status:
+- Development web startup, API runtime, TypeScript checks, and authenticated
+  route/API tests pass. Production web and native release builds must be run
+  from a non-OneDrive checkout before a release artifact is accepted.
+
+VERIFIED INTEGRATION MATRIX
+---------------------------
+
+Authenticated web pages returning HTTP 200:
+- /dashboard
+- /protection
+- /devices
+- /recovery
+- /backup
+- /files
+- /activity
+- /sharing
+- /vault
+- /support
+- /settings
+- /database
+
+Authenticated API endpoints returning HTTP 200:
+- /api/me/entitlements
+- /api/devices
+- /api/recovery/cases
+- /api/storage/usage
+- /api/secure-files
+- /api/mobile/activity
+- /api/mobile/settings
+- /api/mobile/support
+- /api/database/status
+- /api/backups
+- /api/backups/stats
+- /api/backups/jobs
+
+Security verification:
+- /api/database/status without authentication returns HTTP 401.
+- Protected web routes redirect unauthenticated users to /login with redirectTo.
+- Web TypeScript check passes.
+- Mobile TypeScript check passes.
+- Modified API JavaScript files pass syntax checks.
+- API /health returns HTTP 200 under the online PM2 isavecloud-api process.
+- Production Next.js and native Android artifact builds are not yet certified
+  because of the OneDrive filesystem blocker described above.
+
+REMAINING DEPLOYMENT REQUIREMENTS
+---------------------------------
+
+1. Configure real object-storage credentials in apps/api/.env. Until S3, MinIO,
+   R2, Wasabi, or compatible storage is configured, a real encrypted object
+   upload cannot complete.
+
+2. Keep the repository available offline. In File Explorer, right-click the
+   workspace and choose "Always keep on this device." OneDrive de-hydration has
+   caused Access Denied, EPERM, npm TAR, Git false-deletion, and Gradle failures.
+   For reliable development, moving the repository to C:\dev is recommended.
+
+3. Perform physical-device restore testing. Verify Android encrypted streaming,
+   interrupted/resumed upload, manifest authentication, wrong-key rejection,
+   and a complete restore. iOS native builds require macOS and Xcode.
+
+4. Run npm audit and review each remaining dependency issue. Do not run
+   npm audit fix --force blindly because it can introduce breaking upgrades.
+   The latest install reported 13 issues: 1 low, 11 moderate, and 1 high.
+
+5. Configure production billing, email, object storage, signing keys, HTTPS,
+   database backups, monitoring, and app-store credentials before release.
+
+LAUNCH NOTE
+-----------
+
+Use Web-Mobile-App_launcher.txt for the corrected PM2-only launch process.
+After any source or .env change, restart the API, restart the web/Metro process,
+and use Ctrl+F5 in the browser so an old development bundle is not displayed.

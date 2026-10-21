@@ -1,0 +1,299 @@
+================================================================================
+iSaveCloud Mobile — Production Dashboard & Device Control Foundation Pack
+NEXT MODULE AFTER ONBOARDING
+================================================================================
+
+PURPOSE
+-------
+This pack establishes the first production dashboard after onboarding.
+Everything displayed is backed by authenticated APIs instead of mock data.
+
+FEATURES
+--------
+1. Dashboard Home
+2. Registered Device Cards
+3. Device Health Engine
+4. Recovery Readiness Score
+5. Storage Summary
+6. Live Heartbeat Status
+7. Security Alert Center
+8. Quick Actions
+9. Recent Activity Timeline
+10. Same-device command restrictions
+11. Server-authorized commands
+12. Device status synchronization
+
+PROJECT STRUCTURE
+-----------------
+app/(tabs)/
+ ├── dashboard.tsx
+ ├── devices.tsx
+ ├── alerts.tsx
+ ├── activity.tsx
+ └── profile.tsx
+
+src/
+ ├── dashboard/
+ │    ├── DashboardProvider.tsx
+ │    ├── dashboard.types.ts
+ │    └── useDashboard.ts
+ │
+ ├── services/
+ │    ├── dashboard.service.ts
+ │    ├── heartbeat.service.ts
+ │    ├── alerts.service.ts
+ │    └── device-command.service.ts
+ │
+ ├── components/dashboard/
+ │    ├── WelcomeHeader.tsx
+ │    ├── RecoveryScoreCard.tsx
+ │    ├── DeviceCard.tsx
+ │    ├── StorageCard.tsx
+ │    ├── SecurityAlertsCard.tsx
+ │    ├── QuickActionsGrid.tsx
+ │    ├── HeartbeatIndicator.tsx
+ │    ├── ActivityTimeline.tsx
+ │    └── DeviceHealthBadge.tsx
+ │
+ └── hooks/
+      └── useHeartbeat.ts
+
+PRIMARY DASHBOARD
+-----------------
+Top Hero
+---------
+• Welcome back
+• Current user
+• Recovery Readiness Score
+• Total protected devices
+• Cloud storage usage
+• Last synchronization
+
+DEVICE CARD
+-----------
+Each registered device shows:
+
+✓ Device image
+✓ Device name
+✓ Online / Offline
+✓ Battery
+✓ Charging state
+✓ Last heartbeat
+✓ Last location timestamp
+✓ Trusted device badge
+✓ Recovery state
+
+QUICK ACTIONS
+-------------
+Locate
+Lock
+Lost Mode
+Backup
+Recovery Center
+Activity
+Device Details
+More
+
+IMPORTANT RULE
+--------------
+If viewing the dashboard from the same mobile device:
+
+Locate = allowed
+Heartbeat = allowed
+Live status = allowed
+
+Lock
+Erase
+Lost Mode
+Factory reset
+
+must display
+
+"This command cannot be executed on the device currently running iSaveCloud."
+
+The server must validate this rule.
+
+RECOVERY READINESS SCORE
+------------------------
+Calculated from
+
+• Recovery PIN
+• Biometrics
+• Trusted device
+• Cloud backup
+• Email verified
+• Phone verified
+• Location enabled
+• Notifications enabled
+
+100% = fully protected
+
+HEARTBEAT
+---------
+Every 60 seconds
+
+POST
+/api/v1/devices/heartbeat
+
+Payload
+
+{
+ deviceId,
+ batteryLevel,
+ charging,
+ network,
+ appVersion,
+ timestamp
+}
+
+Server updates
+
+last_seen
+device_status
+battery
+network
+
+SECURITY ALERTS
+---------------
+Examples
+
+✓ New login
+✓ Device offline
+✓ SIM changed
+✓ Recovery PIN changed
+✓ Backup completed
+✓ Suspicious login
+✓ Trusted device removed
+
+RECENT ACTIVITY
+---------------
+Timeline
+
+Today
+-----
+Backup complete
+
+Device online
+
+Recovery PIN created
+
+Yesterday
+---------
+Location updated
+
+Trusted device enabled
+
+DEVICE COMMAND SECURITY
+-----------------------
+Before executing
+
+Locate
+Lock
+Lost Mode
+Backup
+Recovery
+
+Client calls
+
+GET
+/api/v1/device-commands/{deviceId}/authorization
+
+Server responds
+
+{
+ allowed:true,
+ reason:null
+}
+
+or
+
+{
+ allowed:false,
+ reason:"Current device restriction."
+}
+
+No privileged action should execute directly from the client.
+
+POSTGRESQL TABLES
+-----------------
+
+device_heartbeats
+-----------------
+id
+device_id
+battery_level
+charging
+network_type
+ip_address
+latitude
+longitude
+created_at
+
+device_alerts
+-------------
+id
+user_id
+device_id
+severity
+title
+message
+read
+created_at
+
+device_activity
+---------------
+id
+device_id
+action
+performed_by
+metadata_json
+created_at
+
+dashboard_cache
+---------------
+user_id
+recovery_score
+protected_devices
+storage_used
+storage_total
+last_sync
+
+BACKEND ENDPOINTS
+-----------------
+
+GET  /api/v1/dashboard
+GET  /api/v1/devices
+GET  /api/v1/device-alerts
+GET  /api/v1/device-activity
+POST /api/v1/devices/heartbeat
+GET  /api/v1/device-commands/{deviceId}/authorization
+
+PRODUCTION RULES
+----------------
+
+✓ Dashboard loads within authenticated session only
+✓ Live data only
+✓ Optimistic UI disabled for privileged actions
+✓ Server validates every command
+✓ Heartbeats throttled
+✓ Offline cache read-only
+✓ Audit every command
+✓ Same-device restriction enforced
+✓ Device authorization required
+✓ JWT validation on every API
+
+NEXT PACK
+---------
+
+After this dashboard foundation, implement:
+
+• Locate Device
+• Live Map
+• Lost Mode
+• Remote Lock
+• Evidence Capture
+• Recovery Timeline
+• Trusted Contacts
+• Police Report Generator
+• Recovery Center
+================================================================================

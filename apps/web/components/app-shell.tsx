@@ -17,7 +17,7 @@ export function AppShell({
 }: AppShellProps): React.JSX.Element {
   return (
     <ProtectedRoute>
-      <div className={`min-h-screen md:pl-64 ${backgroundClassName}`}>
+      <div className={`min-h-screen md:pl-60 ${backgroundClassName}`}>
         <Sidebar />
         <main className={contentClassName}>{children}</main>
       </div>

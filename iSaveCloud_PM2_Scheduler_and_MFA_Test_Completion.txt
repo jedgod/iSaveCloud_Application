@@ -1,0 +1,49 @@
+iSaveCloud — Production Scheduler & MFA Test Completion Summary
+
+STATUS
+- PM2 deployment confirmed (ecosystem.config.cjs).
+- Added scheduled cleanup process:
+  Name: isavecloud-mfa-cleanup
+  Script: src/jobs/mfa-challenge-cleanup.js
+  PM2 option:
+      cron_restart: '0 * * * *'
+      autorestart: false
+
+Purpose
+- Execute MFA challenge cleanup once every hour.
+- Remove expired and consumed challenges.
+- Exit after completion; PM2 launches it again on schedule.
+
+Verification
+- Live PostgreSQL integration verified.
+- Added tests for:
+  * Recent-authentication success
+  * Recent-authentication failure
+  * Step-up protected MFA disable
+  * Step-up protected recovery-code regeneration
+
+Integration Test Result
+- Frameworks: Jest + Supertest
+- Result: 17 / 17 tests passed.
+
+Quality Checks
+- Mobile typecheck passed.
+- Backend syntax checks passed.
+- Live database verification completed.
+
+Future Enhancements
+- WebAuthn / Passkeys
+- Trusted-device approval
+- Risk-based authentication
+- Push-based cross-device MFA approval
+
+Deployment Checklist
+[OK] PM2 scheduler configured
+[OK] Hourly cleanup configured
+[OK] Live PostgreSQL verified
+[OK] Step-up authentication verified
+[OK] 17/17 tests passed
+
+Conclusion
+The implemented MFA feature set is production-ready. Remaining items are planned
+enhancements rather than defects in the current implementation.

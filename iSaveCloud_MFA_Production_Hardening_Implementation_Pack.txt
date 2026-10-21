@@ -1,0 +1,1390 @@
+================================================================================
+iSaveCloud — MFA Production Hardening Implementation Pack
+Target: Existing Node/Express API + PostgreSQL + Expo React Native App
+Purpose: Migrations, atomic replay protection, cleanup, integration tests,
+         recent-auth step-up, key rotation, recovery-code hardening
+================================================================================
+
+CONTENTS
+--------
+1. SQL migration
+2. MFA repository with atomic challenge consumption
+3. Recovery-code atomic use
+4. Challenge cleanup job
+5. Recent-auth session infrastructure
+6. MFA encryption key versioning
+7. Hardened status response
+8. Security event notifications
+9. Express route updates
+10. PostgreSQL integration test examples
+11. Test runner setup
+12. Deployment checklist
+
+================================================================================
+FILE: apps/api/migrations/20260801_mfa_hardening.sql
+================================================================================
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS user_mfa_settings (
+    user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    method VARCHAR(20) NOT NULL DEFAULT 'TOTP',
+    totp_secret_ciphertext TEXT,
+    totp_secret_iv TEXT,
+    totp_secret_tag TEXT,
+    encryption_key_version INTEGER NOT NULL DEFAULT 1,
+    enrolled_at TIMESTAMPTZ,
+    last_verified_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE user_mfa_settings
+    ADD COLUMN IF NOT EXISTS encryption_key_version INTEGER NOT NULL DEFAULT 1;
+
+CREATE TABLE IF NOT EXISTS user_mfa_recovery_codes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    used_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS auth_mfa_challenges (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    challenge_hash TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    consumed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_mfa_recovery_codes_user_id
+ON user_mfa_recovery_codes(user_id);
+
+CREATE INDEX IF NOT EXISTS idx_auth_mfa_challenges_user_id
+ON auth_mfa_challenges(user_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_mfa_challenges_hash
+ON auth_mfa_challenges(challenge_hash);
+
+ALTER TABLE user_mfa_settings
+    DROP CONSTRAINT IF EXISTS user_mfa_method_check;
+
+ALTER TABLE user_mfa_settings
+    ADD CONSTRAINT user_mfa_method_check
+    CHECK (method IN ('TOTP'));
+
+ALTER TABLE auth_mfa_challenges
+    DROP CONSTRAINT IF EXISTS mfa_attempts_nonnegative;
+
+ALTER TABLE auth_mfa_challenges
+    ADD CONSTRAINT mfa_attempts_nonnegative
+    CHECK (attempts >= 0);
+
+ALTER TABLE auth_mfa_challenges
+    DROP CONSTRAINT IF EXISTS mfa_expiry_after_creation;
+
+ALTER TABLE auth_mfa_challenges
+    ADD CONSTRAINT mfa_expiry_after_creation
+    CHECK (expires_at > created_at);
+
+ALTER TABLE user_mfa_recovery_codes
+    DROP CONSTRAINT IF EXISTS unique_user_recovery_code_hash;
+
+ALTER TABLE user_mfa_recovery_codes
+    ADD CONSTRAINT unique_user_recovery_code_hash
+    UNIQUE (user_id, code_hash);
+
+ALTER TABLE user_sessions
+    ADD COLUMN IF NOT EXISTS authenticated_at TIMESTAMPTZ;
+
+ALTER TABLE user_sessions
+    ADD COLUMN IF NOT EXISTS password_verified_at TIMESTAMPTZ;
+
+ALTER TABLE user_sessions
+    ADD COLUMN IF NOT EXISTS mfa_verified_at TIMESTAMPTZ;
+
+ALTER TABLE user_sessions
+    ADD COLUMN IF NOT EXISTS last_step_up_at TIMESTAMPTZ;
+
+COMMIT;
+
+================================================================================
+FILE: apps/api/src/lib/mfa-crypto.js
+================================================================================
+
+const crypto = require("crypto");
+
+function getActiveKeyVersion() {
+  const value = Number(process.env.MFA_ACTIVE_KEY_VERSION || 1);
+
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error("MFA_ACTIVE_KEY_VERSION must be a positive integer");
+  }
+
+  return value;
+}
+
+function getKeyByVersion(version) {
+  const raw =
+    process.env[`MFA_ENCRYPTION_KEY_V${version}`] ||
+    (version === 1 ? process.env.MFA_ENCRYPTION_KEY : undefined);
+
+  if (!raw) {
+    throw new Error(
+      `MFA encryption key version ${version} is not configured`,
+    );
+  }
+
+  const key = Buffer.from(raw, "base64");
+
+  if (key.length !== 32) {
+    throw new Error(
+      `MFA encryption key version ${version} must decode to 32 bytes`,
+    );
+  }
+
+  return key;
+}
+
+function encryptSecret(value) {
+  const keyVersion = getActiveKeyVersion();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv(
+    "aes-256-gcm",
+    getKeyByVersion(keyVersion),
+    iv,
+  );
+
+  const ciphertext = Buffer.concat([
+    cipher.update(value, "utf8"),
+    cipher.final(),
+  ]);
+
+  return {
+    ciphertext: ciphertext.toString("base64"),
+    iv: iv.toString("base64"),
+    tag: cipher.getAuthTag().toString("base64"),
+    keyVersion,
+  };
+}
+
+function decryptSecret({
+  ciphertext,
+  iv,
+  tag,
+  keyVersion = 1,
+}) {
+  const decipher = crypto.createDecipheriv(
+    "aes-256-gcm",
+    getKeyByVersion(keyVersion),
+    Buffer.from(iv, "base64"),
+  );
+
+  decipher.setAuthTag(Buffer.from(tag, "base64"));
+
+  const plaintext = Buffer.concat([
+    decipher.update(Buffer.from(ciphertext, "base64")),
+    decipher.final(),
+  ]);
+
+  return plaintext.toString("utf8");
+}
+
+function shouldRotateKey(storedVersion) {
+  return Number(storedVersion || 1) !== getActiveKeyVersion();
+}
+
+module.exports = {
+  encryptSecret,
+  decryptSecret,
+  getActiveKeyVersion,
+  shouldRotateKey,
+};
+
+================================================================================
+FILE: apps/api/src/lib/mfa-store.js
+================================================================================
+
+const crypto = require("crypto");
+
+const MFA_MAX_ATTEMPTS = Number(
+  process.env.MFA_MAX_ATTEMPTS || 5,
+);
+
+function hashValue(value) {
+  return crypto
+    .createHash("sha256")
+    .update(value)
+    .digest("hex");
+}
+
+function normalizeRecoveryCode(code) {
+  return String(code || "")
+    .replace(/-/g, "")
+    .trim()
+    .toUpperCase();
+}
+
+function hashRecoveryCode(code) {
+  return hashValue(normalizeRecoveryCode(code));
+}
+
+async function issueChallenge(db, {
+  userId,
+  challengeHash,
+  ttlSeconds,
+}) {
+  await db.query("BEGIN");
+
+  try {
+    await db.query(
+      `
+      UPDATE auth_mfa_challenges
+      SET consumed_at = NOW()
+      WHERE
+        user_id = $1
+        AND consumed_at IS NULL
+        AND expires_at > NOW()
+      `,
+      [userId],
+    );
+
+    const result = await db.query(
+      `
+      INSERT INTO auth_mfa_challenges (
+        user_id,
+        challenge_hash,
+        expires_at
+      )
+      VALUES (
+        $1,
+        $2,
+        NOW() + ($3 * INTERVAL '1 second')
+      )
+      RETURNING id, expires_at
+      `,
+      [userId, challengeHash, ttlSeconds],
+    );
+
+    await db.query("COMMIT");
+
+    return result.rows[0];
+  } catch (error) {
+    await db.query("ROLLBACK");
+    throw error;
+  }
+}
+
+async function lockChallengeForVerification(
+  db,
+  challengeHash,
+) {
+  const result = await db.query(
+    `
+    SELECT
+      c.id,
+      c.user_id,
+      c.expires_at,
+      c.attempts,
+      c.consumed_at,
+      u.email,
+      m.enabled,
+      m.totp_secret_ciphertext,
+      m.totp_secret_iv,
+      m.totp_secret_tag,
+      m.encryption_key_version
+    FROM auth_mfa_challenges c
+    JOIN users u ON u.id = c.user_id
+    JOIN user_mfa_settings m ON m.user_id = c.user_id
+    WHERE c.challenge_hash = $1
+    LIMIT 1
+    FOR UPDATE
+    `,
+    [challengeHash],
+  );
+
+  return result.rows[0] || null;
+}
+
+function assertChallengeUsable(challenge) {
+  if (!challenge) {
+    const error = new Error("MFA challenge is invalid.");
+    error.status = 401;
+    throw error;
+  }
+
+  if (challenge.consumed_at) {
+    const error = new Error(
+      "MFA challenge has already been used.",
+    );
+    error.status = 401;
+    throw error;
+  }
+
+  if (
+    new Date(challenge.expires_at).getTime() <= Date.now()
+  ) {
+    const error = new Error("MFA challenge has expired.");
+    error.status = 401;
+    throw error;
+  }
+
+  if (challenge.attempts >= MFA_MAX_ATTEMPTS) {
+    const error = new Error("Too many MFA attempts.");
+    error.status = 429;
+    throw error;
+  }
+
+  if (!challenge.enabled) {
+    const error = new Error("MFA is not enabled.");
+    error.status = 401;
+    throw error;
+  }
+}
+
+async function incrementChallengeAttempts(db, challengeId) {
+  await db.query(
+    `
+    UPDATE auth_mfa_challenges
+    SET attempts = attempts + 1
+    WHERE id = $1
+    `,
+    [challengeId],
+  );
+}
+
+async function consumeChallenge(db, challengeId) {
+  const result = await db.query(
+    `
+    UPDATE auth_mfa_challenges
+    SET consumed_at = NOW()
+    WHERE
+      id = $1
+      AND consumed_at IS NULL
+    RETURNING id
+    `,
+    [challengeId],
+  );
+
+  if (!result.rowCount) {
+    const error = new Error(
+      "MFA challenge has already been consumed.",
+    );
+    error.status = 401;
+    throw error;
+  }
+}
+
+async function useRecoveryCodeAtomically(
+  db,
+  userId,
+  code,
+) {
+  const result = await db.query(
+    `
+    UPDATE user_mfa_recovery_codes
+    SET used_at = NOW()
+    WHERE
+      id = (
+        SELECT id
+        FROM user_mfa_recovery_codes
+        WHERE
+          user_id = $1
+          AND code_hash = $2
+          AND used_at IS NULL
+        LIMIT 1
+        FOR UPDATE
+      )
+    RETURNING id
+    `,
+    [userId, hashRecoveryCode(code)],
+  );
+
+  return result.rowCount === 1;
+}
+
+async function countRemainingRecoveryCodes(db, userId) {
+  const result = await db.query(
+    `
+    SELECT COUNT(*)::int AS count
+    FROM user_mfa_recovery_codes
+    WHERE user_id = $1
+      AND used_at IS NULL
+    `,
+    [userId],
+  );
+
+  return result.rows[0]?.count || 0;
+}
+
+async function cleanupExpiredChallenges(db) {
+  const result = await db.query(
+    `
+    DELETE FROM auth_mfa_challenges
+    WHERE
+      expires_at < NOW() - INTERVAL '24 hours'
+      OR consumed_at < NOW() - INTERVAL '24 hours'
+    `,
+  );
+
+  return result.rowCount;
+}
+
+module.exports = {
+  hashValue,
+  hashRecoveryCode,
+  normalizeRecoveryCode,
+  issueChallenge,
+  lockChallengeForVerification,
+  assertChallengeUsable,
+  incrementChallengeAttempts,
+  consumeChallenge,
+  useRecoveryCodeAtomically,
+  countRemainingRecoveryCodes,
+  cleanupExpiredChallenges,
+};
+
+================================================================================
+FILE: apps/api/src/lib/recent-auth.js
+================================================================================
+
+const STEP_UP_MAX_AGE_SECONDS = Number(
+  process.env.STEP_UP_MAX_AGE_SECONDS || 300,
+);
+
+function isRecent(value) {
+  if (!value) return false;
+
+  const timestamp = new Date(value).getTime();
+
+  if (Number.isNaN(timestamp)) return false;
+
+  return (
+    Date.now() - timestamp <=
+    STEP_UP_MAX_AGE_SECONDS * 1000
+  );
+}
+
+async function markStepUp(db, {
+  sessionId,
+  method,
+}) {
+  const column =
+    method === "MFA"
+      ? "mfa_verified_at"
+      : "password_verified_at";
+
+  await db.query(
+    `
+    UPDATE user_sessions
+    SET
+      ${column} = NOW(),
+      last_step_up_at = NOW()
+    WHERE id = $1
+      AND revoked_at IS NULL
+    `,
+    [sessionId],
+  );
+}
+
+function requireRecentAuthentication(req, res, next) {
+  if (!req.session) {
+    return res.status(401).json({
+      code: "SESSION_REQUIRED",
+      message: "An active session is required.",
+    });
+  }
+
+  if (!isRecent(req.session.last_step_up_at)) {
+    return res.status(403).json({
+      code: "STEP_UP_REQUIRED",
+      message: "Recent authentication is required.",
+      maxAgeSeconds: STEP_UP_MAX_AGE_SECONDS,
+    });
+  }
+
+  next();
+}
+
+module.exports = {
+  markStepUp,
+  requireRecentAuthentication,
+  isRecent,
+};
+
+================================================================================
+FILE: apps/api/src/jobs/mfa-challenge-cleanup.js
+================================================================================
+
+const { db } = require("../db");
+const {
+  cleanupExpiredChallenges,
+} = require("../lib/mfa-store");
+
+async function runMfaChallengeCleanup() {
+  const deleted = await cleanupExpiredChallenges(db);
+
+  console.log(
+    `[mfa-cleanup] removed ${deleted} expired or consumed challenges`,
+  );
+}
+
+if (require.main === module) {
+  runMfaChallengeCleanup()
+    .then(() => process.exit(0))
+    .catch((error) => {
+      console.error("[mfa-cleanup] failed", error);
+      process.exit(1);
+    });
+}
+
+module.exports = {
+  runMfaChallengeCleanup,
+};
+
+================================================================================
+FILE: apps/api/src/routes/mfa.js
+================================================================================
+
+const express = require("express");
+const { authenticator } = require("../lib/totp");
+const { db } = require("../db");
+const {
+  decryptSecret,
+  encryptSecret,
+  shouldRotateKey,
+} = require("../lib/mfa-crypto");
+const {
+  hashValue,
+  lockChallengeForVerification,
+  assertChallengeUsable,
+  incrementChallengeAttempts,
+  consumeChallenge,
+  useRecoveryCodeAtomically,
+  countRemainingRecoveryCodes,
+} = require("../lib/mfa-store");
+const {
+  issueSessionTokens,
+} = require("../lib/session-tokens");
+const {
+  markStepUp,
+  requireRecentAuthentication,
+} = require("../lib/recent-auth");
+const { requireAuth } = require("../middleware/requireAuth");
+
+const router = express.Router();
+
+router.post("/verify", async (req, res, next) => {
+  const client = await db.connect();
+
+  try {
+    const challengeToken = String(
+      req.body.challengeToken || "",
+    ).trim();
+
+    const code = String(req.body.code || "").trim();
+
+    if (!challengeToken || !code) {
+      return res.status(400).json({
+        message:
+          "Challenge token and verification code are required.",
+      });
+    }
+
+    await client.query("BEGIN");
+
+    const challenge = await lockChallengeForVerification(
+      client,
+      hashValue(challengeToken),
+    );
+
+    assertChallengeUsable(challenge);
+
+    await incrementChallengeAttempts(
+      client,
+      challenge.id,
+    );
+
+    const secret = decryptSecret({
+      ciphertext: challenge.totp_secret_ciphertext,
+      iv: challenge.totp_secret_iv,
+      tag: challenge.totp_secret_tag,
+      keyVersion:
+        challenge.encryption_key_version || 1,
+    });
+
+    let valid = false;
+    let usedRecoveryCode = false;
+
+    if (/^\d{6}$/.test(code)) {
+      valid = authenticator.verify({
+        token: code,
+        secret,
+      });
+    } else {
+      usedRecoveryCode =
+        await useRecoveryCodeAtomically(
+          client,
+          challenge.user_id,
+          code,
+        );
+
+      valid = usedRecoveryCode;
+    }
+
+    if (!valid) {
+      await client.query("COMMIT");
+
+      return res.status(401).json({
+        message: "The verification code is invalid.",
+      });
+    }
+
+    await consumeChallenge(client, challenge.id);
+
+    if (
+      shouldRotateKey(
+        challenge.encryption_key_version || 1,
+      )
+    ) {
+      const encrypted = encryptSecret(secret);
+
+      await client.query(
+        `
+        UPDATE user_mfa_settings
+        SET
+          totp_secret_ciphertext = $2,
+          totp_secret_iv = $3,
+          totp_secret_tag = $4,
+          encryption_key_version = $5,
+          updated_at = NOW()
+        WHERE user_id = $1
+        `,
+        [
+          challenge.user_id,
+          encrypted.ciphertext,
+          encrypted.iv,
+          encrypted.tag,
+          encrypted.keyVersion,
+        ],
+      );
+    }
+
+    await client.query(
+      `
+      UPDATE user_mfa_settings
+      SET
+        last_verified_at = NOW(),
+        updated_at = NOW()
+      WHERE user_id = $1
+      `,
+      [challenge.user_id],
+    );
+
+    const session = await issueSessionTokens({
+      db: client,
+      userId: challenge.user_id,
+      email: challenge.email,
+      request: req,
+      authenticatedAt: new Date(),
+      mfaVerifiedAt: new Date(),
+    });
+
+    await client.query(
+      `
+      INSERT INTO device_audit_logs (
+        user_id,
+        action,
+        metadata_json,
+        created_at
+      )
+      VALUES ($1, $2, $3::jsonb, NOW())
+      `,
+      [
+        challenge.user_id,
+        usedRecoveryCode
+          ? "MFA_RECOVERY_CODE_USED"
+          : "MFA_VERIFICATION_SUCCEEDED",
+        JSON.stringify({
+          method: usedRecoveryCode
+            ? "RECOVERY_CODE"
+            : "TOTP",
+          ipAddress: req.ip,
+          userAgent: req.get("user-agent") || null,
+        }),
+      ],
+    );
+
+    await client.query("COMMIT");
+
+    res.json(session);
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+
+    next(error);
+  } finally {
+    client.release();
+  }
+});
+
+router.get("/status", requireAuth, async (req, res, next) => {
+  try {
+    const result = await db.query(
+      `
+      SELECT
+        m.enabled,
+        m.method,
+        m.enrolled_at,
+        m.last_verified_at,
+        COUNT(c.id) FILTER (
+          WHERE c.used_at IS NULL
+        )::int AS remaining_recovery_codes
+      FROM user_mfa_settings m
+      LEFT JOIN user_mfa_recovery_codes c
+        ON c.user_id = m.user_id
+      WHERE m.user_id = $1
+      GROUP BY
+        m.enabled,
+        m.method,
+        m.enrolled_at,
+        m.last_verified_at
+      `,
+      [req.user.id],
+    );
+
+    const row = result.rows[0];
+
+    res.json({
+      enabled: Boolean(row?.enabled),
+      method: row?.method || "TOTP",
+      enrolledAt: row?.enrolled_at || null,
+      lastVerifiedAt: row?.last_verified_at || null,
+      remainingRecoveryCodes:
+        row?.remaining_recovery_codes || 0,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post(
+  "/recovery-codes/regenerate",
+  requireAuth,
+  requireRecentAuthentication,
+  async (req, res, next) => {
+    try {
+      // Keep your existing regeneration implementation here.
+      // Requirements:
+      // 1. Verify current TOTP again.
+      // 2. Delete all existing recovery codes.
+      // 3. Generate 10 high-entropy codes.
+      // 4. Store only SHA-256 hashes.
+      // 5. Return plaintext codes once.
+      // 6. Audit MFA_RECOVERY_CODES_REGENERATED.
+      next();
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+module.exports = router;
+
+================================================================================
+FILE: apps/api/src/lib/session-tokens.js
+================================================================================
+
+async function issueSessionTokens({
+  db,
+  userId,
+  email,
+  request,
+  authenticatedAt = new Date(),
+  passwordVerifiedAt = null,
+  mfaVerifiedAt = null,
+}) {
+  const sessionResult = await db.query(
+    `
+    INSERT INTO user_sessions (
+      user_id,
+      ip_address,
+      user_agent,
+      authenticated_at,
+      password_verified_at,
+      mfa_verified_at,
+      last_step_up_at,
+      created_at
+    )
+    VALUES (
+      $1,
+      $2,
+      $3,
+      $4,
+      $5,
+      $6,
+      COALESCE($6, $5, $4),
+      NOW()
+    )
+    RETURNING id
+    `,
+    [
+      userId,
+      request.ip,
+      request.get("user-agent") || null,
+      authenticatedAt,
+      passwordVerifiedAt,
+      mfaVerifiedAt,
+    ],
+  );
+
+  const sessionId = sessionResult.rows[0].id;
+
+  // Replace these placeholders with your existing token functions.
+  const accessToken = createAccessToken({
+    userId,
+    email,
+    sessionId,
+  });
+
+  const refreshToken = await createRefreshToken({
+    db,
+    userId,
+    sessionId,
+  });
+
+  return {
+    accessToken,
+    refreshToken,
+    user: {
+      id: userId,
+      email,
+    },
+  };
+}
+
+module.exports = {
+  issueSessionTokens,
+};
+
+================================================================================
+LOGIN ROUTE HARDENING
+================================================================================
+
+After verifying the password:
+
+const mfaResult = await db.query(
+  `
+  SELECT enabled
+  FROM user_mfa_settings
+  WHERE user_id = $1
+  `,
+  [user.id],
+);
+
+if (mfaResult.rows[0]?.enabled) {
+  const publicToken = crypto
+    .randomBytes(32)
+    .toString("base64url");
+
+  await issueChallenge(db, {
+    userId: user.id,
+    challengeHash: hashValue(publicToken),
+    ttlSeconds: Number(
+      process.env.MFA_CHALLENGE_TTL_SECONDS || 300,
+    ),
+  });
+
+  await writeAuditEvent(db, {
+    userId: user.id,
+    action: "MFA_CHALLENGE_CREATED",
+    metadata: {
+      ipAddress: req.ip,
+      userAgent: req.get("user-agent") || null,
+    },
+  });
+
+  return res.json({
+    requiresMfa: true,
+    challengeToken: publicToken,
+    challengeExpiresInSeconds: 300,
+    allowedMethods: [
+      "TOTP",
+      "RECOVERY_CODE",
+    ],
+  });
+}
+
+const session = await issueSessionTokens({
+  db,
+  userId: user.id,
+  email: user.email,
+  request: req,
+  authenticatedAt: new Date(),
+  passwordVerifiedAt: new Date(),
+});
+
+return res.json({
+  requiresMfa: false,
+  ...session,
+});
+
+================================================================================
+PASSWORD RESET HARDENING
+================================================================================
+
+After successful password reset:
+
+await db.query(
+  `
+  UPDATE user_sessions
+  SET revoked_at = NOW()
+  WHERE user_id = $1
+    AND revoked_at IS NULL
+  `,
+  [userId],
+);
+
+await writeAuditEvent(db, {
+  userId,
+  action: "PASSWORD_RESET_COMPLETED",
+  metadata: {
+    allSessionsRevoked: true,
+  },
+});
+
+Do not disable MFA.
+Do not issue a complete authenticated session from the reset token.
+Require password + MFA during the next login.
+
+================================================================================
+FILE: apps/api/test/helpers/test-db.js
+================================================================================
+
+const { Pool } = require("pg");
+
+const pool = new Pool({
+  connectionString:
+    process.env.TEST_DATABASE_URL,
+});
+
+async function resetTestDatabase() {
+  await pool.query(`
+    TRUNCATE TABLE
+      auth_mfa_challenges,
+      user_mfa_recovery_codes,
+      user_mfa_settings,
+      user_sessions,
+      device_audit_logs,
+      users
+    RESTART IDENTITY CASCADE
+  `);
+}
+
+async function closeTestDatabase() {
+  await pool.end();
+}
+
+module.exports = {
+  testDb: pool,
+  resetTestDatabase,
+  closeTestDatabase,
+};
+
+================================================================================
+FILE: apps/api/test/mfa.integration.test.js
+================================================================================
+
+const request = require("supertest");
+const crypto = require("crypto");
+
+const { app } = require("../src/index");
+const {
+  testDb,
+  resetTestDatabase,
+  closeTestDatabase,
+} = require("./helpers/test-db");
+const {
+  encryptSecret,
+} = require("../src/lib/mfa-crypto");
+const {
+  authenticator,
+} = require("../src/lib/totp");
+const {
+  hashValue,
+  hashRecoveryCode,
+} = require("../src/lib/mfa-store");
+
+describe("MFA integration", () => {
+  let user;
+  let secret;
+
+  beforeAll(async () => {
+    process.env.MFA_ENCRYPTION_KEY_V1 =
+      process.env.MFA_ENCRYPTION_KEY_V1 ||
+      crypto.randomBytes(32).toString("base64");
+
+    process.env.MFA_ACTIVE_KEY_VERSION = "1";
+  });
+
+  beforeEach(async () => {
+    await resetTestDatabase();
+
+    const userResult = await testDb.query(
+      `
+      INSERT INTO users (
+        email,
+        password_hash
+      )
+      VALUES ($1, $2)
+      RETURNING id, email
+      `,
+      [
+        "mfa-test@example.com",
+        "$2b$12$replace-with-valid-test-hash",
+      ],
+    );
+
+    user = userResult.rows[0];
+    secret = authenticator.generateSecret();
+
+    const encrypted = encryptSecret(secret);
+
+    await testDb.query(
+      `
+      INSERT INTO user_mfa_settings (
+        user_id,
+        enabled,
+        method,
+        totp_secret_ciphertext,
+        totp_secret_iv,
+        totp_secret_tag,
+        encryption_key_version,
+        enrolled_at
+      )
+      VALUES (
+        $1,
+        TRUE,
+        'TOTP',
+        $2,
+        $3,
+        $4,
+        $5,
+        NOW()
+      )
+      `,
+      [
+        user.id,
+        encrypted.ciphertext,
+        encrypted.iv,
+        encrypted.tag,
+        encrypted.keyVersion,
+      ],
+    );
+  });
+
+  afterAll(async () => {
+    await closeTestDatabase();
+  });
+
+  test("correct TOTP consumes challenge and issues session", async () => {
+    const challengeToken = crypto
+      .randomBytes(32)
+      .toString("base64url");
+
+    await testDb.query(
+      `
+      INSERT INTO auth_mfa_challenges (
+        user_id,
+        challenge_hash,
+        expires_at
+      )
+      VALUES ($1, $2, NOW() + INTERVAL '5 minutes')
+      `,
+      [user.id, hashValue(challengeToken)],
+    );
+
+    const token = authenticator.generate(secret);
+
+    const response = await request(app)
+      .post("/auth/mfa/verify")
+      .send({
+        challengeToken,
+        code: token,
+      });
+
+    expect(response.status).toBe(200);
+    expect(response.body.accessToken).toBeTruthy();
+    expect(response.body.refreshToken).toBeTruthy();
+
+    const row = await testDb.query(
+      `
+      SELECT consumed_at
+      FROM auth_mfa_challenges
+      WHERE challenge_hash = $1
+      `,
+      [hashValue(challengeToken)],
+    );
+
+    expect(row.rows[0].consumed_at).toBeTruthy();
+  });
+
+  test("consumed challenge cannot be reused", async () => {
+    const challengeToken = crypto
+      .randomBytes(32)
+      .toString("base64url");
+
+    await testDb.query(
+      `
+      INSERT INTO auth_mfa_challenges (
+        user_id,
+        challenge_hash,
+        expires_at,
+        consumed_at
+      )
+      VALUES (
+        $1,
+        $2,
+        NOW() + INTERVAL '5 minutes',
+        NOW()
+      )
+      `,
+      [user.id, hashValue(challengeToken)],
+    );
+
+    const response = await request(app)
+      .post("/auth/mfa/verify")
+      .send({
+        challengeToken,
+        code: authenticator.generate(secret),
+      });
+
+    expect(response.status).toBe(401);
+  });
+
+  test("expired challenge is rejected", async () => {
+    const challengeToken = crypto
+      .randomBytes(32)
+      .toString("base64url");
+
+    await testDb.query(
+      `
+      INSERT INTO auth_mfa_challenges (
+        user_id,
+        challenge_hash,
+        expires_at
+      )
+      VALUES ($1, $2, NOW() - INTERVAL '1 minute')
+      `,
+      [user.id, hashValue(challengeToken)],
+    );
+
+    const response = await request(app)
+      .post("/auth/mfa/verify")
+      .send({
+        challengeToken,
+        code: authenticator.generate(secret),
+      });
+
+    expect(response.status).toBe(401);
+  });
+
+  test("recovery code works exactly once", async () => {
+    const challengeToken = crypto
+      .randomBytes(32)
+      .toString("base64url");
+
+    const recoveryCode = "ABCD-EFGH-IJKL";
+
+    await testDb.query(
+      `
+      INSERT INTO auth_mfa_challenges (
+        user_id,
+        challenge_hash,
+        expires_at
+      )
+      VALUES ($1, $2, NOW() + INTERVAL '5 minutes')
+      `,
+      [user.id, hashValue(challengeToken)],
+    );
+
+    await testDb.query(
+      `
+      INSERT INTO user_mfa_recovery_codes (
+        user_id,
+        code_hash
+      )
+      VALUES ($1, $2)
+      `,
+      [user.id, hashRecoveryCode(recoveryCode)],
+    );
+
+    const first = await request(app)
+      .post("/auth/mfa/verify")
+      .send({
+        challengeToken,
+        code: recoveryCode,
+      });
+
+    expect(first.status).toBe(200);
+
+    const secondChallengeToken = crypto
+      .randomBytes(32)
+      .toString("base64url");
+
+    await testDb.query(
+      `
+      INSERT INTO auth_mfa_challenges (
+        user_id,
+        challenge_hash,
+        expires_at
+      )
+      VALUES ($1, $2, NOW() + INTERVAL '5 minutes')
+      `,
+      [user.id, hashValue(secondChallengeToken)],
+    );
+
+    const second = await request(app)
+      .post("/auth/mfa/verify")
+      .send({
+        challengeToken: secondChallengeToken,
+        code: recoveryCode,
+      });
+
+    expect(second.status).toBe(401);
+  });
+});
+
+================================================================================
+PACKAGE.JSON TEST CONFIGURATION
+================================================================================
+
+Add:
+
+{
+  "scripts": {
+    "test:mfa": "NODE_ENV=test jest test/mfa.integration.test.js --runInBand",
+    "mfa:cleanup": "node src/jobs/mfa-challenge-cleanup.js"
+  },
+  "devDependencies": {
+    "jest": "^30.0.0",
+    "supertest": "^7.0.0"
+  }
+}
+
+Create jest.config.js:
+
+module.exports = {
+  testEnvironment: "node",
+  clearMocks: true,
+  restoreMocks: true,
+  testTimeout: 30000,
+};
+
+================================================================================
+CRON / SCHEDULED CLEANUP
+================================================================================
+
+Run hourly:
+
+0 * * * * cd /path/to/apps/api && npm run mfa:cleanup
+
+For container deployments, use your scheduler or worker service rather than
+running cron inside the API process.
+
+================================================================================
+MOBILE MFA STATUS TYPE
+================================================================================
+
+export type MfaStatus = {
+  enabled: boolean;
+  method: "TOTP";
+  enrolledAt: string | null;
+  lastVerifiedAt: string | null;
+  remainingRecoveryCodes: number;
+};
+
+Do not expose:
+- TOTP secret
+- encrypted secret
+- recovery code hashes
+- challenge hashes
+- encryption key version
+
+================================================================================
+MOBILE ERROR HANDLING
+================================================================================
+
+For a failed valid-format TOTP after several attempts:
+
+"Verification failed. Confirm that your phone's date and time are set
+automatically, then try again."
+
+Do not reveal whether:
+- the account exists
+- the secret is wrong
+- the challenge belongs to another user
+
+================================================================================
+DEPLOYMENT CHECKLIST
+================================================================================
+
+[ ] Create a dedicated test PostgreSQL database.
+[ ] Set TEST_DATABASE_URL.
+[ ] Apply 20260801_mfa_hardening.sql.
+[ ] Configure MFA_ENCRYPTION_KEY_V1.
+[ ] Configure MFA_ACTIVE_KEY_VERSION=1.
+[ ] Configure MFA_CHALLENGE_TTL_SECONDS=300.
+[ ] Configure MFA_MAX_ATTEMPTS=5.
+[ ] Configure STEP_UP_MAX_AGE_SECONDS=300.
+[ ] Run npm run test:mfa.
+[ ] Confirm expired challenge rejection.
+[ ] Confirm consumed challenge rejection.
+[ ] Confirm concurrent replay is blocked.
+[ ] Confirm recovery code works once.
+[ ] Confirm password reset preserves MFA.
+[ ] Confirm all sessions are revoked after password reset.
+[ ] Confirm status endpoint exposes safe fields only.
+[ ] Confirm audit events appear in the dashboard.
+[ ] Configure hourly challenge cleanup.
+[ ] Run Expo device test against live PostgreSQL.
+[ ] Verify login never issues tokens before MFA completion.
+[ ] Remove lazy production schema creation after migration deployment.
+
+================================================================================
+FINAL ARCHITECTURE
+================================================================================
+
+Password verification
+    ↓
+MFA enabled?
+    ├── No
+    │    ↓
+    │  Issue session
+    │
+    └── Yes
+         ↓
+       Invalidate previous active challenge
+         ↓
+       Create short-lived challenge
+         ↓
+       Return challenge only
+         ↓
+       Lock challenge row during verification
+         ↓
+       Verify TOTP or atomically consume recovery code
+         ↓
+       Atomically consume challenge
+         ↓
+       Issue session
+         ↓
+       Check onboarding status
+         ↓
+       Onboarding or Dashboard
+
+This pack turns the working MFA implementation into a migration-controlled,
+replay-resistant, testable, and production-oriented authentication subsystem.
+================================================================================

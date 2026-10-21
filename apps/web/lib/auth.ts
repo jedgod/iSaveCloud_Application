@@ -16,8 +16,9 @@ export type AuthUser = {
 };
 
 export type AuthSession = {
-  accessToken: string;
+  accessToken?: string;
   refreshToken?: string;
+  sessionId?: string;
   user?: AuthUser;
 };
 
@@ -32,9 +33,8 @@ type RegisterResponse = LoginResponse;
 
 type StorageTarget = 'local' | 'session';
 
-const ACCESS_KEY = 'isavecloud.accessToken';
-const REFRESH_KEY = 'isavecloud.refreshToken';
 const USER_KEY = 'isavecloud.user';
+const SESSION_META_KEY = 'isavecloud.sessionMeta';
 
 function isBrowser(): boolean {
   return typeof window !== 'undefined';
@@ -43,16 +43,13 @@ function isBrowser(): boolean {
 function normalizeSession(
   payload: LoginResponse | RegisterResponse,
 ): AuthSession {
-  const accessToken = payload.accessToken || payload.token;
-  if (!accessToken) {
-    throw new Error(
-      'Authentication succeeded but no access token was returned',
-    );
-  }
-
   return {
-    accessToken,
+    accessToken: payload.accessToken || payload.token,
     refreshToken: payload.refreshToken,
+    sessionId:
+      typeof (payload as {sessionId?: unknown}).sessionId === 'string'
+        ? (payload as {sessionId?: string}).sessionId
+        : undefined,
     user: payload.user,
   };
 }
@@ -103,29 +100,43 @@ export const sessionStore = {
     const activeStorage = target === 'local' ? localStorage : sessionStorage;
     const inactiveStorage = target === 'local' ? sessionStorage : localStorage;
 
-    inactiveStorage.removeItem(ACCESS_KEY);
-    inactiveStorage.removeItem(REFRESH_KEY);
     inactiveStorage.removeItem(USER_KEY);
+    inactiveStorage.removeItem(SESSION_META_KEY);
 
-    activeStorage.setItem(ACCESS_KEY, session.accessToken);
-    activeStorage.setItem('isavecloud_token', session.accessToken);
-    if (session.refreshToken) {
-      activeStorage.setItem(REFRESH_KEY, session.refreshToken);
-    }
     if (session.user) {
       activeStorage.setItem(USER_KEY, JSON.stringify(session.user));
+    }
+    if (session.sessionId) {
+      activeStorage.setItem(
+        SESSION_META_KEY,
+        JSON.stringify({sessionId: session.sessionId}),
+      );
     }
   },
 
   getAccessToken(): string | null {
+    // Access tokens are kept in httpOnly cookies only.
+    return null;
+  },
+
+  getSessionId(): string | null {
     if (!isBrowser()) {
       return null;
     }
-    return (
-      localStorage.getItem(ACCESS_KEY) ||
-      sessionStorage.getItem(ACCESS_KEY) ||
-      null
-    );
+
+    const raw =
+      localStorage.getItem(SESSION_META_KEY) ||
+      sessionStorage.getItem(SESSION_META_KEY);
+    if (!raw) {
+      return null;
+    }
+
+    try {
+      const parsed = JSON.parse(raw) as {sessionId?: string};
+      return parsed.sessionId || null;
+    } catch {
+      return null;
+    }
   },
 
   getUser(): AuthUser | null {
@@ -155,12 +166,9 @@ export const sessionStore = {
       credentials: 'same-origin',
       keepalive: true,
     });
-    localStorage.removeItem(ACCESS_KEY);
-    localStorage.removeItem('isavecloud_token');
-    localStorage.removeItem(REFRESH_KEY);
     localStorage.removeItem(USER_KEY);
-    sessionStorage.removeItem(ACCESS_KEY);
-    sessionStorage.removeItem(REFRESH_KEY);
+    localStorage.removeItem(SESSION_META_KEY);
     sessionStorage.removeItem(USER_KEY);
+    sessionStorage.removeItem(SESSION_META_KEY);
   },
 };

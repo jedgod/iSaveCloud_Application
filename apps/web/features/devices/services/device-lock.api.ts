@@ -1,6 +1,7 @@
 import {deviceRequest} from './device-api-client';
 
 export type LockDevicePayload = {
+  currentDeviceId?: string;
   requirePin?: boolean;
   disableBiometricBypass?: boolean;
   recoveryMessage?: string;

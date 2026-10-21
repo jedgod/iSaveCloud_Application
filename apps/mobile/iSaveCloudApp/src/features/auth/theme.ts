@@ -1,0 +1,16 @@
+export const authColors = {
+  background: '#031329',
+  backgroundDeep: '#020B18',
+  surfaceDark: '#10213C',
+  primary: '#2166F3',
+  primaryBright: '#2F79FF',
+  cyan: '#41C7FF',
+  success: '#18C96E',
+  white: '#FFFFFF',
+  textPrimary: '#17355E',
+  textSecondary: '#687792',
+  textOnDark: '#F7FAFF',
+  textOnDarkMuted: '#B8C5DA',
+  border: '#D8E1EF',
+  danger: '#DF4B4B',
+} as const;

@@ -1,0 +1,2534 @@
+================================================================================
+iSaveCloud Mobile — Onboarding + First Device Registration Pack
+NEXT MODULE AFTER AUTHENTICATION
+Target stack: Expo + React Native + Expo Router + TypeScript
+Backend: Node/NestJS/Express + PostgreSQL
+================================================================================
+
+THIS PACK ADDS
+--------------
+1. Recovery PIN creation
+2. Biometric enrollment
+3. One-time recovery secret display
+4. Current-device auto-detection
+5. Device ownership confirmation
+6. First-device registration API wiring
+7. Unique iSaveCloud Device ID handling
+8. Trusted-device designation
+9. Location permission onboarding
+10. Notification permission onboarding
+11. Secure onboarding progress persistence
+12. Dashboard handoff after successful setup
+
+INSTALL
+-------
+npx expo install expo-local-authentication expo-device expo-application
+npx expo install expo-location expo-notifications expo-secure-store
+npx expo install expo-clipboard expo-linear-gradient @expo/vector-icons
+npm install react-hook-form zod @hookform/resolvers
+
+RECOMMENDED STRUCTURE
+---------------------
+app/
+├── (onboarding)/
+│   ├── _layout.tsx
+│   ├── index.tsx
+│   ├── recovery-pin.tsx
+│   ├── biometrics.tsx
+│   ├── recovery-secret.tsx
+│   ├── detect-device.tsx
+│   ├── confirm-device.tsx
+│   ├── permissions.tsx
+│   └── complete.tsx
+└── (tabs)/
+    └── dashboard.tsx
+
+src/
+├── onboarding/
+│   ├── OnboardingProvider.tsx
+│   ├── onboarding.types.ts
+│   └── useOnboarding.ts
+├── services/
+│   ├── onboarding.service.ts
+│   ├── permissions.service.ts
+│   ├── biometric.service.ts
+│   └── device-registration.service.ts
+├── components/
+│   └── onboarding/
+│       ├── OnboardingShell.tsx
+│       ├── StepProgress.tsx
+│       ├── SecurePinInput.tsx
+│       ├── DeviceSummaryCard.tsx
+│       └── PermissionCard.tsx
+└── validation/
+    └── onboarding.schemas.ts
+
+===============================================================================
+FILE: src/onboarding/onboarding.types.ts
+===============================================================================
+
+export type DetectedDevice = {
+  platform: "ios" | "android" | "web" | string;
+  deviceName: string;
+  manufacturer: string | null;
+  brand: string | null;
+  modelName: string | null;
+  modelId: string | null;
+  osName: string | null;
+  osVersion: string | null;
+  appVersion: string | null;
+  installationId: string | null;
+  isPhysicalDevice: boolean;
+};
+
+export type RegisteredDevice = {
+  id: string;
+  uniqueDeviceId: string;
+  displayName: string;
+  trusted: boolean;
+  status: "ACTIVE" | "PENDING" | "SUSPENDED";
+};
+
+export type OnboardingState = {
+  recoveryPinCreated: boolean;
+  biometricsEnabled: boolean;
+  recoverySecretViewed: boolean;
+  deviceDetected: boolean;
+  deviceRegistered: boolean;
+  locationPermissionCompleted: boolean;
+  notificationPermissionCompleted: boolean;
+  recoverySecret?: string;
+  detectedDevice?: DetectedDevice;
+  registeredDevice?: RegisteredDevice;
+};
+
+===============================================================================
+FILE: src/validation/onboarding.schemas.ts
+===============================================================================
+
+import { z } from "zod";
+
+export const recoveryPinSchema = z
+  .object({
+    pin: z
+      .string()
+      .regex(/^\d{6}$/, "Enter a 6-digit recovery PIN.")
+      .refine(
+        (value) => !/^(\d)\1{5}$/.test(value),
+        "Avoid repeating the same digit.",
+      )
+      .refine(
+        (value) =>
+          ![
+            "123456",
+            "654321",
+            "111111",
+            "000000",
+            "121212",
+          ].includes(value),
+        "Choose a less predictable PIN.",
+      ),
+    confirmPin: z.string(),
+  })
+  .refine((data) => data.pin === data.confirmPin, {
+    path: ["confirmPin"],
+    message: "Recovery PINs do not match.",
+  });
+
+export const confirmDeviceSchema = z.object({
+  displayName: z
+    .string()
+    .trim()
+    .min(2, "Enter a device name.")
+    .max(60, "Device name is too long."),
+  ownershipConfirmed: z.literal(true, {
+    errorMap: () => ({
+      message: "Confirm that you own or are authorized to register this device.",
+    }),
+  }),
+  trustedDevice: z.boolean(),
+});
+
+===============================================================================
+FILE: src/services/biometric.service.ts
+===============================================================================
+
+import * as LocalAuthentication from "expo-local-authentication";
+
+export type BiometricAvailability = {
+  available: boolean;
+  enrolled: boolean;
+  supportedTypes: LocalAuthentication.AuthenticationType[];
+};
+
+export async function getBiometricAvailability():
+Promise<BiometricAvailability> {
+  const [hardware, enrolled, supportedTypes] = await Promise.all([
+    LocalAuthentication.hasHardwareAsync(),
+    LocalAuthentication.isEnrolledAsync(),
+    LocalAuthentication.supportedAuthenticationTypesAsync(),
+  ]);
+
+  return {
+    available: hardware,
+    enrolled,
+    supportedTypes,
+  };
+}
+
+export async function authenticateForEnrollment(): Promise<boolean> {
+  const result = await LocalAuthentication.authenticateAsync({
+    promptMessage: "Confirm your identity",
+    cancelLabel: "Cancel",
+    fallbackLabel: "Use device passcode",
+    disableDeviceFallback: false,
+  });
+
+  return result.success;
+}
+
+===============================================================================
+FILE: src/services/permissions.service.ts
+===============================================================================
+
+import * as Location from "expo-location";
+import * as Notifications from "expo-notifications";
+import { Platform } from "react-native";
+
+export type PermissionResult = {
+  granted: boolean;
+  canAskAgain: boolean;
+  status: string;
+};
+
+export async function requestLocationPermission():
+Promise<PermissionResult> {
+  const result = await Location.requestForegroundPermissionsAsync();
+
+  return {
+    granted: result.granted,
+    canAskAgain: result.canAskAgain,
+    status: result.status,
+  };
+}
+
+export async function requestNotificationPermission():
+Promise<PermissionResult> {
+  const current = await Notifications.getPermissionsAsync();
+
+  if (current.granted) {
+    return {
+      granted: true,
+      canAskAgain: current.canAskAgain,
+      status: current.status,
+    };
+  }
+
+  const requested = await Notifications.requestPermissionsAsync({
+    ios: {
+      allowAlert: true,
+      allowBadge: true,
+      allowSound: true,
+    },
+  });
+
+  if (
+    Platform.OS === "android" &&
+    Platform.Version >= 33 &&
+    !requested.granted
+  ) {
+    return {
+      granted: false,
+      canAskAgain: requested.canAskAgain,
+      status: requested.status,
+    };
+  }
+
+  return {
+    granted: requested.granted,
+    canAskAgain: requested.canAskAgain,
+    status: requested.status,
+  };
+}
+
+===============================================================================
+FILE: src/services/device-registration.service.ts
+===============================================================================
+
+import * as Application from "expo-application";
+import * as Device from "expo-device";
+import { Platform } from "react-native";
+import type {
+  DetectedDevice,
+  RegisteredDevice,
+} from "../onboarding/onboarding.types";
+import { apiRequest } from "./api.client";
+
+async function resolveInstallationId(): Promise<string | null> {
+  try {
+    if (Platform.OS === "android") {
+      return Application.getAndroidId();
+    }
+
+    return Application.applicationId ?? null;
+  } catch {
+    return Application.applicationId ?? null;
+  }
+}
+
+export async function detectCurrentDevice():
+Promise<DetectedDevice> {
+  return {
+    platform: Platform.OS,
+    deviceName: Device.deviceName ?? "My Device",
+    manufacturer: Device.manufacturer ?? null,
+    brand: Device.brand ?? null,
+    modelName: Device.modelName ?? null,
+    modelId: Device.modelId ?? null,
+    osName: Device.osName ?? Platform.OS,
+    osVersion: Device.osVersion ?? null,
+    appVersion: Application.nativeApplicationVersion ?? null,
+    installationId: await resolveInstallationId(),
+    isPhysicalDevice: Device.isDevice,
+  };
+}
+
+export async function registerFirstDevice(input: {
+  detectedDevice: DetectedDevice;
+  displayName: string;
+  ownershipConfirmed: boolean;
+  trustedDevice: boolean;
+}): Promise<RegisteredDevice> {
+  return apiRequest<RegisteredDevice>(
+    "/api/v1/devices/register-first-device",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        displayName: input.displayName.trim(),
+        ownershipConfirmed: input.ownershipConfirmed,
+        trustedDevice: input.trustedDevice,
+        device: input.detectedDevice,
+      }),
+    },
+  );
+}
+
+===============================================================================
+FILE: src/services/onboarding.service.ts
+===============================================================================
+
+import * as SecureStore from "expo-secure-store";
+import { apiRequest } from "./api.client";
+
+const PROGRESS_KEY = "isavecloud.onboardingProgress";
+
+export type OnboardingProgress = {
+  step:
+    | "RECOVERY_PIN"
+    | "BIOMETRICS"
+    | "RECOVERY_SECRET"
+    | "DEVICE_DETECTION"
+    | "DEVICE_CONFIRMATION"
+    | "PERMISSIONS"
+    | "COMPLETE";
+};
+
+export async function createRecoveryPin(
+  pin: string,
+): Promise<void> {
+  await apiRequest("/api/v1/onboarding/recovery-pin", {
+    method: "POST",
+    body: JSON.stringify({ pin }),
+  });
+}
+
+export async function requestRecoverySecret(): Promise<{
+  recoverySecret: string;
+}> {
+  return apiRequest("/api/v1/onboarding/recovery-secret", {
+    method: "POST",
+  });
+}
+
+export async function markRecoverySecretViewed():
+Promise<void> {
+  await apiRequest("/api/v1/onboarding/recovery-secret/viewed", {
+    method: "POST",
+  });
+}
+
+export async function updateBiometricPreference(
+  enabled: boolean,
+): Promise<void> {
+  await apiRequest("/api/v1/onboarding/biometric-preference", {
+    method: "POST",
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export async function completeOnboarding(input: {
+  locationPermissionGranted: boolean;
+  notificationPermissionGranted: boolean;
+}): Promise<void> {
+  await apiRequest("/api/v1/onboarding/complete", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+
+  await SecureStore.deleteItemAsync(PROGRESS_KEY);
+}
+
+export async function saveOnboardingProgress(
+  progress: OnboardingProgress,
+): Promise<void> {
+  await SecureStore.setItemAsync(
+    PROGRESS_KEY,
+    JSON.stringify(progress),
+    {
+      keychainAccessible:
+        SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    },
+  );
+}
+
+export async function getOnboardingProgress():
+Promise<OnboardingProgress | null> {
+  const raw = await SecureStore.getItemAsync(PROGRESS_KEY);
+
+  if (!raw) return null;
+
+  try {
+    return JSON.parse(raw) as OnboardingProgress;
+  } catch {
+    await SecureStore.deleteItemAsync(PROGRESS_KEY);
+    return null;
+  }
+}
+
+===============================================================================
+FILE: src/onboarding/OnboardingProvider.tsx
+===============================================================================
+
+import React, {
+  createContext,
+  useMemo,
+  useState,
+  type PropsWithChildren,
+} from "react";
+import type {
+  DetectedDevice,
+  OnboardingState,
+  RegisteredDevice,
+} from "./onboarding.types";
+
+type ContextValue = OnboardingState & {
+  setRecoveryPinCreated: (value: boolean) => void;
+  setBiometricsEnabled: (value: boolean) => void;
+  setRecoverySecret: (value: string) => void;
+  setRecoverySecretViewed: (value: boolean) => void;
+  setDetectedDevice: (value: DetectedDevice) => void;
+  setRegisteredDevice: (value: RegisteredDevice) => void;
+  setLocationPermissionCompleted: (value: boolean) => void;
+  setNotificationPermissionCompleted: (value: boolean) => void;
+};
+
+const initialState: OnboardingState = {
+  recoveryPinCreated: false,
+  biometricsEnabled: false,
+  recoverySecretViewed: false,
+  deviceDetected: false,
+  deviceRegistered: false,
+  locationPermissionCompleted: false,
+  notificationPermissionCompleted: false,
+};
+
+export const OnboardingContext =
+  createContext<ContextValue | null>(null);
+
+export function OnboardingProvider({
+  children,
+}: PropsWithChildren) {
+  const [state, setState] =
+    useState<OnboardingState>(initialState);
+
+  const value = useMemo<ContextValue>(
+    () => ({
+      ...state,
+      setRecoveryPinCreated: (value) =>
+        setState((current) => ({
+          ...current,
+          recoveryPinCreated: value,
+        })),
+      setBiometricsEnabled: (value) =>
+        setState((current) => ({
+          ...current,
+          biometricsEnabled: value,
+        })),
+      setRecoverySecret: (value) =>
+        setState((current) => ({
+          ...current,
+          recoverySecret: value,
+        })),
+      setRecoverySecretViewed: (value) =>
+        setState((current) => ({
+          ...current,
+          recoverySecretViewed: value,
+        })),
+      setDetectedDevice: (value) =>
+        setState((current) => ({
+          ...current,
+          detectedDevice: value,
+          deviceDetected: true,
+        })),
+      setRegisteredDevice: (value) =>
+        setState((current) => ({
+          ...current,
+          registeredDevice: value,
+          deviceRegistered: true,
+        })),
+      setLocationPermissionCompleted: (value) =>
+        setState((current) => ({
+          ...current,
+          locationPermissionCompleted: value,
+        })),
+      setNotificationPermissionCompleted: (value) =>
+        setState((current) => ({
+          ...current,
+          notificationPermissionCompleted: value,
+        })),
+    }),
+    [state],
+  );
+
+  return (
+    <OnboardingContext.Provider value={value}>
+      {children}
+    </OnboardingContext.Provider>
+  );
+}
+
+===============================================================================
+FILE: src/onboarding/useOnboarding.ts
+===============================================================================
+
+import { useContext } from "react";
+import { OnboardingContext } from "./OnboardingProvider";
+
+export function useOnboarding() {
+  const context = useContext(OnboardingContext);
+
+  if (!context) {
+    throw new Error(
+      "useOnboarding must be used inside OnboardingProvider.",
+    );
+  }
+
+  return context;
+}
+
+===============================================================================
+FILE: src/components/onboarding/StepProgress.tsx
+===============================================================================
+
+import React from "react";
+import { StyleSheet, Text, View } from "react-native";
+
+type Props = {
+  current: number;
+  total: number;
+};
+
+export function StepProgress({ current, total }: Props) {
+  const progress = Math.min(1, Math.max(0, current / total));
+
+  return (
+    <View>
+      <View style={styles.row}>
+        <Text style={styles.label}>
+          Secure setup
+        </Text>
+        <Text style={styles.count}>
+          {current} of {total}
+        </Text>
+      </View>
+
+      <View style={styles.track}>
+        <View
+          style={[
+            styles.fill,
+            { width: `${progress * 100}%` },
+          ]}
+        />
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    marginBottom: 8,
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  label: {
+    color: "#BFCBE0",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  count: {
+    color: "#71B9FF",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  track: {
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: "rgba(255,255,255,0.12)",
+    overflow: "hidden",
+  },
+  fill: {
+    height: "100%",
+    borderRadius: 4,
+    backgroundColor: "#2E7BFF",
+  },
+});
+
+===============================================================================
+FILE: src/components/onboarding/OnboardingShell.tsx
+===============================================================================
+
+import React, { type PropsWithChildren } from "react";
+import {
+  KeyboardAvoidingView,
+  Platform,
+  SafeAreaView,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
+import { Ionicons } from "@expo/vector-icons";
+import { StepProgress } from "./StepProgress";
+
+type Props = PropsWithChildren<{
+  step: number;
+  totalSteps?: number;
+  title: string;
+  subtitle: string;
+  icon: React.ComponentProps<typeof Ionicons>["name"];
+}>;
+
+export function OnboardingShell({
+  step,
+  totalSteps = 7,
+  title,
+  subtitle,
+  icon,
+  children,
+}: Props) {
+  return (
+    <View style={styles.root}>
+      <StatusBar barStyle="light-content" />
+
+      <LinearGradient
+        colors={["#031A39", "#020B18", "#061832"]}
+        style={StyleSheet.absoluteFill}
+      />
+
+      <View pointerEvents="none" style={styles.decorTop} />
+      <View pointerEvents="none" style={styles.decorBottom} />
+
+      <SafeAreaView style={styles.safe}>
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <ScrollView
+            contentContainerStyle={styles.scroll}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <StepProgress
+              current={step}
+              total={totalSteps}
+            />
+
+            <View style={styles.heading}>
+              <LinearGradient
+                colors={["#2878FF", "#41C7FF"]}
+                style={styles.iconWrap}
+              >
+                <Ionicons name={icon} size={34} color="#FFFFFF" />
+              </LinearGradient>
+
+              <Text style={styles.title}>{title}</Text>
+              <Text style={styles.subtitle}>{subtitle}</Text>
+            </View>
+
+            <View style={styles.card}>{children}</View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: "#020B18",
+  },
+  safe: {
+    flex: 1,
+  },
+  flex: {
+    flex: 1,
+  },
+  scroll: {
+    flexGrow: 1,
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 32,
+  },
+  decorTop: {
+    position: "absolute",
+    top: -95,
+    right: -90,
+    width: 280,
+    height: 280,
+    borderRadius: 140,
+    backgroundColor: "rgba(34, 104, 225, 0.18)",
+  },
+  decorBottom: {
+    position: "absolute",
+    bottom: -120,
+    left: -100,
+    width: 280,
+    height: 280,
+    borderRadius: 140,
+    backgroundColor: "rgba(15, 151, 180, 0.12)",
+  },
+  heading: {
+    alignItems: "center",
+    marginTop: 32,
+    marginBottom: 24,
+  },
+  iconWrap: {
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  title: {
+    marginTop: 17,
+    color: "#FFFFFF",
+    fontSize: 28,
+    lineHeight: 34,
+    fontWeight: "900",
+    textAlign: "center",
+  },
+  subtitle: {
+    marginTop: 9,
+    maxWidth: 350,
+    color: "#B9C7DA",
+    fontSize: 15,
+    lineHeight: 22,
+    textAlign: "center",
+  },
+  card: {
+    padding: 22,
+    borderRadius: 30,
+    backgroundColor: "#FFFFFF",
+    shadowColor: "#000000",
+    shadowOpacity: 0.26,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 12,
+  },
+});
+
+===============================================================================
+FILE: src/components/onboarding/SecurePinInput.tsx
+===============================================================================
+
+import React, { useRef } from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+
+type Props = {
+  value: string;
+  onChange: (value: string) => void;
+  error?: string;
+  autoFocus?: boolean;
+};
+
+export function SecurePinInput({
+  value,
+  onChange,
+  error,
+  autoFocus = false,
+}: Props) {
+  const inputRef = useRef<TextInput>(null);
+
+  return (
+    <View>
+      <Pressable
+        onPress={() => inputRef.current?.focus()}
+        style={styles.row}
+      >
+        {Array.from({ length: 6 }).map((_, index) => (
+          <View
+            key={index}
+            style={[
+              styles.box,
+              value[index] && styles.boxActive,
+              error && styles.boxError,
+            ]}
+          >
+            <Text style={styles.dot}>
+              {value[index] ? "●" : ""}
+            </Text>
+          </View>
+        ))}
+      </Pressable>
+
+      <TextInput
+        ref={inputRef}
+        value={value}
+        onChangeText={(text) =>
+          onChange(text.replace(/\D/g, "").slice(0, 6))
+        }
+        keyboardType="number-pad"
+        secureTextEntry
+        maxLength={6}
+        style={styles.hidden}
+        autoFocus={autoFocus}
+      />
+
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  box: {
+    width: 42,
+    height: 54,
+    borderRadius: 14,
+    borderWidth: 1.4,
+    borderColor: "#D4DEEC",
+    backgroundColor: "#FAFCFF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  boxActive: {
+    borderColor: "#2878FF",
+    backgroundColor: "#EDF4FF",
+  },
+  boxError: {
+    borderColor: "#DF4B4B",
+  },
+  dot: {
+    color: "#17355E",
+    fontSize: 18,
+    fontWeight: "900",
+  },
+  hidden: {
+    position: "absolute",
+    width: 1,
+    height: 1,
+    opacity: 0,
+  },
+  error: {
+    marginTop: 8,
+    color: "#DF4B4B",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+});
+
+===============================================================================
+FILE: src/components/onboarding/DeviceSummaryCard.tsx
+===============================================================================
+
+import React from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import type { DetectedDevice } from "../../onboarding/onboarding.types";
+
+type Props = {
+  device: DetectedDevice;
+};
+
+export function DeviceSummaryCard({ device }: Props) {
+  return (
+    <View style={styles.card}>
+      <View style={styles.icon}>
+        <Ionicons
+          name="phone-portrait-outline"
+          size={31}
+          color="#FFFFFF"
+        />
+      </View>
+
+      <View style={styles.copy}>
+        <Text style={styles.name}>
+          {device.deviceName}
+        </Text>
+
+        <Text style={styles.meta}>
+          {[device.brand, device.modelName]
+            .filter(Boolean)
+            .join(" ") || "Detected mobile device"}
+        </Text>
+
+        <Text style={styles.meta}>
+          {[device.osName, device.osVersion]
+            .filter(Boolean)
+            .join(" ")}
+        </Text>
+
+        <View style={styles.statusRow}>
+          <View style={styles.statusDot} />
+          <Text style={styles.statusText}>
+            Device detected securely
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    padding: 18,
+    flexDirection: "row",
+    borderRadius: 22,
+    backgroundColor: "#F0F6FF",
+    borderWidth: 1,
+    borderColor: "#D8E5F7",
+  },
+  icon: {
+    width: 58,
+    height: 58,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#2878FF",
+  },
+  copy: {
+    flex: 1,
+    marginLeft: 15,
+  },
+  name: {
+    color: "#17355E",
+    fontSize: 17,
+    fontWeight: "900",
+  },
+  meta: {
+    marginTop: 4,
+    color: "#6B7B92",
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  statusRow: {
+    marginTop: 9,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    marginRight: 7,
+    borderRadius: 4,
+    backgroundColor: "#18C96E",
+  },
+  statusText: {
+    color: "#208B58",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+});
+
+===============================================================================
+FILE: src/components/onboarding/PermissionCard.tsx
+===============================================================================
+
+import React from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+
+type Props = {
+  icon: React.ComponentProps<typeof Ionicons>["name"];
+  title: string;
+  description: string;
+  granted: boolean;
+  loading?: boolean;
+  onPress: () => void;
+};
+
+export function PermissionCard({
+  icon,
+  title,
+  description,
+  granted,
+  loading,
+  onPress,
+}: Props) {
+  return (
+    <View style={styles.card}>
+      <View style={styles.iconWrap}>
+        <Ionicons name={icon} size={25} color="#2878FF" />
+      </View>
+
+      <View style={styles.copy}>
+        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.description}>{description}</Text>
+      </View>
+
+      <Pressable
+        onPress={onPress}
+        disabled={granted || loading}
+        style={[
+          styles.action,
+          granted && styles.actionGranted,
+        ]}
+      >
+        <Text
+          style={[
+            styles.actionText,
+            granted && styles.actionTextGranted,
+          ]}
+        >
+          {granted ? "Granted" : loading ? "..." : "Allow"}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    marginBottom: 14,
+    padding: 15,
+    flexDirection: "row",
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#DCE5F0",
+    borderRadius: 20,
+    backgroundColor: "#FBFCFE",
+  },
+  iconWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#EAF2FF",
+  },
+  copy: {
+    flex: 1,
+    marginHorizontal: 12,
+  },
+  title: {
+    color: "#17355E",
+    fontSize: 15,
+    fontWeight: "900",
+  },
+  description: {
+    marginTop: 4,
+    color: "#728198",
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  action: {
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: "#2878FF",
+  },
+  actionGranted: {
+    backgroundColor: "#E7F8EF",
+  },
+  actionText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  actionTextGranted: {
+    color: "#188B55",
+  },
+});
+
+===============================================================================
+FILE: app/(onboarding)/_layout.tsx
+===============================================================================
+
+import { Stack } from "expo-router";
+import { OnboardingProvider } from "../../src/onboarding/OnboardingProvider";
+
+export default function OnboardingLayout() {
+  return (
+    <OnboardingProvider>
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          gestureEnabled: false,
+          animation: "slide_from_right",
+        }}
+      />
+    </OnboardingProvider>
+  );
+}
+
+===============================================================================
+FILE: app/(onboarding)/index.tsx
+===============================================================================
+
+import { Redirect } from "expo-router";
+
+export default function OnboardingIndex() {
+  return <Redirect href="/(onboarding)/recovery-pin" />;
+}
+
+===============================================================================
+FILE: app/(onboarding)/recovery-pin.tsx
+===============================================================================
+
+import React from "react";
+import { Alert, StyleSheet, Text } from "react-native";
+import { router } from "expo-router";
+import { Controller, useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+
+import { OnboardingShell } from "../../src/components/onboarding/OnboardingShell";
+import { SecurePinInput } from "../../src/components/onboarding/SecurePinInput";
+import { PrimaryAuthButton } from "../../src/components/auth/PrimaryAuthButton";
+import { recoveryPinSchema } from "../../src/validation/onboarding.schemas";
+import {
+  createRecoveryPin,
+  saveOnboardingProgress,
+} from "../../src/services/onboarding.service";
+import { useOnboarding } from "../../src/onboarding/useOnboarding";
+
+type FormValues = z.infer<typeof recoveryPinSchema>;
+
+export default function RecoveryPinScreen() {
+  const { setRecoveryPinCreated } = useOnboarding();
+
+  const {
+    control,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<FormValues>({
+    resolver: zodResolver(recoveryPinSchema),
+    defaultValues: {
+      pin: "",
+      confirmPin: "",
+    },
+  });
+
+  async function onSubmit(values: FormValues) {
+    try {
+      await createRecoveryPin(values.pin);
+      setRecoveryPinCreated(true);
+
+      await saveOnboardingProgress({
+        step: "BIOMETRICS",
+      });
+
+      router.push("/(onboarding)/biometrics");
+    } catch (error) {
+      Alert.alert(
+        "Unable to save PIN",
+        error instanceof Error
+          ? error.message
+          : "Please try again.",
+      );
+    }
+  }
+
+  return (
+    <OnboardingShell
+      step={1}
+      title="Create your recovery PIN"
+      subtitle="This PIN protects sensitive recovery actions. It is different from your account password."
+      icon="keypad-outline"
+    >
+      <Text style={styles.label}>6-Digit Recovery PIN</Text>
+
+      <Controller
+        control={control}
+        name="pin"
+        render={({ field: { value, onChange } }) => (
+          <SecurePinInput
+            value={value}
+            onChange={onChange}
+            error={errors.pin?.message}
+            autoFocus
+          />
+        )}
+      />
+
+      <Text style={[styles.label, styles.confirmLabel]}>
+        Confirm Recovery PIN
+      </Text>
+
+      <Controller
+        control={control}
+        name="confirmPin"
+        render={({ field: { value, onChange } }) => (
+          <SecurePinInput
+            value={value}
+            onChange={onChange}
+            error={errors.confirmPin?.message}
+          />
+        )}
+      />
+
+      <Text style={styles.note}>
+        iSaveCloud never stores this PIN in plain text.
+      </Text>
+
+      <PrimaryAuthButton
+        title="Save Recovery PIN"
+        icon="shield-checkmark-outline"
+        loading={isSubmitting}
+        onPress={handleSubmit(onSubmit)}
+      />
+    </OnboardingShell>
+  );
+}
+
+const styles = StyleSheet.create({
+  label: {
+    marginBottom: 11,
+    color: "#17355E",
+    fontSize: 14,
+    fontWeight: "900",
+  },
+  confirmLabel: {
+    marginTop: 25,
+  },
+  note: {
+    marginTop: 18,
+    marginBottom: 14,
+    color: "#718097",
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: "center",
+  },
+});
+
+===============================================================================
+FILE: app/(onboarding)/biometrics.tsx
+===============================================================================
+
+import React, { useEffect, useState } from "react";
+import {
+  Alert,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { router } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+
+import { OnboardingShell } from "../../src/components/onboarding/OnboardingShell";
+import { PrimaryAuthButton } from "../../src/components/auth/PrimaryAuthButton";
+import {
+  authenticateForEnrollment,
+  getBiometricAvailability,
+} from "../../src/services/biometric.service";
+import {
+  saveOnboardingProgress,
+  updateBiometricPreference,
+} from "../../src/services/onboarding.service";
+import { useOnboarding } from "../../src/onboarding/useOnboarding";
+
+export default function BiometricsScreen() {
+  const { setBiometricsEnabled } = useOnboarding();
+  const [available, setAvailable] = useState(false);
+  const [enrolled, setEnrolled] = useState(false);
+  const [enabled, setEnabled] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    void (async () => {
+      const result = await getBiometricAvailability();
+      setAvailable(result.available);
+      setEnrolled(result.enrolled);
+      setLoading(false);
+    })();
+  }, []);
+
+  async function enableBiometrics() {
+    if (!available || !enrolled) {
+      Alert.alert(
+        "Biometrics unavailable",
+        "Set up Face ID, Touch ID, fingerprint, or device biometrics in your phone settings first.",
+      );
+      return;
+    }
+
+    const success = await authenticateForEnrollment();
+
+    if (!success) return;
+
+    await updateBiometricPreference(true);
+    setEnabled(true);
+    setBiometricsEnabled(true);
+  }
+
+  async function continueSetup() {
+    if (!enabled) {
+      await updateBiometricPreference(false);
+      setBiometricsEnabled(false);
+    }
+
+    await saveOnboardingProgress({
+      step: "RECOVERY_SECRET",
+    });
+
+    router.push("/(onboarding)/recovery-secret");
+  }
+
+  return (
+    <OnboardingShell
+      step={2}
+      title="Enable biometric protection"
+      subtitle="Use your device biometrics before viewing recovery codes, ownership proof, or sensitive device controls."
+      icon="finger-print-outline"
+    >
+      <View style={styles.hero}>
+        <View style={styles.biometricIcon}>
+          <Ionicons
+            name="finger-print-outline"
+            size={64}
+            color="#2878FF"
+          />
+        </View>
+
+        <Text style={styles.statusTitle}>
+          {enabled
+            ? "Biometric protection enabled"
+            : loading
+            ? "Checking your device"
+            : available && enrolled
+            ? "Biometrics are ready"
+            : "Biometrics are not configured"}
+        </Text>
+
+        <Text style={styles.statusText}>
+          Biometric authentication stays on your device and is
+          verified by the operating system.
+        </Text>
+      </View>
+
+      {!enabled ? (
+        <PrimaryAuthButton
+          title="Enable Biometrics"
+          icon="finger-print-outline"
+          loading={loading}
+          onPress={enableBiometrics}
+        />
+      ) : null}
+
+      <Pressable
+        onPress={continueSetup}
+        style={styles.continueLink}
+      >
+        <Text style={styles.continueText}>
+          {enabled ? "Continue" : "Skip for now"}
+        </Text>
+      </Pressable>
+    </OnboardingShell>
+  );
+}
+
+const styles = StyleSheet.create({
+  hero: {
+    alignItems: "center",
+    paddingVertical: 8,
+  },
+  biometricIcon: {
+    width: 118,
+    height: 118,
+    borderRadius: 59,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#EAF2FF",
+  },
+  statusTitle: {
+    marginTop: 20,
+    color: "#17355E",
+    fontSize: 19,
+    fontWeight: "900",
+    textAlign: "center",
+  },
+  statusText: {
+    marginTop: 9,
+    marginBottom: 24,
+    color: "#6F7F96",
+    fontSize: 13,
+    lineHeight: 20,
+    textAlign: "center",
+  },
+  continueLink: {
+    marginTop: 20,
+    alignItems: "center",
+  },
+  continueText: {
+    color: "#1760E8",
+    fontSize: 14,
+    fontWeight: "800",
+  },
+});
+
+===============================================================================
+FILE: app/(onboarding)/recovery-secret.tsx
+===============================================================================
+
+import React, { useEffect, useState } from "react";
+import {
+  Alert,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { router } from "expo-router";
+import * as Clipboard from "expo-clipboard";
+import { Ionicons } from "@expo/vector-icons";
+
+import { OnboardingShell } from "../../src/components/onboarding/OnboardingShell";
+import { PrimaryAuthButton } from "../../src/components/auth/PrimaryAuthButton";
+import {
+  markRecoverySecretViewed,
+  requestRecoverySecret,
+  saveOnboardingProgress,
+} from "../../src/services/onboarding.service";
+import { useOnboarding } from "../../src/onboarding/useOnboarding";
+
+export default function RecoverySecretScreen() {
+  const {
+    recoverySecret,
+    setRecoverySecret,
+    setRecoverySecretViewed,
+  } = useOnboarding();
+
+  const [loading, setLoading] = useState(!recoverySecret);
+  const [acknowledged, setAcknowledged] = useState(false);
+
+  useEffect(() => {
+    if (recoverySecret) return;
+
+    void (async () => {
+      try {
+        const result = await requestRecoverySecret();
+        setRecoverySecret(result.recoverySecret);
+      } catch (error) {
+        Alert.alert(
+          "Unable to generate recovery secret",
+          error instanceof Error
+            ? error.message
+            : "Please try again.",
+        );
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [recoverySecret, setRecoverySecret]);
+
+  async function copySecret() {
+    if (!recoverySecret) return;
+
+    await Clipboard.setStringAsync(recoverySecret);
+    Alert.alert(
+      "Copied",
+      "Store it in a secure password manager or offline location.",
+    );
+  }
+
+  async function continueSetup() {
+    if (!acknowledged || !recoverySecret) return;
+
+    await markRecoverySecretViewed();
+    setRecoverySecretViewed(true);
+
+    await saveOnboardingProgress({
+      step: "DEVICE_DETECTION",
+    });
+
+    router.push("/(onboarding)/detect-device");
+  }
+
+  return (
+    <OnboardingShell
+      step={3}
+      title="Save your recovery secret"
+      subtitle="This one-time secret can help restore access when normal recovery methods are unavailable."
+      icon="key-outline"
+    >
+      <View style={styles.warning}>
+        <Ionicons
+          name="alert-circle-outline"
+          size={22}
+          color="#B26A00"
+        />
+        <Text style={styles.warningText}>
+          This secret is displayed only once. iSaveCloud support
+          cannot reveal it later.
+        </Text>
+      </View>
+
+      <View style={styles.secretBox}>
+        <Text style={styles.secretLabel}>
+          ONE-TIME RECOVERY SECRET
+        </Text>
+
+        <Text selectable style={styles.secret}>
+          {loading
+            ? "Generating..."
+            : recoverySecret ?? "Unavailable"}
+        </Text>
+
+        <Pressable
+          onPress={copySecret}
+          disabled={!recoverySecret}
+          style={styles.copyButton}
+        >
+          <Ionicons
+            name="copy-outline"
+            size={18}
+            color="#1760E8"
+          />
+          <Text style={styles.copyText}>Copy securely</Text>
+        </Pressable>
+      </View>
+
+      <Pressable
+        onPress={() => setAcknowledged((current) => !current)}
+        style={styles.ackRow}
+      >
+        <View
+          style={[
+            styles.checkbox,
+            acknowledged && styles.checkboxActive,
+          ]}
+        >
+          {acknowledged ? (
+            <Ionicons
+              name="checkmark"
+              size={17}
+              color="#FFFFFF"
+            />
+          ) : null}
+        </View>
+
+        <Text style={styles.ackText}>
+          I saved this recovery secret in a secure location.
+        </Text>
+      </Pressable>
+
+      <PrimaryAuthButton
+        title="Continue"
+        icon="arrow-forward"
+        loading={loading}
+        disabled={!acknowledged || !recoverySecret}
+        onPress={continueSetup}
+      />
+    </OnboardingShell>
+  );
+}
+
+const styles = StyleSheet.create({
+  warning: {
+    padding: 14,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    borderRadius: 16,
+    backgroundColor: "#FFF5E6",
+    borderWidth: 1,
+    borderColor: "#F3D5A5",
+  },
+  warningText: {
+    flex: 1,
+    marginLeft: 10,
+    color: "#8A5A13",
+    fontSize: 12,
+    lineHeight: 18,
+    fontWeight: "600",
+  },
+  secretBox: {
+    marginTop: 20,
+    padding: 20,
+    borderRadius: 20,
+    backgroundColor: "#F0F6FF",
+    borderWidth: 1,
+    borderColor: "#D6E4F8",
+    alignItems: "center",
+  },
+  secretLabel: {
+    color: "#6C7C93",
+    fontSize: 11,
+    letterSpacing: 1.1,
+    fontWeight: "900",
+  },
+  secret: {
+    marginTop: 14,
+    color: "#17355E",
+    fontSize: 19,
+    lineHeight: 28,
+    letterSpacing: 1.5,
+    fontWeight: "900",
+    textAlign: "center",
+  },
+  copyButton: {
+    marginTop: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  copyText: {
+    color: "#1760E8",
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  ackRow: {
+    marginVertical: 22,
+    flexDirection: "row",
+    alignItems: "flex-start",
+  },
+  checkbox: {
+    width: 23,
+    height: 23,
+    marginRight: 11,
+    borderRadius: 7,
+    borderWidth: 1.5,
+    borderColor: "#BCC8D8",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  checkboxActive: {
+    borderColor: "#2878FF",
+    backgroundColor: "#2878FF",
+  },
+  ackText: {
+    flex: 1,
+    color: "#64748B",
+    fontSize: 13,
+    lineHeight: 19,
+  },
+});
+
+===============================================================================
+FILE: app/(onboarding)/detect-device.tsx
+===============================================================================
+
+import React, { useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { router } from "expo-router";
+
+import { OnboardingShell } from "../../src/components/onboarding/OnboardingShell";
+import { DeviceSummaryCard } from "../../src/components/onboarding/DeviceSummaryCard";
+import { PrimaryAuthButton } from "../../src/components/auth/PrimaryAuthButton";
+import { detectCurrentDevice } from "../../src/services/device-registration.service";
+import { saveOnboardingProgress } from "../../src/services/onboarding.service";
+import { useOnboarding } from "../../src/onboarding/useOnboarding";
+
+export default function DetectDeviceScreen() {
+  const {
+    detectedDevice,
+    setDetectedDevice,
+  } = useOnboarding();
+
+  const [loading, setLoading] = useState(!detectedDevice);
+
+  async function detect() {
+    setLoading(true);
+
+    try {
+      const device = await detectCurrentDevice();
+      setDetectedDevice(device);
+    } catch (error) {
+      Alert.alert(
+        "Device detection failed",
+        error instanceof Error
+          ? error.message
+          : "Please try again.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!detectedDevice) {
+      void detect();
+    }
+  }, []);
+
+  async function continueSetup() {
+    if (!detectedDevice) return;
+
+    await saveOnboardingProgress({
+      step: "DEVICE_CONFIRMATION",
+    });
+
+    router.push("/(onboarding)/confirm-device");
+  }
+
+  return (
+    <OnboardingShell
+      step={4}
+      title="Detect this device"
+      subtitle="iSaveCloud reads safe device details to prepare ownership registration. It does not read personal files or messages."
+      icon="scan-circle-outline"
+    >
+      {loading ? (
+        <View style={styles.loading}>
+          <ActivityIndicator
+            size="large"
+            color="#2878FF"
+          />
+          <Text style={styles.loadingText}>
+            Detecting device securely...
+          </Text>
+        </View>
+      ) : detectedDevice ? (
+        <DeviceSummaryCard device={detectedDevice} />
+      ) : (
+        <Text style={styles.errorText}>
+          No device information was detected.
+        </Text>
+      )}
+
+      <View style={styles.spacer} />
+
+      <PrimaryAuthButton
+        title={
+          detectedDevice
+            ? "Confirm This Device"
+            : "Retry Detection"
+        }
+        icon={
+          detectedDevice
+            ? "arrow-forward"
+            : "refresh-outline"
+        }
+        loading={loading}
+        onPress={
+          detectedDevice ? continueSetup : detect
+        }
+      />
+    </OnboardingShell>
+  );
+}
+
+const styles = StyleSheet.create({
+  loading: {
+    paddingVertical: 34,
+    alignItems: "center",
+  },
+  loadingText: {
+    marginTop: 14,
+    color: "#6F7F96",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  errorText: {
+    color: "#DF4B4B",
+    textAlign: "center",
+    fontWeight: "700",
+  },
+  spacer: {
+    height: 24,
+  },
+});
+
+===============================================================================
+FILE: app/(onboarding)/confirm-device.tsx
+===============================================================================
+
+import React from "react";
+import {
+  Alert,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { router } from "expo-router";
+import { Controller, useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { Ionicons } from "@expo/vector-icons";
+import { z } from "zod";
+
+import { OnboardingShell } from "../../src/components/onboarding/OnboardingShell";
+import { DeviceSummaryCard } from "../../src/components/onboarding/DeviceSummaryCard";
+import { AuthTextField } from "../../src/components/auth/AuthTextField";
+import { PrimaryAuthButton } from "../../src/components/auth/PrimaryAuthButton";
+import { confirmDeviceSchema } from "../../src/validation/onboarding.schemas";
+import { registerFirstDevice } from "../../src/services/device-registration.service";
+import { saveOnboardingProgress } from "../../src/services/onboarding.service";
+import { useOnboarding } from "../../src/onboarding/useOnboarding";
+
+type FormValues = z.infer<typeof confirmDeviceSchema>;
+
+export default function ConfirmDeviceScreen() {
+  const {
+    detectedDevice,
+    setRegisteredDevice,
+  } = useOnboarding();
+
+  const {
+    control,
+    handleSubmit,
+    setValue,
+    watch,
+    formState: { errors, isSubmitting },
+  } = useForm<FormValues>({
+    resolver: zodResolver(confirmDeviceSchema),
+    defaultValues: {
+      displayName:
+        detectedDevice?.deviceName ?? "My Phone",
+      ownershipConfirmed: false,
+      trustedDevice: true,
+    },
+  });
+
+  const ownershipConfirmed = watch("ownershipConfirmed");
+  const trustedDevice = watch("trustedDevice");
+
+  async function onSubmit(values: FormValues) {
+    if (!detectedDevice) {
+      Alert.alert(
+        "Device missing",
+        "Return to device detection and try again.",
+      );
+      return;
+    }
+
+    try {
+      const registered = await registerFirstDevice({
+        detectedDevice,
+        displayName: values.displayName,
+        ownershipConfirmed: values.ownershipConfirmed,
+        trustedDevice: values.trustedDevice,
+      });
+
+      setRegisteredDevice(registered);
+
+      await saveOnboardingProgress({
+        step: "PERMISSIONS",
+      });
+
+      router.push("/(onboarding)/permissions");
+    } catch (error) {
+      Alert.alert(
+        "Registration failed",
+        error instanceof Error
+          ? error.message
+          : "Please try again.",
+      );
+    }
+  }
+
+  if (!detectedDevice) {
+    return null;
+  }
+
+  return (
+    <OnboardingShell
+      step={5}
+      title="Confirm device ownership"
+      subtitle="Name this device and confirm that you are authorized to register it with iSaveCloud."
+      icon="shield-checkmark-outline"
+    >
+      <DeviceSummaryCard device={detectedDevice} />
+
+      <View style={styles.field}>
+        <Controller
+          control={control}
+          name="displayName"
+          render={({ field: { value, onChange, onBlur } }) => (
+            <AuthTextField
+              label="Device Display Name"
+              icon="phone-portrait-outline"
+              placeholder="Example: Jerry's iPhone"
+              value={value}
+              onChangeText={onChange}
+              onBlur={onBlur}
+              error={errors.displayName?.message}
+            />
+          )}
+        />
+      </View>
+
+      <Pressable
+        onPress={() =>
+          setValue(
+            "ownershipConfirmed",
+            !ownershipConfirmed,
+            { shouldValidate: true },
+          )
+        }
+        style={styles.checkRow}
+      >
+        <View
+          style={[
+            styles.checkbox,
+            ownershipConfirmed && styles.checkboxActive,
+          ]}
+        >
+          {ownershipConfirmed ? (
+            <Ionicons
+              name="checkmark"
+              size={17}
+              color="#FFFFFF"
+            />
+          ) : null}
+        </View>
+
+        <Text style={styles.checkText}>
+          I own this device or have permission to register it.
+        </Text>
+      </Pressable>
+
+      {errors.ownershipConfirmed?.message ? (
+        <Text style={styles.error}>
+          {errors.ownershipConfirmed.message}
+        </Text>
+      ) : null}
+
+      <Pressable
+        onPress={() =>
+          setValue("trustedDevice", !trustedDevice)
+        }
+        style={styles.trustedCard}
+      >
+        <View style={styles.trustedIcon}>
+          <Ionicons
+            name="shield-checkmark"
+            size={25}
+            color="#2878FF"
+          />
+        </View>
+
+        <View style={styles.trustedCopy}>
+          <Text style={styles.trustedTitle}>
+            Make this a trusted device
+          </Text>
+          <Text style={styles.trustedText}>
+            Trusted devices can approve sensitive recovery
+            and account-security actions.
+          </Text>
+        </View>
+
+        <Ionicons
+          name={
+            trustedDevice
+              ? "toggle"
+              : "toggle-outline"
+          }
+          size={38}
+          color={
+            trustedDevice ? "#2878FF" : "#9AA6B7"
+          }
+        />
+      </Pressable>
+
+      <PrimaryAuthButton
+        title="Register Device"
+        icon="add-circle-outline"
+        loading={isSubmitting}
+        onPress={handleSubmit(onSubmit)}
+      />
+    </OnboardingShell>
+  );
+}
+
+const styles = StyleSheet.create({
+  field: {
+    marginTop: 22,
+  },
+  checkRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+  },
+  checkbox: {
+    width: 23,
+    height: 23,
+    marginRight: 11,
+    borderRadius: 7,
+    borderWidth: 1.5,
+    borderColor: "#BBC7D8",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  checkboxActive: {
+    borderColor: "#2878FF",
+    backgroundColor: "#2878FF",
+  },
+  checkText: {
+    flex: 1,
+    color: "#62728A",
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  error: {
+    marginTop: 7,
+    color: "#DF4B4B",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  trustedCard: {
+    marginVertical: 20,
+    padding: 15,
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 19,
+    backgroundColor: "#F0F6FF",
+    borderWidth: 1,
+    borderColor: "#D6E4F8",
+  },
+  trustedIcon: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#FFFFFF",
+  },
+  trustedCopy: {
+    flex: 1,
+    marginHorizontal: 12,
+  },
+  trustedTitle: {
+    color: "#17355E",
+    fontSize: 14,
+    fontWeight: "900",
+  },
+  trustedText: {
+    marginTop: 4,
+    color: "#718097",
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+});
+
+===============================================================================
+FILE: app/(onboarding)/permissions.tsx
+===============================================================================
+
+import React, { useState } from "react";
+import { Alert, StyleSheet, Text } from "react-native";
+import { router } from "expo-router";
+
+import { OnboardingShell } from "../../src/components/onboarding/OnboardingShell";
+import { PermissionCard } from "../../src/components/onboarding/PermissionCard";
+import { PrimaryAuthButton } from "../../src/components/auth/PrimaryAuthButton";
+import {
+  requestLocationPermission,
+  requestNotificationPermission,
+} from "../../src/services/permissions.service";
+import {
+  completeOnboarding,
+  saveOnboardingProgress,
+} from "../../src/services/onboarding.service";
+import { useOnboarding } from "../../src/onboarding/useOnboarding";
+
+export default function PermissionsScreen() {
+  const {
+    setLocationPermissionCompleted,
+    setNotificationPermissionCompleted,
+  } = useOnboarding();
+
+  const [locationGranted, setLocationGranted] = useState(false);
+  const [notificationGranted, setNotificationGranted] =
+    useState(false);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [notificationLoading, setNotificationLoading] =
+    useState(false);
+  const [completing, setCompleting] = useState(false);
+
+  async function allowLocation() {
+    setLocationLoading(true);
+
+    try {
+      const result = await requestLocationPermission();
+      setLocationGranted(result.granted);
+      setLocationPermissionCompleted(true);
+
+      if (!result.granted) {
+        Alert.alert(
+          "Location not granted",
+          "You can enable location later in your phone settings. Live recovery features may be limited.",
+        );
+      }
+    } finally {
+      setLocationLoading(false);
+    }
+  }
+
+  async function allowNotifications() {
+    setNotificationLoading(true);
+
+    try {
+      const result = await requestNotificationPermission();
+      setNotificationGranted(result.granted);
+      setNotificationPermissionCompleted(true);
+
+      if (!result.granted) {
+        Alert.alert(
+          "Notifications not granted",
+          "Security and recovery alerts may not appear until notifications are enabled.",
+        );
+      }
+    } finally {
+      setNotificationLoading(false);
+    }
+  }
+
+  async function finish() {
+    setCompleting(true);
+
+    try {
+      await completeOnboarding({
+        locationPermissionGranted: locationGranted,
+        notificationPermissionGranted:
+          notificationGranted,
+      });
+
+      await saveOnboardingProgress({
+        step: "COMPLETE",
+      });
+
+      router.replace("/(onboarding)/complete");
+    } catch (error) {
+      Alert.alert(
+        "Unable to complete setup",
+        error instanceof Error
+          ? error.message
+          : "Please try again.",
+      );
+    } finally {
+      setCompleting(false);
+    }
+  }
+
+  return (
+    <OnboardingShell
+      step={6}
+      title="Enable protection permissions"
+      subtitle="These permissions support device recovery alerts and location-based recovery features."
+      icon="options-outline"
+    >
+      <PermissionCard
+        icon="location-outline"
+        title="Location access"
+        description="Supports device-location updates when recovery features are used."
+        granted={locationGranted}
+        loading={locationLoading}
+        onPress={allowLocation}
+      />
+
+      <PermissionCard
+        icon="notifications-outline"
+        title="Security notifications"
+        description="Receive sign-in, SIM-change, recovery, and device-status alerts."
+        granted={notificationGranted}
+        loading={notificationLoading}
+        onPress={allowNotifications}
+      />
+
+      <Text style={styles.note}>
+        You may continue without granting either permission,
+        but some recovery features will remain limited.
+      </Text>
+
+      <PrimaryAuthButton
+        title="Complete Secure Setup"
+        icon="shield-checkmark-outline"
+        loading={completing}
+        onPress={finish}
+      />
+    </OnboardingShell>
+  );
+}
+
+const styles = StyleSheet.create({
+  note: {
+    marginTop: 3,
+    marginBottom: 18,
+    color: "#738198",
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: "center",
+  },
+});
+
+===============================================================================
+FILE: app/(onboarding)/complete.tsx
+===============================================================================
+
+import React from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { router } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
+
+import { OnboardingShell } from "../../src/components/onboarding/OnboardingShell";
+import { useOnboarding } from "../../src/onboarding/useOnboarding";
+
+export default function CompleteScreen() {
+  const { registeredDevice } = useOnboarding();
+
+  return (
+    <OnboardingShell
+      step={7}
+      title="Your protection is ready"
+      subtitle="Your account and first device are now connected to iSaveCloud."
+      icon="checkmark-circle-outline"
+    >
+      <View style={styles.successIcon}>
+        <LinearGradient
+          colors={["#1BC974", "#0CA75B"]}
+          style={styles.successGradient}
+        >
+          <Ionicons
+            name="checkmark"
+            size={48}
+            color="#FFFFFF"
+          />
+        </LinearGradient>
+      </View>
+
+      <Text style={styles.successTitle}>
+        Device registered successfully
+      </Text>
+
+      <Text style={styles.successText}>
+        {registeredDevice?.displayName ?? "Your device"} is now
+        connected and ready for backup, recovery, security alerts,
+        ownership records, and device monitoring.
+      </Text>
+
+      {registeredDevice?.uniqueDeviceId ? (
+        <View style={styles.deviceIdCard}>
+          <Text style={styles.deviceIdLabel}>
+            iSAVECLOUD DEVICE ID
+          </Text>
+          <Text selectable style={styles.deviceId}>
+            {registeredDevice.uniqueDeviceId}
+          </Text>
+        </View>
+      ) : null}
+
+      <Pressable
+        onPress={() =>
+          router.replace("/(tabs)/dashboard")
+        }
+        style={styles.dashboardButton}
+      >
+        <LinearGradient
+          colors={["#377BFF", "#1658EE"]}
+          style={styles.dashboardGradient}
+        >
+          <Text style={styles.dashboardText}>
+            Open iSaveCloud Dashboard
+          </Text>
+          <Ionicons
+            name="arrow-forward"
+            size={21}
+            color="#FFFFFF"
+          />
+        </LinearGradient>
+      </Pressable>
+    </OnboardingShell>
+  );
+}
+
+const styles = StyleSheet.create({
+  successIcon: {
+    alignItems: "center",
+  },
+  successGradient: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  successTitle: {
+    marginTop: 20,
+    color: "#17355E",
+    fontSize: 21,
+    fontWeight: "900",
+    textAlign: "center",
+  },
+  successText: {
+    marginTop: 10,
+    color: "#6E7E95",
+    fontSize: 13,
+    lineHeight: 20,
+    textAlign: "center",
+  },
+  deviceIdCard: {
+    marginTop: 22,
+    padding: 18,
+    borderRadius: 18,
+    alignItems: "center",
+    backgroundColor: "#F0F6FF",
+    borderWidth: 1,
+    borderColor: "#D6E4F8",
+  },
+  deviceIdLabel: {
+    color: "#6E7E95",
+    fontSize: 10,
+    letterSpacing: 1.1,
+    fontWeight: "900",
+  },
+  deviceId: {
+    marginTop: 8,
+    color: "#17355E",
+    fontSize: 18,
+    fontWeight: "900",
+    letterSpacing: 0.7,
+  },
+  dashboardButton: {
+    marginTop: 24,
+    borderRadius: 17,
+    overflow: "hidden",
+  },
+  dashboardGradient: {
+    minHeight: 60,
+    paddingHorizontal: 20,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    borderRadius: 17,
+  },
+  dashboardText: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontWeight: "900",
+  },
+});
+
+===============================================================================
+UPDATE AUTH SUCCESS ROUTING
+===============================================================================
+
+After login or MFA succeeds, ask the backend whether onboarding is complete.
+
+Example:
+
+const status = await apiRequest<{
+  onboardingComplete: boolean;
+}>("/api/v1/onboarding/status");
+
+if (status.onboardingComplete) {
+  router.replace("/(tabs)/dashboard");
+} else {
+  router.replace("/(onboarding)/recovery-pin");
+}
+
+===============================================================================
+BACKEND API CONTRACTS REQUIRED
+===============================================================================
+
+GET  /api/v1/onboarding/status
+POST /api/v1/onboarding/recovery-pin
+POST /api/v1/onboarding/recovery-secret
+POST /api/v1/onboarding/recovery-secret/viewed
+POST /api/v1/onboarding/biometric-preference
+POST /api/v1/devices/register-first-device
+POST /api/v1/onboarding/complete
+
+Example response for device registration:
+
+{
+  "id": "dev_01J...",
+  "uniqueDeviceId": "ISC-D-483920-17",
+  "displayName": "Jerry's iPhone",
+  "trusted": true,
+  "status": "ACTIVE"
+}
+
+===============================================================================
+POSTGRESQL TABLES RECOMMENDED
+===============================================================================
+
+users
+-----
+id
+email
+password_hash
+recovery_pin_hash
+onboarding_complete
+biometric_preference_enabled
+created_at
+updated_at
+
+user_recovery_secrets
+---------------------
+id
+user_id
+secret_hash
+displayed_at
+acknowledged_at
+revoked_at
+created_at
+
+devices
+-------
+id
+user_id
+unique_device_id
+display_name
+platform
+manufacturer
+brand
+model_name
+model_id
+os_name
+os_version
+app_version
+installation_id_hash
+is_physical_device
+ownership_confirmed_at
+trusted
+status
+registered_at
+last_seen_at
+
+device_permissions
+------------------
+id
+device_id
+location_granted
+notifications_granted
+updated_at
+
+device_sessions
+---------------
+id
+user_id
+device_id
+refresh_token_family_id
+ip_address
+user_agent
+last_seen_at
+revoked_at
+created_at
+
+audit_events
+------------
+id
+user_id
+device_id
+event_type
+risk_level
+metadata_json
+created_at
+
+===============================================================================
+SECURITY RULES
+===============================================================================
+
+1. Hash recovery PINs with Argon2id or bcrypt.
+2. Never store recovery PINs in plain text.
+3. Generate recovery secrets server-side with a cryptographically secure RNG.
+4. Store only the recovery secret hash.
+5. Display the recovery secret once.
+6. Require recent authentication before regenerating a recovery secret.
+7. Generate unique device IDs on the server.
+8. Do not treat model name or installation ID as ownership proof.
+9. Require explicit user confirmation before device registration.
+10. Store installation identifiers only as hashes where practical.
+11. Do not request background location during initial onboarding.
+12. Explain why each permission is needed before the OS prompt.
+13. Register push tokens only after notification permission is granted.
+14. Log device registration and trusted-device promotion.
+15. Require biometric or PIN re-authentication for recovery-sensitive actions.
+16. Allow users to revoke trusted status from Account Security.
+17. Detect duplicate installation registration attempts.
+18. Add rate limiting to recovery-secret generation and device registration.
+19. Use HTTPS only in production.
+20. Never collect IMEI on ordinary iOS or Android apps because platform access
+    is restricted; use safe app/device identifiers and server-issued IDs.
+
+===============================================================================
+NEXT MODULE AFTER THIS PACK
+===============================================================================
+
+After onboarding and first-device registration, build the mobile dashboard and
+core device-control foundation:
+
+Dashboard
+    ↓
+My Devices
+    ↓
+Device Details
+    ↓
+Live Status
+    ↓
+Locate
+    ↓
+Lock Request
+    ↓
+Lost Mode
+    ↓
+Backup
+    ↓
+Recovery Center
+    ↓
+Activity Timeline
+
+Recommended next pack:
+- production mobile dashboard
+- registered device cards
+- device heartbeat API
+- live status and health
+- storage summary
+- security alerts
+- backup status
+- recovery readiness score
+- quick actions
+- same-device command restrictions
+- server-authorized device commands
+- audit timeline
+================================================================================
