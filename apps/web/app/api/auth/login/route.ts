@@ -60,9 +60,13 @@ function buildSignedDevelopmentToken(email: string): string {
   return `${payload}.${signature}`;
 }
 
-function canUseLocalAccountFallback(email: string, password: string): boolean {
+function canUseLocalAccountFallback(
+  email: string,
+  password: string,
+  requestOrigin?: string,
+): boolean {
   return (
-    allowLocalAuthFallback() &&
+    allowLocalAuthFallback(requestOrigin) &&
     DEMO_EMAIL.length > 3 &&
     DEMO_PASSWORD.length >= 12 &&
     email === DEMO_EMAIL &&
@@ -72,6 +76,7 @@ function canUseLocalAccountFallback(email: string, password: string): boolean {
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
+  const requestOrigin = new URL(req.url).origin;
   const email = String(body?.email || '')
     .trim()
     .toLowerCase();
@@ -119,7 +124,7 @@ export async function POST(req: Request) {
     }
   }
 
-  if (canUseLocalAccountFallback(email, password)) {
+  if (canUseLocalAccountFallback(email, password, requestOrigin)) {
     const demoSession = buildSession(email);
     return setSessionCookies(
       NextResponse.json(demoSession),

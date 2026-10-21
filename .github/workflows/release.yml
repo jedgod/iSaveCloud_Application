@@ -10,6 +10,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: 22, cache: npm}
       - run: npm ci
+      - run: node --test scripts/test-web-session.cjs
+      - run: npm --workspace @isavecloud/web run typecheck
+      - run: npm run web:build
       - run: npm --workspace @isavecloud/mobile run typecheck
       - run: node --check apps/api/src/index.js
       - run: node --check apps/api/src/routes/secure-commands.js

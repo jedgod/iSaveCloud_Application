@@ -19,8 +19,9 @@
     "migrate:advanced-auth-security": "node scripts/apply-advanced-auth-security.js",
     "mfa:cleanup": "node src/jobs/mfa-challenge-cleanup.js",
     "test:mfa": "jest test/mfa.integration.test.js --runInBand",
-    "test:advanced-auth": "jest test/advanced-auth.integration.test.js --runInBand"
-    ,"test:parity": "jest test/parity-contracts.test.js test/ownership-documents.test.js --runInBand"
+    "test:advanced-auth": "jest test/advanced-auth.integration.test.js --runInBand",
+    "test:parity": "jest test/parity-contracts.test.js test/ownership-documents.test.js --runInBand",
+    "test:password-recovery": "jest test/password-recovery.integration.test.js --runInBand"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1054.0",

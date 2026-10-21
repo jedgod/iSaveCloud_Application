@@ -241,7 +241,7 @@ export function DashboardScreen({
             styles.content,
             {
               paddingBottom:
-                insets.bottom + 120,
+                24,
             },
           ]}
           refreshControl={
@@ -420,7 +420,9 @@ export function DashboardScreen({
                 }
               />
             )}
+          </View>
 
+          <View style={styles.metricGrid}>
             <MetricCard
               icon="phone-portrait"
               title={t('web.userProfileDropdown.devices')}
@@ -434,9 +436,7 @@ export function DashboardScreen({
               }
               background="#0C2955"
             />
-          </View>
 
-          <View style={styles.metricGrid}>
             <MetricCard
               icon="cloud"
               title={t('web.backup.storage')}
@@ -590,7 +590,7 @@ function Hero({
         >
           <Ionicons
             name="shield-checkmark"
-            size={64}
+            size={44}
             color="#8DDFFF"
           />
         </LinearGradient>
@@ -1202,7 +1202,7 @@ const styles = StyleSheet.create({
   },
 
   hero: {
-    minHeight: 255,
+    minHeight: 170,
     flexDirection: "row",
   },
 
@@ -1236,9 +1236,9 @@ const styles = StyleSheet.create({
   },
 
   greeting: {
-    marginTop: 30,
+    marginTop: 14,
     color: colors.text,
-    fontSize: 29,
+    fontSize: 24,
     fontWeight: "900",
     letterSpacing: -0.5,
   },
@@ -1250,15 +1250,16 @@ const styles = StyleSheet.create({
   },
 
   heroArt: {
-    width: 180,
+    width: 104,
     alignItems: "center",
-    justifyContent: "center",
+    // Below the absolutely-positioned bell so the two never overlap.
+    justifyContent: "flex-end",
   },
 
   heroShield: {
-    width: 150,
-    height: 150,
-    borderRadius: 75,
+    width: 92,
+    height: 92,
+    borderRadius: 46,
     alignItems: "center",
     justifyContent: "center",
     shadowColor:
@@ -1406,7 +1407,7 @@ const styles = StyleSheet.create({
   progressLabel: {
     marginTop: 2,
     color: colors.warning,
-    fontSize: 15,
+    fontSize: 12,
     fontWeight: "800",
   },
 
@@ -1469,7 +1470,6 @@ const styles = StyleSheet.create({
   },
 
   deviceSection: {
-    flexDirection: "row",
     gap: 12,
   },
 
@@ -1715,11 +1715,14 @@ const styles = StyleSheet.create({
     right: 16,
   },
 
+  // In normal flow (not absolute) so the nav is always docked to the bottom edge
+  // and the scrolling content ends above it instead of sliding underneath.
   bottomDock: {
-    position: "absolute",
-    left: 18,
-    right: 18,
-    bottom: 0,
+    backgroundColor: colors.backgroundDeep,
+    borderTopColor: colors.border,
+    borderTopWidth: 1,
+    paddingHorizontal: 12,
+    paddingTop: 8,
   },
 
   nav: {

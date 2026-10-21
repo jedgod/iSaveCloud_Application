@@ -67,12 +67,13 @@
     "node_modules/.cache/next-runtime-dev-4680/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-548/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-6244/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-6576/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-6692/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-8412/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-9780/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev/types/**/*.ts",
     "node_modules/.cache/next-runtime/types/**/*.ts",
-    "node_modules/.cache/next-runtime-dev-6576/types/**/*.ts"
+    "node_modules/.cache/next-runtime-dev-36584/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

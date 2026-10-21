@@ -245,7 +245,7 @@ describe('MFA integration', () => {
     const resetToken = crypto.randomBytes(32).toString('hex');
     await testDb.query(
       `INSERT INTO password_reset_tokens (id, user_id, token, expires_at) VALUES ($1, $2, $3, NOW() + INTERVAL '30 minutes')`,
-      [crypto.randomUUID(), user.id, resetToken]
+      [crypto.randomUUID(), user.id, require('../src/lib/password-recovery').digest(resetToken)]
     );
 
     const resetResponse = await request(app).post('/api/auth/reset-password').send({ token: resetToken, password: 'A-New-Password-2!' });

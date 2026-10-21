@@ -54,12 +54,17 @@ export function DeviceActionTile({
       >
         <Ionicons
           name={icon}
-          size={24}
+          size={20}
           color={iconColor}
         />
       </View>
 
-      <Text style={styles.label}>
+      <Text
+        style={styles.label}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.75}
+      >
         {label}
       </Text>
     </Pressable>
@@ -67,10 +72,11 @@ export function DeviceActionTile({
 }
 
 const styles = StyleSheet.create({
+  // Equal-width cell in a four-per-row grid (the row supplies the gaps).
   tile: {
-    width: "31.7%",
-    minHeight: 122,
-    paddingHorizontal: 8,
+    flex: 1,
+    minHeight: 88,
+    paddingHorizontal: 4,
     alignItems: "center",
     justifyContent: "center",
     borderRadius:
@@ -97,18 +103,18 @@ const styles = StyleSheet.create({
   },
 
   iconWrap: {
-    width: 48,
-    height: 48,
-    borderRadius: 15,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
 
   label: {
-    marginTop: 11,
+    marginTop: 7,
     color:
       devicesTheme.colors.textPrimary,
-    fontSize: 13,
+    fontSize: 11,
     fontWeight: "800",
     textAlign: "center",
   },

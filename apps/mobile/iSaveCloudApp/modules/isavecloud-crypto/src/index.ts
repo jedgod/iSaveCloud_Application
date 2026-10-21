@@ -44,9 +44,25 @@ const webFallback: NativeCryptoModule = {
   decryptFile: async () => unsupportedOnWeb(),
 };
 
-const moduleInstance: NativeCryptoModule =
-  Platform.OS === 'web'
-    ? webFallback
-    : requireNativeModule<NativeCryptoModule>('ISaveCloudCrypto');
+function unavailableInExpoGo(): never {
+  throw new Error('Encrypted backup needs the iSaveCloud development build; the ISaveCloudCrypto native module is not available in Expo Go.');
+}
+
+const expoGoFallback: NativeCryptoModule = {
+  encryptFile: async () => unavailableInExpoGo(),
+  decryptFile: async () => unavailableInExpoGo(),
+};
+
+function loadNativeModule(): NativeCryptoModule {
+  if (Platform.OS === 'web') return webFallback;
+  try {
+    return requireNativeModule<NativeCryptoModule>('ISaveCloudCrypto');
+  } catch {
+    // Expo Go cannot contain custom native modules; fail on use, not at startup.
+    return expoGoFallback;
+  }
+}
+
+const moduleInstance: NativeCryptoModule = loadNativeModule();
 
 export default moduleInstance;

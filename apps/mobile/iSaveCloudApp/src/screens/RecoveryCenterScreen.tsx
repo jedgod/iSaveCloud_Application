@@ -196,7 +196,7 @@ export function RecoveryCenterScreen({
             styles.content,
             {
               paddingBottom:
-                insets.bottom + 130,
+                24,
             },
           ]}
           refreshControl={
@@ -273,6 +273,8 @@ export function RecoveryCenterScreen({
               data.currentDevice
                 .isCurrentInstallation
             }
+ deviceId={data.currentDevice.id}
+ accessToken={accessToken}
             onRefreshLocation={
               handleRefreshLocation
             }
@@ -385,7 +387,7 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: 18,
     paddingTop: 8,
-    gap: 18,
+    gap: 14,
   },
 
   headerRow: {
@@ -430,22 +432,22 @@ const styles = StyleSheet.create({
   },
 
   heading: {
-    marginTop: 14,
+    marginTop: 2,
     color:
       recoveryTheme.colors
         .textPrimary,
-    fontSize: 38,
+    fontSize: 30,
     fontWeight: "900",
     letterSpacing: -1,
   },
 
   subtitle: {
-    marginTop: -8,
+    marginTop: -10,
     color:
       recoveryTheme.colors
         .textSecondary,
-    fontSize: 17,
-    lineHeight: 25,
+    fontSize: 15,
+    lineHeight: 22,
   },
 
   casesCard: {
@@ -485,7 +487,7 @@ const styles = StyleSheet.create({
   },
 
   empty: {
-    minHeight: 220,
+    minHeight: 150,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -510,11 +512,14 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
 
+  // In normal flow (not absolute) so the nav is always docked to the bottom edge
+  // and the scrolling content ends above it instead of sliding underneath.
   bottomDock: {
-    position: "absolute",
-    left: 18,
-    right: 18,
-    bottom: 0,
+    backgroundColor: recoveryTheme.colors.backgroundDeep,
+    borderTopColor: recoveryTheme.colors.border,
+    borderTopWidth: 1,
+    paddingHorizontal: 12,
+    paddingTop: 8,
   },
 
   loading: {

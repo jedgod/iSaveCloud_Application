@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {buildRegistrationPayload} from '@isavecloud/shared';
 import {tokenVault} from '../../security/tokenVault';
 import {apiRequest} from '../../services/api';
 import type {AuthSession} from './types';
@@ -112,9 +113,8 @@ export async function login(payload: AuthPayload): Promise<LoginResult> {
 }
 
 export async function register(input: CreateAccountFormValues): Promise<RegisterResult> {
-  const {confirmEmail, confirmMobileNumber, confirmPassword, ...registration} = input;
   const result = await apiRequest('/auth/register', {
-    body: {...registration, registrationVersion: '2026-08'},
+    body: buildRegistrationPayload(input),
     method: 'POST',
     schema: registerResponse,
   });
@@ -122,7 +122,7 @@ export async function register(input: CreateAccountFormValues): Promise<Register
   return {
     message: result.message || 'Account created. Verify your email to continue.',
     verificationToken: extractToken(result.verificationUrl),
-    email: registration.email,
+    email: input.email,
   };
 }
 

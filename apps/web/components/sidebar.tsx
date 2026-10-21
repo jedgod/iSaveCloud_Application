@@ -47,34 +47,39 @@ export default function Sidebar(): React.JSX.Element {
   const databaseAdmin = ['SUPER_ADMIN', 'DATABASE_ADMIN'].includes(
     currentUser.role.toUpperCase(),
   );
-  const pageItems =
-    pathname.startsWith('/sharing') || pathname.startsWith('/activity')
-      ? [
-          ...items.slice(0, 10),
-          {icon: Shield, labelKey: 'nav.vault', href: '/vault'},
-          ...items.slice(10),
-        ]
-      : items;
+  const pageItems: typeof items = [
+    ...items.slice(0, 10),
+    {icon: Shield, labelKey: 'nav.vault', href: '/vault'},
+    ...items.slice(10),
+  ];
   const visibleItems = databaseAdmin
     ? [
         ...pageItems,
-        {icon: Database, labelKey: 'nav.adminDatabase', href: '/admin/database'},
+        {
+          icon: Database,
+          labelKey: 'nav.adminDatabase',
+          href: '/admin/database',
+        },
       ]
     : pageItems;
 
   return (
-    <aside className="hidden h-screen w-60 shrink-0 border-r border-[#173452] bg-[#041633] text-white md:fixed md:left-0 md:top-0 md:flex md:flex-col">
+    <aside className="w-full shrink-0 border-r border-[#173452] bg-[#041633] text-white md:fixed md:left-0 md:top-0 md:flex md:h-screen md:w-60 md:flex-col">
       <div className="flex items-center gap-3 px-5 py-5">
         <div className="grid h-12 w-12 place-items-center rounded-lg bg-blue-600 shadow-[0_8px_20px_rgba(37,99,235,.28)]">
           <Shield className="h-6 w-6" />
         </div>
         <div>
-          <p className="text-2xl font-semibold tracking-tight">{t('web.register.isavecloud')}</p>
+          <p className="text-2xl font-semibold tracking-tight">
+            {t('web.register.isavecloud')}
+          </p>
           <p className="text-xs text-slate-300">{t('sidebar.tagline')}</p>
         </div>
       </div>
 
-      <nav className="space-y-1.5 overflow-y-auto px-4 pb-3">
+      <nav
+        aria-label="Main navigation"
+        className="flex gap-1.5 overflow-x-auto px-4 pb-3 md:block md:space-y-1.5 md:overflow-y-auto">
         {visibleItems.map(item => {
           const isActive =
             pathname === item.href || pathname.startsWith(`${item.href}/`);
@@ -83,19 +88,20 @@ export default function Sidebar(): React.JSX.Element {
             <Link
               key={item.href}
               href={item.href}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm ${
+              aria-current={isActive ? 'page' : undefined}
+              className={`flex shrink-0 items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2.5 text-sm ${
                 isActive
                   ? 'bg-blue-600 text-white'
                   : 'text-slate-200 hover:bg-white/10'
               }`}>
-              <item.icon className="h-5 w-5" />
+              <item.icon aria-hidden="true" className="h-5 w-5" />
               {t(item.labelKey)}
             </Link>
           );
         })}
       </nav>
 
-      <div className="mx-4 mt-auto rounded-xl border border-blue-400/25 p-4">
+      <div className="mx-4 mt-auto hidden rounded-xl border border-blue-400/25 p-4 md:block">
         <p className="font-semibold">{t('sidebar.premiumTitle')}</p>
         <p className="mt-2 text-sm text-slate-300">
           {t('sidebar.premiumText')}
@@ -107,7 +113,7 @@ export default function Sidebar(): React.JSX.Element {
         </Link>
       </div>
 
-      <div className="mx-4 mb-5 mt-4 border-t border-white/10 pt-3">
+      <div className="mx-4 mt-3 border-t border-white/10 py-3 md:mb-5 md:mt-4 md:pb-0">
         <UserProfileDropdown />
       </div>
     </aside>

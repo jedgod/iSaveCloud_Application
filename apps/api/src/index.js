@@ -83,7 +83,7 @@ function createRateLimiter({
       return next();
     }
 
-    const key = `${keyFn(req)}:${req.path}`;
+    const key = `${keyFn(req)}:${req.path.toLowerCase().replace(/^\/api\/v1\//, '/api/').replace(/\/+$/, '')}`;
     const now = Date.now();
     const current = buckets.get(key) || {count: 0, resetAt: now + windowMs};
 
@@ -123,6 +123,14 @@ function buildApp() {
     '/api/auth/login',
     '/api/auth/register',
     '/api/auth/refresh',
+    '/api/auth/forgot-password',
+    '/api/auth/reset-password',
+    '/api/auth/resend-verification',
+    '/api/auth/verify-email',
+    '/api/v1/auth/forgot-password',
+    '/api/v1/auth/reset-password',
+    '/api/v1/auth/resend-verification',
+    '/api/v1/auth/verify-email',
     '/api/v1/auth/login',
     '/api/v1/auth/register',
     '/api/v1/auth/refresh',
@@ -154,7 +162,7 @@ function buildApp() {
     '/api/v1/auth/push-mfa/challenge',
   ]);
 
-  app.set('trust proxy', 1);
+  app.set('trust proxy', process.env.TRUST_PROXY || false);
   app.use(securityHeaders);
   app.use(
     cors({
@@ -182,8 +190,8 @@ function buildApp() {
     createRateLimiter({
       windowMs: 60_000,
       max: Math.max(5, Number(process.env.AUTH_RATE_LIMIT_MAX || 20)),
-      keyFn: req => String(req.headers['x-forwarded-for'] || req.ip || 'unknown'),
-      match: req => authPaths.has(req.path),
+        keyFn: req => String(req.ip || 'unknown'),
+        match: req => authPaths.has(req.path.toLowerCase().replace(/\/+$/, '')),
     }),
   );
 
@@ -277,6 +285,22 @@ async function start() {
   const app = buildApp();
   const port = Number(process.env.PORT) || 4000;
   app.listen(port, () => console.log(`API listening on port ${port}`));
+  const {deliveryConfig, deliverPending} = require('./lib/password-recovery');
+  try {
+    deliveryConfig();
+    await authRoutes.passwordRecovery.ensureSchema();
+    let sending = false;
+    const timer = setInterval(async () => {
+      if (sending) return;
+      sending = true;
+      try { await deliverPending(require('./db').pool); }
+      catch { console.error('Password recovery delivery worker failed; check configuration and database health.'); }
+      finally { sending = false; }
+    }, 5000);
+    timer.unref();
+  } catch {
+    console.warn('Password recovery email delivery is unavailable; configure PUBLIC_WEB_URL, RESEND_API_KEY, PASSWORD_RESET_FROM and PASSWORD_RESET_OUTBOX_KEY.');
+  }
   return app;
 }
 

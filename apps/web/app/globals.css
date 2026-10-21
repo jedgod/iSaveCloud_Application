@@ -8,6 +8,27 @@
   box-sizing: border-box;
 }
 
+:focus-visible {
+  outline: 3px solid #60a5fa;
+  outline-offset: 3px;
+}
+
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 1000;
+  padding: 12px 20px;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+  transform: translateY(-160%);
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
 html,
 body {
   margin: 0;

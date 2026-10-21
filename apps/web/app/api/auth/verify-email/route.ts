@@ -12,7 +12,7 @@ export async function GET(req: Request) {
     );
   }
 
-  if (allowLocalAuthFallback() && token.startsWith('local-verification-')) {
+  if (allowLocalAuthFallback(url.origin) && token.startsWith('local-verification-')) {
     return NextResponse.json({
       ok: true,
       message: 'Email verified. You can now log in.',

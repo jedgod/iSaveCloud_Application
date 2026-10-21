@@ -28,6 +28,7 @@ import {DashboardScreen as IndustrialDashboardScreen} from '../../screens/Dashbo
 import {MyDevicesScreen as IndustrialDevicesScreen} from '../../screens/MyDevicesScreen';
 import {RecoveryCenterScreen as IndustrialRecoveryScreen} from '../../screens/RecoveryCenterScreen';
 import {StorageBackupScreen} from '../../screens/StorageBackupScreen';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useI18n} from '../../i18n/I18nProvider';
 
 type Props = {
@@ -128,6 +129,7 @@ export default function DashboardScreen({
   onConsumePendingPushApproval,
 }: Props): React.JSX.Element {
   const {tx, t} = useI18n();
+  const insets = useSafeAreaInsets();
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>('dashboard');
 
   useEffect(() => {
@@ -260,7 +262,7 @@ export default function DashboardScreen({
   return (
     <View style={styles.shell}>
       <StatusBar barStyle="dark-content" />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.content, {paddingTop: insets.top + 20}]} showsVerticalScrollIndicator={false}>
         <AppContent
           activeScreen={activeScreen}
           activity={activity}
@@ -277,7 +279,7 @@ export default function DashboardScreen({
         />
       </ScrollView>
 
-      <View style={styles.bottomNav}>
+      <View style={[styles.bottomNav, {paddingBottom: Math.max(insets.bottom, 8)}]}>
         {BOTTOM_TABS.map(tab => {
           const isActive = activeBottomTab === tab.id;
           return (
@@ -1305,11 +1307,7 @@ const styles = StyleSheet.create({
   content: {
     gap: 16,
     padding: 20,
-    // Must clear the absolutely-positioned bottomNav below, including its
-    // Android edge-to-edge gesture-bar padding, or scrolled content renders
-    // (and captures taps) underneath the nav bar's rightmost tabs.
-    paddingBottom: Platform.OS === 'ios' ? 104 : 130,
-    paddingTop: (StatusBar.currentHeight ?? 0) + 20,
+    paddingBottom: 24,
   },
   hero: {
     alignItems: 'center',
@@ -1926,29 +1924,17 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     marginTop: 10,
   },
+  // In normal flow (not absolute) so it is always docked to the bottom edge and the
+  // scrolling content ends above it. Bottom padding comes from the real safe-area inset.
   bottomNav: {
     alignItems: 'center',
     backgroundColor: '#ffffff',
     borderColor: '#d2def1',
     borderTopWidth: 1,
-    bottom: 0,
-    // Ensure the nav bar always paints (and captures taps) above scrolled
-    // content, since it overlaps the ScrollView via absolute positioning
-    // rather than reserving its own flex space.
-    elevation: 12,
     flexDirection: 'row',
     justifyContent: 'space-around',
-    left: 0,
-    minHeight: 78,
-    // Android 15+ draws app content behind the system gesture/button bar;
-    // without this the rightmost tabs (Family, More) sit under it and their
-    // taps land on whatever is behind the nav bar instead.
-    paddingBottom: Platform.OS === 'ios' ? 10 : 34,
     paddingHorizontal: 8,
     paddingTop: 8,
-    position: 'absolute',
-    right: 0,
-    zIndex: 10,
   },
   navItem: {
     alignItems: 'center',

@@ -31,6 +31,8 @@ type Props = {
   ) => void;
 };
 
+const ACTIONS_PER_ROW = 4;
+
 export function DeviceCard({
   device,
   onAction,
@@ -199,6 +201,12 @@ export function DeviceCard({
       ],
     );
 
+  // 11 controls lay out as 4 + 4 + 3.
+  const rows: Array<typeof actions> = [];
+  for (let i = 0; i < actions.length; i += ACTIONS_PER_ROW) {
+    rows.push(actions.slice(i, i + ACTIONS_PER_ROW));
+  }
+
   const offline =
     device.connectionStatus !==
     "ONLINE";
@@ -316,27 +324,38 @@ export function DeviceCard({
       ) : null}
 
       <View style={styles.actionsGrid}>
-        {actions.map((action) => (
-          <DeviceActionTile
-            key={action.id}
-            icon={action.icon}
-            label={action.label}
-            iconColor={
-              action.iconColor
-            }
-            iconBackground={
-              action.iconBackground
-            }
-            disabled={
-              action.disabled
-            }
-            onPress={() =>
-              onAction(
-                action.id,
-                device,
-              )
-            }
-          />
+        {rows.map((row, rowIndex) => (
+          <View key={rowIndex} style={styles.actionsRow}>
+            {/* A short last row is centred with blank cells so every tile stays the same width. */}
+            {row.length < ACTIONS_PER_ROW ? (
+              <View style={{flex: (ACTIONS_PER_ROW - row.length) / 2}} />
+            ) : null}
+            {row.map((action) => (
+              <DeviceActionTile
+                key={action.id}
+                icon={action.icon}
+                label={action.label}
+                iconColor={
+                  action.iconColor
+                }
+                iconBackground={
+                  action.iconBackground
+                }
+                disabled={
+                  action.disabled
+                }
+                onPress={() =>
+                  onAction(
+                    action.id,
+                    device,
+                  )
+                }
+              />
+            ))}
+            {row.length < ACTIONS_PER_ROW ? (
+              <View style={{flex: (ACTIONS_PER_ROW - row.length) / 2}} />
+            ) : null}
+          </View>
         ))}
       </View>
     </View>
@@ -503,8 +522,11 @@ const styles = StyleSheet.create({
 
   actionsGrid: {
     marginTop: 18,
+    gap: 8,
+  },
+
+  actionsRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 10,
+    gap: 8,
   },
 });

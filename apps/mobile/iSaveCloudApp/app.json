@@ -70,7 +70,8 @@
           "photosPermission": "Allow iSaveCloud to select private ownership proof for device registration.",
           "cameraPermission": "Allow iSaveCloud to photograph device identifiers and ownership proof."
         }
-      ]
+      ],
+      "expo-sqlite"
     ],
     "extra": {
       "eas": {

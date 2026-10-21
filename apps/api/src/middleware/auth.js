@@ -5,7 +5,7 @@ const {hasFeature} = require('../billing/plan-access');
 const DEMO_EMAIL = String(process.env.DEMO_EMAIL || '')
   .trim()
   .toLowerCase();
-const ALLOW_DEV_AUTH = process.env.ALLOW_DEV_AUTH === 'true';
+const ALLOW_DEV_AUTH = process.env.NODE_ENV !== 'production' && process.env.ALLOW_DEV_AUTH === 'true';
 const DEMO_AUTH_ENABLED =
   ALLOW_DEV_AUTH &&
   process.env.ENABLE_DEMO_AUTH === 'true' &&
@@ -41,8 +41,9 @@ function signAccessToken(payload) {
 }
 
 function verifyAccessToken(token) {
-  const [body, signature] = String(token || '').split('.');
-  if (!body || !signature) {
+  const parts = String(token || '').split('.');
+  const [body, signature] = parts;
+  if (parts.length !== 2 || !body || !signature) {
     throw new Error('Invalid token');
   }
 
@@ -61,7 +62,7 @@ function verifyAccessToken(token) {
   }
 
   const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-  if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) {
+  if (!Number.isFinite(payload.exp) || payload.exp <= Math.floor(Date.now() / 1000)) {
     throw new Error('Token expired');
   }
   return payload;

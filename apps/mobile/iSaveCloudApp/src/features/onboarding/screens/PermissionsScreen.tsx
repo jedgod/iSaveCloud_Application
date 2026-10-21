@@ -11,7 +11,7 @@ import {useI18n} from '../../../i18n/I18nProvider';
 type Props = {token: string; onDone: () => void};
 
 export default function PermissionsScreen({token, onDone}: Props): React.JSX.Element {
-  const {t} = useI18n();
+  const {t, tx} = useI18n();
   const [locationGranted, setLocationGranted] = useState(false);
   const [notificationGranted, setNotificationGranted] = useState(false);
   const [locationLoading, setLocationLoading] = useState(false);
@@ -36,7 +36,12 @@ export default function PermissionsScreen({token, onDone}: Props): React.JSX.Ele
     try {
       const result = await requestNotificationPermission();
       setNotificationGranted(result.granted);
-      if (!result.granted) {
+      if (result.unavailable) {
+        Alert.alert(
+          tx('Notifications unavailable'),
+          tx('This build cannot show notifications (for example, Expo Go). Install the iSaveCloud app build to receive security and recovery alerts.'),
+        );
+      } else if (!result.granted) {
         Alert.alert(t('m.permissionsScreen.notificationsNotGranted'), t('m.permissionsScreen.securityAndRecoveryAlertsMay'));
       }
     } finally {

@@ -326,7 +326,7 @@ export function MyDevicesScreen({
             styles.content,
             {
               paddingBottom:
-                insets.bottom + 130,
+                24,
             },
           ]}
           refreshControl={
@@ -745,11 +745,14 @@ const styles = StyleSheet.create({
     ],
   },
 
+  // In normal flow (not absolute) so the nav is always docked to the bottom edge
+  // and the scrolling content ends above it instead of sliding underneath.
   bottomDock: {
-    position: "absolute",
-    left: 18,
-    right: 18,
-    bottom: 0,
+    backgroundColor: devicesTheme.colors.backgroundDeep,
+    borderTopColor: devicesTheme.colors.border,
+    borderTopWidth: 1,
+    paddingHorizontal: 12,
+    paddingTop: 8,
   },
 
   loading: {

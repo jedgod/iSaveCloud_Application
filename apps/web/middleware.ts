@@ -71,12 +71,12 @@ function getMinimumPlanForPath(pathname: string) {
   );
 }
 
-async function getEntitlements(accessToken: string) {
+async function getEntitlements(accessToken: string, requestUrl?: string) {
   if (accessToken.startsWith('local-token-')) {
-    if (!allowLocalAuthFallback()) {
+    if (!requestUrl || !allowLocalAuthFallback(new URL(requestUrl).origin)) {
       return null;
     }
-      return {plan: {id: 'free'}, user: {role: 'user'}};
+    return {plan: {id: 'free'}, user: {role: 'user'}};
   }
 
   for (const base of getBackendBases()) {
@@ -259,7 +259,10 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
       return NextResponse.redirect(buildLoginRedirect(request));
     }
 
-    const entitlements = await getEntitlements(accessToken).catch(() => null);
+    const entitlements = await getEntitlements(
+      accessToken,
+      request.url,
+    ).catch(() => null);
     if (!entitlements?.plan?.id) {
       const refreshed = await refreshSession(request);
       if (refreshed?.accessToken || refreshed?.token) {

@@ -491,6 +491,17 @@ async function loadAuthUserById(userId) {
   return result.rows[0] || null;
 }
 
+const MINIMUM_ACCOUNT_AGE = 18;
+
+function isAtLeastMinimumAge(dateOfBirth) {
+  const dob = new Date(`${dateOfBirth}T00:00:00Z`);
+  // Date() rolls 2000-02-31 over to March 2, so require the round trip to match.
+  if (Number.isNaN(dob.getTime()) || dob.toISOString().slice(0, 10) !== dateOfBirth) return false;
+  const cutoff = new Date();
+  cutoff.setUTCFullYear(cutoff.getUTCFullYear() - MINIMUM_ACCOUNT_AGE);
+  return dob <= cutoff;
+}
+
 router.post('/auth/register', async (req, res) => {
   const email = normalizeEmail(req.body?.email);
   const firstName = String(req.body?.firstName || '').trim();
@@ -527,6 +538,12 @@ router.post('/auth/register', async (req, res) => {
     return;
   }
 
+  const hasDateOfBirth = /^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth);
+  if (hasDateOfBirth ? !isAtLeastMinimumAge(dateOfBirth) : req.body?.ageConfirmed !== true) {
+    res.status(400).json({error: `You must be ${MINIMUM_ACCOUNT_AGE} or older to create an account`});
+    return;
+  }
+
   if (isExpandedRegistration && ![country, stateProvince, city, preferredLanguage, timeZone].every(Boolean)) {
     res.status(400).json({error: 'Country, state or province, city, preferred language, and time zone are required'});
     return;
@@ -537,22 +554,8 @@ router.post('/auth/register', async (req, res) => {
     return;
   }
 
-  if (
-    (isExpandedRegistration && (
-      password.length < 12 ||
-      !/[A-Z]/.test(password) ||
-      !/[a-z]/.test(password) ||
-      !/[0-9]/.test(password) ||
-      !/[^A-Za-z0-9]/.test(password)
-    )) ||
-    (!isExpandedRegistration && password.length < 8)
-  ) {
-    res.status(400).json({
-      error: isExpandedRegistration
-        ? 'Password must be at least 12 characters and include uppercase, lowercase, number, and special characters'
-        : 'Password must be at least 8 characters long',
-    });
-    return;
+  if (password.length < 12 || password.length > 128 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+    return res.status(400).json({error:'Use 12?128 characters with an uppercase letter, lowercase letter, number, and symbol.'});
   }
 
   if (isExpandedRegistration && (!req.body?.acceptTerms || !req.body?.acceptPrivacy || !req.body?.acceptRecoveryLimitations || !req.body?.consentEncryptedStorage)) {
@@ -560,6 +563,10 @@ router.post('/auth/register', async (req, res) => {
     return;
   }
 
+  if (process.env.NODE_ENV === 'production') {
+    try { require('../lib/password-recovery').deliveryConfig(); }
+    catch { return res.status(503).json({error:'Account verification email is temporarily unavailable.'}); }
+  }
   try {
     await ensureAuthColumns();
     const usersColumns = await getUsersColumns();
@@ -607,6 +614,7 @@ router.post('/auth/register', async (req, res) => {
     const legalConsents = {
       terms: acceptedAt,
       privacy: acceptedAt,
+      ageConfirmed18Plus: acceptedAt,
       recoveryLimitations: acceptedAt,
       encryptedStorage: acceptedAt,
       productUpdates: req.body?.productUpdates === true ? acceptedAt : null,
@@ -677,15 +685,17 @@ router.post('/auth/register', async (req, res) => {
         INSERT INTO email_verification_tokens (id, user_id, token, expires_at)
         VALUES ($1, $2, $3, $4)
       `,
-      [`evt_${crypto.randomUUID()}`, String(user.id), verificationToken, expiresAt]
+      [`evt_${crypto.randomUUID()}`, String(user.id), require('../lib/password-recovery').digest(verificationToken), expiresAt]
     );
 
     const verificationUrl = `${process.env.PUBLIC_WEB_URL || process.env.WEB_URL || 'http://localhost:3800'}/verify-email?token=${verificationToken}`;
 
+    if (process.env.NODE_ENV === 'production') await passwordRecovery.queueVerification(email, verificationToken);
+
     res.status(201).json({
       ok: true,
       message: `Your ${TRIAL_DAYS}-day iSaveCloud trial is ready. Verify your email, then sign in.`,
-      verificationUrl,
+      ...(process.env.NODE_ENV !== 'production' ? {verificationUrl} : {}),
       user: {
         id: user.id,
         name: user.name,
@@ -716,7 +726,7 @@ router.get('/auth/verify-email', async (req, res) => {
           AND used_at IS NULL
           AND expires_at > now()
       `,
-      [token]
+      [require('../lib/password-recovery').digest(token)]
     );
 
     const record = result.rows[0];
@@ -756,6 +766,10 @@ router.post('/auth/resend-verification', async (req, res) => {
     return;
   }
 
+  if (process.env.NODE_ENV === 'production') {
+    try { require('../lib/password-recovery').deliveryConfig(); }
+    catch { return res.status(503).json({error:'Account verification email is temporarily unavailable.'}); }
+  }
   try {
     await ensureAuthColumns();
     const result = await pool.query('SELECT id, email_verified FROM users WHERE email = $1', [email]);
@@ -772,105 +786,46 @@ router.post('/auth/resend-verification', async (req, res) => {
 
     await pool.query(
       `INSERT INTO email_verification_tokens (id, user_id, token, expires_at) VALUES ($1, $2, $3, $4)`,
-      [`evt_${crypto.randomUUID()}`, String(user.id), verificationToken, expiresAt]
+      [`evt_${crypto.randomUUID()}`, String(user.id), require('../lib/password-recovery').digest(verificationToken), expiresAt]
     );
 
     const verificationUrl = `${process.env.PUBLIC_WEB_URL || process.env.WEB_URL || 'http://localhost:3800'}/verify-email?token=${verificationToken}`;
 
-    res.json({ ok: true, message: 'A new verification link was issued.', verificationUrl });
+    if (process.env.NODE_ENV === 'production') await passwordRecovery.queueVerification(email, verificationToken);
+    res.json({ok:true,message:'If that account needs verification, a new link has been issued.', ...(process.env.NODE_ENV !== 'production' ? {verificationUrl} : {})});
   } catch (error) {
     res.status(500).json({ error: error.message || 'Unable to resend verification link' });
   }
 });
 
+const {createPasswordRecovery} = require('../lib/password-recovery');
+const passwordRecovery = createPasswordRecovery({pool, hashPassword, getPasswordColumn, ensureAuthColumns, ensureSessionSchema});
+
 router.post('/auth/forgot-password', async (req, res) => {
-  const email = normalizeEmail(req.body?.email);
-  const generic = { ok: true, message: 'If that email exists, a password-reset link has been sent.' };
-
-  if (!isValidEmail(email)) {
-    res.json(generic);
-    return;
-  }
-
+  res.setHeader('Cache-Control', 'no-store');
+  const started = Date.now();
   try {
-    await ensureAuthColumns();
-    const result = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
-    const user = result.rows[0];
-
-    if (!user) {
-      res.json(generic);
-      return;
-    }
-
-    const resetToken = crypto.randomBytes(32).toString('hex');
-    const expiresAt = new Date();
-    expiresAt.setMinutes(expiresAt.getMinutes() + 30);
-
-    await pool.query(
-      `INSERT INTO password_reset_tokens (id, user_id, token, expires_at) VALUES ($1, $2, $3, $4)`,
-      [`prt_${crypto.randomUUID()}`, String(user.id), resetToken, expiresAt]
-    );
-
-    const resetUrl = `${process.env.PUBLIC_WEB_URL || process.env.WEB_URL || 'http://localhost:3800'}/reset-password?token=${resetToken}`;
-
-    res.json(
-      process.env.NODE_ENV === 'production' ? generic : { ...generic, resetUrl }
-    );
-  } catch (error) {
-    res.status(500).json({ error: error.message || 'Unable to process password reset' });
+    const email = normalizeEmail(req.body?.email).slice(0, 254);
+    const result = await passwordRecovery.request(isValidEmail(email) ? email : '');
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, 400 - (Date.now() - started))));
+    res.json(result);
+  } catch {
+    res.status(503).json({error: 'Password recovery is temporarily unavailable. Please try again later.'});
   }
 });
 
 router.post('/auth/reset-password', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const token = String(req.body?.token || '').trim();
   const password = String(req.body?.password || '');
-
-  if (!token) {
-    res.status(400).json({ error: 'Reset token is required' });
-    return;
+  if (password.length < 12 || password.length > 128 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+    return res.status(400).json({error: 'Use 12?128 characters with an uppercase letter, lowercase letter, number, and symbol.'});
   }
-
-  if (password.length < 8) {
-    res.status(400).json({ error: 'Password must be at least 8 characters long' });
-    return;
-  }
-
   try {
-    await ensureAuthColumns();
-    const passwordColumn = await getPasswordColumn();
-    if (!passwordColumn) {
-      res.status(500).json({ error: 'Users table is missing a password column' });
-      return;
-    }
-
-    const result = await pool.query(
-      `SELECT * FROM password_reset_tokens WHERE token = $1 AND used_at IS NULL AND expires_at > now()`,
-      [token]
-    );
-
-    const record = result.rows[0];
-    if (!record) {
-      res.status(400).json({ error: 'Invalid or expired reset token' });
-      return;
-    }
-
-    const passwordHash = await hashPassword(password);
-
-    await pool.query(`UPDATE users SET ${passwordColumn} = $1 WHERE id::text = $2`, [passwordHash, String(record.user_id)]);
-    await pool.query(`UPDATE password_reset_tokens SET used_at = now() WHERE id = $1`, [record.id]);
-
-    try {
-      await ensureSessionSchema();
-      await pool.query(`UPDATE auth_sessions SET revoked_at = NOW() WHERE "userId" = $1 AND revoked_at IS NULL`, [String(record.user_id)]);
-    } catch {
-      // Session revocation is best-effort; the password change itself already succeeded.
-    }
-
-    await mfaStore.writeAuditEvent(pool, record.user_id, 'PASSWORD_RESET_COMPLETED', 'WARNING', {allSessionsRevoked: true});
-
-    res.json({ ok: true, message: 'Password updated. You can now sign in with your new password.' });
-  } catch (error) {
-    res.status(500).json({ error: error.message || 'Unable to reset password' });
+    if (!await passwordRecovery.reset(token, password)) return res.status(400).json({error: 'This reset link is invalid, expired, or already used. Request a new link.'});
+    res.json({ok: true, message: 'Password updated. Sign in with your new password. Existing sessions have been signed out.'});
+  } catch {
+    res.status(503).json({error: 'Unable to reset your password right now. Please try again.'});
   }
 });
 
@@ -1208,3 +1163,5 @@ module.exports.hashPassword = hashPassword;
 module.exports.getPasswordColumn = getPasswordColumn;
 module.exports.ensureAuthColumns = ensureAuthColumns;
 module.exports.ensureSessionSchema = ensureSessionSchema;
+
+module.exports.passwordRecovery = passwordRecovery;

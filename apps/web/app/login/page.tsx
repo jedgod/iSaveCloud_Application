@@ -10,14 +10,11 @@ import {
   Database,
   Globe,
   Eye,
-  Fingerprint,
   MonitorSmartphone,
   Moon,
   Sun,
   CheckCircle2,
-  KeyRound,
   Mail,
-  Apple,
 } from 'lucide-react';
 
 import {loginWithPreference, sessionStore} from '../../lib/auth';
@@ -38,7 +35,13 @@ function LoginPageContent() {
   const [showPassword, setShowPassword] = useState(false);
   const [authStatus, setAuthStatus] = useState('');
   const [isSigningIn, setIsSigningIn] = useState(false);
-  const redirectTo = searchParams.get('redirectTo');
+  const candidate = searchParams.get('redirectTo') || searchParams.get('next');
+  const redirectTo =
+    candidate?.startsWith('/') &&
+    !candidate.startsWith('//') &&
+    !/[\\\s]/.test(candidate)
+      ? candidate
+      : null;
 
   useEffect(() => {
     const destinations = ['/dashboard'];
@@ -85,49 +88,11 @@ function LoginPageContent() {
           getDashboardRouteForPlan(session.user?.plan || session.user?.planId),
       );
     } catch (error) {
-      setAuthStatus(error instanceof Error ? error.message : t('login.signInFailed'));
+      setAuthStatus(
+        error instanceof Error ? error.message : t('login.signInFailed'),
+      );
       setIsSigningIn(false);
     }
-  };
-
-  const handleProviderSignIn = (provider: 'Google' | 'Apple' | 'Microsoft') => {
-    setAuthStatus(
-      `${provider} sign in is now active. Connect your auth endpoint next.`,
-    );
-  };
-
-  const handlePasskeySignIn = async () => {
-    if (
-      typeof window === 'undefined' ||
-      typeof window.PublicKeyCredential === 'undefined'
-    ) {
-      setAuthStatus(t('web.login.passkeyIsNotSupportedIn'));
-      return;
-    }
-
-    setAuthStatus(
-      t('web.login.passkeyIsAvailableConnectServer'),
-    );
-  };
-
-  const handleBiometricSignIn = async () => {
-    if (
-      typeof window === 'undefined' ||
-      typeof window.PublicKeyCredential === 'undefined'
-    ) {
-      setAuthStatus(
-        t('web.login.biometricSignInIsNot'),
-      );
-      return;
-    }
-
-    const isPlatformAvailable =
-      await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
-    setAuthStatus(
-      isPlatformAvailable
-        ? t('web.login.faceIdTouchIdIs')
-        : t('web.login.noPlatformBiometricAuthenticatorDetected'),
-    );
   };
 
   return (
@@ -136,7 +101,7 @@ function LoginPageContent() {
         isDarkMode ? 'bg-[#030712]' : 'bg-[#0b0f1a]'
       }`}>
       <div
-        className={`mx-auto flex h-[calc(100vh-1.5rem)] max-w-400 flex-col overflow-hidden rounded-none border shadow-[0_30px_90px_rgba(0,0,0,0.45)] lg:h-[calc(100vh-2rem)] ${
+        className={`mx-auto flex min-h-[calc(100dvh-1.5rem)] max-w-400 flex-col overflow-hidden rounded-none border shadow-[0_30px_90px_rgba(0,0,0,0.45)] lg:h-[calc(100vh-2rem)] lg:min-h-0 ${
           isDarkMode
             ? 'border-white/10 bg-slate-900'
             : 'border-white/15 bg-white'
@@ -144,7 +109,7 @@ function LoginPageContent() {
         <div className="grid min-h-0 flex-1 lg:grid-cols-[0.95fr_1.05fr]">
           {/* LEFT BRAND PANEL */}
           <section
-            className={`relative overflow-y-auto px-10 py-8 ${
+            className={`relative hidden overflow-y-auto px-10 py-8 lg:block ${
               isDarkMode
                 ? 'bg-linear-to-br from-slate-900 via-slate-800 to-slate-900'
                 : 'bg-linear-to-br from-[#dfe8f8] via-[#edf3ff] to-[#d8e6ff]'
@@ -154,7 +119,8 @@ function LoginPageContent() {
                 <ShieldCheck size={25} />
               </div>
               <h1 className="text-2xl font-extrabold leading-tight">
-                <span className="text-blue-600">{t('web.login.isave')}</span>{t('web.login.cloud')}
+                <span className="text-blue-600">{t('web.login.isave')}</span>
+                {t('web.login.cloud')}
               </h1>
             </div>
 
@@ -167,7 +133,10 @@ function LoginPageContent() {
               className={`mt-5 whitespace-nowrap text-[32px] font-black leading-tight tracking-tight xl:text-[36px] ${
                 isDarkMode ? 'text-slate-100' : 'text-slate-950'
               }`}>
-              {t('web.login.secureCloud')} <span className="text-blue-600">{t('web.login.intelligence')}</span>
+              {t('web.login.secureCloud')}{' '}
+              <span className="text-blue-600">
+                {t('web.login.intelligence')}
+              </span>
             </h2>
 
             <p
@@ -195,7 +164,9 @@ function LoginPageContent() {
               </div>
 
               <div className="absolute left-[17%] top-[14%] flex h-12 w-12 items-center justify-center rounded-none bg-white/90 text-blue-600 shadow">
-                <div className="text-xl font-black text-[#34a853]">{t('web.login.g')}</div>
+                <div className="text-xl font-black text-[#34a853]">
+                  {t('web.login.g')}
+                </div>
               </div>
               <div className="absolute right-[14%] top-[26%] flex h-12 w-12 items-center justify-center rounded-none bg-white/90 text-blue-600 shadow">
                 <div className="h-6 w-6 rounded bg-[#0061ff]" />
@@ -204,24 +175,11 @@ function LoginPageContent() {
                 <Cloud size={24} />
               </div>
             </div>
-
-            <div className="mt-4 rounded-none border border-white/70 bg-white/80 px-5 py-4 shadow-[0_10px_24px_rgba(15,23,42,0.10)]">
-              <p className="text-center text-sm font-medium text-slate-700">
-                {t('web.login.trustedByThousandsOfIndividuals')}
-              </p>
-
-              <div className="mt-5 grid grid-cols-4 gap-3 text-center text-xs font-bold text-slate-700">
-                <TrustBadge label={t('web.login.soc2')} sub={t('web.login.typeIi')} />
-                <TrustBadge label={t('web.login.gdpr')} sub={t('web.login.compliant')} />
-                <TrustBadge label={t('web.login.iso27001')} sub={t('web.login.certified')} />
-                <TrustBadge label={t('web.login.hipaa')} sub={t('web.login.ready')} />
-              </div>
-            </div>
           </section>
 
           {/* RIGHT AUTH PANEL */}
           <section
-            className={`relative overflow-y-auto px-10 py-8 ${
+            className={`relative px-5 py-6 sm:px-10 lg:overflow-y-auto lg:py-8 ${
               isDarkMode ? 'bg-[#111827]' : 'bg-[#f6f8fd]'
             }`}>
             <div className="flex justify-end gap-4">
@@ -398,75 +356,18 @@ function LoginPageContent() {
                     <Lock size={18} />
                     {isSigningIn ? t('login.signingIn') : t('login.signIn')}
                   </button>
-
                 </form>
 
                 {authStatus ? (
                   <p
+                    role="status"
+                    aria-live="polite"
                     className={`mt-4 text-xs font-medium ${
                       isDarkMode ? 'text-emerald-300' : 'text-emerald-700'
                     }`}>
                     {authStatus}
                   </p>
                 ) : null}
-
-                <div
-                  className={`my-8 flex items-center gap-4 text-xs ${
-                    isDarkMode ? 'text-slate-400' : 'text-slate-500'
-                  }`}>
-                  <div className="h-px flex-1 bg-slate-200" />
-                  {t('login.orContinue')}
-                  <div className="h-px flex-1 bg-slate-200" />
-                </div>
-
-                <div className="grid grid-cols-3 gap-3">
-                  <Social
-                    label={t('web.login.google')}
-                    icon={
-                      <span className="text-[22px] font-black text-[#ea4335]">
-                        {t('web.login.g')}
-                      </span>
-                    }
-                    onClick={() => handleProviderSignIn('Google')}
-                  />
-                  <Social
-                    label={t('web.login.apple')}
-                    icon={<Apple size={20} />}
-                    onClick={() => handleProviderSignIn('Apple')}
-                  />
-                  <Social
-                    label={t('web.login.microsoft')}
-                    icon={
-                      <span className="grid grid-cols-2 gap-0.5">
-                        <span className="h-2.5 w-2.5 bg-[#f25022]" />
-                        <span className="h-2.5 w-2.5 bg-[#7fba00]" />
-                        <span className="h-2.5 w-2.5 bg-[#00a4ef]" />
-                        <span className="h-2.5 w-2.5 bg-[#ffb900]" />
-                      </span>
-                    }
-                    onClick={() => handleProviderSignIn('Microsoft')}
-                  />
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handlePasskeySignIn}
-                  className={`mt-3 flex w-full items-center justify-center gap-2.5 rounded-none border py-3.5 text-sm font-semibold ${
-                    isDarkMode
-                      ? 'border-slate-700 text-slate-100'
-                      : 'border-slate-200 text-slate-900'
-                  }`}>
-                  <KeyRound size={18} />
-                  {t('login.passkey')}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleBiometricSignIn}
-                  className="mt-3 flex w-full items-center justify-center gap-2.5 rounded-none border border-blue-200 bg-blue-50 py-3.5 text-sm font-semibold text-blue-700">
-                  <Fingerprint size={20} />
-                  {t('login.biometric')}
-                </button>
 
                 <p
                   className={`mt-8 text-center text-sm ${
@@ -479,7 +380,7 @@ function LoginPageContent() {
                 </p>
               </div>
 
-              <aside className="space-y-4">
+              <aside className="hidden space-y-4 xl:block">
                 <SideCard
                   icon={<ShieldCheck />}
                   title={t('web.login.secureAccess')}
@@ -532,7 +433,7 @@ function LoginPageContent() {
               </aside>
             </div>
 
-            <div className="mt-8 grid grid-cols-4 gap-3.5">
+            <div className="mt-8 grid grid-cols-2 gap-3.5 xl:grid-cols-4">
               <BottomStat
                 icon={<ShieldCheck />}
                 title={t('web.login.multiFactorAuthentication')}
@@ -541,13 +442,19 @@ function LoginPageContent() {
                 icon={<MonitorSmartphone />}
                 title={t('web.login.deviceProtection')}
               />
-              <BottomStat icon={<Lock />} title={t('web.login.encryptedTransmission')} />
-              <BottomStat icon={<Eye />} title={t('web.login.247SecurityMonitoring')} />
+              <BottomStat
+                icon={<Lock />}
+                title={t('web.login.encryptedTransmission')}
+              />
+              <BottomStat
+                icon={<Eye />}
+                title={t('web.login.247SecurityMonitoring')}
+              />
             </div>
           </section>
         </div>
 
-        <footer className="flex shrink-0 items-center justify-between bg-[#060f29] px-10 py-3 text-white">
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-4 bg-[#060f29] px-5 py-3 text-white lg:px-10">
           <div className="flex items-center gap-4">
             <ShieldCheck className="text-blue-400" size={18} />
             <div>
@@ -560,11 +467,10 @@ function LoginPageContent() {
             </div>
           </div>
 
-          <div className="flex gap-6 text-xs text-slate-300">
-            <a href="#">{t('web.files.security')}</a>
-            <a href="#">{t('web.login.privacy')}</a>
-            <a href="#">{t('web.login.terms')}</a>
-            <a href="#">{t('web.login.helpCenter')}</a>
+          <div className="flex flex-wrap gap-4 text-xs text-slate-300">
+            <a href="/privacy">Privacy Policy</a>
+            <a href="/terms">Terms of Service</a>
+            <a href="/support">{t('web.login.helpCenter')}</a>
             <span>{t('web.login.2024IsavecloudAllRightsReserved')}</span>
           </div>
         </footer>
@@ -578,36 +484,6 @@ export default function LoginPage() {
     <Suspense fallback={null}>
       <LoginPageContent />
     </Suspense>
-  );
-}
-
-function TrustBadge({label, sub}: {label: string; sub: string}) {
-  return (
-    <div className="rounded-none bg-white/90 p-3 shadow-sm">
-      <ShieldCheck className="mx-auto mb-1 text-blue-600" size={18} />
-      <p>{label}</p>
-      <p className="text-[10px] text-slate-500">{sub}</p>
-    </div>
-  );
-}
-
-function Social({
-  label,
-  icon,
-  onClick,
-}: {
-  label: string;
-  icon: React.ReactNode;
-  onClick?: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="flex items-center justify-center gap-2 rounded-none border border-slate-200 py-3 text-sm font-semibold shadow-sm hover:bg-slate-50">
-      {icon}
-      {label}
-    </button>
   );
 }
 

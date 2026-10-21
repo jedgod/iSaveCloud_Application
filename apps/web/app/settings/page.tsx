@@ -637,37 +637,37 @@ function SecurityPreferences({
       'twoFactor',
       t('web.settings.require2faForSignIn'),
       t('web.settings.enhanceAccountSecurityWithTwo'),
-      <KeyRound />,
+      <KeyRound key="KeyRound" />,
     ],
     [
       'biometric',
       t('web.settings.useBiometricPinGateFor'),
       t('web.settings.addAnExtraLayerBefore'),
-      <Fingerprint />,
+      <Fingerprint key="Fingerprint" />,
     ],
     [
       'lostModeAlerts',
       t('web.settings.sendLostModeAndSim'),
       t('web.settings.getInstantAlertsWhenCritical'),
-      <Bell />,
+      <Bell key="Bell" />,
     ],
     [
       'locationHeartbeat',
       t('web.settings.allowRecoveryLocationHeartbeatsFor'),
       t('web.settings.enablePeriodicLocationUpdatesTo'),
-      <Globe2 />,
+      <Globe2 key="Globe2" />,
     ],
     [
       'trustedContactAlerts',
       t('web.settings.notifyTrustedContactsDuringRecovery'),
       t('web.settings.allowTrustedContactsToBe'),
-      <Users />,
+      <Users key="Users" />,
     ],
     [
       'evidenceAutoBackup',
       t('web.settings.automaticallyPreserveEncryptedRecoveryEvidence'),
       t('web.settings.securelyStoreRecoveryEvidenceIn'),
-      <Lock />,
+      <Lock key="Lock" />,
     ],
   ];
   return (
@@ -716,31 +716,31 @@ function NotificationPreferences({
       'notificationAccount',
       'Account Security',
       t('web.settings.signInsPasswordChanges2fa'),
-      <Bell />,
+      <Bell key="Bell" />,
     ],
     [
       'notificationDevices',
       'Device Alerts',
       t('web.settings.lostModeSimChangesLock'),
-      <Smartphone />,
+      <Smartphone key="Smartphone" />,
     ],
     [
       'notificationRecovery',
       'Recovery Updates',
       t('web.settings.caseUpdatesLocationHeartbeats'),
-      <Shield />,
+      <Shield key="Shield" />,
     ],
     [
       'notificationBackup',
       t('web.settings.backupSync'),
       t('web.settings.backupStatusSyncCompletion'),
-      <Cloud />,
+      <Cloud key="Cloud" />,
     ],
     [
       'notificationMarketing',
       t('web.settings.marketingTips'),
       t('web.settings.productUpdatesSecurityTips'),
-      <Mail />,
+      <Mail key="Mail" />,
     ],
   ];
   return (
@@ -1039,31 +1039,31 @@ function FocusedTab({
   const copy: Record<string, [ReactNode, string, string][]> = {
     Integrations: [
       [
-        <Link2 />,
+        <Link2 key="Link2" />,
         'Connected Services',
         t('web.settings.secureCloudAndRecoveryIntegrations'),
       ],
-      [<Cloud />, 'Cloud Storage', t('web.settings.connectApprovedStorageProviders')],
+      [<Cloud key="Cloud" />, 'Cloud Storage', t('web.settings.connectApprovedStorageProviders')],
     ],
     Developer: [
       [
-        <Code2 />,
+        <Code2 key="Code2" />,
         'API Access',
         t('web.settings.manageApiKeysAccordingTo'),
       ],
       [
-        <Activity />,
+        <Activity key="Activity" />,
         t('web.settings.webhooksAudit'),
         t('web.settings.configureEventDeliveryAndInspect'),
       ],
     ],
     Advanced: [
       [
-        <Settings />,
+        <Settings key="Settings" />,
         'System Configuration',
         t('web.settings.reviewAdvancedApplicationBehavior'),
       ],
-      [<Lock />, 'Security Defaults', t('web.settings.restoreRecommendedSecuritySettings')],
+      [<Lock key="Lock" />, 'Security Defaults', t('web.settings.restoreRecommendedSecuritySettings')],
     ],
   };
   return (

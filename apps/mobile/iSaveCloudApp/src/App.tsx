@@ -1,5 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {ActivityIndicator, AppState, StyleSheet, View} from 'react-native';
+import {SafeAreaProvider} from 'react-native-safe-area-context';
 import {I18nProvider} from './i18n/I18nProvider';
 import AuthScreen from './features/auth/AuthScreen';
 import {logout} from './features/auth/auth.service';
@@ -17,9 +18,11 @@ import {tokenVault} from './security/tokenVault';
 
 export default function App(): React.JSX.Element {
 	return (
-		<I18nProvider>
-			<AppContent />
-		</I18nProvider>
+		<SafeAreaProvider>
+			<I18nProvider>
+				<AppContent />
+			</I18nProvider>
+		</SafeAreaProvider>
 	);
 }
 

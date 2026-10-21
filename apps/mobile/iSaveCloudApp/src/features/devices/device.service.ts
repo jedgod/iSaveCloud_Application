@@ -5,7 +5,7 @@ import * as Device from 'expo-device';
 import {Paths} from 'expo-file-system';
 import * as Localization from 'expo-localization';
 import * as Network from 'expo-network';
-import * as Notifications from 'expo-notifications';
+import {Notifications} from '../../notifications/expoNotifications';
 import {Platform} from 'react-native';
 
 import {requireBiometric} from '../../security/biometric';

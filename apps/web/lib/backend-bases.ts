@@ -15,6 +15,24 @@ function normalizeBase(value: string | undefined): string | null {
   return trimmed.replace(/\/$/, '');
 }
 
+function isLocalDevelopmentOrigin(origin: string | undefined): boolean {
+  if (!origin) {
+    return false;
+  }
+
+  try {
+    const hostname = new URL(origin).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      hostname === '[::1]'
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function getBackendBases(): string[] {
   const configured = [
     normalizeBase(process.env.INTERNAL_API_BASE_URL),
@@ -32,10 +50,17 @@ export function getBackendBases(): string[] {
   return candidates.filter((base, index, all) => all.indexOf(base) === index);
 }
 
-export function allowLocalAuthFallback(): boolean {
+export function allowLocalAuthFallback(origin?: string): boolean {
+  const isProductionEnvironment =
+    process.env.NODE_ENV === 'production' ||
+    process.env.VERCEL_ENV === 'production' ||
+    process.env.NEXT_PUBLIC_APP_ENV === 'production';
+
   return (
+    !isProductionEnvironment &&
     process.env.ALLOW_DEV_AUTH === 'true' &&
-    process.env.NODE_ENV !== 'production' &&
-    process.env.DISABLE_LOCAL_AUTH_FALLBACK !== 'true'
+    process.env.ENABLE_DEMO_AUTH === 'true' &&
+    process.env.DISABLE_LOCAL_AUTH_FALLBACK !== 'true' &&
+    isLocalDevelopmentOrigin(origin)
   );
 }

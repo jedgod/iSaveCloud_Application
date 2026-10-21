@@ -1,4 +1,4 @@
-import * as Notifications from 'expo-notifications';
+import {Notifications} from './expoNotifications';
 
 export function onPushMfaApprovalTapped(callback: (challengeId: string) => void): () => void {
   const subscription = Notifications.addNotificationResponseReceivedListener(response => {

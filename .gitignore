@@ -94,6 +94,13 @@ apps/api/storage/
 # testing
 /coverage
 
+# Local runtime credentials, browser sessions, and diagnostic output
+/apps/api/secrets/
+/tmp-edge-auth-profile/
+*.err.log
+*.out.log
+/artifacts/qa/
+
 # Yarn
 .yarn/*
 !.yarn/patches

@@ -45,7 +45,7 @@ export async function POST(req: Request) {
     }
   }
 
-  if (!allowLocalAuthFallback()) {
+  if (!allowLocalAuthFallback(requestOrigin)) {
     return NextResponse.json(
       {error: 'Registration service unavailable'},
       {status: 502},

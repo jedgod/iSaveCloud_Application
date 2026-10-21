@@ -18,8 +18,13 @@ export function AppShell({
   return (
     <ProtectedRoute>
       <div className={`min-h-screen md:pl-60 ${backgroundClassName}`}>
+        <a href="#main-content" className="skip-link">
+          Skip to content
+        </a>
         <Sidebar />
-        <main className={contentClassName}>{children}</main>
+        <main id="main-content" tabIndex={-1} className={contentClassName}>
+          {children}
+        </main>
       </div>
     </ProtectedRoute>
   );

@@ -1,4 +1,4 @@
-import * as Notifications from 'expo-notifications';
+import {Notifications} from '../../notifications/expoNotifications';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
 import {Platform} from 'react-native';

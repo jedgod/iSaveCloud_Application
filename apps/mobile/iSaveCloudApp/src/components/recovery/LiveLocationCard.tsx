@@ -1,252 +1,422 @@
-import React from "react";
+import React, {useCallback, useEffect, useRef, useState} from "react";
 import {
+  Linking,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from "react-native";
-import {
-  LinearGradient,
-} from "expo-linear-gradient";
-import {
-  Ionicons,
-} from "@expo/vector-icons";
-import type {
-  RecoveryCenterData,
-} from "../../types/recovery-center.types";
-import {
-  recoveryTheme,
-} from "../../theme/recovery.theme";
-import {useI18n} from '../../i18n/I18nProvider';
+import * as Location from "expo-location";
+import {Ionicons} from "@expo/vector-icons";
+import type {RecoveryCenterData} from "../../types/recovery-center.types";
+import {recoveryTheme} from "../../theme/recovery.theme";
+import {LocationMap} from "./LocationMap";
+import {DirectionsModal} from "./DirectionsModal";
+import {apiRequest} from "../../services/api";
+import {useI18n} from "../../i18n/I18nProvider";
 
 type Props = {
-  liveLocation:
-    RecoveryCenterData["liveLocation"];
+  liveLocation: RecoveryCenterData["liveLocation"];
   isCurrentInstallation: boolean;
+  deviceId: string;
+  accessToken?: string | null;
   onRefreshLocation: () => void;
 };
+
+type Point = {
+  latitude: number;
+  longitude: number;
+  accuracy: number | null;
+  updatedAt: string;
+};
+
+type PermissionState = "unknown" | "granted" | "denied";
+
+const HEARTBEAT_INTERVAL_MS = 15_000;
+const ROUTE_LIMIT = 30;
+const STALE_AFTER_MS = 60 * 60 * 1000;
+const colors = recoveryTheme.colors;
+
+function timeAgo(iso: string): string {
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (!Number.isFinite(seconds)) return "";
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+  return `${Math.floor(seconds / 86400)} d ago`;
+}
 
 export function LiveLocationCard({
   liveLocation,
   isCurrentInstallation,
+  deviceId,
+  accessToken,
   onRefreshLocation,
 }: Props) {
-  const {t} = useI18n();
-  const hasLocation =
-    Boolean(
-      liveLocation.location,
-    );
+  const {t, tx} = useI18n();
+  const [recenterToken, setRecenterToken] = useState(0);
+  const lastHeartbeat = useRef(0);
+
+  const [permission, setPermission] = useState<PermissionState>("unknown");
+  const [live, setLive] = useState<Point | null>(null);
+  const [route, setRoute] = useState<Point[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const sendHeartbeat = useCallback(
+    (point: Point, force = false) => {
+      if (!accessToken || !deviceId || deviceId === "unregistered") return;
+      const now = Date.now();
+      if (!force && now - lastHeartbeat.current < HEARTBEAT_INTERVAL_MS) return;
+      lastHeartbeat.current = now;
+      apiRequest("/mobile/location/heartbeat", {
+        body: {
+          accuracy: point.accuracy ?? undefined,
+          deviceId,
+          latitude: point.latitude,
+          longitude: point.longitude,
+        },
+        method: "POST",
+        token: accessToken,
+      }).catch(() => {});
+    },
+    [accessToken, deviceId],
+  );
+
+  const accept = useCallback(
+    (position: Location.LocationObject, force = false) => {
+      const point: Point = {
+        accuracy: position.coords.accuracy ?? null,
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        updatedAt: new Date(position.timestamp || Date.now()).toISOString(),
+      };
+      setLive(point);
+      setRoute((current) => [...current.slice(-(ROUTE_LIMIT - 1)), point]);
+      sendHeartbeat(point, force);
+    },
+    [sendHeartbeat],
+  );
+
+  // Real GPS from this phone while the Recovery Center is open.
+  useEffect(() => {
+    if (!isCurrentInstallation) return;
+    let cancelled = false;
+    let subscription: Location.LocationSubscription | null = null;
+
+    (async () => {
+      const result = await Location.requestForegroundPermissionsAsync();
+      if (cancelled) return;
+      if (result.status !== "granted") {
+        setPermission("denied");
+        return;
+      }
+      setPermission("granted");
+      try {
+        const first = await Location.getCurrentPositionAsync({accuracy: Location.Accuracy.Balanced});
+        if (!cancelled) accept(first, true);
+      } catch {
+        // Fall through to the watcher, which keeps trying.
+      }
+      subscription = await Location.watchPositionAsync(
+        {accuracy: Location.Accuracy.Balanced, distanceInterval: 10, timeInterval: 10_000},
+        (position) => {
+          if (!cancelled) accept(position);
+        },
+      );
+    })().catch(() => {});
+
+    return () => {
+      cancelled = true;
+      subscription?.remove();
+    };
+  }, [isCurrentInstallation, accept]);
+
+  const server = liveLocation.location;
+  const display: Point | null =
+    live ??
+    (server
+      ? {
+          accuracy: server.accuracyMeters,
+          latitude: server.latitude,
+          longitude: server.longitude,
+          updatedAt: server.recordedAt,
+        }
+      : null);
+
+  const isLive = Boolean(live);
+  const stale = display ? Date.now() - new Date(display.updatedAt).getTime() > STALE_AFTER_MS : false;
+  const statusColor = permission === "denied" && !display ? colors.danger : !display ? colors.textMuted : isLive || !stale ? colors.success : colors.warning;
+  const statusText = permission === "denied" && !display
+    ? tx("Location permission is off")
+    : !display
+      ? t("m.liveLocationCard.waitingForSignal")
+      : isLive
+        ? tx("Live from this phone")
+        : stale
+          ? tx("Last known location")
+          : t("m.liveLocationCard.locationAvailable");
+
+  const recenter = useCallback(() => setRecenterToken((n) => n + 1), []);
+
+  async function refresh() {
+    setBusy(true);
+    try {
+      if (isCurrentInstallation && permission === "granted") {
+        const fix = await Location.getCurrentPositionAsync({accuracy: Location.Accuracy.High});
+        accept(fix, true);
+      }
+      onRefreshLocation();
+    } catch {
+      onRefreshLocation();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const [directionsOpen, setDirectionsOpen] = useState(false);
+  // Directions open inside the app (see DirectionsModal), not in an external maps app.
+  const openInMaps = () => { if (display) setDirectionsOpen(true); };
 
   return (
     <View style={styles.card}>
       <View style={styles.header}>
-        <View>
-          <Text style={styles.title}>
-            {t('m.liveLocationCard.liveLocation')}
-          </Text>
-
+        <View style={styles.headerCopy}>
+          <Text style={styles.title}>{t("m.liveLocationCard.liveLocation")}</Text>
           <View style={styles.statusRow}>
-            <View
-              style={[
-                styles.dot,
-                {
-                  backgroundColor:
-                    hasLocation
-                      ? recoveryTheme.colors
-                          .success
-                      : recoveryTheme.colors
-                          .success,
-                },
-              ]}
-            />
-
-            <Text style={styles.statusText}>
-              {hasLocation
-                ? t('m.liveLocationCard.locationAvailable')
-                : t('m.liveLocationCard.waitingForSignal')}
+            <View style={[styles.dot, {backgroundColor: statusColor}]} />
+            <Text style={styles.statusText} numberOfLines={1}>
+              {statusText}
+              {display ? ` · ${timeAgo(display.updatedAt)}` : ""}
             </Text>
           </View>
         </View>
 
         <Pressable
-          onPress={
-            onRefreshLocation
-          }
-          style={({ pressed }) => [
-            styles.refreshButton,
-            pressed &&
-              styles.pressed,
-          ]}
+          accessibilityLabel={tx("Refresh location")}
+          disabled={busy}
+          onPress={() => void refresh()}
+          style={({pressed}) => [styles.iconButton, (pressed || busy) && styles.pressed]}
         >
-          <Ionicons
-            name="refresh"
-            size={20}
-            color={
-              recoveryTheme.colors
-                .primaryBright
-            }
-          />
+          <Ionicons name="refresh" size={20} color={colors.primaryBright} />
         </Pressable>
       </View>
 
-      <LinearGradient
-        colors={[
-          recoveryTheme.colors
-            .mapLight,
-          recoveryTheme.colors
-            .mapMid,
-        ]}
-        style={styles.map}
-      >
-        <Ionicons
-          name="locate"
-          size={70}
-          color={
-            recoveryTheme.colors
-              .primary
-          }
-        />
+      <View style={styles.mapFrame}>
+        {display ? (
+          <>
+            <LocationMap point={display} route={route} recenterToken={recenterToken} />
 
-        <Text style={styles.mapText}>
-          {hasLocation
-            ? liveLocation.location
-                ?.address ??
-              "Location captured"
-            : t('m.liveLocationCard.noLocationSignalYet')}
-        </Text>
+            <View style={styles.mapButtons}>
+              <Pressable accessibilityLabel={tx("Center map")} onPress={recenter} style={styles.mapButton}>
+                <Ionicons name="locate" size={20} color={colors.textPrimary} />
+              </Pressable>
+              <Pressable accessibilityLabel={tx("Open in Maps")} onPress={openInMaps} style={styles.mapButton}>
+                <Ionicons name="navigate" size={20} color={colors.textPrimary} />
+              </Pressable>
+            </View>
+          </>
+        ) : (
+          <View style={styles.mapEmpty}>
+            <Ionicons name={permission === "denied" ? "location-outline" : "radio-outline"} size={44} color={colors.textMuted} />
+            <Text style={styles.mapEmptyText}>
+              {permission === "denied" ? tx("Allow location to see this device on the map") : t("m.liveLocationCard.noLocationSignalYet")}
+            </Text>
+            {permission === "denied" ? (
+              <Pressable onPress={() => void Linking.openSettings()} style={styles.settingsButton}>
+                <Text style={styles.settingsButtonText}>{tx("Open settings")}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        )}
+      </View>
 
-        {hasLocation ? (
-          <Text style={styles.coordinates}>
-            {liveLocation.location
-              ?.latitude.toFixed(
-                5,
-              )}
-            ,{" "}
-            {liveLocation.location
-              ?.longitude.toFixed(
-                5,
-              )}
-          </Text>
-        ) : null}
-      </LinearGradient>
+      {display ? (
+        <View style={styles.stats}>
+          <Stat label={tx("Latitude")} value={display.latitude.toFixed(5)} />
+          <Stat label={tx("Longitude")} value={display.longitude.toFixed(5)} />
+          <Stat label={tx("Accuracy")} value={display.accuracy != null ? `±${Math.round(display.accuracy)} m` : "—"} />
+        </View>
+      ) : null}
 
       <View style={styles.note}>
         <Text style={styles.noteText}>
           {isCurrentInstallation
-            ? t('m.liveLocationCard.thisDeviceCanReportAnd')
-            : t('m.liveLocationCard.thisRegisteredDeviceCanReceive')}
+            ? t("m.liveLocationCard.thisDeviceCanReportAnd")
+            : t("m.liveLocationCard.thisRegisteredDeviceCanReceive")}
         </Text>
+        <Text style={styles.credit}>Map data © OpenStreetMap contributors</Text>
       </View>
+      <DirectionsModal visible={directionsOpen} destination={display ? {latitude: display.latitude, longitude: display.longitude} : null} onClose={() => setDirectionsOpen(false)} />
+    </View>
+  );
+}
+
+function Stat({label, value}: {label: string; value: string}) {
+  return (
+    <View style={styles.stat}>
+      <Text style={styles.statLabel}>{label}</Text>
+      <Text style={styles.statValue} numberOfLines={1}>{value}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius:
-      recoveryTheme.radius.large,
+    borderRadius: recoveryTheme.radius.large,
     borderWidth: 1,
-    borderColor:
-      recoveryTheme.colors.border,
-    backgroundColor:
-      recoveryTheme.colors.surface,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
     overflow: "hidden",
   },
 
   header: {
-    minHeight: 120,
-    padding: 22,
+    padding: 18,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent:
-      "space-between",
+    justifyContent: "space-between",
+    gap: 12,
   },
 
+  headerCopy: {flex: 1},
+
   title: {
-    color:
-      recoveryTheme.colors
-        .textPrimary,
-    fontSize: 24,
+    color: colors.textPrimary,
+    fontSize: 20,
     fontWeight: "900",
   },
 
   statusRow: {
-    marginTop: 10,
+    marginTop: 6,
     flexDirection: "row",
     alignItems: "center",
   },
 
   dot: {
-    width: 10,
-    height: 10,
+    width: 9,
+    height: 9,
     borderRadius: 5,
   },
 
   statusText: {
-    marginLeft: 9,
-    color:
-      recoveryTheme.colors
-        .textSecondary,
-    fontSize: 15,
+    flex: 1,
+    marginLeft: 8,
+    color: colors.textSecondary,
+    fontSize: 13,
   },
 
-  refreshButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+  iconButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    borderColor:
-      recoveryTheme.colors.border,
-    backgroundColor:
-      recoveryTheme.colors
-        .surfaceElevated,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceElevated,
   },
 
-  pressed: {
-    opacity: 0.72,
+  pressed: {opacity: 0.6},
+
+  mapFrame: {
+    height: 280,
+    backgroundColor: colors.backgroundDeep,
   },
 
-  map: {
-    minHeight: 360,
+  mapButtons: {
+    position: "absolute",
+    top: 12,
+    right: 12,
+    gap: 8,
+  },
+
+  mapButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: "rgba(11,26,45,0.9)",
   },
 
-  mapText: {
-    marginTop: 18,
-    color:
-      recoveryTheme.colors
-        .mapDark,
-    fontSize: 18,
+  mapEmpty: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 28,
+    gap: 10,
+  },
+
+  mapEmptyText: {
+    color: colors.textSecondary,
+    fontSize: 15,
     fontWeight: "700",
     textAlign: "center",
   },
 
-  coordinates: {
-    marginTop: 8,
-    color:
-      recoveryTheme.colors
-        .mapDark,
+  mapEmptyHint: {
+    color: colors.textMuted,
+    fontSize: 12,
+    textAlign: "center",
+  },
+
+  settingsButton: {
+    marginTop: 4,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 999,
+    backgroundColor: colors.primary,
+  },
+
+  settingsButtonText: {
+    color: colors.textPrimary,
     fontSize: 13,
+    fontWeight: "800",
+  },
+
+  stats: {
+    flexDirection: "row",
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+
+  stat: {
+    flex: 1,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+  },
+
+  statLabel: {
+    color: colors.textMuted,
+    fontSize: 11,
+    fontWeight: "700",
+    textTransform: "uppercase",
+  },
+
+  statValue: {
+    marginTop: 3,
+    color: colors.textPrimary,
+    fontSize: 14,
+    fontWeight: "800",
   },
 
   note: {
-    minHeight: 130,
-    padding: 22,
-    justifyContent: "center",
-    backgroundColor:
-      recoveryTheme.colors
-        .surfaceElevated,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    backgroundColor: colors.surfaceElevated,
+  },
+
+  credit: {
+    marginTop: 6,
+    color: colors.textMuted,
+    fontSize: 10,
   },
 
   noteText: {
-    color:
-      recoveryTheme.colors
-        .textSecondary,
-    fontSize: 14,
-    lineHeight: 22,
+    color: colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 18,
   },
 });
-

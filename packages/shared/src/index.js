@@ -1,5 +1,6 @@
 const APP_NAME = 'iSaveCloud';
 const i18n = require('./i18n');
+const registration = require('./registration');
 
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -18,4 +19,5 @@ module.exports = {
   APP_NAME,
   formatBytes,
   ...i18n,
+  ...registration,
 };

@@ -1,6 +1,6 @@
 import React, {useState} from 'react';
 import {Alert, Pressable, StyleSheet, Text, type TextInputProps, View} from 'react-native';
-import {Controller, useForm} from 'react-hook-form';
+import {Controller, useForm, type FieldErrors} from 'react-hook-form';
 import {zodResolver} from '@hookform/resolvers/zod';
 import {Ionicons} from '@expo/vector-icons';
 
@@ -8,6 +8,13 @@ import {AuthScreenShell} from '../components/AuthScreenShell';
 import {AuthTextField} from '../components/AuthTextField';
 import {PrimaryAuthButton} from '../components/PrimaryAuthButton';
 import {PasswordStrength} from '../components/PasswordStrength';
+import {
+  registrationConsents,
+  registrationDefaultValues,
+  registrationFieldGroups,
+  type RegistrationField,
+  type RegistrationTextFieldName,
+} from '@isavecloud/shared';
 import {createAccountSchema, type CreateAccountFormValues} from '../validation/auth.schemas';
 import {register, type RegisterResult} from '../auth.service';
 import {useI18n} from '../../../i18n/I18nProvider';
@@ -18,14 +25,7 @@ type Props = {
   onSignIn: () => void;
 };
 
-type TextFieldName = Exclude<
-  keyof CreateAccountFormValues,
-  | 'acceptTerms'
-  | 'acceptPrivacy'
-  | 'acceptRecoveryLimitations'
-  | 'consentEncryptedStorage'
-  | 'productUpdates'
->;
+type TextFieldName = RegistrationTextFieldName;
 
 type FieldConfig = {
   name: TextFieldName;
@@ -36,43 +36,43 @@ type FieldConfig = {
   autoCapitalize?: TextInputProps['autoCapitalize'];
 };
 
-const identityFields: FieldConfig[] = [
-  {name: 'firstName', label: 'First Name *', placeholder: 'Enter your first name', icon: 'person-outline'},
-  {name: 'middleName', label: 'Middle Name', placeholder: 'Optional', icon: 'person-outline'},
-  {name: 'lastName', label: 'Last Name *', placeholder: 'Enter your last name', icon: 'person-outline'},
-  {name: 'displayName', label: 'Preferred Display Name', placeholder: 'Optional', icon: 'happy-outline'},
-  {name: 'dateOfBirth', label: 'Date of Birth *', placeholder: 'YYYY-MM-DD', icon: 'calendar-outline', keyboardType: 'numbers-and-punctuation'},
-  {name: 'gender', label: 'Gender', placeholder: 'Optional', icon: 'people-outline'},
-  {name: 'country', label: 'Country *', placeholder: 'Enter your country', icon: 'globe-outline'},
-  {name: 'stateProvince', label: 'State / Province *', placeholder: 'Enter your state or province', icon: 'map-outline'},
-  {name: 'city', label: 'City *', placeholder: 'Enter your city', icon: 'business-outline'},
-  {name: 'preferredLanguage', label: 'Preferred Language *', placeholder: 'e.g. English', icon: 'language-outline'},
-  {name: 'timeZone', label: 'Time Zone *', placeholder: 'e.g. America/New_York', icon: 'time-outline'},
-];
+// Field names, labels and order come from @isavecloud/shared so the web form matches.
+const fieldIcons: Partial<Record<TextFieldName, FieldConfig['icon']>> = {
+  firstName: 'person-outline', middleName: 'person-outline', lastName: 'person-outline',
+  displayName: 'happy-outline', dateOfBirth: 'calendar-outline', gender: 'people-outline',
+  country: 'globe-outline', stateProvince: 'map-outline', city: 'business-outline',
+  preferredLanguage: 'language-outline', timeZone: 'time-outline',
+  email: 'mail-outline', confirmEmail: 'mail-outline', secondaryEmail: 'mail-outline',
+  countryCode: 'call-outline', secondaryPhone: 'call-outline',
+  mobileNumber: 'phone-portrait-outline', confirmMobileNumber: 'phone-portrait-outline',
+};
 
-const contactFields: FieldConfig[] = [
-  {name: 'email', label: 'Email Address *', placeholder: 'Enter your email', icon: 'mail-outline', keyboardType: 'email-address', autoCapitalize: 'none'},
-  {name: 'confirmEmail', label: 'Confirm Email *', placeholder: 'Re-enter your email', icon: 'mail-outline', keyboardType: 'email-address', autoCapitalize: 'none'},
-  {name: 'countryCode', label: 'Country Code *', placeholder: 'e.g. +1', icon: 'call-outline', keyboardType: 'phone-pad'},
-  {name: 'mobileNumber', label: 'Mobile Number *', placeholder: 'Digits only', icon: 'phone-portrait-outline', keyboardType: 'phone-pad'},
-  {name: 'confirmMobileNumber', label: 'Confirm Mobile Number *', placeholder: 'Re-enter your number', icon: 'phone-portrait-outline', keyboardType: 'phone-pad'},
-  {name: 'secondaryEmail', label: 'Secondary Email', placeholder: 'Optional', icon: 'mail-outline', keyboardType: 'email-address', autoCapitalize: 'none'},
-  {name: 'secondaryPhone', label: 'Secondary Phone', placeholder: 'Optional', icon: 'call-outline', keyboardType: 'phone-pad'},
-];
+const keyboardTypes = {
+  date: 'numbers-and-punctuation',
+  email: 'email-address',
+  phone: 'phone-pad',
+} as const;
+
+function toFieldConfig(field: RegistrationField): FieldConfig {
+  return {
+    name: field.name,
+    label: field.label,
+    placeholder: field.placeholder,
+    icon: fieldIcons[field.name] ?? 'person-outline',
+    keyboardType: field.input ? keyboardTypes[field.input] : undefined,
+    autoCapitalize: field.input === 'email' ? 'none' : undefined,
+  };
+}
+
+const identityFields = registrationFieldGroups.identity.map(toFieldConfig);
+const contactFields = registrationFieldGroups.contact.map(toFieldConfig);
 
 const stepFields: TextFieldName[][] = [
   identityFields.map(field => field.name),
   contactFields.map(field => field.name),
 ];
 
-const defaultValues: CreateAccountFormValues = {
-  firstName: '', middleName: '', lastName: '', displayName: '', dateOfBirth: '', gender: '',
-  country: '', stateProvince: '', city: '', preferredLanguage: '', timeZone: '',
-  email: '', confirmEmail: '', countryCode: '', mobileNumber: '', confirmMobileNumber: '',
-  secondaryEmail: '', secondaryPhone: '', username: '', password: '', confirmPassword: '',
-  acceptTerms: false, acceptPrivacy: false, acceptRecoveryLimitations: false,
-  consentEncryptedStorage: false, productUpdates: false,
-};
+const defaultValues = registrationDefaultValues;
 
 export default function CreateAccountScreen({onBack, onRegistered, onSignIn}: Props): React.JSX.Element {
   const {t, tx} = useI18n();
@@ -88,6 +88,12 @@ export default function CreateAccountScreen({onBack, onRegistered, onSignIn}: Pr
   async function continueToNextStep() {
     const valid = await trigger(stepFields[step]);
     if (valid) setStep(current => current + 1);
+  }
+
+  // Submit-time errors can sit on an earlier step; send the user back to it.
+  function onInvalid(invalid: FieldErrors<CreateAccountFormValues>) {
+    const firstInvalidStep = stepFields.findIndex(fields => fields.some(name => invalid[name]));
+    if (firstInvalidStep >= 0) setStep(firstInvalidStep);
   }
 
   async function onSubmit(values: CreateAccountFormValues) {
@@ -213,10 +219,9 @@ export default function CreateAccountScreen({onBack, onRegistered, onSignIn}: Pr
           />
 
           <Text style={styles.sectionTitle}>{t('m.createAccountScreen.privacyLegal')}</Text>
-          {renderConsent('acceptTerms', 'I accept the Terms of Service. *')}
-          {renderConsent('acceptPrivacy', 'I accept the Privacy Policy. *')}
-          {renderConsent('acceptRecoveryLimitations', 'I accept the recovery limitations. *')}
-          {renderConsent('consentEncryptedStorage', 'I consent to encrypted storage. *')}
+          {registrationConsents.map(consent => (
+            <React.Fragment key={consent.name}>{renderConsent(consent.name, consent.label)}</React.Fragment>
+          ))}
           {renderConsent('productUpdates', t('m.createAccountScreen.sendMeOptionalProductUpdates'))}
         </>
       ) : null}
@@ -228,7 +233,7 @@ export default function CreateAccountScreen({onBack, onRegistered, onSignIn}: Pr
           title={t('login.createAccount')}
           icon="person-add-outline"
           loading={isSubmitting}
-          onPress={handleSubmit(onSubmit)}
+          onPress={handleSubmit(onSubmit, onInvalid)}
         />
       )}
 

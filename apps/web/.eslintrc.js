@@ -1,6 +1,6 @@
 module.exports = {
-  extends: ['../../.eslintrc.js'],
-  plugins: ['@next/next'],
+  root: true,
+  extends: ['next/core-web-vitals'],
   rules: {
     'react/react-in-jsx-scope': 'off',
     'no-void': 'off',

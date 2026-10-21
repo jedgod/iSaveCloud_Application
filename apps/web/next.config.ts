@@ -7,8 +7,7 @@ function createNextConfig(phase: string): NextConfig {
 
   return {
   devIndicators: {
-    buildActivity: false,
-    buildActivityPosition: 'bottom-right',
+    position: 'bottom-right',
   },
   distDir: isDevServer
     ? `node_modules/.cache/next-runtime-dev-${process.pid}`
@@ -44,6 +43,13 @@ function createNextConfig(phase: string): NextConfig {
             value:
               `default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data: blob: https:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; ${scriptSource} connect-src 'self' https: wss:;`,
           },
+        ],
+      },
+      {
+        source: '/reset-password',
+        headers: [
+          {key: 'Referrer-Policy', value: 'no-referrer'},
+          {key: 'Cache-Control', value: 'no-store'},
         ],
       },
       {
