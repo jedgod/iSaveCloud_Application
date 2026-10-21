@@ -4,6 +4,7 @@ import {ArrowRightLeft} from 'lucide-react';
 import {useEffect, useState} from 'react';
 import type {Device} from '@/features/devices/types/device.types';
 import type {DeviceBackup} from '../types/recovery.types';
+import {useI18n} from '@/components/i18n-provider';
 
 type TransferToDevicePanelProps = {
   backups: DeviceBackup[];
@@ -19,6 +20,7 @@ export function TransferToDevicePanel({
   targetDevices,
   onTransfer,
 }: TransferToDevicePanelProps): React.JSX.Element {
+  const {t} = useI18n();
   const [backupId, setBackupId] = useState(backups[0]?.id ?? '');
   const [targetDeviceId, setTargetDeviceId] = useState(
     targetDevices[0]?.id ?? '',
@@ -42,18 +44,17 @@ export function TransferToDevicePanel({
       <div className="flex items-center gap-3">
         <ArrowRightLeft className="h-5 w-5 text-cyan-300" />
         <h2 className="text-xl font-black text-white">
-          Transfer Backup to Another Device
+          {t('web.transferToDevicePanel.transferBackupToAnotherDevice')}
         </h2>
       </div>
       <p className="mt-3 text-sm leading-6 text-slate-400">
-        Restore a user-owned encrypted backup to another registered device that
-        the user controls.
+        {t('web.transferToDevicePanel.restoreAUserOwnedEncrypted')}
       </p>
 
       <div className="mt-5 grid gap-4">
         <label className="space-y-2">
           <span className="text-sm font-semibold text-slate-200">
-            Backup snapshot
+            {t('web.transferToDevicePanel.backupSnapshot')}
           </span>
           <select
             value={backupId}
@@ -69,7 +70,7 @@ export function TransferToDevicePanel({
 
         <label className="space-y-2">
           <span className="text-sm font-semibold text-slate-200">
-            Target registered device
+            {t('web.transferToDevicePanel.targetRegisteredDevice')}
           </span>
           <select
             value={targetDeviceId}
@@ -95,7 +96,7 @@ export function TransferToDevicePanel({
             }
           }}
           className="rounded-2xl bg-cyan-400 px-4 py-3 text-sm font-black text-slate-950 disabled:opacity-60">
-          {submitting ? 'Transferring...' : 'Transfer backup'}
+          {submitting ? t('web.transferToDevicePanel.transferring') : t('web.transferToDevicePanel.transferBackup')}
         </button>
       </div>
     </article>

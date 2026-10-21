@@ -4,6 +4,7 @@
 import React, {useState} from 'react';
 import {AppShell} from '../../components/app-shell';
 import {getCurrentUser} from '@/lib/current-user';
+import {useI18n} from '@/components/i18n-provider';
 
 type SecretRecord = {
   title: string;
@@ -45,6 +46,7 @@ const records: SecretRecord[] = [
 ];
 
 export default function VaultPage(): React.JSX.Element {
+  const {t, tx} = useI18n();
   const user = getCurrentUser();
   const ownerName = user.fullName || 'Account owner';
   const [revealed, setRevealed] = useState(false);
@@ -55,7 +57,7 @@ export default function VaultPage(): React.JSX.Element {
     setMessage(
       !revealed
         ? 'Sensitive reveal simulated. Production should require PIN/biometric + short-lived server token.'
-        : 'Sensitive records hidden.',
+        : t('web.vault.sensitiveRecordsHidden'),
     );
   }
 
@@ -65,28 +67,27 @@ export default function VaultPage(): React.JSX.Element {
       contentClassName="mx-auto max-w-7xl space-y-6 p-4 md:p-8">
       <header className="rounded-4xl border border-white/10 bg-linear-to-br from-amber-950 via-slate-900 to-rose-950 p-6 md:p-8">
         <p className="text-sm font-bold uppercase tracking-[0.2em] text-amber-200">
-          Encrypted Sensitive Records
+          {t('web.vault.encryptedSensitiveRecords')}
         </p>
-        <h1 className="mt-3 text-3xl font-black md:text-5xl">Vault</h1>
+        <h1 className="mt-3 text-3xl font-black md:text-5xl">{t('web.vault.vault')}</h1>
         <p className="mt-3 max-w-3xl text-slate-300">
-          Protect device identifiers, ownership proof, recovery secrets, carrier
-          information, receipts, and recovery-case evidence.
+          {t('web.vault.protectDeviceIdentifiersOwnershipProof')}
         </p>
       </header>
       <section className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
         <div className="rounded-3xl border border-white/10 bg-white/4 p-5">
           <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
-            <h2 className="text-xl font-black">Vault Records</h2>
+            <h2 className="text-xl font-black">{t('web.vault.vaultRecords')}</h2>
             <button
               type="button"
               onClick={requestReveal}
               className="rounded-2xl bg-amber-400 px-5 py-3 text-sm font-black text-slate-950">
-              {revealed ? 'Hide Sensitive Data' : 'Reveal with PIN'}
+              {revealed ? t('web.vault.hideSensitiveData') : t('web.vault.revealWithPin')}
             </button>
           </div>
           {message ? (
             <p className="mt-4 rounded-2xl border border-amber-300/20 bg-amber-400/10 p-4 text-sm text-amber-100">
-              {message}
+              {tx(message)}
             </p>
           ) : null}
           <div className="mt-5 grid gap-4">
@@ -99,14 +100,14 @@ export default function VaultPage(): React.JSX.Element {
                     <p className="text-xs font-bold uppercase tracking-[0.2em] text-amber-200">
                       {record.category}
                     </p>
-                    <h3 className="mt-1 font-black">{record.title}</h3>
+                    <h3 className="mt-1 font-black">{tx(record.title)}</h3>
                     <p className="mt-2 font-mono text-sm text-slate-300">
                       {revealed
                         ? record.masked.replace(/•/g, '7')
                         : record.masked}
                     </p>
                     <p className="mt-2 text-xs text-slate-500">
-                      Owner: {ownerName} • Updated {record.updated}
+                      {t('web.vault.owner')} {ownerName} {t('web.vault.updated')} {record.updated}
                     </p>
                   </div>
                   <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-bold text-slate-200">
@@ -118,14 +119,14 @@ export default function VaultPage(): React.JSX.Element {
           </div>
         </div>
         <aside className="rounded-3xl border border-white/10 bg-white/4 p-5">
-          <h2 className="text-xl font-black">Security Controls</h2>
+          <h2 className="text-xl font-black">{t('web.vault.securityControls')}</h2>
           <div className="mt-5 space-y-3">
             {[
-              'Biometric or PIN gate before reveal',
-              'Ephemeral protected-view token',
-              'Audit log on every access',
-              'No plaintext sensitive cache',
-              'Role-based recovery permissions',
+              t('web.vault.biometricOrPinGateBefore'),
+              t('web.vault.ephemeralProtectedViewToken'),
+              t('web.vault.auditLogOnEveryAccess'),
+              t('web.vault.noPlaintextSensitiveCache'),
+              t('web.vault.roleBasedRecoveryPermissions'),
             ].map(item => (
               <div
                 key={item}

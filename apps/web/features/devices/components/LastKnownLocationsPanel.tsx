@@ -4,8 +4,10 @@ import React, {useState, useEffect, useRef} from 'react';
 import {MapPin, ChevronDown, ChevronUp} from 'lucide-react';
 import {useLastKnownLocations} from '../hooks/useLastKnownLocations';
 import type {LastKnownLocation} from '../services/device-location-panel.api';
+import {useI18n} from '@/components/i18n-provider';
 
 export function LastKnownLocationsPanel() {
+  const {t} = useI18n();
   const {locations, loading} = useLastKnownLocations();
   const [open, setOpen] = useState(false);
 
@@ -16,10 +18,10 @@ export function LastKnownLocationsPanel() {
       <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-4">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wide text-cyan-300">
-            Last Known Locations
+            {t('web.advanced.lastKnownLocations')}
           </p>
           <p className="mt-1 text-sm text-slate-400">
-            Live tracking from registered devices
+            {t('web.lastKnownLocationsPanel.liveTrackingFromRegisteredDevices')}
           </p>
         </div>
 
@@ -27,7 +29,7 @@ export function LastKnownLocationsPanel() {
           type="button"
           onClick={() => setOpen(prev => !prev)}
           className="inline-flex items-center gap-1 text-sm font-semibold text-blue-400 hover:text-blue-300">
-          {open ? 'Hide All' : 'View All'}
+          {open ? t('web.advanced.hideAll') : t('web.activity.viewAll')}
           {open ? (
             <ChevronUp className="h-4 w-4" />
           ) : (
@@ -43,24 +45,24 @@ export function LastKnownLocationsPanel() {
           <div className="mt-3 overflow-hidden rounded-2xl border border-slate-700 bg-[#071224]">
             <div className="border-b border-slate-800 px-5 py-3">
               <p className="text-xs font-bold uppercase tracking-wide text-cyan-300">
-                Device Location List
+                {t('web.lastKnownLocationsPanel.deviceLocationList')}
               </p>
               <h3 className="mt-0.5 text-lg font-black text-white">
-                All Last Known Locations
+                {t('web.lastKnownLocationsPanel.allLastKnownLocations')}
               </h3>
             </div>
             <div className="overflow-auto">
               {loading ? (
                 <div className="p-5 text-sm text-slate-300">
-                  Loading locations...
+                  {t('web.lastKnownLocationsPanel.loadingLocations')}
                 </div>
               ) : (
                 <table className="w-full text-left text-sm">
                   <thead className="bg-slate-900/70 text-xs uppercase tracking-wide text-slate-400">
                     <tr>
-                      <th className="px-4 py-3">Phone Name</th>
-                      <th className="px-4 py-3">Time</th>
-                      <th className="px-4 py-3">Current Address / Location</th>
+                      <th className="px-4 py-3">{t('web.lastKnownLocationsPanel.phoneName')}</th>
+                      <th className="px-4 py-3">{t('web.lastKnownLocationsPanel.time')}</th>
+                      <th className="px-4 py-3">{t('web.lastKnownLocationsPanel.currentAddressLocation')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -120,6 +122,7 @@ const MARKER_COLORS: Record<string, string> = {
 };
 
 function MapPreview({locations}: {locations: LastKnownLocation[]}) {
+  const {t} = useI18n();
   const mapElRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<any>(null);
 
@@ -193,7 +196,7 @@ function MapPreview({locations}: {locations: LastKnownLocation[]}) {
     <div className="relative h-64 overflow-hidden rounded-2xl border border-slate-700">
       <div ref={mapElRef} className="h-full w-full" />
       <div className="pointer-events-none absolute left-3 top-3 rounded-lg border border-cyan-400/40 bg-slate-950/80 px-2.5 py-1 text-[11px] text-cyan-300 backdrop-blur-sm">
-        Live tracking
+        {t('web.lastKnownLocationsPanel.liveTracking')}
       </div>
     </div>
   );

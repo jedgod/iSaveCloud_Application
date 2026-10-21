@@ -30,6 +30,7 @@ import {
 import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
 import {Separator} from '@/components/ui/separator';
+import {useI18n} from '@/components/i18n-provider';
 
 type SecureFile = {
   id: string;
@@ -61,6 +62,7 @@ export function EnterpriseFileViewer({
   onShare,
   onRestore,
 }: Props) {
+  const {t} = useI18n();
   const zoomLevels = [
     'scale-50',
     'scale-[0.6]',
@@ -134,7 +136,7 @@ export function EnterpriseFileViewer({
         if (!response.ok) {
           if (response.status === 404) {
             setPreviewNotice(
-              'Stored file bytes are missing. Re-upload or backfill this file to restore preview.',
+              t('web.enterpriseFileViewer.storedFileBytesAreMissing'),
             );
             return;
           }
@@ -149,7 +151,7 @@ export function EnterpriseFileViewer({
 
         if (isPlaceholder || contentType.includes('image/svg+xml')) {
           setPreviewNotice(
-            'Stored file bytes are missing. Re-upload or backfill this file to restore preview.',
+            t('web.enterpriseFileViewer.storedFileBytesAreMissing'),
           );
           return;
         }
@@ -157,7 +159,7 @@ export function EnterpriseFileViewer({
         setPreviewNotice(null);
       } catch {
         if (!cancelled) {
-          setPreviewNotice('Unable to verify preview source right now.');
+          setPreviewNotice(t('web.enterpriseFileViewer.unableToVerifyPreviewSource'));
         }
       }
     }
@@ -213,7 +215,7 @@ export function EnterpriseFileViewer({
         <div className="flex items-center justify-between border-b border-slate-800/90 px-5 py-4">
           <DialogHeader>
             <DialogTitle className="text-white">
-              Enterprise File Viewer
+              {t('web.enterpriseFileViewer.enterpriseFileViewer')}
             </DialogTitle>
             <p className="text-sm text-slate-400">{file.name}</p>
           </DialogHeader>
@@ -224,14 +226,14 @@ export function EnterpriseFileViewer({
               onClick={openNewTab}
               className="border-slate-700 bg-transparent text-white">
               <ExternalLink className="mr-2 h-4 w-4" />
-              Open
+              {t('web.enterpriseFileViewer.open')}
             </Button>
             <Button
               variant="outline"
               onClick={downloadFile}
               className="border-slate-700 bg-transparent text-white">
               <Download className="mr-2 h-4 w-4" />
-              Download
+              {t('web.files.download')}
             </Button>
             <Button
               variant="outline"
@@ -252,7 +254,7 @@ export function EnterpriseFileViewer({
                   <FileText className="h-4 w-4 text-cyan-300" />
                 )}
                 <Badge className="border-cyan-500/40 bg-cyan-500/10 text-cyan-100">
-                  {file.mimeType || 'Unknown type'}
+                  {file.mimeType || t('web.enterpriseFileViewer.unknownType')}
                 </Badge>
               </div>
 
@@ -313,10 +315,9 @@ export function EnterpriseFileViewer({
                 <div className="flex h-96 flex-col items-center justify-center gap-4 text-center">
                   <FileText className="h-10 w-10 text-slate-300" />
                   <div>
-                    <p className="text-lg font-semibold">Preview unavailable</p>
+                    <p className="text-lg font-semibold">{t('web.enterpriseFileViewer.previewUnavailable')}</p>
                     <p className="text-sm text-slate-400">
-                      This file type cannot be rendered inline. You can open or
-                      download the file securely.
+                      {t('web.enterpriseFileViewer.thisFileTypeCannotBe')}
                     </p>
                   </div>
                   <div className="flex gap-2">
@@ -324,13 +325,13 @@ export function EnterpriseFileViewer({
                       variant="outline"
                       className="border-slate-700 bg-transparent text-white"
                       onClick={openNewTab}>
-                      Open File
+                      {t('web.enterpriseFileViewer.openFile')}
                     </Button>
                     <Button
                       variant="outline"
                       className="border-slate-700 bg-transparent text-white"
                       onClick={downloadFile}>
-                      Download
+                      {t('web.files.download')}
                     </Button>
                   </div>
                 </div>
@@ -340,50 +341,50 @@ export function EnterpriseFileViewer({
 
           <div className="overflow-y-auto border-l border-slate-800/90 p-5">
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-300">
-              File Details
+              {t('web.enterpriseFileViewer.fileDetails')}
             </h3>
 
             <div className="space-y-3 text-sm">
-              <Meta label="Name" value={file.name} />
-              <Meta label="Owner" value={file.ownerName} />
-              <Meta label="Folder" value={file.folder} />
-              <Meta label="Type" value={file.mimeType} />
-              <Meta label="Size" value={formatBytes(file.sizeBytes)} />
+              <Meta label={t('web.files.name')} value={file.name} />
+              <Meta label={t('web.enterpriseFileViewer.owner')} value={file.ownerName} />
+              <Meta label={t('web.enterpriseFileViewer.folder')} value={file.folder} />
+              <Meta label={t('web.advanced.type')} value={file.mimeType} />
+              <Meta label={t('web.backendControls.size')} value={formatBytes(file.sizeBytes)} />
               <Meta
-                label="Modified"
+                label={t('web.files.modified')}
                 value={new Date(file.updatedAt).toLocaleString()}
               />
-              <Meta label="Sensitivity" value={file.sensitivity} />
+              <Meta label={t('web.enterpriseFileViewer.sensitivity')} value={file.sensitivity} />
             </div>
 
             <Separator className="my-4 bg-white/10" />
 
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-300">
-              Security
+              {t('web.files.security')}
             </h3>
             <div className="flex flex-wrap gap-2">
               {file.encrypted ? (
                 <SecurityBadge
                   icon={<Lock className="h-3.5 w-3.5" />}
-                  label="Encrypted"
+                  label={t('web.files.encrypted')}
                 />
               ) : null}
               {file.scanned ? (
                 <SecurityBadge
                   icon={<ShieldCheck className="h-3.5 w-3.5" />}
-                  label="Scanned"
+                  label={t('web.enterpriseFileViewer.scanned')}
                 />
               ) : null}
               {file.versioned ? (
                 <SecurityBadge
                   icon={<RotateCcw className="h-3.5 w-3.5" />}
-                  label="Versioned"
+                  label={t('web.enterpriseFileViewer.versioned')}
                 />
               ) : null}
               {file.shared ? (
                 <SecurityBadge
                   icon={<Share2 className="h-3.5 w-3.5" />}
-                  label="Shared"
+                  label={t('web.enterpriseFileViewer.shared')}
                 />
               ) : null}
             </div>
@@ -391,7 +392,7 @@ export function EnterpriseFileViewer({
             <Separator className="my-4 bg-white/10" />
 
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-300">
-              Actions
+              {t('web.advanced.actions')}
             </h3>
             <div className="space-y-2">
               <Button
@@ -399,29 +400,28 @@ export function EnterpriseFileViewer({
                 className="w-full justify-start border-slate-700 bg-transparent text-white"
                 onClick={downloadFile}>
                 <Download className="mr-2 h-4 w-4" />
-                Download Original
+                {t('web.enterpriseFileViewer.downloadOriginal')}
               </Button>
               <Button
                 variant="outline"
                 className="w-full justify-start border-slate-700 bg-transparent text-white"
                 onClick={() => onShare?.(file)}>
                 <Share2 className="mr-2 h-4 w-4" />
-                Create Secure Share
+                {t('web.enterpriseFileViewer.createSecureShare')}
               </Button>
               <Button
                 variant="outline"
                 className="w-full justify-start border-slate-700 bg-transparent text-white"
                 onClick={() => onRestore?.(file)}>
                 <RotateCcw className="mr-2 h-4 w-4" />
-                Restore Version
+                {t('web.enterpriseFileViewer.restoreVersion')}
               </Button>
             </div>
 
             <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">
-              <p className="font-semibold">Zero Trust Notice</p>
+              <p className="font-semibold">{t('web.enterpriseFileViewer.zeroTrustNotice')}</p>
               <p className="mt-1 text-amber-200/90">
-                This preview is logged. File access is recorded with actor,
-                timestamp, device, and permission policy.
+                {t('web.enterpriseFileViewer.thisPreviewIsLoggedFile')}
               </p>
             </div>
           </div>
@@ -432,10 +432,11 @@ export function EnterpriseFileViewer({
 }
 
 function Meta({label, value}: {label: string; value?: string | number}) {
+  const {t} = useI18n();
   return (
     <div className="grid grid-cols-[96px_1fr] gap-3">
       <span className="text-slate-400">{label}</span>
-      <span className="text-white">{value || 'N/A'}</span>
+      <span className="text-white">{value || t('web.enterpriseFileViewer.nA')}</span>
     </div>
   );
 }

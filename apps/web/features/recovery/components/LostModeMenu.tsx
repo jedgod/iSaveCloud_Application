@@ -24,6 +24,7 @@ import {
 import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
 import {lostModeApi} from '../services/lost-mode.api';
+import {useI18n} from '@/components/i18n-provider';
 
 export function LostModeMenu({
   recoveryCaseId,
@@ -40,6 +41,7 @@ export function LostModeMenu({
   onActivated?: () => void;
   onStopped?: () => void;
 }) {
+  const {t} = useI18n();
   const [loading, setLoading] = useState(false);
   const [lostModeStatus, setLostModeStatus] = useState<any>(null);
 
@@ -56,7 +58,7 @@ export function LostModeMenu({
   const [generatePoliceCase, setGeneratePoliceCase] = useState(true);
 
   const [ownerMessage, setOwnerMessage] = useState(
-    'This device has been reported lost/stolen. Please contact the owner or local authorities.',
+    t('web.lostModeMenu.thisDeviceHasBeenReported'),
   );
   const [callbackNumber, setCallbackNumber] = useState('');
   const [heartbeatIntervalSeconds, setHeartbeatIntervalSeconds] = useState(30);
@@ -139,12 +141,11 @@ export function LostModeMenu({
         <header className="flex items-center justify-between border-b border-slate-800 p-6">
           <div>
             <p className="text-sm tracking-[0.3em] text-orange-300">
-              LOST MODE
+              {t('web.devices.lostMode')}
             </p>
             <h2 className="mt-1 text-3xl font-black">{deviceName}</h2>
             <p className="text-slate-400">
-              Escalated theft recovery mode with lock, live tracking, evidence
-              timeline, backup preservation, and police-report workflow.
+              {t('web.lostModeMenu.escalatedTheftRecoveryModeWith')}
             </p>
           </div>
 
@@ -155,7 +156,7 @@ export function LostModeMenu({
                   ? 'bg-red-950 text-red-300'
                   : 'bg-slate-800 text-slate-300'
               }>
-              {isActive ? 'LOST MODE ACTIVE' : 'NOT ACTIVE'}
+              {isActive ? t('web.activeRecoveryCase.lostModeActive') : t('web.lostModeMenu.notActive')}
             </Badge>
 
             <Button
@@ -175,13 +176,10 @@ export function LostModeMenu({
                 <AlertTriangle className="h-6 w-6 text-orange-300" />
                 <div>
                   <h3 className="font-bold text-orange-200">
-                    High-security recovery action
+                    {t('web.lostModeMenu.highSecurityRecoveryAction')}
                   </h3>
                   <p className="mt-1 text-sm text-orange-100/80">
-                    Lost Mode marks the device as stolen, locks it where
-                    supported, preserves evidence, increases heartbeat/location
-                    reporting, and records every step in the recovery audit
-                    trail.
+                    {t('web.lostModeMenu.lostModeMarksTheDevice')}
                   </p>
                 </div>
               </div>
@@ -190,88 +188,88 @@ export function LostModeMenu({
             <section className="grid grid-cols-2 gap-4">
               <ToggleCard
                 icon={Radar}
-                title="Aggressive heartbeat"
-                text="Request frequent agent heartbeat reports."
+                title={t('web.lostModeMenu.aggressiveHeartbeat')}
+                text={t('web.lostModeMenu.requestFrequentAgentHeartbeatReports')}
                 checked={aggressiveHeartbeat}
                 onChange={setAggressiveHeartbeat}
               />
 
               <ToggleCard
                 icon={MapPin}
-                title="Continuous location updates"
-                text="Request regular location uploads from the enrolled device."
+                title={t('web.lostModeMenu.continuousLocationUpdates')}
+                text={t('web.lostModeMenu.requestRegularLocationUploadsFrom')}
                 checked={continuousLocation}
                 onChange={setContinuousLocation}
               />
 
               <ToggleCard
                 icon={Signal}
-                title="Capture network/IP changes"
-                text="Log network, carrier, IP, and connectivity changes."
+                title={t('web.lostModeMenu.captureNetworkIpChanges')}
+                text={t('web.lostModeMenu.logNetworkCarrierIpAnd')}
                 checked={captureNetworkChanges}
                 onChange={setCaptureNetworkChanges}
               />
 
               <ToggleCard
                 icon={Smartphone}
-                title="SIM change detection"
-                text="Record SIM/carrier changes reported by the agent."
+                title={t('web.lostModeMenu.simChangeDetection')}
+                text={t('web.lostModeMenu.recordSimCarrierChangesReported')}
                 checked={simChangeDetection}
                 onChange={setSimChangeDetection}
               />
 
               <ToggleCard
                 icon={ShieldAlert}
-                title="Tamper detection"
-                text="Log root/jailbreak, agent removal attempts, and suspicious state."
+                title={t('web.lostModeMenu.tamperDetection')}
+                text={t('web.lostModeMenu.logRootJailbreakAgentRemoval')}
                 checked={tamperDetection}
                 onChange={setTamperDetection}
               />
 
               <ToggleCard
                 icon={ShieldCheck}
-                title="Disable factory reset"
-                text="Android enterprise/device-owner control where supported."
+                title={t('web.lostModeMenu.disableFactoryReset')}
+                text={t('web.lockDeviceMenu.androidEnterpriseDeviceOwnerControl')}
                 checked={disableFactoryReset}
                 onChange={setDisableFactoryReset}
               />
 
               <ToggleCard
                 icon={Lock}
-                title="Lock device immediately"
-                text="Queue lock command as part of Lost Mode."
+                title={t('web.lostModeMenu.lockDeviceImmediately')}
+                text={t('web.lostModeMenu.queueLockCommandAsPart')}
                 checked={lockDevice}
                 onChange={setLockDevice}
               />
 
               <ToggleCard
                 icon={DatabaseBackup}
-                title="Preserve backup snapshot"
-                text="Trigger emergency backup preservation."
+                title={t('web.lostModeMenu.preserveBackupSnapshot')}
+                text={t('web.lostModeMenu.triggerEmergencyBackupPreservation')}
                 checked={preserveBackup}
                 onChange={setPreserveBackup}
               />
 
               <ToggleCard
                 icon={FileText}
-                title="Enable evidence timeline"
-                text="Record Lost Mode events for police-ready report export."
+                title={t('web.lostModeMenu.enableEvidenceTimeline')}
+                text={t('web.lostModeMenu.recordLostModeEventsFor')}
                 checked={evidenceTimelineEnabled}
                 onChange={setEvidenceTimelineEnabled}
               />
 
               <ToggleCard
                 icon={Users}
-                title="Notify trusted contacts"
-                text="Send approved alerts to trusted contacts."
+                title={t('web.lostModeMenu.notifyTrustedContacts')}
+                text={t('web.lostModeMenu.sendApprovedAlertsToTrusted')}
                 checked={notifyTrustedContacts}
                 onChange={setNotifyTrustedContacts}
               />
 
               <ToggleCard
                 icon={Bell}
-                title="Generate police case workflow"
-                text="Prepare report package and ownership proof workflow."
+                title={t('web.lostModeMenu.generatePoliceCaseWorkflow')}
+                text={t('web.lostModeMenu.prepareReportPackageAndOwnership')}
                 checked={generatePoliceCase}
                 onChange={setGeneratePoliceCase}
               />
@@ -281,12 +279,12 @@ export function LostModeMenu({
               <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
                 <label className="mb-2 flex items-center gap-2 text-sm font-semibold">
                   <MessageSquare className="h-4 w-4 text-cyan-300" />
-                  Owner recovery message
+                  {t('web.lostModeMenu.ownerRecoveryMessage')}
                 </label>
 
                 <textarea
-                  title="Owner recovery message"
-                  placeholder="Message shown on the device lock screen"
+                  title={t('web.lostModeMenu.ownerRecoveryMessage')}
+                  placeholder={t('web.lostModeMenu.messageShownOnTheDevice')}
                   value={ownerMessage}
                   onChange={e => setOwnerMessage(e.target.value)}
                   className="min-h-28 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm outline-none placeholder:text-slate-500"
@@ -296,11 +294,11 @@ export function LostModeMenu({
               <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
                 <label className="mb-2 flex items-center gap-2 text-sm font-semibold">
                   <Phone className="h-4 w-4 text-cyan-300" />
-                  Callback number
+                  {t('web.lockDeviceMenu.callbackNumber')}
                 </label>
 
                 <input
-                  title="Callback number"
+                  title={t('web.lockDeviceMenu.callbackNumber')}
                   value={callbackNumber}
                   onChange={e => setCallbackNumber(e.target.value)}
                   placeholder="+1 555-123-4567"
@@ -310,10 +308,10 @@ export function LostModeMenu({
                 <div className="mt-5 grid grid-cols-2 gap-3">
                   <div>
                     <label className="mb-2 block text-sm font-semibold">
-                      Heartbeat interval
+                      {t('web.lostModeMenu.heartbeatInterval')}
                     </label>
                     <input
-                      title="Heartbeat interval seconds"
+                      title={t('web.lostModeMenu.heartbeatIntervalSeconds')}
                       type="number"
                       min={15}
                       max={3600}
@@ -327,10 +325,10 @@ export function LostModeMenu({
 
                   <div>
                     <label className="mb-2 block text-sm font-semibold">
-                      Location interval
+                      {t('web.lostModeMenu.locationInterval')}
                     </label>
                     <input
-                      title="Location interval seconds"
+                      title={t('web.lostModeMenu.locationIntervalSeconds')}
                       type="number"
                       min={15}
                       max={3600}
@@ -368,7 +366,7 @@ export function LostModeMenu({
                 ) : (
                   <ShieldAlert className="mr-2 h-5 w-5" />
                 )}
-                Activate Lost Mode
+                {t('web.lostModeMenu.activateLostMode')}
               </Button>
 
               <Button
@@ -377,38 +375,38 @@ export function LostModeMenu({
                 variant="outline"
                 className="h-12 w-full border-red-900 bg-red-950/40 text-red-300 hover:bg-red-950/60">
                 <StopCircle className="mr-2 h-5 w-5" />
-                Stop Lost Mode
+                {t('web.caseOverview.stopLostMode')}
               </Button>
             </div>
 
             <div className="mt-5 rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-              <h3 className="mb-4 text-lg font-bold">Workflow Enabled</h3>
+              <h3 className="mb-4 text-lg font-bold">{t('web.lostModeMenu.workflowEnabled')}</h3>
 
-              <WorkflowItem label="Start recovery workflow" enabled />
+              <WorkflowItem label={t('web.lostModeMenu.startRecoveryWorkflow')} enabled />
               <WorkflowItem
-                label="Enable evidence capture"
+                label={t('web.lostModeMenu.enableEvidenceCapture')}
                 enabled={evidenceTimelineEnabled}
               />
               <WorkflowItem
-                label="Enable live tracking"
+                label={t('web.lostModeMenu.enableLiveTracking')}
                 enabled={continuousLocation}
               />
               <WorkflowItem
-                label="Trigger emergency backup"
+                label={t('web.lostModeMenu.triggerEmergencyBackup')}
                 enabled={preserveBackup}
               />
               <WorkflowItem
-                label="Notify trusted contacts"
+                label={t('web.lostModeMenu.notifyTrustedContacts')}
                 enabled={notifyTrustedContacts}
               />
               <WorkflowItem
-                label="Generate police case"
+                label={t('web.lostModeMenu.generatePoliceCase')}
                 enabled={generatePoliceCase}
               />
             </div>
 
             <div className="mt-5 rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-              <h3 className="mb-4 text-lg font-bold">Recent Commands</h3>
+              <h3 className="mb-4 text-lg font-bold">{t('web.lostModeMenu.recentCommands')}</h3>
 
               {lostModeStatus?.commands?.length ? (
                 <div className="space-y-3">
@@ -423,7 +421,7 @@ export function LostModeMenu({
                 </div>
               ) : (
                 <p className="text-sm text-slate-400">
-                  No Lost Mode commands yet.
+                  {t('web.lostModeMenu.noLostModeCommandsYet')}
                 </p>
               )}
             </div>
@@ -491,44 +489,45 @@ function LostModeSummary({
   notifyTrustedContacts: boolean;
   generatePoliceCase: boolean;
 }) {
+  const {t} = useI18n();
   return (
     <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-      <h3 className="text-lg font-bold">Lost Mode Summary</h3>
+      <h3 className="text-lg font-bold">{t('web.lostModeMenu.lostModeSummary')}</h3>
 
       <div className="mt-4 space-y-3 text-sm">
-        <Summary label="Status" value={isActive ? 'Active' : 'Not active'} />
+        <Summary label={t('web.advanced.status')} value={isActive ? 'Active' : 'Not active'} />
         <Summary
-          label="Aggressive heartbeat"
+          label={t('web.lostModeMenu.aggressiveHeartbeat')}
           value={aggressiveHeartbeat ? 'Enabled' : 'Disabled'}
         />
         <Summary
-          label="Live location"
+          label={t('web.lostModeMenu.liveLocation')}
           value={continuousLocation ? 'Enabled' : 'Disabled'}
         />
         <Summary
-          label="Device lock"
+          label={t('web.lostModeMenu.deviceLock')}
           value={lockDevice ? 'Enabled' : 'Disabled'}
         />
         <Summary
-          label="Backup preservation"
+          label={t('web.lostModeMenu.backupPreservation')}
           value={preserveBackup ? 'Enabled' : 'Disabled'}
         />
         <Summary
-          label="Evidence timeline"
+          label={t('web.lostModeMenu.evidenceTimeline')}
           value={evidenceTimelineEnabled ? 'Enabled' : 'Disabled'}
         />
         <Summary
-          label="Trusted contacts"
+          label={t('web.lostModeMenu.trustedContacts')}
           value={notifyTrustedContacts ? 'Notify' : 'Skip'}
         />
         <Summary
-          label="Police case workflow"
+          label={t('web.lostModeMenu.policeCaseWorkflow')}
           value={generatePoliceCase ? 'Enabled' : 'Disabled'}
         />
       </div>
 
       <Badge className="mt-5 bg-red-950 text-red-300">
-        High-security audited action
+        {t('web.lostModeMenu.highSecurityAuditedAction')}
       </Badge>
     </div>
   );
@@ -544,6 +543,7 @@ function Summary({label, value}: {label: string; value: string}) {
 }
 
 function WorkflowItem({label, enabled}: {label: string; enabled: boolean}) {
+  const {t} = useI18n();
   return (
     <div className="mb-3 flex items-center justify-between gap-4 text-sm">
       <span className={enabled ? 'text-slate-100' : 'text-slate-500'}>
@@ -555,7 +555,7 @@ function WorkflowItem({label, enabled}: {label: string; enabled: boolean}) {
             ? 'bg-emerald-950 text-emerald-300'
             : 'bg-slate-800 text-slate-400'
         }>
-        {enabled ? 'Enabled' : 'Off'}
+        {enabled ? t('web.backendControls.enabled') : t('web.activity.off')}
       </Badge>
     </div>
   );

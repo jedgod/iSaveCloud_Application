@@ -1,20 +1,24 @@
+'use client';
+
 import {MapPin} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card';
+import {useI18n} from '@/components/i18n-provider';
 
 export function LocationMapPanel({activeCase}: {activeCase: any}) {
+  const {t} = useI18n();
   const location = activeCase?.lastKnownLocation;
   const timestamp = activeCase?.openedAt
     ? new Date(activeCase.openedAt).toLocaleString()
-    : 'No timestamp yet';
+    : t('web.locationMapPanel.noTimestampYet');
 
   return (
     <Card className="border-slate-800 bg-slate-900/80 text-white xl:col-span-4">
       <CardHeader className="flex flex-row items-center justify-between">
-        <CardTitle className="text-xl">Last Known Location</CardTitle>
+        <CardTitle className="text-xl">{t('web.recoveryTopSection.lastKnownLocation')}</CardTitle>
         <Badge className="border-emerald-400/30 bg-emerald-950/80 text-emerald-300">
-          Live Tracking
+          {t('web.recoveryTopSection.liveTracking')}
         </Badge>
       </CardHeader>
 
@@ -37,14 +41,14 @@ export function LocationMapPanel({activeCase}: {activeCase: any}) {
             <p className="mt-1 text-xs text-slate-300">
               {location?.lat && location?.lng
                 ? `Lat: ${location.lat}, Lng: ${location.lng}`
-                : 'No location point reported yet.'}
+                : t('web.locationMapPanel.noLocationPointReportedYet')}
             </p>
-            <p className="mt-1 text-xs text-slate-500">Accuracy: 8m</p>
+            <p className="mt-1 text-xs text-slate-500">{t('web.locationMapPanel.accuracy8m')}</p>
           </div>
           <Button
             variant="outline"
             className="h-9 border-slate-700 bg-slate-950/70 text-[13px] text-slate-100 hover:bg-slate-900">
-            View Timeline
+            {t('web.recoveryTopSection.viewTimeline')}
           </Button>
         </div>
       </CardContent>

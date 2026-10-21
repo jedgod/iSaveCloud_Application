@@ -26,8 +26,10 @@ import {EvidenceTimeline} from './[caseId]/_components/evidence-timeline';
 import {LocationTimeline} from './[caseId]/_components/location-timeline';
 import {BackupRestore} from './[caseId]/_components/backup-restore';
 import {AuditDashboard} from './[caseId]/_components/audit-dashboard';
+import {useI18n} from '@/components/i18n-provider';
 
 export default function RecoveryPage() {
+  const {t} = useI18n();
   const router = useRouter();
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [tabEvidence, setTabEvidence] = useState<any[]>([]);
@@ -178,7 +180,7 @@ export default function RecoveryPage() {
   async function onReportMissing(payload: any) {
     try {
       const created = await reportMissing(payload);
-      toast.success('Recovery case submitted');
+      toast.success(t('web.recovery.recoveryCaseSubmitted'));
 
       if ((created as any)?.id) {
         router.push(`/recovery/${(created as any).id}`);
@@ -194,7 +196,7 @@ export default function RecoveryPage() {
 
   async function onNotifyContacts() {
     if (!activeCase) {
-      toast.error('No active recovery case');
+      toast.error(t('web.recovery.noActiveRecoveryCase'));
       return;
     }
 
@@ -204,7 +206,7 @@ export default function RecoveryPage() {
       toast.success(
         sent > 0
           ? `Notified ${sent} trusted contact(s)`
-          : 'Notification request sent',
+          : t('web.recovery.notificationRequestSent'),
       );
     } catch (error) {
       toast.error(
@@ -218,7 +220,7 @@ export default function RecoveryPage() {
   async function onDownloadBackup(backupId: string) {
     try {
       await downloadBackup(backupId);
-      toast.success('Backup download link opened');
+      toast.success(t('web.recovery.backupDownloadLinkOpened'));
     } catch (error) {
       toast.error(
         `Backup download failed: ${
@@ -230,14 +232,14 @@ export default function RecoveryPage() {
 
   async function onDownloadPoliceReport() {
     if (!activeCase) {
-      toast.error('No active recovery case');
+      toast.error(t('web.recovery.noActiveRecoveryCase'));
       return;
     }
 
     try {
       const caseId = activeCase.caseId ?? activeCase.id;
       openPoliceReport(caseId);
-      toast.success('Police report opened');
+      toast.success(t('web.recovery.policeReportOpened'));
     } catch (error) {
       toast.error(
         `Police report failed: ${
@@ -249,13 +251,13 @@ export default function RecoveryPage() {
 
   async function onDownloadEvidenceZip() {
     if (!activeCase) {
-      toast.error('No active recovery case');
+      toast.error(t('web.recovery.noActiveRecoveryCase'));
       return;
     }
 
     try {
       await downloadEvidenceZip(activeCase.id);
-      toast.success('Evidence package opened');
+      toast.success(t('web.recovery.evidencePackageOpened'));
     } catch (error) {
       toast.error(
         `Evidence export failed: ${
@@ -267,7 +269,7 @@ export default function RecoveryPage() {
 
   async function onRefreshLocation() {
     if (!activeCase?.id) {
-      toast.error('No active recovery case');
+      toast.error(t('web.recovery.noActiveRecoveryCase'));
       return;
     }
 
@@ -280,7 +282,7 @@ export default function RecoveryPage() {
         source: 'recovery-page',
         payload: {caseId: activeCase.id},
       });
-      toast.success('Latest location synced');
+      toast.success(t('web.recovery.latestLocationSynced'));
     } catch (error) {
       toast.error(
         `Location refresh failed: ${
@@ -292,7 +294,7 @@ export default function RecoveryPage() {
 
   async function onEditCase() {
     if (!activeCase?.id) {
-      toast.error('No active recovery case');
+      toast.error(t('web.recovery.noActiveRecoveryCase'));
       return;
     }
 
@@ -301,7 +303,7 @@ export default function RecoveryPage() {
 
   async function onLockDevice() {
     if (!activeCase?.deviceId) {
-      toast.error('No active case device available');
+      toast.error(t('web.recovery.noActiveCaseDeviceAvailable'));
       return;
     }
 
@@ -317,7 +319,7 @@ export default function RecoveryPage() {
         source: 'recovery-page',
         payload: {caseId: activeCase.id, deviceId: activeCase.deviceId},
       });
-      toast.success('Lock command queued');
+      toast.success(t('web.recovery.lockCommandQueued'));
     } catch (error) {
       toast.error(
         `Lock command failed: ${
@@ -329,7 +331,7 @@ export default function RecoveryPage() {
 
   async function onPlaySound() {
     if (!activeCase?.deviceId) {
-      toast.error('No active case device available');
+      toast.error(t('web.recovery.noActiveCaseDeviceAvailable'));
       return;
     }
 
@@ -345,7 +347,7 @@ export default function RecoveryPage() {
         source: 'recovery-page',
         payload: {caseId: activeCase.id, deviceId: activeCase.deviceId},
       });
-      toast.success('Sound alert command queued');
+      toast.success(t('web.recovery.soundAlertCommandQueued'));
     } catch (error) {
       toast.error(
         `Sound command failed: ${
@@ -357,7 +359,7 @@ export default function RecoveryPage() {
 
   async function onStopLostMode() {
     if (!activeCase?.id) {
-      toast.error('No active recovery case');
+      toast.error(t('web.recovery.noActiveRecoveryCase'));
       return;
     }
 
@@ -375,7 +377,7 @@ export default function RecoveryPage() {
         reason: 'Stopped from recovery dashboard',
       });
       await refresh();
-      toast.success('Lost mode stopped');
+      toast.success(t('web.recovery.lostModeStopped'));
     } catch (error) {
       toast.error(
         `Stop lost mode failed: ${
@@ -399,7 +401,7 @@ export default function RecoveryPage() {
 
   async function onEvidenceRefresh() {
     if (!activeCase?.id) {
-      toast.error('No active recovery case');
+      toast.error(t('web.recovery.noActiveRecoveryCase'));
       return;
     }
 
@@ -411,7 +413,7 @@ export default function RecoveryPage() {
         source: 'recovery-page',
         payload: {caseId: activeCase.id},
       });
-      toast.success('Evidence timeline refreshed');
+      toast.success(t('web.recovery.evidenceTimelineRefreshed'));
     } catch (error) {
       toast.error(
         `Evidence refresh failed: ${
@@ -425,7 +427,7 @@ export default function RecoveryPage() {
     format: 'json' | 'pdf' | 'xlsx' | 'csv' | 'zip',
   ) {
     if (!activeCase?.id) {
-      toast.error('No active recovery case');
+      toast.error(t('web.recovery.noActiveRecoveryCase'));
       return;
     }
 
@@ -444,7 +446,7 @@ export default function RecoveryPage() {
 
   async function onCreateBackupNow() {
     if (!activeCase?.deviceId) {
-      toast.error('No active case device available');
+      toast.error(t('web.recovery.noActiveCaseDeviceAvailable'));
       return;
     }
 
@@ -460,7 +462,7 @@ export default function RecoveryPage() {
         source: 'recovery-page',
         payload: {caseId: activeCase.id, deviceId: activeCase.deviceId},
       });
-      toast.success('Backup command queued');
+      toast.success(t('web.recovery.backupCommandQueued'));
     } catch (error) {
       toast.error(
         `Backup command failed: ${
@@ -472,13 +474,13 @@ export default function RecoveryPage() {
 
   async function onRestoreLatestBackup() {
     if (!activeCase?.deviceId) {
-      toast.error('No active case device available');
+      toast.error(t('web.recovery.noActiveCaseDeviceAvailable'));
       return;
     }
 
     const latestBackup = backups[0];
     if (!latestBackup?.id) {
-      toast.error('No backup available to restore');
+      toast.error(t('web.recovery.noBackupAvailableToRestore'));
       return;
     }
 
@@ -489,7 +491,7 @@ export default function RecoveryPage() {
         targetDeviceId: activeCase.deviceId,
       });
       await refresh();
-      toast.success('Restore job started');
+      toast.success(t('web.recovery.restoreJobStarted'));
     } catch (error) {
       toast.error(
         `Restore failed: ${
@@ -522,12 +524,12 @@ export default function RecoveryPage() {
       source: 'recovery-page',
       payload: {caseId: activeCase?.id ?? null},
     });
-    toast.success('Backup report exported');
+    toast.success(t('web.recovery.backupReportExported'));
   }
 
   async function onAuditRefresh() {
     if (!activeCase?.id) {
-      toast.error('No active recovery case');
+      toast.error(t('web.recovery.noActiveRecoveryCase'));
       return;
     }
 
@@ -539,7 +541,7 @@ export default function RecoveryPage() {
         source: 'recovery-page',
         payload: {caseId: activeCase.id},
       });
-      toast.success('Audit refreshed');
+      toast.success(t('web.recovery.auditRefreshed'));
     } catch (error) {
       toast.error(
         `Audit refresh failed: ${
@@ -553,14 +555,14 @@ export default function RecoveryPage() {
     action: 'markRecovered' | 'stopLostMode' | 'refreshWorkflow',
   ) {
     if (!activeCase?.id) {
-      toast.error('No active recovery case');
+      toast.error(t('web.recovery.noActiveRecoveryCase'));
       return;
     }
 
     try {
       if (action === 'refreshWorkflow') {
         await Promise.all([loadLegacyTabs(activeCase.id), refresh()]);
-        toast.success('Workflow state refreshed');
+        toast.success(t('web.recovery.workflowStateRefreshed'));
         return;
       }
 
@@ -571,7 +573,7 @@ export default function RecoveryPage() {
 
       await recoveryApi.markRecovered(activeCase.id);
       await refresh();
-      toast.success('Case marked as recovered');
+      toast.success(t('web.recovery.caseMarkedAsRecovered'));
     } catch (error) {
       toast.error(
         `Workflow action failed: ${
@@ -589,14 +591,13 @@ export default function RecoveryPage() {
         <header className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
           <div>
             <p className="mb-2 tracking-[0.35em] text-cyan-300">
-              LOST/STOLEN RECOVERY
+              {t('web.recovery.lostStolenRecovery')}
             </p>
             <h1 className="text-5xl font-black tracking-tight">
-              Recovery Center
+              {t('web.recovery.recoveryCenter')}
             </h1>
             <p className="mt-2 max-w-3xl text-slate-300">
-              Tools to help you recover your device with consent-based actions,
-              secure backups, and police-ready evidence for lawful recovery.
+              {t('web.recovery.toolsToHelpYouRecover')}
             </p>
           </div>
 
@@ -606,14 +607,14 @@ export default function RecoveryPage() {
               className="border-slate-700 bg-slate-950/50"
               onClick={() => router.push('/devices')}>
               <Smartphone className="mr-2 h-4 w-4" />
-              My Devices
+              {t('nav.devices')}
             </Button>
 
             <Button
               className="bg-cyan-400 text-slate-950 hover:bg-cyan-300"
               onClick={() => setReportModalOpen(true)}>
               <AlertTriangle className="mr-2 h-4 w-4" />
-              Report Missing/Stolen
+              {t('web.recovery.reportMissingStolen')}
             </Button>
           </div>
         </header>
@@ -624,7 +625,7 @@ export default function RecoveryPage() {
           activeCase={activeCase}
           onViewCaseDetails={() => {
             if (!activeCase?.id) {
-              toast.error('No active recovery case');
+              toast.error(t('web.recovery.noActiveRecoveryCase'));
               return;
             }
 
@@ -653,7 +654,7 @@ export default function RecoveryPage() {
           onManageContacts={() => void onManageContacts()}
           onOpenCaseWorkspace={() => {
             if (!activeCase?.id) {
-              toast.error('No active recovery case');
+              toast.error(t('web.recovery.noActiveRecoveryCase'));
               return;
             }
 
@@ -713,11 +714,10 @@ export default function RecoveryPage() {
           onOpenChange={setConfirmStopLostModeOpen}>
           <DialogContent className="max-w-md rounded-2xl border border-slate-700 bg-slate-950 text-white">
             <DialogHeader>
-              <DialogTitle>Stop Lost Mode</DialogTitle>
+              <DialogTitle>{t('web.caseOverview.stopLostMode')}</DialogTitle>
             </DialogHeader>
             <p className="mt-2 text-sm text-slate-300">
-              Stop lost mode for this case and return the device to normal
-              operation?
+              {t('web.recovery.stopLostModeForThis')}
             </p>
             <div className="mt-5 flex justify-end gap-3">
               <Button
@@ -725,13 +725,13 @@ export default function RecoveryPage() {
                 variant="outline"
                 className="border-slate-700 bg-slate-900 text-white"
                 onClick={() => setConfirmStopLostModeOpen(false)}>
-                Cancel
+                {t('web.advanced.cancel')}
               </Button>
               <Button
                 type="button"
                 className="bg-cyan-400 text-slate-950 hover:bg-cyan-300"
                 onClick={() => void confirmStopLostMode()}>
-                Stop Lost Mode
+                {t('web.caseOverview.stopLostMode')}
               </Button>
             </div>
           </DialogContent>

@@ -1,5 +1,8 @@
+'use client';
+
 import {Button} from '@/components/ui/button';
 import type {Device, DeviceCommandType} from '../types/device.types';
+import {useI18n} from '@/components/i18n-provider';
 
 type DeviceCardProps = {
   device: Device;
@@ -16,41 +19,42 @@ export function DeviceCard({
   onOpenDetails,
   onRename,
 }: DeviceCardProps) {
+  const {t} = useI18n();
   return (
     <article className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 className="text-lg font-semibold text-white">{device.name}</h3>
           <p className="mt-1 text-sm text-slate-400">
-            {device.type} • {device.model || 'Unknown model'}
+            {device.type} • {device.model || t('web.deviceCard.unknownModel')}
           </p>
         </div>
         <StatusBadge status={device.status} />
       </div>
 
       <div className="mt-3 space-y-1 text-sm text-slate-400">
-        <p>Serial: {device.serialNumber || '-'}</p>
-        <p>IMEI: {device.imei || '-'}</p>
+        <p>{t('web.deviceCard.serial')} {device.serialNumber || '-'}</p>
+        <p>{t('web.recoveryTopSection.imei')} {device.imei || '-'}</p>
         <p>
-          Storage: {device.storageUsedGb}/{device.storageTotalGb} GB
+          {t('web.billingPageClient.storage')} {device.storageUsedGb}/{device.storageTotalGb} {t('web.advanced.gb')}
         </p>
       </div>
 
       <div className="mt-4 flex flex-wrap gap-2">
         <Button variant="outline" onClick={onOpenDetails}>
-          Details
+          {t('web.support.details')}
         </Button>
         <Button variant="outline" onClick={onRename}>
-          Rename
+          {t('web.deviceCard.rename')}
         </Button>
         <Button variant="secondary" onClick={() => onCommand('SYNC_NOW')}>
-          Sync
+          {t('web.deviceCard.sync')}
         </Button>
         <Button variant="secondary" onClick={() => onCommand('REMOTE_LOCK')}>
-          Lock
+          {t('web.advanced.lock')}
         </Button>
         <Button variant="outline" onClick={onRemove}>
-          Remove
+          {t('web.deviceCard.remove')}
         </Button>
       </div>
     </article>

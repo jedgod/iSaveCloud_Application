@@ -2,6 +2,7 @@
 
 import {Clock3} from 'lucide-react';
 import type {RecoveryEvidence} from '../types/recovery.types';
+import {useI18n} from '@/components/i18n-provider';
 
 type EvidenceTimelineProps = {
   evidence: RecoveryEvidence[];
@@ -10,16 +11,15 @@ type EvidenceTimelineProps = {
 export function EvidenceTimeline({
   evidence,
 }: EvidenceTimelineProps): React.JSX.Element {
+  const {t} = useI18n();
   return (
     <article className="rounded-3xl border border-white/10 bg-white/5 p-6">
       <div className="flex items-center gap-3">
         <Clock3 className="h-5 w-5 text-cyan-300" />
-        <h2 className="text-xl font-black text-white">Evidence Timeline</h2>
+        <h2 className="text-xl font-black text-white">{t('web.caseOverview.evidenceTimeline')}</h2>
       </div>
       <p className="mt-3 text-sm leading-6 text-slate-400">
-        Consent-based evidence only: last known location, IP/network changes,
-        SIM change detection, unlock attempts, tamper signals, command history,
-        owner proof, and cloud backup snapshots.
+        {t('web.evidenceTimeline.consentBasedEvidenceOnlyLast')}
       </p>
 
       <div className="mt-5 space-y-3">
@@ -47,7 +47,7 @@ export function EvidenceTimeline({
         ))}
         {!evidence.length ? (
           <p className="rounded-2xl border border-white/10 bg-slate-950/60 p-4 text-sm text-slate-400">
-            Open a recovery case to see the evidence timeline.
+            {t('web.evidenceTimeline.openARecoveryCaseTo')}
           </p>
         ) : null}
       </div>

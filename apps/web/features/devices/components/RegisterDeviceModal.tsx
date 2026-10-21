@@ -4,6 +4,7 @@ import {useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import type {DeviceType, RegisterDevicePayload} from '../types/device.types';
+import {useI18n} from '@/components/i18n-provider';
 
 type RegisterDeviceModalProps = {
   open: boolean;
@@ -33,6 +34,7 @@ export function RegisterDeviceModal({
   onOpenChange,
   onSubmit,
 }: RegisterDeviceModalProps) {
+  const {t} = useI18n();
   const [form, setForm] = useState<RegisterDevicePayload>(INITIAL_STATE);
 
   if (!open) {
@@ -43,16 +45,16 @@ export function RegisterDeviceModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div className="w-full max-w-xl rounded-2xl border border-slate-700 bg-slate-900 p-5">
         <h3 className="text-lg font-semibold text-white">
-          Register New Device
+          {t('web.devices.registerNewDevice')}
         </h3>
         <p className="mt-1 text-sm text-slate-400">
-          Add device identity and security metadata.
+          {t('web.registerDeviceModal.addDeviceIdentityAndSecurity')}
         </p>
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <Input
             className="border-slate-700 bg-slate-950 text-white"
-            placeholder="Device Name"
+            placeholder={t('web.caseOverview.deviceName')}
             value={form.name}
             onChange={e => setForm(prev => ({...prev, name: e.target.value}))}
           />
@@ -70,13 +72,13 @@ export function RegisterDeviceModal({
           </select>
           <Input
             className="border-slate-700 bg-slate-950 text-white"
-            placeholder="Model"
+            placeholder={t('web.caseOverview.model')}
             value={form.model ?? ''}
             onChange={e => setForm(prev => ({...prev, model: e.target.value}))}
           />
           <Input
             className="border-slate-700 bg-slate-950 text-white"
-            placeholder="Serial Number"
+            placeholder={t('web.caseOverview.serialNumber')}
             value={form.serialNumber ?? ''}
             onChange={e =>
               setForm(prev => ({...prev, serialNumber: e.target.value}))
@@ -84,13 +86,13 @@ export function RegisterDeviceModal({
           />
           <Input
             className="border-slate-700 bg-slate-950 text-white"
-            placeholder="IMEI"
+            placeholder={t('web.createAccount.imei')}
             value={form.imei ?? ''}
             onChange={e => setForm(prev => ({...prev, imei: e.target.value}))}
           />
           <Input
             className="border-slate-700 bg-slate-950 text-white"
-            placeholder="Storage Total (GB)"
+            placeholder={t('web.registerDeviceModal.storageTotalGb')}
             type="number"
             min={1}
             value={form.storageTotalGb ?? 128}
@@ -105,7 +107,7 @@ export function RegisterDeviceModal({
 
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
+            {t('web.advanced.cancel')}
           </Button>
           <Button
             onClick={async () => {
@@ -122,7 +124,7 @@ export function RegisterDeviceModal({
               setForm(INITIAL_STATE);
               onOpenChange(false);
             }}>
-            Register
+            {t('web.registerDeviceModal.register')}
           </Button>
         </div>
       </div>

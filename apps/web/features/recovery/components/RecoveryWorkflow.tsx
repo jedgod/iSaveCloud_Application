@@ -1,5 +1,8 @@
+'use client';
+
 import {CheckCircle2} from 'lucide-react';
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card';
+import {useI18n} from '@/components/i18n-provider';
 
 const workflow = [
   ['Report device missing or stolen', 'Completed'],
@@ -11,10 +14,11 @@ const workflow = [
 ];
 
 export function RecoveryWorkflow() {
+  const {t} = useI18n();
   return (
     <Card className="border-slate-800 bg-slate-900/80 text-white xl:col-span-4">
       <CardHeader className="pb-2">
-        <CardTitle className="text-xl">Recovery Workflow</CardTitle>
+        <CardTitle className="text-xl">{t('web.recoveryTopSection.recoveryWorkflow')}</CardTitle>
       </CardHeader>
 
       <CardContent className="space-y-2">

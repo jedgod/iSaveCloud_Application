@@ -1,7 +1,10 @@
+'use client';
+
 import {MapPin} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Card, CardContent} from '@/components/ui/card';
 import {EmptyState, InfoBox} from './shared-helpers';
+import {useI18n} from '@/components/i18n-provider';
 
 type LocationItem = {
   id: string;
@@ -22,6 +25,7 @@ export function LocationTimeline({
   locations: LocationItem[];
   onLiveTracking?: () => void;
 }) {
+  const {t} = useI18n();
   const latest = locations[0];
 
   return (
@@ -31,9 +35,9 @@ export function LocationTimeline({
           <div className="flex items-center gap-3">
             <MapPin className="h-5 w-5 text-cyan-300" />
             <div>
-              <p className="text-lg font-bold text-white">Location Timeline</p>
+              <p className="text-lg font-bold text-white">{t('web.caseOverview.locationTimeline')}</p>
               <p className="text-sm text-slate-100">
-                Live GPS/network route history with latest point diagnostics.
+                {t('web.locationTimeline.liveGpsNetworkRouteHistory')}
               </p>
             </div>
           </div>
@@ -41,25 +45,25 @@ export function LocationTimeline({
             variant="outline"
             className="border-cyan-500/40 bg-slate-950 text-cyan-200 hover:bg-slate-900"
             onClick={onLiveTracking}>
-            Live Tracking
+            {t('web.recoveryTopSection.liveTracking')}
           </Button>
         </div>
 
         <div className="grid gap-3 md:grid-cols-4">
-          <InfoBox label="Address" value={latest?.address ?? 'Unknown'} />
+          <InfoBox label={t('web.locationTimeline.address')} value={latest?.address ?? 'Unknown'} />
           <InfoBox
-            label="Accuracy"
+            label={t('web.locationTimeline.accuracy')}
             value={latest?.accuracy ? `${latest.accuracy}m` : 'N/A'}
           />
           <InfoBox
-            label="Battery"
+            label={t('web.locationTimeline.battery')}
             value={latest?.battery != null ? `${latest.battery}%` : 'N/A'}
           />
-          <InfoBox label="Network" value={latest?.network ?? 'N/A'} />
+          <InfoBox label={t('web.backendControls.network')} value={latest?.network ?? 'N/A'} />
         </div>
 
         {locations.length === 0 ? (
-          <EmptyState text="No location points available for this case." />
+          <EmptyState text={t('web.locationTimeline.noLocationPointsAvailableFor')} />
         ) : (
           <div className="space-y-3">
             {locations.map(loc => (
@@ -70,7 +74,7 @@ export function LocationTimeline({
                   {loc.address ?? 'Unknown address'}
                 </p>
                 <p className="text-xs text-slate-100">
-                  Lat: {loc.latitude} / Lng: {loc.longitude}
+                  {t('web.recoveryTopSection.lat')} {loc.latitude} {t('web.locationTimeline.lng')} {loc.longitude}
                 </p>
                 <p className="mt-2 text-xs text-slate-300">
                   {new Date(loc.createdAt).toLocaleString()}

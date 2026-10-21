@@ -10,6 +10,7 @@ import {
   type EntitlementsResponse,
 } from '@/lib/entitlements';
 import {type SubscriptionPlanLevel} from '@/lib/plan-catalog';
+import {useI18n} from '@/components/i18n-provider';
 
 export function SubscriptionRouteGate({
   minimumPlan,
@@ -22,6 +23,7 @@ export function SubscriptionRouteGate({
   description: string;
   children: ReactNode;
 }) {
+  const {t} = useI18n();
   const [state, setState] = useState<
     | {loading: true; data: null}
     | {loading: false; data: EntitlementsResponse | null}
@@ -50,7 +52,7 @@ export function SubscriptionRouteGate({
   if (state.loading) {
     return (
       <div className="p-6 text-sm font-semibold text-slate-500">
-        Checking subscription access...
+        {t('web.subscriptionRouteGate.checkingSubscriptionAccess')}
       </div>
     );
   }
@@ -69,18 +71,18 @@ export function SubscriptionRouteGate({
           {description}
         </p>
         <p className="mt-4 rounded-2xl border border-blue-100 bg-[#f7fbff] p-4 text-sm font-semibold text-[#163564]">
-          Your current plan is <strong>{normalizePlanId(activePlanId)}</strong>.{' '}
+          {t('web.subscriptionRouteGate.yourCurrentPlanIs')} <strong>{normalizePlanId(activePlanId)}</strong>.{' '}
           {dashboardVariant.description}
         </p>
         <div className="mt-6 flex flex-wrap gap-3">
           <Button asChild className="bg-blue-700 text-white hover:bg-blue-800">
-            <a href="/billing">Upgrade Plan</a>
+            <a href="/billing">{t('web.advanced.upgradePlan')}</a>
           </Button>
           <Button
             asChild
             variant="outline"
             className="border-blue-300 text-[#0b1f4f] hover:bg-blue-50">
-            <a href="/dashboard">Back to Dashboard</a>
+            <a href="/dashboard">{t('web.subscriptionRouteGate.backToDashboard')}</a>
           </Button>
         </div>
       </div>
@@ -91,6 +93,7 @@ export function SubscriptionRouteGate({
 }
 
 export function DashboardPlanBanner() {
+  const {t} = useI18n();
   const [planId, setPlanId] = useState<string>('free');
   const [trial, setTrial] = useState<EntitlementsResponse['trial']>();
   const [billing, setBilling] = useState<EntitlementsResponse['billing']>();
@@ -134,17 +137,17 @@ export function DashboardPlanBanner() {
         <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-slate-950/40 p-4 text-sm font-semibold">
           <span>
             {trial.expired
-              ? 'Your 30-day trial has ended.'
+              ? t('web.subscriptionRouteGate.your30DayTrialHas')
               : `${trial.daysRemaining ?? trial.trialDays} trial day${
                   (trial.daysRemaining ?? trial.trialDays) === 1 ? '' : 's'
                 } remaining.`}
           </span>
           <span className="text-slate-300">
-            Card on file: {billing?.cardOnFile ? 'Yes' : 'No'}
+            {t('web.subscriptionRouteGate.cardOnFile')} {billing?.cardOnFile ? t('web.profile.yes') : t('web.profile.no')}
           </span>
           {!billing?.cardOnFile ? (
             <a className="font-black text-cyan-200 underline" href={paymentUrl}>
-              Activate payment
+              {t('web.subscriptionRouteGate.activatePayment')}
             </a>
           ) : null}
         </div>

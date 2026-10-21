@@ -5,8 +5,10 @@ import {useParams} from 'next/navigation';
 import {BadgeCheck, ChevronLeft, ShieldCheck} from 'lucide-react';
 import Link from 'next/link';
 import {getPlanDefinition, normalizePlanId} from '@/lib/plan-catalog';
+import {useI18n} from '@/components/i18n-provider';
 
 export default function PlanPage() {
+  const {t} = useI18n();
   const params = useParams<{planId: string}>();
   const planId = String(params?.planId || '').toLowerCase();
   const isKnownPlan = ['free', 'basic', 'pro', 'enterprise'].includes(planId);
@@ -14,15 +16,15 @@ export default function PlanPage() {
   const details = useMemo(() => getPlanDefinition(planId), [planId]);
   const highlight = useMemo(() => {
     if (normalizedPlan === 'enterprise') {
-      return 'High-volume operations with custom support.';
+      return t('web.planId.highVolumeOperationsWithCustom');
     }
     if (normalizedPlan === 'pro') {
-      return 'Most popular for active recovery operations.';
+      return t('web.planId.mostPopularForActiveRecovery');
     }
     if (normalizedPlan === 'basic') {
-      return 'Balanced starter plan for individuals.';
+      return t('web.planId.balancedStarterPlanForIndividuals');
     }
-    return 'Start quickly with core recovery essentials.';
+    return t('web.planId.startQuicklyWithCoreRecovery');
   }, [normalizedPlan]);
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -44,7 +46,7 @@ export default function PlanPage() {
         window.location.href = String(payload.checkoutUrl);
         return;
       }
-      throw new Error('No checkout URL was returned');
+      throw new Error(t('web.planId.noCheckoutUrlWasReturned'));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Checkout failed');
     } finally {
@@ -56,15 +58,15 @@ export default function PlanPage() {
     return (
       <main className="min-h-screen bg-[#f6f9ff] px-6 py-10 text-[#071a44]">
         <div className="mx-auto max-w-3xl rounded-xl border border-blue-200 bg-white p-8 shadow-sm">
-          <h1 className="text-2xl font-black text-[#0b1f4f]">Plan not found</h1>
+          <h1 className="text-2xl font-black text-[#0b1f4f]">{t('web.planId.planNotFound')}</h1>
           <p className="mt-2 text-sm font-semibold text-[#274577]">
-            The requested plan page is not available.
+            {t('web.planId.theRequestedPlanPageIs')}
           </p>
           <Link
             href="/billing"
             className="mt-6 inline-flex items-center gap-2 rounded-md bg-blue-700 px-4 py-2 text-sm font-black text-white hover:bg-blue-800">
             <ChevronLeft className="h-4 w-4" />
-            Back to Billing
+            {t('web.planId.backToBilling')}
           </Link>
         </div>
       </main>
@@ -78,16 +80,16 @@ export default function PlanPage() {
           href="/billing"
           className="inline-flex items-center gap-2 rounded-md border border-blue-300 bg-white px-4 py-2 text-sm font-black text-[#0b1f4f] hover:bg-blue-50">
           <ChevronLeft className="h-4 w-4" />
-          Back to Billing
+          {t('web.planId.backToBilling')}
         </Link>
 
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <h1 className="text-3xl font-black text-[#0b1f4f]">
-            {details.name} Plan
+            {details.name} {t('web.advanced.plan')}
           </h1>
           <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-3 py-1 text-xs font-black text-green-700">
             <BadgeCheck className="h-3.5 w-3.5" />
-            Active Plan Page
+            {t('web.planId.activePlanPage')}
           </span>
         </div>
 
@@ -97,7 +99,7 @@ export default function PlanPage() {
 
         <div className="mt-6 rounded-lg border border-blue-200 bg-[#f8fbff] p-5">
           <div className="text-sm font-black uppercase tracking-wide text-[#355a96]">
-            Monthly Price
+            {t('web.planId.monthlyPrice')}
           </div>
           <div className="mt-1 text-4xl font-black text-[#0b1f4f]">
             ${details.monthlyUsd}
@@ -110,7 +112,7 @@ export default function PlanPage() {
 
         <div className="mt-6">
           <h2 className="text-lg font-black text-[#0b1f4f]">
-            Included Features
+            {t('web.planId.includedFeatures')}
           </h2>
           <ul className="mt-3 space-y-2">
             {details.features.map(feature => (
@@ -136,12 +138,12 @@ export default function PlanPage() {
             onClick={startPlanCheckout}
             disabled={loading}
             className="rounded-md bg-blue-700 px-6 py-3 text-sm font-black text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-70">
-            {loading ? 'Opening Checkout...' : `Activate ${details.name} Plan`}
+            {loading ? t('web.planId.openingCheckout') : `Activate ${details.name} Plan`}
           </button>
           <Link
             href="/billing"
             className="rounded-md border border-blue-300 bg-white px-6 py-3 text-sm font-black text-[#0b1f4f] hover:bg-blue-50">
-            Compare All Plans
+            {t('web.planId.compareAllPlans')}
           </Link>
         </div>
       </section>

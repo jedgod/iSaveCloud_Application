@@ -17,6 +17,7 @@ import {
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {sessionStore, type AuthSession} from '@/lib/auth';
+import {useI18n} from '@/components/i18n-provider';
 
 const PLAN_OPTIONS = {
   basic: {
@@ -84,6 +85,7 @@ function readPlanFromQuery(): PlanKey {
 }
 
 export function PaymentCheckoutPage() {
+  const {t} = useI18n();
   const router = useRouter();
   const [planKey, setPlanKey] = useState<PlanKey>('pro');
   const selectedPlan = PLAN_OPTIONS[planKey];
@@ -142,7 +144,7 @@ export function PaymentCheckoutPage() {
     const currentMonth = new Date(now.getFullYear(), now.getMonth() + 1);
 
     if (!luhnCheck(cardDigits)) {
-      nextErrors.cardNumber = 'Enter a valid card number.';
+      nextErrors.cardNumber = t('web.paymentCheckoutPage.enterAValidCardNumber');
     }
 
     if (
@@ -151,15 +153,15 @@ export function PaymentCheckoutPage() {
       month > 12 ||
       expiry <= currentMonth
     ) {
-      nextErrors.expiryDate = 'Enter a valid future expiry date.';
+      nextErrors.expiryDate = t('web.paymentCheckoutPage.enterAValidFutureExpiry');
     }
 
     if (!/^\d{3,4}$/.test(cvc)) {
-      nextErrors.cvc = 'Enter a valid 3 or 4 digit CVC.';
+      nextErrors.cvc = t('web.paymentCheckoutPage.enterAValid3Or');
     }
 
     if (!/^[0-9A-Za-z][0-9A-Za-z\s-]{2,9}$/.test(zipCode.trim())) {
-      nextErrors.zipCode = 'Enter a valid ZIP or postal code.';
+      nextErrors.zipCode = t('web.paymentCheckoutPage.enterAValidZipOr');
     }
 
     setErrors(nextErrors);
@@ -171,23 +173,18 @@ export function PaymentCheckoutPage() {
     setPaymentStatus('');
 
     if (!validatePaymentForm()) {
-      setPaymentStatus('Fix the highlighted payment fields to continue.');
+      setPaymentStatus(t('web.paymentCheckoutPage.fixTheHighlightedPaymentFields'));
       return;
     }
 
     setLoading(true);
 
     try {
-      const token =
-        localStorage.getItem('isavecloud_token') ||
-        localStorage.getItem('isavecloud.accessToken') ||
-        localStorage.getItem('isavecloud_auth_token');
-
       const res = await fetch('/api/billing/confirm-payment', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? {Authorization: `Bearer ${token}`} : {}),
         },
         body: JSON.stringify({
           planId: selectedPlan.id,
@@ -199,16 +196,16 @@ export function PaymentCheckoutPage() {
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok || !data?.accessToken) {
-        setPaymentStatus(data?.error || 'Payment could not be completed.');
+        setPaymentStatus(data?.error || t('web.paymentCheckoutPage.paymentCouldNotBeCompleted'));
         return;
       }
 
       sessionStore.save(data as AuthSession, 'local');
-      setPaymentStatus('Payment approved. Opening your dashboard...');
+      setPaymentStatus(t('web.paymentCheckoutPage.paymentApprovedOpeningYourDashboard'));
       router.replace('/dashboard?payment=success');
     } catch (error) {
       setPaymentStatus(
-        error instanceof Error ? error.message : 'Payment service unavailable.',
+        error instanceof Error ? error.message : t('web.paymentCheckoutPage.paymentServiceUnavailable'),
       );
     } finally {
       setLoading(false);
@@ -227,7 +224,7 @@ export function PaymentCheckoutPage() {
         <div className="mx-auto flex w-full max-w-[1040px] items-center justify-between px-4 py-2 sm:px-5">
           <Image
             src="/isavecloud-logo.png"
-            alt="iSaveCloud"
+            alt={t('web.register.isavecloud')}
             width={178}
             height={50}
             priority
@@ -239,13 +236,13 @@ export function PaymentCheckoutPage() {
               href="mailto:support@isavecloud.com"
               className="inline-flex items-center gap-2 hover:text-blue-700">
               <HelpCircle className="h-4 w-4" />
-              Need help?
+              {t('web.settings.needHelp')}
             </a>
             <a
               href="mailto:support@isavecloud.com"
               className="inline-flex items-center gap-2 text-blue-700 hover:text-blue-800">
               <Mail className="h-4 w-4" />
-              Contact Support
+              {t('web.fallback.contactSupport')}
             </a>
           </div>
         </div>
@@ -258,12 +255,11 @@ export function PaymentCheckoutPage() {
           </div>
 
           <h1 className="mt-2 text-center text-3xl font-black tracking-normal text-slate-950">
-            Complete Your Payment
+            {t('web.paymentCheckoutPage.completeYourPayment')}
           </h1>
 
           <p className="mx-auto mt-1.5 max-w-xl text-center text-sm font-medium text-slate-600">
-            Securely complete your iSaveCloud upgrade through RevenueCat and our
-            encrypted payment processing system.
+            {t('web.paymentCheckoutPage.securelyCompleteYourIsavecloudUpgrade')}
           </p>
 
           <form
@@ -272,7 +268,7 @@ export function PaymentCheckoutPage() {
             noValidate>
             <div>
               <label className="mb-1.5 block text-sm font-bold text-slate-700">
-                Card Number
+                {t('web.paymentCheckoutPage.cardNumber')}
               </label>
               <Input
                 placeholder="1234 5678 9012 3456"
@@ -295,10 +291,10 @@ export function PaymentCheckoutPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1.5 block text-sm font-bold text-slate-700">
-                  Expiry Date
+                  {t('web.registerDevice.expiryDate')}
                 </label>
                 <Input
-                  placeholder="MM / YY"
+                  placeholder={t('web.paymentCheckoutPage.mmYy')}
                   inputMode="numeric"
                   autoComplete="cc-exp"
                   value={expiryDate}
@@ -320,7 +316,7 @@ export function PaymentCheckoutPage() {
 
               <div>
                 <label className="mb-1.5 block text-sm font-bold text-slate-700">
-                  CVC
+                  {t('web.paymentCheckoutPage.cvc')}
                 </label>
                 <Input
                   placeholder="123"
@@ -343,7 +339,7 @@ export function PaymentCheckoutPage() {
 
             <div className="max-w-[230px]">
               <label className="mb-1.5 block text-sm font-bold text-slate-700">
-                Zip Code
+                {t('web.paymentCheckoutPage.zipCode')}
               </label>
               <Input
                 autoComplete="postal-code"
@@ -367,8 +363,8 @@ export function PaymentCheckoutPage() {
               className="h-10 w-full rounded-md bg-emerald-600 text-base font-extrabold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60">
               <Lock className="mr-2 h-5 w-5" />
               {loading
-                ? 'Processing Payment...'
-                : 'Pay Securely Now'}
+                ? t('web.paymentCheckoutPage.processingPayment')
+                : t('web.paymentCheckoutPage.paySecurelyNow')}
             </Button>
 
             {paymentStatus ? (
@@ -383,7 +379,7 @@ export function PaymentCheckoutPage() {
             ) : null}
 
             <p className="text-center text-xs font-semibold text-slate-600">
-              You will be charged {selectedPlan.price} today.
+              {t('web.paymentCheckoutPage.youWillBeCharged')} {selectedPlan.price} today.
             </p>
 
             <Button
@@ -392,18 +388,18 @@ export function PaymentCheckoutPage() {
               className="h-10 w-full rounded-md border-slate-900 bg-white text-sm font-black text-slate-950 shadow-sm hover:bg-slate-50 hover:text-slate-950">
               <a href="/dashboard" className="text-slate-950">
                 <X className="mr-2 h-4 w-4 text-slate-950" />
-                <span className="text-slate-950">Cancel Payment</span>
+                <span className="text-slate-950">{t('web.paymentCheckoutPage.cancelPayment')}</span>
               </a>
             </Button>
 
             <div>
               <h2 className="text-xl font-black tracking-normal text-slate-700">
-                Trust
+                {t('web.paymentCheckoutPage.trust')}
               </h2>
               <div className="mt-2">
                 <Image
                   src="/trustedcards.png"
-                  alt="Accepted cards: Visa, Mastercard, American Express, Discover"
+                  alt={t('web.paymentCheckoutPage.acceptedCardsVisaMastercardAmerican')}
                   width={420}
                   height={70}
                   className="h-14 w-auto max-w-full object-contain"
@@ -416,7 +412,7 @@ export function PaymentCheckoutPage() {
         <aside className="space-y-4">
           <section className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
             <div className="bg-blue-800 px-5 py-3">
-              <h2 className="text-xl font-black text-white">Order Summary</h2>
+              <h2 className="text-xl font-black text-white">{t('web.paymentCheckoutPage.orderSummary')}</h2>
             </div>
 
             <div className="px-5 py-4">
@@ -432,7 +428,7 @@ export function PaymentCheckoutPage() {
                     </span>
                   </div>
                   <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Billed monthly
+                    {t('web.paymentCheckoutPage.billedMonthly')}
                   </p>
                 </div>
               </div>
@@ -452,7 +448,7 @@ export function PaymentCheckoutPage() {
 
           <section className="rounded-lg border border-blue-100 bg-[#eef4ff] p-4">
             <h3 className="text-lg font-black text-slate-900">
-              Need help with your order?
+              {t('web.paymentCheckoutPage.needHelpWithYourOrder')}
             </h3>
 
             <Button
@@ -460,7 +456,7 @@ export function PaymentCheckoutPage() {
               className="mt-4 h-11 w-full border border-blue-800 bg-white text-base font-black text-blue-950 shadow-sm hover:bg-blue-50 hover:text-blue-950">
               <a href="mailto:support@isavecloud.com" className="text-blue-950">
                 <Mail className="mr-2 h-4 w-4 text-blue-950" />
-                <span className="text-blue-950">Contact Support</span>
+                <span className="text-blue-950">{t('web.fallback.contactSupport')}</span>
               </a>
             </Button>
 
@@ -479,8 +475,7 @@ export function PaymentCheckoutPage() {
           </div>
 
           <p className="text-base font-bold text-slate-700">
-            <span className="text-slate-900">Secure Checkout.</span> Your
-            payment is protected by industry-standard encryption.
+            <span className="text-slate-900">{t('web.paymentCheckoutPage.secureCheckout')}</span> {t('web.paymentCheckoutPage.yourPaymentIsProtectedBy')}
           </p>
         </div>
       </section>
@@ -490,7 +485,7 @@ export function PaymentCheckoutPage() {
           <div>
             <Image
               src="/isavecloud-logo.png"
-              alt="iSaveCloud"
+              alt={t('web.register.isavecloud')}
               width={180}
               height={48}
               className="h-10 w-auto"
@@ -499,19 +494,19 @@ export function PaymentCheckoutPage() {
 
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <FooterColumn
-              title="Product"
+              title={t('web.paymentCheckoutPage.product')}
               items={['Features', 'Pricing', 'Benefits']}
             />
             <FooterColumn
-              title="Support"
+              title={t('nav.support')}
               items={['Help Center', 'Contact Us', 'System Status']}
             />
             <FooterColumn
-              title="Legal"
-              items={['Privacy Policy', 'Terms of Service', 'Refund Policy']}
+              title={t('web.paymentCheckoutPage.legal')}
+              items={['Privacy Policy', t('web.dashboard.termsOfService'), 'Refund Policy']}
             />
             <FooterColumn
-              title="Company"
+              title={t('web.paymentCheckoutPage.company')}
               items={['About Us', 'Careers', 'Blog']}
             />
           </div>
@@ -521,10 +516,10 @@ export function PaymentCheckoutPage() {
               <ShieldCheck className="h-5 w-5" />
               <div>
                 <p className="text-sm font-black text-slate-900">
-                  256-bit SSL Encrypted
+                  {t('web.paymentCheckoutPage.256BitSslEncrypted')}
                 </p>
                 <p className="text-xs font-semibold text-slate-600">
-                  Your security is our priority
+                  {t('web.paymentCheckoutPage.yourSecurityIsOurPriority')}
                 </p>
               </div>
             </div>
@@ -532,7 +527,7 @@ export function PaymentCheckoutPage() {
             <div className="mt-4">
               <Image
                 src="/trustedcards.png"
-                alt="Accepted payment cards"
+                alt={t('web.paymentCheckoutPage.acceptedPaymentCards')}
                 width={180}
                 height={34}
                 className="h-8 w-auto object-contain"
@@ -543,8 +538,8 @@ export function PaymentCheckoutPage() {
 
         <div className="bg-blue-950 py-3">
           <div className="mx-auto flex w-full max-w-[1040px] items-center justify-between px-4 text-xs font-semibold text-blue-100 sm:px-5">
-            <span>© 2026 iSaveCloud. All rights reserved.</span>
-            <span>Secure. Trusted. Recovered.</span>
+            <span>{t('web.billingPageClient.2026IsavecloudAllRightsReserved')}</span>
+            <span>{t('web.paymentCheckoutPage.secureTrustedRecovered')}</span>
           </div>
         </div>
       </footer>

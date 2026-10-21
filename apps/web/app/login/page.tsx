@@ -1,6 +1,6 @@
 'use client';
 
-import React, {Suspense, useEffect, useMemo, useState} from 'react';
+import React, {Suspense, useEffect, useState} from 'react';
 import {useRouter, useSearchParams} from 'next/navigation';
 import {
   Cloud,
@@ -21,106 +21,23 @@ import {
 } from 'lucide-react';
 
 import {loginWithPreference, sessionStore} from '../../lib/auth';
-
-type LocaleCode = 'en' | 'fr' | 'es' | 'pt' | 'de';
-
-const languageOptions: Array<{code: LocaleCode; label: string}> = [
-  {code: 'en', label: 'English'},
-  {code: 'fr', label: 'Francais'},
-  {code: 'es', label: 'Espanol'},
-  {code: 'pt', label: 'Portugues'},
-  {code: 'de', label: 'Deutsch'},
-];
+import {useI18n} from '@/components/i18n-provider';
 
 function getDashboardRouteForPlan(_plan: string | undefined): string {
   return '/dashboard';
 }
 
-const localeText = {
-  en: {
-    welcomeBack: 'Welcome Back',
-    signInTo: 'Sign in to your iSaveCloud account',
-    email: 'Email Address',
-    password: 'Password',
-    remember: 'Remember me',
-    forgot: 'Forgot Password?',
-    signIn: 'Sign In',
-    orContinue: 'or continue with',
-    passkey: 'Sign in with Passkey',
-    biometric: 'Use Face ID / Touch ID',
-    noAccount: 'Don’t have an account?',
-    createAccount: 'Create Account',
-  },
-  fr: {
-    welcomeBack: 'Bon retour',
-    signInTo: 'Connectez-vous a votre compte iSaveCloud',
-    email: 'Adresse e-mail',
-    password: 'Mot de passe',
-    remember: 'Se souvenir de moi',
-    forgot: 'Mot de passe oublie ?',
-    signIn: 'Se connecter',
-    orContinue: 'ou continuer avec',
-    passkey: 'Se connecter avec Passkey',
-    biometric: 'Utiliser Face ID / Touch ID',
-    noAccount: 'Vous n’avez pas de compte ?',
-    createAccount: 'Creer un compte',
-  },
-  es: {
-    welcomeBack: 'Bienvenido de nuevo',
-    signInTo: 'Inicia sesion en tu cuenta de iSaveCloud',
-    email: 'Correo electronico',
-    password: 'Contrasena',
-    remember: 'Recordarme',
-    forgot: 'Olvidaste tu contrasena?',
-    signIn: 'Iniciar sesion',
-    orContinue: 'o continuar con',
-    passkey: 'Iniciar con Passkey',
-    biometric: 'Usar Face ID / Touch ID',
-    noAccount: 'No tienes una cuenta?',
-    createAccount: 'Crear cuenta',
-  },
-  pt: {
-    welcomeBack: 'Bem-vindo de volta',
-    signInTo: 'Entre na sua conta iSaveCloud',
-    email: 'Endereco de e-mail',
-    password: 'Senha',
-    remember: 'Lembrar de mim',
-    forgot: 'Esqueceu a senha?',
-    signIn: 'Entrar',
-    orContinue: 'ou continuar com',
-    passkey: 'Entrar com Passkey',
-    biometric: 'Usar Face ID / Touch ID',
-    noAccount: 'Nao tem uma conta?',
-    createAccount: 'Criar conta',
-  },
-  de: {
-    welcomeBack: 'Willkommen zuruck',
-    signInTo: 'Melden Sie sich bei Ihrem iSaveCloud-Konto an',
-    email: 'E-Mail-Adresse',
-    password: 'Passwort',
-    remember: 'Angemeldet bleiben',
-    forgot: 'Passwort vergessen?',
-    signIn: 'Anmelden',
-    orContinue: 'oder weiter mit',
-    passkey: 'Mit Passkey anmelden',
-    biometric: 'Face ID / Touch ID verwenden',
-    noAccount: 'Noch kein Konto?',
-    createAccount: 'Konto erstellen',
-  },
-};
-
 function LoginPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [isDarkMode, setIsDarkMode] = useState(false);
-  const [language, setLanguage] = useState<LocaleCode>('en');
+  const {t, locale, setLocale, locales} = useI18n();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [authStatus, setAuthStatus] = useState('');
   const [isSigningIn, setIsSigningIn] = useState(false);
-  const t = useMemo(() => localeText[language], [language]);
   const redirectTo = searchParams.get('redirectTo');
 
   useEffect(() => {
@@ -145,26 +62,30 @@ function LoginPageContent() {
     }
 
     if (!email.trim() || !password.trim()) {
-      setAuthStatus('Enter email and password to continue.');
+      setAuthStatus(t('login.enterCredentials'));
       return;
     }
 
     try {
       setIsSigningIn(true);
-      setAuthStatus('Signing in...');
+      setAuthStatus(t('login.signingIn'));
       const session = await loginWithPreference(
         email.trim(),
         password,
         rememberMe,
       );
       sessionStore.save(session, rememberMe ? 'local' : 'session');
-      setAuthStatus('Sign in successful. Redirecting to dashboard...');
-      router.replace(
-        redirectTo ||
+      setAuthStatus(t('login.signInSuccess'));
+      const requestedDestination =
+        redirectTo?.startsWith('/') && !redirectTo.startsWith('//')
+          ? redirectTo
+          : null;
+      window.location.assign(
+        requestedDestination ||
           getDashboardRouteForPlan(session.user?.plan || session.user?.planId),
       );
     } catch (error) {
-      setAuthStatus(error instanceof Error ? error.message : 'Sign in failed.');
+      setAuthStatus(error instanceof Error ? error.message : t('login.signInFailed'));
       setIsSigningIn(false);
     }
   };
@@ -180,12 +101,12 @@ function LoginPageContent() {
       typeof window === 'undefined' ||
       typeof window.PublicKeyCredential === 'undefined'
     ) {
-      setAuthStatus('Passkey is not supported in this browser/device.');
+      setAuthStatus(t('web.login.passkeyIsNotSupportedIn'));
       return;
     }
 
     setAuthStatus(
-      'Passkey is available. Connect server challenge/verify endpoints to complete login.',
+      t('web.login.passkeyIsAvailableConnectServer'),
     );
   };
 
@@ -195,7 +116,7 @@ function LoginPageContent() {
       typeof window.PublicKeyCredential === 'undefined'
     ) {
       setAuthStatus(
-        'Biometric sign in is not supported in this browser/device.',
+        t('web.login.biometricSignInIsNot'),
       );
       return;
     }
@@ -204,8 +125,8 @@ function LoginPageContent() {
       await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
     setAuthStatus(
       isPlatformAvailable
-        ? 'Face ID / Touch ID is available. Connect WebAuthn endpoints to complete sign in.'
-        : 'No platform biometric authenticator detected on this device.',
+        ? t('web.login.faceIdTouchIdIs')
+        : t('web.login.noPlatformBiometricAuthenticatorDetected'),
     );
   };
 
@@ -233,34 +154,33 @@ function LoginPageContent() {
                 <ShieldCheck size={25} />
               </div>
               <h1 className="text-2xl font-extrabold leading-tight">
-                <span className="text-blue-600">iSave</span>Cloud
+                <span className="text-blue-600">{t('web.login.isave')}</span>{t('web.login.cloud')}
               </h1>
             </div>
 
             <div className="mt-8 inline-flex items-center gap-2 rounded-none border border-blue-200 bg-white/70 px-4 py-2 text-xs font-semibold text-blue-700 shadow-sm">
               <ShieldCheck size={16} />
-              All Your Clouds. One Secure Home.
+              {t('web.login.allYourCloudsOneSecure')}
             </div>
 
             <h2
               className={`mt-5 whitespace-nowrap text-[32px] font-black leading-tight tracking-tight xl:text-[36px] ${
                 isDarkMode ? 'text-slate-100' : 'text-slate-950'
               }`}>
-              Secure Cloud <span className="text-blue-600">Intelligence</span>
+              {t('web.login.secureCloud')} <span className="text-blue-600">{t('web.login.intelligence')}</span>
             </h2>
 
             <p
               className={`mt-5 max-w-xl text-[15px] leading-6 ${
                 isDarkMode ? 'text-slate-300' : 'text-slate-700'
               }`}>
-              Protect your devices, preserve proof of ownership, and recover
-              what matters with intelligent cloud security
+              {t('web.login.protectYourDevicesPreserveProof')}
             </p>
 
             <div className="mt-8 overflow-hidden rounded-none border border-blue-100/80 bg-white/30 shadow-sm">
               <img
                 src="/securityfeatures.png"
-                alt="Security features"
+                alt={t('web.login.securityFeatures')}
                 className="w-full object-cover"
               />
             </div>
@@ -275,7 +195,7 @@ function LoginPageContent() {
               </div>
 
               <div className="absolute left-[17%] top-[14%] flex h-12 w-12 items-center justify-center rounded-none bg-white/90 text-blue-600 shadow">
-                <div className="text-xl font-black text-[#34a853]">G</div>
+                <div className="text-xl font-black text-[#34a853]">{t('web.login.g')}</div>
               </div>
               <div className="absolute right-[14%] top-[26%] flex h-12 w-12 items-center justify-center rounded-none bg-white/90 text-blue-600 shadow">
                 <div className="h-6 w-6 rounded bg-[#0061ff]" />
@@ -287,14 +207,14 @@ function LoginPageContent() {
 
             <div className="mt-4 rounded-none border border-white/70 bg-white/80 px-5 py-4 shadow-[0_10px_24px_rgba(15,23,42,0.10)]">
               <p className="text-center text-sm font-medium text-slate-700">
-                Trusted by thousands of individuals and enterprises worldwide
+                {t('web.login.trustedByThousandsOfIndividuals')}
               </p>
 
               <div className="mt-5 grid grid-cols-4 gap-3 text-center text-xs font-bold text-slate-700">
-                <TrustBadge label="SOC 2" sub="TYPE II" />
-                <TrustBadge label="GDPR" sub="COMPLIANT" />
-                <TrustBadge label="ISO 27001" sub="CERTIFIED" />
-                <TrustBadge label="HIPAA" sub="READY" />
+                <TrustBadge label={t('web.login.soc2')} sub={t('web.login.typeIi')} />
+                <TrustBadge label={t('web.login.gdpr')} sub={t('web.login.compliant')} />
+                <TrustBadge label={t('web.login.iso27001')} sub={t('web.login.certified')} />
+                <TrustBadge label={t('web.login.hipaa')} sub={t('web.login.ready')} />
               </div>
             </div>
           </section>
@@ -307,8 +227,8 @@ function LoginPageContent() {
             <div className="flex justify-end gap-4">
               <button
                 type="button"
-                aria-label="Toggle theme"
-                title="Toggle theme"
+                aria-label={t('login.toggleTheme')}
+                title={t('login.toggleTheme')}
                 onClick={() => setIsDarkMode(prev => !prev)}
                 className={`flex items-center gap-2 rounded-none border px-4 py-2.5 shadow-sm ${
                   isDarkMode
@@ -332,15 +252,13 @@ function LoginPageContent() {
                 }`}>
                 <Globe size={18} />
                 <select
-                  aria-label="Select language"
-                  value={language}
-                  onChange={event =>
-                    setLanguage(event.target.value as LocaleCode)
-                  }
+                  aria-label={t('language.select')}
+                  value={locale}
+                  onChange={event => setLocale(event.target.value)}
                   className={`bg-transparent text-sm font-semibold outline-none ${
                     isDarkMode ? 'text-slate-100' : 'text-slate-900'
                   }`}>
-                  {languageOptions.map(option => (
+                  {locales.map(option => (
                     <option key={option.code} value={option.code}>
                       {option.label}
                     </option>
@@ -360,13 +278,13 @@ function LoginPageContent() {
                   className={`text-2xl font-extrabold leading-tight ${
                     isDarkMode ? 'text-white' : 'text-slate-900'
                   }`}>
-                  {t.welcomeBack} 👋
+                  {t('login.welcomeBack')} 👋
                 </h2>
                 <p
                   className={`mt-1 text-sm ${
                     isDarkMode ? 'text-slate-300' : 'text-slate-600'
                   }`}>
-                  {t.signInTo}
+                  {t('login.signInTo')}
                 </p>
 
                 <form
@@ -377,7 +295,7 @@ function LoginPageContent() {
                       className={`text-xs font-bold ${
                         isDarkMode ? 'text-slate-200' : 'text-slate-900'
                       }`}>
-                      {t.email}
+                      {t('login.email')}
                     </label>
                     <div
                       className={`mt-2 flex items-center gap-3 rounded-none border px-4 py-3.5 ${
@@ -410,7 +328,7 @@ function LoginPageContent() {
                       className={`text-xs font-bold ${
                         isDarkMode ? 'text-slate-200' : 'text-slate-900'
                       }`}>
-                      {t.password}
+                      {t('login.password')}
                     </label>
                     <div
                       className={`mt-2 flex items-center gap-3 rounded-none border px-4 py-3.5 ${
@@ -439,7 +357,9 @@ function LoginPageContent() {
                         type="button"
                         onClick={() => setShowPassword(prev => !prev)}
                         aria-label={
-                          showPassword ? 'Hide password' : 'Show password'
+                          showPassword
+                            ? t('login.hidePassword')
+                            : t('login.showPassword')
                         }
                         className="shrink-0 text-slate-500 transition hover:text-slate-900">
                         <Eye
@@ -462,12 +382,12 @@ function LoginPageContent() {
                         checked={rememberMe}
                         onChange={event => setRememberMe(event.target.checked)}
                       />
-                      {t.remember}
+                      {t('login.remember')}
                     </label>
                     <a
                       className="font-semibold text-blue-600"
                       href="/forgot-password">
-                      {t.forgot}
+                      {t('login.forgot')}
                     </a>
                   </div>
 
@@ -476,7 +396,7 @@ function LoginPageContent() {
                     disabled={isSigningIn}
                     className="flex w-full items-center justify-center gap-2.5 rounded-none bg-blue-600 py-4 text-base font-bold text-white shadow-[0_8px_20px_rgba(37,99,235,0.35)] hover:bg-blue-700">
                     <Lock size={18} />
-                    {isSigningIn ? 'Signing In...' : t.signIn}
+                    {isSigningIn ? t('login.signingIn') : t('login.signIn')}
                   </button>
 
                 </form>
@@ -495,27 +415,27 @@ function LoginPageContent() {
                     isDarkMode ? 'text-slate-400' : 'text-slate-500'
                   }`}>
                   <div className="h-px flex-1 bg-slate-200" />
-                  {t.orContinue}
+                  {t('login.orContinue')}
                   <div className="h-px flex-1 bg-slate-200" />
                 </div>
 
                 <div className="grid grid-cols-3 gap-3">
                   <Social
-                    label="Google"
+                    label={t('web.login.google')}
                     icon={
                       <span className="text-[22px] font-black text-[#ea4335]">
-                        G
+                        {t('web.login.g')}
                       </span>
                     }
                     onClick={() => handleProviderSignIn('Google')}
                   />
                   <Social
-                    label="Apple"
+                    label={t('web.login.apple')}
                     icon={<Apple size={20} />}
                     onClick={() => handleProviderSignIn('Apple')}
                   />
                   <Social
-                    label="Microsoft"
+                    label={t('web.login.microsoft')}
                     icon={
                       <span className="grid grid-cols-2 gap-0.5">
                         <span className="h-2.5 w-2.5 bg-[#f25022]" />
@@ -537,7 +457,7 @@ function LoginPageContent() {
                       : 'border-slate-200 text-slate-900'
                   }`}>
                   <KeyRound size={18} />
-                  {t.passkey}
+                  {t('login.passkey')}
                 </button>
 
                 <button
@@ -545,16 +465,16 @@ function LoginPageContent() {
                   onClick={handleBiometricSignIn}
                   className="mt-3 flex w-full items-center justify-center gap-2.5 rounded-none border border-blue-200 bg-blue-50 py-3.5 text-sm font-semibold text-blue-700">
                   <Fingerprint size={20} />
-                  {t.biometric}
+                  {t('login.biometric')}
                 </button>
 
                 <p
                   className={`mt-8 text-center text-sm ${
                     isDarkMode ? 'text-slate-300' : 'text-slate-600'
                   }`}>
-                  {t.noAccount}{' '}
+                  {t('login.noAccount')}{' '}
                   <a href="/register" className="font-bold text-blue-600">
-                    {t.createAccount}
+                    {t('login.createAccount')}
                   </a>
                 </p>
               </div>
@@ -562,38 +482,38 @@ function LoginPageContent() {
               <aside className="space-y-4">
                 <SideCard
                   icon={<ShieldCheck />}
-                  title="Secure Access"
-                  text="Advanced encryption and zero-knowledge architecture"
+                  title={t('web.login.secureAccess')}
+                  text={t('web.login.advancedEncryptionAndZeroKnowledge')}
                 />
                 <SideCard
                   icon={<Search />}
-                  title="AI Smart Search"
-                  text="Find anything instantly with AI-powered search"
+                  title={t('web.login.aiSmartSearch')}
+                  text={t('web.login.findAnythingInstantlyWithAi')}
                 />
                 <SideCard
                   icon={<Database />}
-                  title="All Your Clouds"
-                  text="Connect and manage multiple cloud accounts"
+                  title={t('web.login.allYourClouds')}
+                  text={t('web.login.connectAndManageMultipleCloud')}
                 />
                 <SideCard
                   icon={<Cloud />}
-                  title="Access Anywhere"
-                  text="Web, desktop, and mobile. Always in sync."
+                  title={t('web.login.accessAnywhere')}
+                  text={t('web.login.webDesktopAndMobileAlways')}
                 />
 
                 <div className="rounded-none border border-slate-200 bg-white p-5 shadow-[0_6px_16px_rgba(15,23,42,0.06)]">
                   <h3 className="text-sm font-extrabold text-blue-700">
-                    New to iSaveCloud?
+                    {t('web.login.newToIsavecloud')}
                   </h3>
                   <p className="mt-3 text-xs text-slate-600">
-                    Create an account and get
+                    {t('web.login.createAnAccountAndGet')}
                   </p>
 
                   <div className="mt-5 space-y-3 text-xs font-medium">
                     {[
                       '5GB Free Storage',
                       'Secure Vault',
-                      'AI File Management',
+                      t('web.login.aiFileManagement'),
                       'Cross-Platform Access',
                     ].map(item => (
                       <div key={item} className="flex items-center gap-2">
@@ -606,7 +526,7 @@ function LoginPageContent() {
                   <a
                     href="/register"
                     className="mt-6 block rounded-none border border-blue-600 py-3 text-center text-sm font-semibold text-blue-700">
-                    Create Free Account
+                    {t('web.login.createFreeAccount')}
                   </a>
                 </div>
               </aside>
@@ -615,14 +535,14 @@ function LoginPageContent() {
             <div className="mt-8 grid grid-cols-4 gap-3.5">
               <BottomStat
                 icon={<ShieldCheck />}
-                title="Multi-Factor Authentication"
+                title={t('web.login.multiFactorAuthentication')}
               />
               <BottomStat
                 icon={<MonitorSmartphone />}
-                title="Device Protection"
+                title={t('web.login.deviceProtection')}
               />
-              <BottomStat icon={<Lock />} title="Encrypted Transmission" />
-              <BottomStat icon={<Eye />} title="24/7 Security Monitoring" />
+              <BottomStat icon={<Lock />} title={t('web.login.encryptedTransmission')} />
+              <BottomStat icon={<Eye />} title={t('web.login.247SecurityMonitoring')} />
             </div>
           </section>
         </div>
@@ -632,20 +552,20 @@ function LoginPageContent() {
             <ShieldCheck className="text-blue-400" size={18} />
             <div>
               <p className="text-sm font-bold">
-                Your data is yours. We protect it.
+                {t('web.login.yourDataIsYoursWe')}
               </p>
               <p className="text-xs text-slate-400">
-                iSaveCloud never sells your data. Ever.
+                {t('web.login.isavecloudNeverSellsYourData')}
               </p>
             </div>
           </div>
 
           <div className="flex gap-6 text-xs text-slate-300">
-            <a href="#">Security</a>
-            <a href="#">Privacy</a>
-            <a href="#">Terms</a>
-            <a href="#">Help Center</a>
-            <span>© 2024 iSaveCloud. All rights reserved.</span>
+            <a href="#">{t('web.files.security')}</a>
+            <a href="#">{t('web.login.privacy')}</a>
+            <a href="#">{t('web.login.terms')}</a>
+            <a href="#">{t('web.login.helpCenter')}</a>
+            <span>{t('web.login.2024IsavecloudAllRightsReserved')}</span>
           </div>
         </footer>
       </div>

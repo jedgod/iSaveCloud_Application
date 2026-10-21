@@ -44,6 +44,7 @@ import {
   type BillingPlan,
 } from '@/lib/billing-api';
 import styles from './BillingPageClient.module.css';
+import {useI18n} from '@/components/i18n-provider';
 
 const countries = [
   {code: 'US', label: 'United States'},
@@ -57,6 +58,7 @@ const countries = [
 ];
 
 export default function BillingPageClient() {
+  const {t} = useI18n();
   const router = useRouter();
   const [context, setContext] = useState<BillingContext | null>(null);
   const [country, setCountry] = useState<string>();
@@ -76,7 +78,7 @@ export default function BillingPageClient() {
       setLoadError(
         error instanceof Error
           ? error.message
-          : 'Failed to load billing context',
+          : t('web.billingPageClient.failedToLoadBillingContext'),
       );
     });
   }, [country]);
@@ -91,7 +93,7 @@ export default function BillingPageClient() {
 
       if (!['basic', 'pro', 'enterprise'].includes(plan.id)) {
         setActionNotice(
-          'Upgrades are available for Basic, Pro, and Enterprise plans only.',
+          t('web.billingPageClient.upgradesAreAvailableForBasic'),
         );
         return;
       }
@@ -103,7 +105,7 @@ export default function BillingPageClient() {
         const message =
           error instanceof Error
             ? error.message
-            : 'Unable to open payment page.';
+            : t('web.billingPageClient.unableToOpenPaymentPage');
         setActionNotice(
           `${message} Access only upgrades after payment confirmation.`,
         );
@@ -136,8 +138,8 @@ export default function BillingPageClient() {
     setActivationStarted(true);
     setActionNotice(
       params.get('trialExpired') === '1'
-        ? 'Your trial has ended. Starting payment activation...'
-        : 'Starting payment activation...',
+        ? t('web.billingPageClient.yourTrialHasEndedStarting')
+        : t('web.billingPageClient.startingPaymentActivation'),
     );
     choosePlan(plan);
   }, [activationStarted, choosePlan, context]);
@@ -147,7 +149,7 @@ export default function BillingPageClient() {
     try {
       const response = await fetch('/api/billing/history', {cache: 'no-store'});
       if (!response.ok) {
-        throw new Error('Unable to load billing history.');
+        throw new Error(t('web.billingPageClient.unableToLoadBillingHistory'));
       }
       const history = await response.json();
       setActionNotice(
@@ -155,20 +157,20 @@ export default function BillingPageClient() {
           ? `Billing history loaded: ${history.length} invoice${
               history.length === 1 ? '' : 's'
             } available.`
-          : 'No billing history yet for this account.',
+          : t('web.billingPageClient.noBillingHistoryYetFor'),
       );
     } catch (error) {
       setActionNotice(
         error instanceof Error
           ? error.message
-          : 'Unable to load billing history.',
+          : t('web.billingPageClient.unableToLoadBillingHistory'),
       );
     }
   }
 
   function downloadAllPacks() {
     if (!context.downloadablePacks.length) {
-      setActionNotice('No downloadable packs are available yet.');
+      setActionNotice(t('web.billingPageClient.noDownloadablePacksAreAvailable'));
       return;
     }
 
@@ -195,12 +197,12 @@ export default function BillingPageClient() {
         {loadError ? (
           <div className="max-w-xl rounded-lg border border-red-200 bg-red-50 p-5 text-red-800">
             <h1 className="text-xl font-bold">
-              Billing is temporarily unavailable
+              {t('web.billingPageClient.billingIsTemporarilyUnavailable')}
             </h1>
             <p className="mt-2 text-sm">{loadError}</p>
           </div>
         ) : (
-          <div className="text-lg font-bold">Loading billing plans...</div>
+          <div className="text-lg font-bold">{t('web.billingPageClient.loadingBillingPlans')}</div>
         )}
       </main>
     );
@@ -215,15 +217,14 @@ export default function BillingPageClient() {
           <div>
             <div className="flex items-center gap-3">
               <h1 className="text-[34px] font-black leading-none tracking-normal text-[#000b2f]">
-                Billing & Plans
+                {t('web.billingPageClient.billingPlans')}
               </h1>
               <span className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-600 text-white">
                 <ShieldCheck className="h-4 w-4" />
               </span>
             </div>
             <p className="mt-3 text-[17px] font-bold text-[#0b2a66]">
-              Choose the perfect plan for your digital recovery and evidence
-              needs.
+              {t('web.billingPageClient.chooseThePerfectPlanFor')}
             </p>
           </div>
 
@@ -233,13 +234,13 @@ export default function BillingPageClient() {
               variant="outline"
               className={`h-11 min-w-[185px] rounded-md px-6 text-[15px] font-black shadow-sm ${styles.noFade} ${styles.readableOutlineButton}`}>
               <ReceiptText className="h-4 w-4" />
-              Billing History
+              {t('web.billingPageClient.billingHistory')}
             </Button>
             <Button
               onClick={downloadAllPacks}
               className="h-11 min-w-[210px] rounded-md bg-blue-700 px-6 text-[15px] font-black text-white shadow-md shadow-blue-200 hover:bg-blue-800">
               <Download className="h-4 w-4" />
-              Download All Packs
+              {t('web.billingPageClient.downloadAllPacks')}
             </Button>
           </div>
         </div>
@@ -278,28 +279,29 @@ export default function BillingPageClient() {
 }
 
 function TopNav({user}: {user: BillingContext['user']}) {
+  const {t, tx} = useI18n();
   const nav = [
-    {label: 'Dashboard', href: '/dashboard', icon: Home},
-    {label: 'Recovery Cases', href: '/recovery', icon: FileText},
-    {label: 'Devices', href: '/devices', icon: KeyRound},
-    {label: 'Evidence', href: '/files', icon: ReceiptText},
-    {label: 'Reports', href: '/recovery', icon: BadgeCheck},
-    {label: 'Billing', href: '/billing', icon: Sparkles},
+    {label: t('nav.dashboard'), href: '/dashboard', icon: Home},
+    {label: t('web.advanced.recoveryCases'), href: '/recovery', icon: FileText},
+    {label: t('web.userProfileDropdown.devices'), href: '/devices', icon: KeyRound},
+    {label: t('web.billingPageClient.evidence'), href: '/files', icon: ReceiptText},
+    {label: t('web.billingPageClient.reports'), href: '/recovery', icon: BadgeCheck},
+    {label: t('web.billingPageClient.billing'), href: '/billing', icon: Sparkles},
   ];
   const notifications = [
     {
-      title: 'Trial payment setup',
-      detail: 'Add a card to keep access active after trial.',
+      title: t('web.billingPageClient.trialPaymentSetup'),
+      detail: t('web.billingPageClient.addACardToKeep'),
       href: '/billing?activatePayment=1&plan=basic',
     },
     {
-      title: 'Profile review',
-      detail: 'Confirm your recovery contact and security settings.',
+      title: t('web.billingPageClient.profileReview'),
+      detail: t('web.billingPageClient.confirmYourRecoveryContactAnd'),
       href: '/settings',
     },
     {
-      title: 'Evidence export ready',
-      detail: 'Download billing and recovery plan documents.',
+      title: t('web.billingPageClient.evidenceExportReady'),
+      detail: t('web.billingPageClient.downloadBillingAndRecoveryPlan'),
       href: '/billing',
     },
   ];
@@ -310,7 +312,7 @@ function TopNav({user}: {user: BillingContext['user']}) {
         <div className="flex min-w-[265px] items-center">
           <img
             src="/isavecloud-logo.png"
-            alt="iSaveCloud"
+            alt={t('web.register.isavecloud')}
             className="h-[58px] w-auto max-w-[270px] object-contain"
           />
         </div>
@@ -324,7 +326,7 @@ function TopNav({user}: {user: BillingContext['user']}) {
                 label === 'Billing' ? 'text-blue-600' : 'text-[#000b2f]'
               }`}>
               <Icon className="h-4 w-4" />
-              {label}
+              {tx(label)}
               {label === 'Billing' ? (
                 <span className="absolute bottom-0 left-0 h-1 w-full rounded-t-full bg-blue-600" />
               ) : null}
@@ -335,14 +337,14 @@ function TopNav({user}: {user: BillingContext['user']}) {
         <div className="flex items-center gap-4">
           <div className="hidden items-center gap-2 border-r border-blue-100 pr-4 text-[14px] font-black md:flex">
             <Globe2 className="h-5 w-5" />
-            English
+            {t('web.billingPageClient.english')}
             <ChevronDown className="h-4 w-4" />
           </div>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                aria-label="Open notifications"
+                aria-label={t('web.billingPageClient.openNotifications')}
                 className="relative flex h-11 w-11 items-center justify-center border-r border-blue-100 pr-4 text-[#001344] hover:text-blue-700">
                 <Bell className="h-6 w-6" />
                 <span className="absolute right-1 top-0 rounded-full bg-red-600 px-1.5 text-[10px] font-black text-white">
@@ -354,7 +356,7 @@ function TopNav({user}: {user: BillingContext['user']}) {
               align="end"
               className="w-80 border-blue-100 bg-white p-2 text-[#071a44] shadow-xl">
               <div className="px-3 py-2 text-sm font-black text-[#000b2f]">
-                Notifications
+                {t('web.userProfileDropdown.notifications')}
               </div>
               {notifications.map(item => (
                 <DropdownMenuItem
@@ -364,7 +366,7 @@ function TopNav({user}: {user: BillingContext['user']}) {
                     window.location.href = item.href;
                   }}>
                   <span className="block text-sm font-black text-[#001344]">
-                    {item.title}
+                    {tx(item.title)}
                   </span>
                   <span className="mt-1 block text-xs font-semibold leading-5 text-[#1d356a]">
                     {item.detail}
@@ -378,7 +380,7 @@ function TopNav({user}: {user: BillingContext['user']}) {
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                aria-label="Open user profile menu"
+                aria-label={t('web.billingPageClient.openUserProfileMenu')}
                 className="flex items-center gap-3 rounded-md px-2 py-1 text-left hover:bg-blue-50">
                 <Avatar className="h-10 w-10 bg-blue-600">
                   <AvatarFallback className="bg-blue-500 text-white">
@@ -413,7 +415,7 @@ function TopNav({user}: {user: BillingContext['user']}) {
                   window.location.href = '/settings';
                 }}>
                 <UserRound className="mr-2 h-4 w-4" />
-                User Profile / Details
+                {t('web.billingPageClient.userProfileDetails')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="cursor-pointer font-bold"
@@ -421,7 +423,7 @@ function TopNav({user}: {user: BillingContext['user']}) {
                   window.location.href = '/settings';
                 }}>
                 <Settings className="mr-2 h-4 w-4" />
-                Notifications & Security
+                {t('web.billingPageClient.notificationsSecurity')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="cursor-pointer font-bold"
@@ -429,7 +431,7 @@ function TopNav({user}: {user: BillingContext['user']}) {
                   window.location.href = '/dashboard';
                 }}>
                 <Home className="mr-2 h-4 w-4" />
-                Dashboard
+                {t('nav.dashboard')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="cursor-pointer font-bold"
@@ -437,7 +439,7 @@ function TopNav({user}: {user: BillingContext['user']}) {
                   window.location.href = '/login';
                 }}>
                 <LogOut className="mr-2 h-4 w-4" />
-                Sign out
+                {t('web.billingPageClient.signOut')}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -454,6 +456,7 @@ function RegionBanner({
   context: BillingContext;
   setCountry: (code: string) => void;
 }) {
+  const {t, tx} = useI18n();
   return (
     <Card className="mt-5 rounded-lg border-blue-200 bg-white text-[#000b2f] shadow-sm">
       <CardContent className="grid gap-5 p-4 lg:grid-cols-[1.15fr_1fr_auto] lg:items-center">
@@ -464,32 +467,31 @@ function RegionBanner({
           <div>
             <div className="flex items-center gap-2 text-[15px] font-black">
               <span className="text-[#0b2a66]">
-                Your region has been detected automatically
+                {t('web.billingPageClient.yourRegionHasBeenDetected')}
               </span>
               <CheckCircle2 className="h-4 w-4 text-green-600" />
             </div>
             <p className="mt-2 text-[13px] font-bold text-[#001344]">
-              Your location:{' '}
+              {t('web.billingPageClient.yourLocation')}{' '}
               <b>
                 {context.region.countryName} ({context.region.countryCode})
               </b>
               <span className="mx-2">-</span>
-              IP: <b>{context.region.ip}</b>
+              {t('web.billingPageClient.ip')} <b>{context.region.ip}</b>
             </p>
           </div>
         </div>
 
         <div className="border-blue-200 text-[13px] font-semibold text-[#0b2a66] lg:border-l lg:pl-7">
           <div className="flex items-center gap-2 font-black">
-            Currency:
+            {t('web.billingPageClient.currency')}
             <Badge className="border-green-200 bg-green-50 px-3 py-1 text-sm text-green-700">
               {context.region.currencyCode} ({context.region.currencySymbol})
               <CheckCircle2 className="ml-2 h-3.5 w-3.5" />
             </Badge>
           </div>
           <p className="mt-2 font-semibold text-[#0b2a66]">
-            Prices are shown based on your region. Taxes may apply based on
-            local regulations.
+            {t('web.billingPageClient.pricesAreShownBasedOn')}
           </p>
         </div>
 
@@ -499,7 +501,7 @@ function RegionBanner({
               variant="outline"
               className={`h-11 rounded-md px-6 text-[15px] font-black shadow-sm ${styles.noFade} ${styles.readableOutlineButton}`}>
               <Globe2 className="h-4 w-4 text-blue-600" />
-              Change Region
+              {t('web.billingPageClient.changeRegion')}
               <ChevronDown className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -511,7 +513,7 @@ function RegionBanner({
                 key={item.code}
                 className="font-semibold text-[#071a44]"
                 onClick={() => setCountry(item.code)}>
-                {item.label}
+                {tx(item.label)}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -532,6 +534,7 @@ function PlanCard({
   loading: boolean;
   onChoose: () => void;
 }) {
+  const {t, tx} = useI18n();
   const storage = plan.storage_gb ?? plan.storageGb ?? 0;
   const price = normalizePriceDisplay(plan.price?.display ?? '$0');
   const isPro = plan.id === 'pro';
@@ -554,7 +557,7 @@ function PlanCard({
       {isPro ? (
         <div className="absolute left-0 top-0 flex h-6 w-full items-center justify-center gap-2 bg-blue-600 text-[12px] font-black text-white">
           <Sparkles className="h-3.5 w-3.5" />
-          MOST POPULAR
+          {t('web.billingPageClient.mostPopular')}
         </div>
       ) : null}
       <CardContent
@@ -573,7 +576,7 @@ function PlanCard({
             </h3>
             <p
               className={`mt-1 max-w-40 text-[13px] font-extrabold leading-5 text-[#08265e] ${styles.noFade}`}>
-              {plan.subtitle}
+              {tx(plan.subtitle)}
             </p>
           </div>
         </div>
@@ -597,14 +600,14 @@ function PlanCard({
               ? 'bg-violet-100 text-violet-700'
               : 'bg-blue-100 text-blue-700'
           }`}>
-          Storage: {storage} GB
+          {t('web.billingPageClient.storage')} {storage} {t('web.advanced.gb')}
           {isPro || isEnterprise ? <Cloud className="ml-2 h-4 w-4" /> : null}
         </div>
 
         <ul className="mt-4 space-y-2 text-[12.5px] font-bold leading-5 text-[#000b2f]">
           {features.map(feature => (
             <Feature key={feature.text} ok={feature.ok}>
-              {feature.text}
+              {tx(feature.text)}
             </Feature>
           ))}
         </ul>
@@ -625,9 +628,9 @@ function PlanCard({
                   : 'bg-blue-700 text-white hover:bg-blue-800'
               }`}>
               {loading
-                ? 'Opening...'
+                ? t('web.billingPageClient.opening')
                 : current
-                ? 'Current Plan'
+                ? t('web.backup.currentPlan')
                 : `Choose ${plan.name}`}
             </Button>
 
@@ -636,7 +639,7 @@ function PlanCard({
               variant="outline"
               className={`h-10 w-full rounded-md text-sm font-black ${styles.noFade} ${styles.readableOutlineButton}`}>
               <a href={`/billing/plans/${encodeURIComponent(plan.id)}`}>
-                View Plan Page
+                {t('web.billingPageClient.viewPlanPage')}
               </a>
             </Button>
           </div>
@@ -681,13 +684,14 @@ function IncludedPanel({
 }: {
   benefits: BillingContext['paidPlanBenefits'];
 }) {
+  const {t, tx} = useI18n();
   const icons = [ShieldCheck, LockKeyhole, FileText, Zap, Globe2];
   return (
     <Card className="rounded-lg border-blue-200 bg-white text-[#000b2f] shadow-sm">
       <CardContent className="p-5">
         <h3
           className={`mb-4 flex items-center gap-2 text-[18px] font-black ${styles.sectionHeading} ${styles.noFade}`}>
-          Included in All Paid Plans
+          {t('web.billingPageClient.includedInAllPaidPlans')}
           <ShieldCheck className="h-5 w-5 shrink-0 fill-blue-600 text-white" />
         </h3>
         <div className="space-y-3">
@@ -701,10 +705,10 @@ function IncludedPanel({
                 <div>
                   <div
                     className={`text-[14px] font-black ${styles.sectionItemTitle} ${styles.noFade}`}>
-                    {benefit.title}
+                    {tx(benefit.title)}
                   </div>
                   <div className="text-[13px] font-semibold leading-5 text-[#0b2a66]">
-                    {benefit.description}
+                    {tx(benefit.description)}
                   </div>
                 </div>
               </div>
@@ -721,12 +725,13 @@ function DownloadablePacks({
 }: {
   packs: BillingContext['downloadablePacks'];
 }) {
+  const {t, tx} = useI18n();
   return (
     <Card className="rounded-lg border-blue-200 bg-white text-[#000b2f] shadow-sm">
       <CardContent className="p-5">
         <h3
           className={`mb-4 flex items-center gap-2 text-[18px] font-black ${styles.sectionHeading} ${styles.noFade}`}>
-          Downloadable Packs
+          {t('web.billingPageClient.downloadablePacks')}
           <BadgeCheck className="h-5 w-5 shrink-0 fill-green-600 text-white" />
         </h3>
         <div className="space-y-3">
@@ -738,10 +743,10 @@ function DownloadablePacks({
               <div className="min-w-0">
                 <div
                   className={`truncate text-[14px] font-black ${styles.sectionItemTitle} ${styles.noFade}`}>
-                  {pack.title}
+                  {tx(pack.title)}
                 </div>
                 <div className="truncate text-[13px] font-semibold text-[#0b2a66]">
-                  {pack.description}
+                  {tx(pack.description)}
                 </div>
               </div>
               <Button
@@ -766,11 +771,12 @@ function DownloadablePacks({
 }
 
 function TrustStrip({guarantees}: {guarantees: BillingContext['guarantees']}) {
+  const {t, tx} = useI18n();
   const items = [
     {
-      title: 'Need a Custom Plan?',
+      title: t('web.billingPageClient.needACustomPlan'),
       description:
-        'We offer custom solutions for law enforcement agencies, enterprises, and government organizations.',
+        t('web.billingPageClient.weOfferCustomSolutionsFor'),
       icon: UserCircle,
       action: true,
     },
@@ -778,21 +784,21 @@ function TrustStrip({guarantees}: {guarantees: BillingContext['guarantees']}) {
       title: guarantees[0]?.title ?? '30-Day Money-Back Guarantee',
       description:
         guarantees[0]?.description ??
-        'Not satisfied? Get a full refund within 30 days.',
+        t('web.billingPageClient.notSatisfiedGetAFull'),
       icon: ShieldCheck,
     },
     {
       title: guarantees[1]?.title ?? 'Secure Checkout',
       description:
         guarantees[1]?.description ??
-        'Your payment information is encrypted and secure.',
+        t('web.billingPageClient.yourPaymentInformationIsEncrypted'),
       icon: LockKeyhole,
     },
     {
-      title: guarantees[2]?.title ?? 'No Hidden Fees',
+      title: guarantees[2]?.title ?? t('web.billingPageClient.noHiddenFees'),
       description:
         guarantees[2]?.description ??
-        'Transparent pricing with no surprise charges.',
+        t('web.billingPageClient.transparentPricingWithNoSurprise'),
       icon: Zap,
     },
   ];
@@ -814,11 +820,11 @@ function TrustStrip({guarantees}: {guarantees: BillingContext['guarantees']}) {
             <div className="min-w-0 flex-1">
               <div
                 className={`text-[14px] font-black text-[#071a44] ${styles.sectionItemTitle} ${styles.noFade}`}>
-                {title}
+                {tx(title)}
               </div>
               <div
                 className={`mt-1 text-[13px] font-semibold leading-5 text-[#0b2a66] ${styles.noFade}`}>
-                {description}
+                {tx(description)}
               </div>
               {action ? (
                 <Button
@@ -828,7 +834,7 @@ function TrustStrip({guarantees}: {guarantees: BillingContext['guarantees']}) {
                       '/contact-sales?source=billing-custom-plan';
                   }}
                   className={`mt-3 h-8 rounded-md px-5 text-[13px] font-black ${styles.noFade} ${styles.contactSalesSecondary}`}>
-                  Contact Sales Team
+                  {t('web.billingPageClient.contactSalesTeam')}
                 </Button>
               ) : null}
             </div>
@@ -840,31 +846,32 @@ function TrustStrip({guarantees}: {guarantees: BillingContext['guarantees']}) {
 }
 
 function Footer() {
+  const {t} = useI18n();
   return (
     <footer className="bg-[#002d68] py-6 text-white shadow-[inset_0_8px_28px_rgba(0,0,0,0.25)]">
       <div className="mx-auto grid max-w-[1520px] grid-cols-1 items-center gap-6 px-10 lg:grid-cols-[1fr_1.2fr_1fr]">
         <div className="flex items-center">
           <img
             src="/iSaveCloud-logo_translucent.png"
-            alt="iSaveCloud"
+            alt={t('web.register.isavecloud')}
             className="h-[68px] w-auto max-w-[300px] object-contain contrast-125 saturate-150"
           />
         </div>
 
         <div className="text-center text-sm">
           <div className="font-medium">
-            © 2026 iSaveCloud. All rights reserved.
+            {t('web.billingPageClient.2026IsavecloudAllRightsReserved')}
           </div>
           <div className="mt-4 flex justify-center gap-10 text-sm font-semibold">
-            <a href="/terms">Terms of Service</a>
-            <a href="/privacy">Privacy Policy</a>
-            <a href="/refund-policy">Refund Policy</a>
+            <a href="/terms">{t('web.dashboard.termsOfService')}</a>
+            <a href="/privacy">{t('web.dashboard.privacyPolicy')}</a>
+            <a href="/refund-policy">{t('web.billingPageClient.refundPolicy')}</a>
           </div>
         </div>
 
         <div className="flex items-center justify-end gap-5">
           <span className="hidden text-sm font-semibold xl:block">
-            Trusted by Law Enforcement Worldwide
+            {t('web.billingPageClient.trustedByLawEnforcementWorldwide')}
           </span>
           {[ShieldCheck, BadgeCheck, Globe2, LockKeyhole].map((Icon, index) => (
             <span

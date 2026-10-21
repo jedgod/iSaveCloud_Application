@@ -1,3 +1,5 @@
+'use client';
+
 import {Clock} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
@@ -5,6 +7,7 @@ import {Card, CardContent} from '@/components/ui/card';
 import {type EvidenceExportFormat} from '@/lib/evidence-export-api';
 import {EvidenceExportMenu} from '@/components/recovery/evidence-export-menu';
 import {EmptyState} from './shared-helpers';
+import {useI18n} from '@/components/i18n-provider';
 
 type EvidenceItem = {
   id: string;
@@ -26,6 +29,7 @@ export function EvidenceTimeline({
   onRefresh?: () => void;
   onExport?: (format: EvidenceExportFormat) => void;
 }) {
+  const {t} = useI18n();
   return (
     <Card className="border-slate-600 bg-slate-900/95">
       <CardContent className="space-y-4 p-5">
@@ -33,10 +37,9 @@ export function EvidenceTimeline({
           <div className="flex items-center gap-3">
             <Clock className="h-5 w-5 text-cyan-300" />
             <div>
-              <p className="text-lg font-bold text-white">Evidence Timeline</p>
+              <p className="text-lg font-bold text-white">{t('web.caseOverview.evidenceTimeline')}</p>
               <p className="text-sm text-slate-100">
-                Consent-based events from unlock attempts, SIM/network changes,
-                backups, and command history.
+                {t('web.evidenceTimeline.consentBasedEventsFromUnlock')}
               </p>
             </div>
           </div>
@@ -46,14 +49,14 @@ export function EvidenceTimeline({
               variant="outline"
               className="border-slate-700 bg-slate-950 text-slate-100 hover:bg-slate-900"
               onClick={onRefresh}>
-              Refresh
+              {t('web.advanced.refresh')}
             </Button>
             <EvidenceExportMenu caseId={caseId} onExport={onExport} />
           </div>
         </div>
 
         {evidence.length === 0 ? (
-          <EmptyState text="No evidence entries yet for this case." />
+          <EmptyState text={t('web.evidenceTimeline.noEvidenceEntriesYetFor')} />
         ) : (
           <div className="space-y-3">
             {evidence.map(item => (

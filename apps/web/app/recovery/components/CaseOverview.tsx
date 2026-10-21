@@ -15,6 +15,7 @@ import {
 import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {useI18n} from '@/components/i18n-provider';
 
 type RecoveryCase = {
   id?: string;
@@ -98,6 +99,7 @@ export default function CaseOverview({
   backupContent,
   auditContent,
 }: CaseOverviewProps) {
+  const {t} = useI18n();
   const tabTriggerClass =
     'data-[state=active]:border-b-2 data-[state=active]:border-cyan-400 data-[state=active]:text-cyan-300';
   const latestBackup = backups[0] ?? null;
@@ -111,8 +113,8 @@ export default function CaseOverview({
     activeCase?.status === 'OPEN' ? 'Open' : activeCase?.status ?? 'Open';
   const deviceStatus =
     activeCase?.status === 'OPEN'
-      ? 'Lost Mode Active'
-      : activeCase?.status ?? 'Lost Mode Active';
+      ? t('web.devices.lostModeActive')
+      : activeCase?.status ?? t('web.devices.lostModeActive');
   const contacts =
     trustedContacts.length > 0
       ? trustedContacts
@@ -131,66 +133,66 @@ export default function CaseOverview({
         <Tabs defaultValue="overview" className="w-full">
           <TabsList className="mb-4 flex h-auto justify-start gap-8 bg-transparent p-0">
             <TabsTrigger className={tabTriggerClass} value="overview">
-              Case Overview
+              {t('web.caseOverview.caseOverview')}
             </TabsTrigger>
             <TabsTrigger className={tabTriggerClass} value="evidence">
-              Evidence Timeline
+              {t('web.caseOverview.evidenceTimeline')}
             </TabsTrigger>
             <TabsTrigger className={tabTriggerClass} value="location">
-              Location Timeline
+              {t('web.caseOverview.locationTimeline')}
             </TabsTrigger>
             <TabsTrigger className={tabTriggerClass} value="backup">
-              Backup & Restore
+              {t('web.caseOverview.backupRestore')}
             </TabsTrigger>
             <TabsTrigger className={tabTriggerClass} value="audit">
-              Audit Dashboard
+              {t('web.caseOverview.auditDashboard')}
             </TabsTrigger>
           </TabsList>
 
           <TabsContent value="overview">
             <div className="grid grid-cols-12 gap-4">
-              <Panel title="Case Information">
-                <InfoRow label="Type" value={activeCase?.type ?? 'Stolen'} />
+              <Panel title={t('web.caseOverview.caseInformation')}>
+                <InfoRow label={t('web.advanced.type')} value={activeCase?.type ?? 'Stolen'} />
                 <InfoRow
-                  label="Case Status"
+                  label={t('web.caseOverview.caseStatus')}
                   value={caseStatus}
                   badge="danger"
                 />
                 <InfoRow
-                  label="Police Case No."
+                  label={t('web.caseOverview.policeCaseNo')}
                   value={activeCase?.policeCaseNo ?? 'SF-24-56789'}
                 />
                 <InfoRow
-                  label="Description"
+                  label={t('web.caseOverview.description')}
                   value={
-                    activeCase?.description ?? 'Device stolen from vehicle.'
+                    activeCase?.description ?? t('web.caseOverview.deviceStolenFromVehicle')
                   }
                 />
-                <InfoRow label="Opened At" value={openedAt} />
-                <InfoRow label="Last Updated" value={updatedAt} />
+                <InfoRow label={t('web.caseOverview.openedAt')} value={openedAt} />
+                <InfoRow label={t('web.caseOverview.lastUpdated')} value={updatedAt} />
 
                 <Button
                   variant="outline"
                   className="mt-6 w-full border-cyan-500/50 bg-cyan-950/20 text-cyan-200 hover:bg-cyan-950/40"
                   onClick={onOpenCaseWorkspace}>
-                  Open Case Workspace
+                  {t('web.caseOverview.openCaseWorkspace')}
                 </Button>
 
                 <Button
                   variant="outline"
                   className="mt-2 w-full border-slate-700 bg-transparent"
                   onClick={onEditCase}>
-                  Edit Case
+                  {t('web.caseOverview.editCase')}
                 </Button>
               </Panel>
 
-              <Panel title="Device Information">
+              <Panel title={t('web.caseOverview.deviceInformation')}>
                 <InfoRow
-                  label="Device Name"
+                  label={t('web.caseOverview.deviceName')}
                   value={activeCase?.device?.name ?? 'iPhone 14 Pro Max'}
                 />
                 <InfoRow
-                  label="Model"
+                  label={t('web.caseOverview.model')}
                   value={
                     activeCase?.device?.model ??
                     activeCase?.device?.type ??
@@ -198,48 +200,48 @@ export default function CaseOverview({
                   }
                 />
                 <InfoRow
-                  label="OS Version"
+                  label={t('web.caseOverview.osVersion')}
                   value={activeCase?.device?.osVersion ?? 'iOS 17.4.1'}
                 />
                 <InfoRow
-                  label="Serial Number"
+                  label={t('web.caseOverview.serialNumber')}
                   value={activeCase?.device?.serialNumber ?? 'F2LW12ABCD'}
                 />
-                <InfoRow label="Status" value={deviceStatus} badge="danger" />
-                <InfoRow label="Monitoring" value="Active" badge="success" />
+                <InfoRow label={t('web.advanced.status')} value={deviceStatus} badge="danger" />
+                <InfoRow label={t('web.caseOverview.monitoring')} value="Active" badge="success" />
 
                 <Button
                   variant="outline"
                   className="mt-8 w-full border-slate-700 bg-transparent"
                   onClick={onViewDevice}>
-                  View Device
+                  {t('web.caseOverview.viewDevice')}
                 </Button>
               </Panel>
 
-              <Panel title="Available Actions">
+              <Panel title={t('web.caseOverview.availableActions')}>
                 <ActionRow
                   icon={Lock}
-                  title="Lock Device"
-                  note="Issue secure lock command"
+                  title={t('web.advanced.lockDevice2')}
+                  note={t('web.caseOverview.issueSecureLockCommand')}
                   onClick={onLockDevice}
                 />
                 <ActionRow
                   icon={RefreshCw}
-                  title="Refresh Location"
-                  note="Get latest location"
+                  title={t('web.caseOverview.refreshLocation')}
+                  note={t('web.caseOverview.getLatestLocation')}
                   onClick={onRefreshLocation}
                 />
                 <ActionRow
                   icon={Volume2}
-                  title="Play Sound"
-                  note="Send remote alert"
+                  title={t('web.caseOverview.playSound')}
+                  note={t('web.caseOverview.sendRemoteAlert')}
                   muted={false}
                   onClick={onPlaySound}
                 />
                 <ActionRow
                   icon={Users}
-                  title="Notify Trusted Contacts"
-                  note="Send alerts"
+                  title={t('web.caseOverview.notifyTrustedContacts')}
+                  note={t('web.caseOverview.sendAlerts')}
                   onClick={onNotifyContacts}
                 />
 
@@ -248,22 +250,22 @@ export default function CaseOverview({
                   onClick={onStopLostMode}>
                   <span className="flex items-center gap-2">
                     <XCircle className="h-4 w-4" />
-                    Stop Lost Mode
+                    {t('web.caseOverview.stopLostMode')}
                   </span>
-                  <span className="text-xs">Requires verification</span>
+                  <span className="text-xs">{t('web.caseOverview.requiresVerification')}</span>
                 </Button>
               </Panel>
 
               <div className="col-span-12 rounded-xl border border-slate-800 bg-slate-950/30 p-5 lg:col-span-3">
-                <h3 className="mb-3 text-lg font-bold">Quick Downloads</h3>
+                <h3 className="mb-3 text-lg font-bold">{t('web.caseOverview.quickDownloads')}</h3>
 
                 <div className="space-y-2">
                   <DownloadRow
-                    title="Cloud Backup (Latest)"
+                    title={t('web.caseOverview.cloudBackupLatest')}
                     meta={
                       latestBackup?.createdAt
                         ? formatTimestamp(latestBackup.createdAt)
-                        : 'May 20, 2024 10:40 AM'
+                        : t('web.caseOverview.may2020241040')
                     }
                     onClick={() =>
                       latestBackup && onDownloadBackup(latestBackup.id)
@@ -271,27 +273,27 @@ export default function CaseOverview({
                     disabled={!latestBackup}
                   />
                   <DownloadRow
-                    title="Police Report (PDF)"
-                    meta="Generated from this case"
+                    title={t('web.caseOverview.policeReportPdf')}
+                    meta={t('web.caseOverview.generatedFromThisCase')}
                     onClick={onDownloadPoliceReport}
                   />
                   <DownloadRow
-                    title="Evidence Package (ZIP)"
-                    meta="Logs, timeline, metadata"
+                    title={t('web.caseOverview.evidencePackageZip')}
+                    meta={t('web.caseOverview.logsTimelineMetadata')}
                     onClick={onDownloadEvidenceZip}
                   />
                 </div>
 
                 <div className="my-4 h-px bg-slate-800" />
 
-                <h3 className="mb-4 text-lg font-bold">Trusted Contacts</h3>
+                <h3 className="mb-4 text-lg font-bold">{t('web.caseOverview.trustedContacts')}</h3>
 
                 {contacts.slice(0, 2).map((contact, index) => (
                   <ContactRow
                     key={contact.id ?? `${contact.name ?? 'contact'}-${index}`}
                     name={contact.name ?? 'Trusted Contact'}
                     value={
-                      contact.phone ?? contact.email ?? 'No contact method'
+                      contact.phone ?? contact.email ?? t('web.caseOverview.noContactMethod')
                     }
                     status={contact.lastNotifiedAt ? 'Notified' : 'Pending'}
                   />
@@ -301,7 +303,7 @@ export default function CaseOverview({
                   variant="outline"
                   className="mt-3 w-full border-slate-700 bg-transparent"
                   onClick={onManageContacts}>
-                  Manage Contacts
+                  {t('web.caseOverview.manageContacts')}
                 </Button>
               </div>
             </div>
@@ -310,7 +312,7 @@ export default function CaseOverview({
           <TabsContent value="evidence">
             {evidenceContent ?? (
               <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-5 text-sm text-slate-300">
-                No evidence data available.
+                {t('web.caseOverview.noEvidenceDataAvailable')}
               </div>
             )}
           </TabsContent>
@@ -318,7 +320,7 @@ export default function CaseOverview({
           <TabsContent value="location">
             {locationContent ?? (
               <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-5 text-sm text-slate-300">
-                No location data available.
+                {t('web.caseOverview.noLocationDataAvailable')}
               </div>
             )}
           </TabsContent>
@@ -326,7 +328,7 @@ export default function CaseOverview({
           <TabsContent value="backup">
             {backupContent ?? (
               <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-5 text-sm text-slate-300">
-                No backup data available.
+                {t('web.caseOverview.noBackupDataAvailable')}
               </div>
             )}
           </TabsContent>
@@ -334,7 +336,7 @@ export default function CaseOverview({
           <TabsContent value="audit">
             {auditContent ?? (
               <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-5 text-sm text-slate-300">
-                No audit data available.
+                {t('web.caseOverview.noAuditDataAvailable')}
               </div>
             )}
           </TabsContent>
@@ -344,19 +346,19 @@ export default function CaseOverview({
       <section className="mt-5 grid gap-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 text-white md:grid-cols-3">
         <FooterItem
           icon={Shield}
-          title="Consent-Based Recovery"
-          text="All actions require prior user consent and lawful use only."
+          title={t('web.caseOverview.consentBasedRecovery')}
+          text={t('web.caseOverview.allActionsRequirePriorUser')}
           green
         />
         <FooterItem
           icon={Lock}
-          title="Your Data is Encrypted"
-          text="End-to-end encrypted and stored securely."
+          title={t('web.caseOverview.yourDataIsEncrypted')}
+          text={t('web.caseOverview.endToEndEncryptedAnd')}
         />
         <FooterItem
           icon={ShieldCheck}
-          title="Evidence is Immutable"
-          text="Audit trails cannot be altered or deleted."
+          title={t('web.caseOverview.evidenceIsImmutable')}
+          text={t('web.caseOverview.auditTrailsCannotBeAltered')}
         />
       </section>
     </>

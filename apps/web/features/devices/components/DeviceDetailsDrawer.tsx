@@ -3,6 +3,7 @@
 import {Button} from '@/components/ui/button';
 import type {Device, DeviceCommandType} from '../types/device.types';
 import {DeviceSecurityActions} from './DeviceSecurityActions';
+import {useI18n} from '@/components/i18n-provider';
 
 type DeviceDetailsDrawerProps = {
   open: boolean;
@@ -21,6 +22,7 @@ export function DeviceDetailsDrawer({
   onToggleMonitoring,
   onToggleWipeProtection,
 }: DeviceDetailsDrawerProps) {
+  const {t} = useI18n();
   if (!open || !device) {
     return null;
   }
@@ -40,32 +42,32 @@ export function DeviceDetailsDrawer({
             </p>
           </div>
           <Button variant="outline" onClick={onClose}>
-            Close
+            {t('web.advanced.close')}
           </Button>
         </div>
 
         <div className="mt-5 grid gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-sm text-slate-300">
           <p>
-            <span className="text-slate-400">Model:</span> {device.model || '-'}
+            <span className="text-slate-400">{t('web.deviceDetailsDrawer.model')}</span> {device.model || '-'}
           </p>
           <p>
-            <span className="text-slate-400">Serial:</span>{' '}
+            <span className="text-slate-400">{t('web.deviceCard.serial')}</span>{' '}
             {device.serialNumber || '-'}
           </p>
           <p>
-            <span className="text-slate-400">IMEI:</span> {device.imei || '-'}
+            <span className="text-slate-400">{t('web.recoveryTopSection.imei')}</span> {device.imei || '-'}
           </p>
           <p>
-            <span className="text-slate-400">Storage:</span>{' '}
-            {device.storageUsedGb} / {device.storageTotalGb} GB
+            <span className="text-slate-400">{t('web.billingPageClient.storage')}</span>{' '}
+            {device.storageUsedGb} / {device.storageTotalGb} {t('web.advanced.gb')}
           </p>
           <p>
-            <span className="text-slate-400">Last Sync:</span>{' '}
-            {device.lastSyncAt || 'Never'}
+            <span className="text-slate-400">{t('web.deviceDetailsDrawer.lastSync')}</span>{' '}
+            {device.lastSyncAt || t('web.backup.never')}
           </p>
           <p>
-            <span className="text-slate-400">Location:</span>{' '}
-            {device.location || 'Unknown'}
+            <span className="text-slate-400">{t('web.deviceDetailsDrawer.location')}</span>{' '}
+            {device.location || t('web.protection.unknown')}
           </p>
         </div>
 

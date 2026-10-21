@@ -17,6 +17,7 @@ import {LocateDeviceMenu} from '@/features/devices/components/LocateDeviceMenu';
 import {LockDeviceMenu} from '@/features/devices/components/LockDeviceMenu';
 import {DeviceMoreMenu} from '@/features/devices/components/DeviceMoreMenu';
 import {LostModeMenu} from '@/features/recovery/components/LostModeMenu';
+import {useI18n} from '@/components/i18n-provider';
 
 type DeviceStatus = 'ONLINE' | 'OFFLINE' | 'LOCKED';
 
@@ -67,6 +68,7 @@ export default function DeviceListPanel({
   onRefreshDevices?: () => void;
   onEnsureRecoveryCase?: (deviceId: string) => Promise<string | undefined>;
 }) {
+  const {t} = useI18n();
   return (
     <section className="overflow-x-auto overflow-y-visible rounded-2xl border border-slate-800 bg-slate-950/30">
       <div className="w-max min-w-260 space-y-2 p-2">
@@ -86,7 +88,7 @@ export default function DeviceListPanel({
       <div className="flex items-center justify-between border-t border-slate-800 px-5 py-3 text-sm text-slate-500">
         <span>
           {total === 0
-            ? 'Showing 0 devices'
+            ? t('web.deviceListPanel.showing0Devices')
             : `Showing ${pageStart} to ${pageEnd} of ${total} devices`}
         </span>
 
@@ -145,6 +147,7 @@ function DeviceRow({
   onRefreshDevices?: () => void;
   onEnsureRecoveryCase?: (deviceId: string) => Promise<string | undefined>;
 }) {
+  const {t} = useI18n();
   const [locateOpen, setLocateOpen] = React.useState(false);
   const [lockOpen, setLockOpen] = React.useState(false);
   const [lostModeOpen, setLostModeOpen] = React.useState(false);
@@ -194,7 +197,7 @@ function DeviceRow({
           </h3>
           {device.primary && (
             <Badge className="shrink-0 border border-blue-400/50 bg-blue-600/30 text-blue-200">
-              PRIMARY
+              {t('web.deviceListPanel.primary')}
             </Badge>
           )}
         </div>
@@ -222,7 +225,7 @@ function DeviceRow({
       <div className="relative z-10 flex items-center justify-end gap-5">
         <ActionButton
           icon={MapPin}
-          label="Locate"
+          label={t('web.deviceListPanel.locate')}
           tone="blue"
           onClick={() => {
             onLocate(device.id);
@@ -239,7 +242,7 @@ function DeviceRow({
 
         <ActionButton
           icon={Shield}
-          label="Lost Mode"
+          label={t('web.deviceListPanel.lostMode')}
           tone="orange"
           onClick={() => {
             const openLostMode = async () => {
@@ -268,7 +271,7 @@ function DeviceRow({
 
         <ActionButton
           icon={Cloud}
-          label="Backup"
+          label={t('web.backendControls.backup')}
           tone="purple"
           onClick={() => onMainAction(device.id, 'Backup')}
         />
@@ -322,6 +325,7 @@ function DeviceTelemetry({
     battery: number | null | undefined;
   };
 }) {
+  const {t} = useI18n();
   const tone =
     device.statusTone === 'green'
       ? 'text-emerald-400'
@@ -345,10 +349,10 @@ function DeviceTelemetry({
       <p className={`flex items-center gap-2 font-bold ${tone}`}>
         <span className={`h-3 w-3 rounded-full ${dot}`} />
         {device.status === 'ONLINE'
-          ? 'Online'
+          ? t('web.dashboard.online')
           : device.status === 'LOCKED'
-          ? 'Locked'
-          : 'Offline'}
+          ? t('web.deviceListPanel.locked')
+          : t('web.dashboard.offline')}
       </p>
 
       <p className="truncate text-slate-300">{device.lastSeen}</p>

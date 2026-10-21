@@ -1,5 +1,9 @@
-﻿import React from 'react';
+﻿'use client';
+
+import React from 'react';
+import {useI18n} from '@/components/i18n-provider';
 
 export default function Placeholder(): React.JSX.Element {
-  return <div>Placeholder</div>;
+  const {t} = useI18n();
+  return <div>{t('web.fileCard.placeholder')}</div>;
 }

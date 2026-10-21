@@ -23,6 +23,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {useI18n} from '@/components/i18n-provider';
 
 type Props = {
   caseId?: string | null;
@@ -68,6 +69,7 @@ const exportOptions: {
 ];
 
 export function EvidenceExportMenu({caseId, onExport}: Props) {
+  const {t, tx} = useI18n();
   async function handleExport(format: EvidenceExportFormat) {
     if (!caseId) {
       return;
@@ -80,7 +82,7 @@ export function EvidenceExportMenu({caseId, onExport}: Props) {
       const message =
         error instanceof Error
           ? error.message
-          : 'Unable to start evidence export';
+          : t('web.evidenceExportMenu.unableToStartEvidenceExport');
       toast.error(message);
     }
   }
@@ -90,7 +92,7 @@ export function EvidenceExportMenu({caseId, onExport}: Props) {
       <DropdownMenuTrigger asChild>
         <Button className="bg-cyan-400 text-slate-950 hover:bg-cyan-300">
           <Download className="mr-2 h-4 w-4" />
-          Export
+          {t('web.activity.export')}
         </Button>
       </DropdownMenuTrigger>
 
@@ -98,7 +100,7 @@ export function EvidenceExportMenu({caseId, onExport}: Props) {
         align="end"
         className="w-80 border-slate-700! bg-slate-950! text-slate-100!">
         <DropdownMenuLabel className="text-slate-50">
-          Choose Export Format
+          {t('web.evidenceExportMenu.chooseExportFormat')}
         </DropdownMenuLabel>
         <DropdownMenuSeparator className="bg-slate-700" />
 
@@ -112,8 +114,8 @@ export function EvidenceExportMenu({caseId, onExport}: Props) {
             aria-disabled={!caseId}>
             {item.icon}
             <div>
-              <p className="font-semibold text-slate-50">{item.label}</p>
-              <p className="text-xs text-slate-300">{item.description}</p>
+              <p className="font-semibold text-slate-50">{tx(item.label)}</p>
+              <p className="text-xs text-slate-300">{tx(item.description)}</p>
             </div>
           </DropdownMenuItem>
         ))}

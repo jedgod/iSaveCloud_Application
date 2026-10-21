@@ -11,6 +11,7 @@ import {EvidenceTimeline} from './_components/evidence-timeline';
 import {LocationTimeline} from './_components/location-timeline';
 import {BackupRestore} from './_components/backup-restore';
 import {AuditDashboard} from './_components/audit-dashboard';
+import {useI18n} from '@/components/i18n-provider';
 
 type TabKey = 'evidence' | 'location' | 'backup' | 'audit';
 
@@ -69,6 +70,7 @@ const tabs: Array<{key: TabKey; label: string}> = [
 ];
 
 export default function RecoveryCasePage() {
+  const {tx} = useI18n();
   const params = useParams<{caseId: string}>();
   const caseId = Array.isArray(params.caseId)
     ? params.caseId[0]
@@ -174,7 +176,7 @@ export default function RecoveryCasePage() {
                   ? 'border-cyan-300/60 bg-cyan-500/20 text-cyan-100'
                   : 'border-slate-600 bg-slate-900 text-slate-100 hover:border-cyan-400/50 hover:text-white'
               }`}>
-              {tab.label}
+              {tx(tab.label)}
             </button>
           );
         })}
@@ -211,16 +213,17 @@ export default function RecoveryCasePage() {
 }
 
 function LiveStrip({live}: {live: LiveSnapshot | null}) {
+  const {t} = useI18n();
   return (
     <div className="grid gap-3 md:grid-cols-4 md:gap-4">
       <MetricCard
         icon={<ShieldCheck className="h-4 w-4 text-cyan-300" />}
-        label="Evidence Events"
+        label={t('web.caseId.evidenceEvents')}
         value={live?.evidenceCount ?? 0}
       />
       <MetricCard
         icon={<MapPin className="h-4 w-4 text-cyan-300" />}
-        label="Latest Accuracy"
+        label={t('web.caseId.latestAccuracy')}
         value={
           live?.latestLocation?.accuracy
             ? `${live.latestLocation.accuracy}m`
@@ -229,12 +232,12 @@ function LiveStrip({live}: {live: LiveSnapshot | null}) {
       />
       <MetricCard
         icon={<DatabaseBackup className="h-4 w-4 text-cyan-300" />}
-        label="Backups"
+        label={t('web.caseId.backups')}
         value={live?.backupCount ?? 0}
       />
       <MetricCard
         icon={<Activity className="h-4 w-4 text-cyan-300" />}
-        label="Audit Logs"
+        label={t('web.caseId.auditLogs')}
         value={live?.auditCount ?? 0}
       />
     </div>
@@ -250,13 +253,14 @@ function MetricCard({
   label: string;
   value: string | number;
 }) {
+  const {tx} = useI18n();
   return (
     <Card className="h-full border-slate-600 bg-slate-900">
       <CardContent className="flex h-full min-h-24 items-center justify-center gap-3 px-4 py-6">
         <div className="shrink-0">{icon}</div>
         <div className="leading-none">
           <p className="text-xs uppercase tracking-wide text-slate-100">
-            {label}
+            {tx(label)}
           </p>
           <p className="text-sm font-semibold text-white">{value}</p>
         </div>

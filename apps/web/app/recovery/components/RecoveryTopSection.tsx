@@ -6,6 +6,7 @@ import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {recoveryApi} from '@/features/recovery/services/recovery.api';
 import {downloadPoliceReport} from '@/lib/police-report-api';
+import {useI18n} from '@/components/i18n-provider';
 
 const workflow = [
   {title: 'Case reported', status: 'Completed', state: 'done'},
@@ -38,6 +39,7 @@ export default function RecoveryTopSection({
   onRefreshLocation,
   onWorkflowAction,
 }: RecoveryTopSectionProps) {
+  const {t} = useI18n();
   const deviceName = activeCase?.device?.name ?? 'iPhone 14 Pro Max';
   const imei =
     activeCase?.device?.imei ??
@@ -50,15 +52,15 @@ export default function RecoveryTopSection({
   );
   const statusLabel =
     activeCase?.status === 'OPEN'
-      ? 'LOST MODE ACTIVE'
-      : (activeCase?.status ?? 'LOST MODE ACTIVE').toString().toUpperCase();
+      ? t('web.activeRecoveryCase.lostModeActive')
+      : (activeCase?.status ?? t('web.activeRecoveryCase.lostModeActive')).toString().toUpperCase();
   const typeLabel = (activeCase?.type ?? 'STOLEN').toString().toUpperCase();
 
   return (
     <section className="grid gap-4 xl:grid-cols-12">
       <div className="col-span-12 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl xl:col-span-4">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-xl font-bold">Active Recovery Case</h2>
+          <h2 className="text-xl font-bold">{t('web.recoveryTopSection.activeRecoveryCase')}</h2>
           <Badge className="bg-red-950 px-3 py-1 text-red-300">
             {typeLabel}
           </Badge>
@@ -73,24 +75,24 @@ export default function RecoveryTopSection({
             <p className="truncate text-sm font-semibold leading-tight text-white">
               {deviceName}
             </p>
-            <p className="mt-3 text-[12.5px] text-slate-300">IMEI: {imei}</p>
+            <p className="mt-3 text-[12.5px] text-slate-300">{t('web.recoveryTopSection.imei')} {imei}</p>
             <p className="mt-2 text-[12.5px] text-slate-300">
-              Case ID: {caseId}
+              {t('web.recoveryTopSection.caseId')} {caseId}
             </p>
           </div>
         </div>
 
         <div className="grid grid-cols-3 gap-3 rounded-xl border border-slate-800 bg-slate-950/30 p-4">
           <div>
-            <p className="text-[12.5px] text-slate-400">Reported</p>
+            <p className="text-[12.5px] text-slate-400">{t('web.recoveryTopSection.reported')}</p>
             <p className="mt-2 text-[12.5px] text-slate-200">{reportedAt}</p>
           </div>
           <div>
-            <p className="text-[12.5px] text-slate-400">Last Seen</p>
+            <p className="text-[12.5px] text-slate-400">{t('web.advanced.lastSeen')}</p>
             <p className="mt-2 text-[12.5px] text-slate-200">{lastSeenAt}</p>
           </div>
           <div>
-            <p className="text-[12.5px] text-slate-400">Status</p>
+            <p className="text-[12.5px] text-slate-400">{t('web.advanced.status')}</p>
             <p className="mt-2 text-[12.5px] font-semibold text-red-400">
               {statusLabel}
             </p>
@@ -102,7 +104,7 @@ export default function RecoveryTopSection({
             variant="outline"
             className="h-12 border-slate-700 bg-transparent text-white hover:bg-slate-800"
             onClick={onViewCaseDetails}>
-            View Case Details
+            {t('web.recoveryTopSection.viewCaseDetails')}
           </Button>
 
           <Button
@@ -112,7 +114,7 @@ export default function RecoveryTopSection({
                 activeCase?.caseId ?? activeCase?.id ?? caseId;
               downloadPoliceReport(reportCaseId);
             }}>
-            Generate Police Report
+            {t('web.recoveryTopSection.generatePoliceReport')}
           </Button>
         </div>
       </div>
@@ -136,6 +138,7 @@ function LastKnownLocation({
   onViewCaseDetails?: () => void;
   onRefreshLocation?: () => void;
 }) {
+  const {t, tx} = useI18n();
   const mapElementRef = useRef<HTMLDivElement | null>(null);
   const leafletRef = useRef<typeof import('leaflet') | null>(null);
   const mapRef = useRef<any>(null);
@@ -173,6 +176,9 @@ function LastKnownLocation({
     };
   }, [activeCase, fallbackLat, fallbackLng]);
 
+  const activeDeviceId = String(
+    activeCase?.device?.id ?? activeCase?.deviceId ?? activeCase?.device_id ?? '',
+  ).trim();
   const streamPoint = locationPoints[0] ?? fallbackPoint;
   const previousPoint = locationPoints[1] ?? null;
 
@@ -230,12 +236,11 @@ function LastKnownLocation({
 
     const map = L.map(mapElementRef.current, {
       zoomControl: true,
-      attributionControl: true,
+      attributionControl: false,
     }).setView([fallbackPoint.lat, fallbackPoint.lng], 14);
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      attribution: '',
       maxZoom: 19,
     }).addTo(map);
 
@@ -254,7 +259,9 @@ function LastKnownLocation({
 
     async function fetchLocations() {
       if (!activeCase?.id) {
-        setLocationPoints([fallbackPoint]);
+        setLocationPoints(current =>
+          current.length ? current : [fallbackPoint],
+        );
         setLastUpdateAt(new Date().toISOString());
         return;
       }
@@ -292,13 +299,68 @@ function LastKnownLocation({
     }
 
     void fetchLocations();
-    const timer = window.setInterval(fetchLocations, 30000);
+    const timer = window.setInterval(fetchLocations, 15000);
 
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
   }, [activeCase?.id, fallbackPoint]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const source = new EventSource(recoveryApi.locationStreamUrl());
+
+    source.onmessage = event => {
+      try {
+        const payload = JSON.parse(event.data || '{}');
+        const lat = Number(payload.lat);
+        const lng = Number(payload.lng);
+        const deviceId = String(payload.deviceId ?? '').trim();
+
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+          return;
+        }
+
+        if (activeDeviceId && deviceId && deviceId !== activeDeviceId) {
+          return;
+        }
+
+        const createdAt =
+          payload.updatedAt ?? payload.recordedAt ?? new Date().toISOString();
+        const nextPoint = {
+          lat,
+          lng,
+          accuracy: Number(payload.accuracy ?? 8) || 8,
+          source: 'device-agent-live',
+          createdAt,
+          deviceId,
+        };
+
+        setLocationPoints(current => {
+          const withoutDuplicate = current.filter(
+            point =>
+              !(
+                String(point.deviceId ?? '') === deviceId &&
+                String(point.createdAt ?? '') === createdAt
+              ),
+          );
+
+          return [nextPoint, ...withoutDuplicate].slice(0, 50);
+        });
+        setLastUpdateAt(createdAt);
+      } catch {
+        // Ignore malformed SSE packets and keep the existing map state.
+      }
+    };
+
+    return () => {
+      source.close();
+    };
+  }, [activeDeviceId]);
 
   useEffect(() => {
     const L = leafletRef.current;
@@ -371,54 +433,54 @@ function LastKnownLocation({
   return (
     <div className="col-span-12 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl xl:col-span-5">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-lg font-bold">Last Known Location</h2>
+        <h2 className="text-lg font-bold">{t('web.recoveryTopSection.lastKnownLocation')}</h2>
         <div className="flex items-center gap-2">
           <Badge className="bg-emerald-950 px-2.5 py-0.5 text-xs text-emerald-300">
             <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
-            Live Tracking
+            {t('web.recoveryTopSection.liveTracking')}
           </Badge>
           <Button
             variant="outline"
             className="h-8 border-slate-700 bg-transparent px-3 text-xs text-white hover:bg-slate-800"
             onClick={onRefreshLocation}>
-            Refresh
+            {t('web.advanced.refresh')}
           </Button>
         </div>
       </div>
 
-      <div className="relative h-47.5 overflow-hidden rounded-xl border border-slate-800 bg-[#102033]">
+      <div className="isavecloud-world-map relative h-47.5 overflow-hidden rounded-xl border border-slate-800 bg-[#102033]">
         <div ref={mapElementRef} className="h-full w-full" />
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/35 p-3 text-[11px] text-slate-300">
         <p>
-          Lat:{' '}
+          {t('web.recoveryTopSection.lat')}{' '}
           <span className="font-semibold text-cyan-300">
             {Number(streamPoint.lat).toFixed(5)}
           </span>
         </p>
         <p>
-          Lng:{' '}
+          {t('web.recoveryTopSection.lng')}{' '}
           <span className="font-semibold text-cyan-300">
             {Number(streamPoint.lng).toFixed(5)}
           </span>
         </p>
         <p>
-          Speed:{' '}
+          {t('web.recoveryTopSection.speed')}{' '}
           <span className="font-semibold text-cyan-300">{speedKph} km/h</span>
         </p>
         <p>
-          Heading:{' '}
-          <span className="font-semibold text-cyan-300">{heading}</span>
+          {t('web.recoveryTopSection.heading')}{' '}
+          <span className="font-semibold text-cyan-300">{tx(heading)}</span>
         </p>
         <p>
-          Source:{' '}
+          {t('web.recoveryTopSection.source')}{' '}
           <span className="font-semibold text-cyan-300">
             {streamPoint.source ?? 'device-heartbeat'}
           </span>
         </p>
         <p>
-          Flow Updated:{' '}
+          {t('web.recoveryTopSection.flowUpdated')}{' '}
           <span className="font-semibold text-cyan-300">
             {formatDate(lastUpdateAt)}
           </span>
@@ -432,7 +494,7 @@ function LastKnownLocation({
           </p>
           <p className="mt-2 text-[13px] text-slate-300">{address}</p>
           <p className="mt-2 text-xs text-slate-400">
-            Accuracy: {Number(streamPoint.accuracy ?? accuracy)}m
+            {t('web.recoveryTopSection.accuracy')} {Number(streamPoint.accuracy ?? accuracy)}m
           </p>
         </div>
 
@@ -440,7 +502,7 @@ function LastKnownLocation({
           variant="outline"
           className="h-12 min-w-40 border-slate-700 bg-transparent text-white hover:bg-slate-800"
           onClick={onViewCaseDetails}>
-          View Timeline
+          {t('web.recoveryTopSection.viewTimeline')}
         </Button>
       </div>
     </div>
@@ -454,15 +516,16 @@ function RecoveryWorkflow({
     action: 'markRecovered' | 'stopLostMode' | 'refreshWorkflow',
   ) => void;
 }) {
+  const {t, tx} = useI18n();
   return (
     <div className="col-span-12 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl xl:col-span-3">
       <div className="mb-6 flex items-center justify-between gap-2">
-        <h2 className="text-xl font-bold">Recovery Workflow</h2>
+        <h2 className="text-xl font-bold">{t('web.recoveryTopSection.recoveryWorkflow')}</h2>
         <Button
           variant="outline"
           className="h-8 border-slate-700 bg-transparent px-3 text-xs text-white hover:bg-slate-800"
           onClick={() => onAction?.('refreshWorkflow')}>
-          Refresh
+          {t('web.advanced.refresh')}
         </Button>
       </div>
 
@@ -488,7 +551,7 @@ function RecoveryWorkflow({
             </div>
 
             <div>
-              <p className="text-sm font-semibold text-white">{step.title}</p>
+              <p className="text-sm font-semibold text-white">{tx(step.title)}</p>
               <p
                 className={[
                   'mt-1 text-xs',
@@ -509,13 +572,13 @@ function RecoveryWorkflow({
         <Button
           className="h-10 bg-emerald-500 text-slate-950 hover:bg-emerald-400"
           onClick={() => onAction?.('markRecovered')}>
-          Mark Recovered
+          {t('web.recoveryTopSection.markRecovered')}
         </Button>
         <Button
           variant="outline"
           className="h-10 border-red-800 bg-red-950/30 text-red-200 hover:bg-red-950/50"
           onClick={() => onAction?.('stopLostMode')}>
-          Stop Lost Mode
+          {t('web.caseOverview.stopLostMode')}
         </Button>
       </div>
     </div>

@@ -1,7 +1,10 @@
+'use client';
+
 import {UserRound} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Card, CardContent, CardHeader, CardTitle} from '@/components/ui/card';
+import {useI18n} from '@/components/i18n-provider';
 
 export function TrustedContactsPanel({
   contacts,
@@ -10,15 +13,16 @@ export function TrustedContactsPanel({
   contacts: any[];
   onNotify: () => void;
 }) {
+  const {t} = useI18n();
   return (
     <Card className="border-slate-800 bg-slate-900/80 text-white">
       <CardHeader>
-        <CardTitle>Trusted Contacts</CardTitle>
+        <CardTitle>{t('web.caseOverview.trustedContacts')}</CardTitle>
       </CardHeader>
 
       <CardContent className="space-y-3">
         {contacts.length === 0 ? (
-          <p className="text-sm text-slate-400">No trusted contacts yet.</p>
+          <p className="text-sm text-slate-400">{t('web.trustedContactsPanel.noTrustedContactsYet')}</p>
         ) : (
           contacts.map(contact => (
             <div key={contact.id} className="flex items-center gap-3">
@@ -30,7 +34,7 @@ export function TrustedContactsPanel({
                 </p>
               </div>
               <Badge className="border-emerald-400/30 bg-emerald-950/80 text-emerald-300">
-                Ready
+                {t('web.advanced.ready')}
               </Badge>
             </div>
           ))
@@ -40,7 +44,7 @@ export function TrustedContactsPanel({
           onClick={onNotify}
           variant="outline"
           className="w-full border-slate-700 bg-slate-950/70 text-slate-100 hover:bg-slate-900">
-          Notify Trusted Contacts
+          {t('web.caseOverview.notifyTrustedContacts')}
         </Button>
       </CardContent>
     </Card>

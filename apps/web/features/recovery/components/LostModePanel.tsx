@@ -3,6 +3,7 @@
 import {AlertTriangle, Lock, RotateCcw, ShieldCheck, Users} from 'lucide-react';
 import type {Device} from '@/features/devices/types/device.types';
 import type {RecoveryCase} from '../types/recovery.types';
+import {useI18n} from '@/components/i18n-provider';
 
 type LostModePanelProps = {
   device: Device | null;
@@ -23,34 +24,35 @@ export function LostModePanel({
   onNotifyTrustedContacts,
   onGeneratePoliceReport,
 }: LostModePanelProps): React.JSX.Element {
+  const {t} = useI18n();
   const actions = [
     {
-      label: 'Report missing/stolen',
-      detail: 'Open recovery case and preserve evidence',
+      label: t('web.lostModePanel.reportMissingStolen'),
+      detail: t('web.lostModePanel.openRecoveryCaseAndPreserve'),
       onClick: onOpenReport,
       icon: RotateCcw,
     },
     {
-      label: 'Lock device',
-      detail: 'Issue a safe lock command',
+      label: t('web.advanced.lockDevice'),
+      detail: t('web.lostModePanel.issueASafeLockCommand'),
       onClick: onLockDevice,
       icon: Lock,
     },
     {
-      label: 'Start Lost Mode',
-      detail: 'Queue the consent-based Lost Mode command',
+      label: t('web.lostModePanel.startLostMode'),
+      detail: t('web.lostModePanel.queueTheConsentBasedLost'),
       onClick: onStartLostMode,
       icon: ShieldCheck,
     },
     {
-      label: 'Notify trusted contacts',
-      detail: 'Send approved contact notifications',
+      label: t('web.lostModeMenu.notifyTrustedContacts'),
+      detail: t('web.lostModePanel.sendApprovedContactNotifications'),
       onClick: onNotifyTrustedContacts,
       icon: Users,
     },
     {
-      label: 'Generate police report',
-      detail: 'Create a police-ready evidence package',
+      label: t('web.lostModePanel.generatePoliceReport'),
+      detail: t('web.lostModePanel.createAPoliceReadyEvidence'),
       onClick: onGeneratePoliceReport,
       icon: RotateCcw,
     },
@@ -61,12 +63,11 @@ export function LostModePanel({
       <div className="flex items-center gap-3">
         <AlertTriangle className="h-5 w-5 text-amber-300" />
         <h2 className="text-xl font-black text-white">
-          Lost/Stolen Recovery Module
+          {t('web.lostModePanel.lostStolenRecoveryModule')}
         </h2>
       </div>
       <p className="mt-3 text-sm leading-6 text-slate-400">
-        Manage the recovery flow with user consent, device enrollment, and
-        evidence that can be shared with law enforcement or support.
+        {t('web.lostModePanel.manageTheRecoveryFlowWith')}
       </p>
 
       <div className="mt-5 grid gap-3 md:grid-cols-2">
@@ -86,7 +87,7 @@ export function LostModePanel({
       </div>
 
       <div className="mt-6 rounded-3xl border border-white/10 bg-slate-950/60 p-4 text-sm text-slate-300">
-        <p className="font-semibold text-white">Current case</p>
+        <p className="font-semibold text-white">{t('web.lostModePanel.currentCase')}</p>
         <p className="mt-2">
           {recoveryCase
             ? `${recoveryCase.type} case ${recoveryCase.id.slice(0, 8)}... is ${
@@ -94,12 +95,10 @@ export function LostModePanel({
               }.`
             : device
             ? `No open recovery case for ${device.name}.`
-            : 'Select a device to begin a recovery case.'}
+            : t('web.lostModePanel.selectADeviceToBegin')}
         </p>
         <p className="mt-2 text-slate-400">
-          Actions only use evidence that the user enrolled or consented to:
-          backup snapshot, audit trail, command history, and last known
-          location.
+          {t('web.lostModePanel.actionsOnlyUseEvidenceThat')}
         </p>
       </div>
     </article>

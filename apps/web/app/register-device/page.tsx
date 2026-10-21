@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import {AppShell} from '../../components/app-shell';
 import {liveRequest} from '@/lib/live-api-client';
+import {useI18n} from '@/components/i18n-provider';
 
 const steps = ['Identify', 'Verify', 'Secure', 'Confirm'];
 const idTypes = [
@@ -485,15 +486,16 @@ function generateCode(prefix: string, len: number): string {
 }
 
 function StepHeader(): React.JSX.Element {
+  const {t} = useI18n();
   return (
     <header className="border-b bg-white px-5 py-5 md:px-8">
       <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            New Device Registration
+            {t('web.registerDevice.newDeviceRegistration')}
           </h1>
           <p className="text-sm text-slate-500">
-            Register your device in a few simple steps.
+            {t('web.registerDevice.registerYourDeviceInA')}
           </p>
         </div>
         <div className="flex items-center gap-6 md:gap-10">
@@ -530,14 +532,15 @@ function SectionTitle({
   title: string;
   subtitle?: string;
 }): React.JSX.Element {
+  const {tx} = useI18n();
   return (
     <div className="mb-4 flex items-center gap-2">
       <span className="grid h-7 w-7 place-items-center rounded-full bg-blue-600 text-sm font-semibold text-white">
         {n}
       </span>
-      <h2 className="text-[17px] font-semibold text-blue-800">{title}</h2>
+      <h2 className="text-[17px] font-semibold text-blue-800">{tx(title)}</h2>
       {subtitle ? (
-        <span className="text-sm text-slate-500">{subtitle}</span>
+        <span className="text-sm text-slate-500">{tx(subtitle)}</span>
       ) : null}
     </div>
   );
@@ -560,15 +563,16 @@ function TextField({
   value: string;
   onChange?: (value: string) => void;
 }): React.JSX.Element {
+  const {tx} = useI18n();
   return (
     <div>
-      <p className="text-xs text-slate-500">{label}</p>
+      <p className="text-xs text-slate-500">{tx(label)}</p>
       <input
         value={value}
         readOnly={!onChange}
         onChange={event => onChange?.(event.target.value)}
-        aria-label={label}
-        title={label}
+        aria-label={tx(label)}
+        title={tx(label)}
         className={`mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm ${
           onChange ? 'bg-white' : 'bg-slate-50'
         }`}
@@ -1014,6 +1018,7 @@ async function createEnhancedOcrImage(file: File): Promise<File | null> {
 }
 
 export default function RegisterDevicePage(): React.JSX.Element {
+  const {t, tx} = useI18n();
   const router = useRouter();
   const [deviceId] = useState(CERTIFICATE_DEVICE_ID);
   const [secretCode] = useState(CERTIFICATE_SECRET_CODE);
@@ -1033,7 +1038,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
   });
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfo>(DEFAULT_DEVICE_INFO);
   const [deviceLookupStatus, setDeviceLookupStatus] = useState(
-    'Manual entry ready. Use lookup after entering identifiers.',
+    t('web.registerDevice.manualEntryReadyUseLookup'),
   );
   const [submitting, setSubmitting] = useState(false);
   const [registeredDevice, setRegisteredDevice] =
@@ -1067,7 +1072,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
     : 0;
   const certificatePayload = useMemo(
     () => ({
-      title: 'iSaveCloud Device Registration Certificate',
+      title: t('web.registerDevice.isavecloudDeviceRegistrationCertificate'),
       certificateType: 'QR PDF Style',
       deviceRegistrationId: deviceId,
       secretCodeMasked: '************',
@@ -1168,26 +1173,26 @@ export default function RegisterDevicePage(): React.JSX.Element {
     const nextErrors: string[] = [];
 
     if (!profilePhoto) {
-      nextErrors.push('Upload a profile photo.');
+      nextErrors.push(t('web.registerDevice.uploadAProfilePhoto'));
     }
     if (!twoIdsValid) {
-      nextErrors.push('Choose two different identification types.');
+      nextErrors.push(t('web.registerDevice.chooseTwoDifferentIdentificationTypes'));
     }
     if (!selectedIdUploadsComplete) {
-      nextErrors.push('Upload both selected identification documents.');
+      nextErrors.push(t('web.registerDevice.uploadBothSelectedIdentificationDocuments'));
     }
     if (!personalInfo.country) {
-      nextErrors.push('Country is required.');
+      nextErrors.push(t('web.registerDevice.countryIsRequired'));
     }
     if (!deviceInfo.deviceName || !deviceInfo.deviceType) {
-      nextErrors.push('Device name and type are required.');
+      nextErrors.push(t('web.registerDevice.deviceNameAndTypeAre'));
     }
     if (!deviceInfo.brandModel && (!deviceInfo.brand || !deviceInfo.model)) {
-      nextErrors.push('Brand and model are required.');
+      nextErrors.push(t('web.registerDevice.brandAndModelAreRequired'));
     }
     if (!allSecurityEnabled) {
       nextErrors.push(
-        'Enable real-time tracking, remote lock/wipe, and encryption before registration.',
+        t('web.registerDevice.enableRealTimeTrackingRemote'),
       );
     }
 
@@ -1250,7 +1255,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
   }
 
   async function lookupDevice(nextDeviceInfo = deviceInfo) {
-    setDeviceLookupStatus('Looking up device catalog...');
+    setDeviceLookupStatus(t('web.registerDevice.lookingUpDeviceCatalog'));
     try {
       const lookup = await liveRequest<DeviceLookupResponse>('/devices/lookup', {
         method: 'POST',
@@ -1280,7 +1285,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
           deviceImageUrl:
             lookup.device?.imageUrl || lookup.imageUrl || previous.deviceImageUrl,
         }));
-        setDeviceLookupStatus('Catalog matched. Device image and specs were applied.');
+        setDeviceLookupStatus(t('web.registerDevice.catalogMatchedDeviceImageAnd'));
         return;
       }
 
@@ -1288,12 +1293,12 @@ export default function RegisterDevicePage(): React.JSX.Element {
         ...previous,
         deviceImageUrl: lookup.imageUrl || previous.deviceImageUrl,
       }));
-      setDeviceLookupStatus('No exact catalog match. Generic image fallback applied.');
+      setDeviceLookupStatus(t('web.registerDevice.noExactCatalogMatchGeneric'));
     } catch (error) {
       setDeviceLookupStatus(
         error instanceof Error
           ? `Device lookup unavailable: ${error.message}`
-          : 'Device lookup unavailable.',
+          : t('web.registerDevice.deviceLookupUnavailable'),
       );
     }
   }
@@ -1318,7 +1323,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
         deviceImageUrl: '/devices/generic-computer.svg',
       };
       setDeviceInfo(nextDeviceInfo);
-      setDeviceLookupStatus('Current computer detected from browser hints.');
+      setDeviceLookupStatus(t('web.registerDevice.currentComputerDetectedFromBrowser'));
       await lookupDevice(nextDeviceInfo);
       return;
     }
@@ -1337,13 +1342,13 @@ export default function RegisterDevicePage(): React.JSX.Element {
         deviceImageUrl: '/devices/generic-phone.svg',
       };
       setDeviceInfo(nextDeviceInfo);
-      setDeviceLookupStatus('Mobile device hints collected. Confirm fields before saving.');
+      setDeviceLookupStatus(t('web.registerDevice.mobileDeviceHintsCollectedConfirm'));
       await lookupDevice(nextDeviceInfo);
       return;
     }
 
     if (method === 'usb_detected') {
-      setDeviceLookupStatus('Checking local desktop agent on port 4555...');
+      setDeviceLookupStatus(t('web.registerDevice.checkingLocalDesktopAgentOn'));
       try {
         const response = await fetch('http://localhost:4555/device-detect');
         if (!response.ok) throw new Error(`Agent returned ${response.status}`);
@@ -1369,17 +1374,17 @@ export default function RegisterDevicePage(): React.JSX.Element {
           deviceImageUrl: '/devices/generic-phone.svg',
         };
         setDeviceInfo(nextDeviceInfo);
-        setDeviceLookupStatus('USB desktop agent detected a device.');
+        setDeviceLookupStatus(t('web.registerDevice.usbDesktopAgentDetectedA'));
         await lookupDevice(nextDeviceInfo);
       } catch {
         setDeviceLookupStatus(
-          'USB detection requires the iSaveCloud desktop helper running at localhost:4555. Manual entry remains available.',
+          t('web.registerDevice.usbDetectionRequiresTheIsavecloud'),
         );
       }
       return;
     }
 
-    setDeviceLookupStatus('Manual entry ready. Use lookup after entering identifiers.');
+    setDeviceLookupStatus(t('web.registerDevice.manualEntryReadyUseLookup'));
   }
 
   async function storeRegistrationUpload(
@@ -1403,7 +1408,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
   async function handlePhotoUpload(file?: File | null) {
     if (!file) return;
     if (!isImageUpload(file)) {
-      setMessage('Profile photo must be an image file.');
+      setMessage(t('web.registerDevice.profilePhotoMustBeAn'));
       return;
     }
     if (profilePhoto?.url) {
@@ -1413,7 +1418,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
     setErrors(previous =>
       previous.filter(error => error !== 'Upload a profile photo.'),
     );
-    setMessage('Profile photo uploaded locally. Copying to server...');
+    setMessage(t('web.registerDevice.profilePhotoUploadedLocallyCopying'));
     try {
       const stored = await storeRegistrationUpload(file, 'profile-photo');
       setMessage(
@@ -1423,7 +1428,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
       setMessage(
         error instanceof Error
           ? `Profile photo preview loaded, but server copy failed: ${error.message}`
-          : 'Profile photo preview loaded, but server copy failed.',
+          : t('web.registerDevice.profilePhotoPreviewLoadedBut'),
       );
     }
   }
@@ -1431,7 +1436,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
   async function handleIdUpload(idType: string, file?: File | null) {
     if (!file) return;
     if (!isImageUpload(file) && file.type !== 'application/pdf') {
-      setMessage('ID upload must be an image or PDF file.');
+      setMessage(t('web.registerDevice.idUploadMustBeAn'));
       return;
     }
 
@@ -1459,7 +1464,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
         [idType]:
           error instanceof Error
             ? `Server file copy failed: ${error.message}`
-            : 'Server file copy failed.',
+            : t('web.registerDevice.serverFileCopyFailed'),
       }));
     }
     await scanIdDocument(idType, file);
@@ -1468,7 +1473,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
   async function handleDeviceImageUpload(file?: File | null) {
     if (!file) return;
     if (!isImageUpload(file)) {
-      setMessage('Device image upload must be an image file.');
+      setMessage(t('web.registerDevice.deviceImageUploadMustBe'));
       return;
     }
 
@@ -1479,7 +1484,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
       }
       return {...previous, customImageUrl: preview.url};
     });
-    setDeviceLookupStatus('Manual device image fallback uploaded.');
+    setDeviceLookupStatus(t('web.registerDevice.manualDeviceImageFallbackUploaded'));
 
     try {
       const stored = await storeRegistrationUpload(file, 'device-image', 'Device Image');
@@ -1488,7 +1493,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
       setMessage(
         error instanceof Error
           ? `Device image preview loaded, but server copy failed: ${error.message}`
-          : 'Device image preview loaded, but server copy failed.',
+          : t('web.registerDevice.deviceImagePreviewLoadedBut'),
       );
     }
   }
@@ -1702,7 +1707,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
       setScanStatus(previous => ({
         ...previous,
         [idType]: extracted.licenseNumber
-          ? 'OCR scanned the uploaded ID and auto-filled the fields. Please review.'
+          ? t('web.registerDevice.ocrScannedTheUploadedId')
           : `OCR scanned the image but could not read the ${getIdNumberLabel(
               idType,
             ).toLowerCase()}. Please upload a clearer image.`,
@@ -1732,7 +1737,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
     const visibleUntil = Date.now() + 30_000;
     setNowMs(Date.now());
     setSecretVisibleUntil(visibleUntil);
-    setMessage('Secret code is visible for 30 seconds.');
+    setMessage(t('web.registerDevice.secretCodeIsVisibleFor'));
   }
 
   async function registerDevice() {
@@ -1742,13 +1747,13 @@ export default function RegisterDevicePage(): React.JSX.Element {
 
     setMessage('');
     if (!validateRegistration()) {
-      setMessage('Fix the highlighted registration requirements.');
+      setMessage(t('web.registerDevice.fixTheHighlightedRegistrationRequirements'));
       return;
     }
 
     try {
       setSubmitting(true);
-      setMessage('Registering device with live API...');
+      setMessage(t('web.registerDevice.registeringDeviceWithLiveApi'));
 
       const created = await liveRequest<RegisteredDevice>('/devices', {
         method: 'POST',
@@ -1824,7 +1829,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
       setMessage(
         error instanceof Error
           ? `Registration failed: ${error.message}`
-          : 'Registration failed. Confirm the API is running on port 4000.',
+          : t('web.registerDevice.registrationFailedConfirmTheApi'),
       );
     } finally {
       setSubmitting(false);
@@ -1840,10 +1845,10 @@ export default function RegisterDevicePage(): React.JSX.Element {
       <main className="grid grid-cols-1 gap-5 p-5 xl:grid-cols-12">
         <div className="space-y-5 xl:col-span-7">
           <Card>
-            <SectionTitle n={1} title="Core Identification" />
+            <SectionTitle n={1} title={t('web.registerDevice.coreIdentification')} />
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="rounded-lg border border-slate-200 p-4">
-                <p className="text-xs text-slate-500">Unique Device ID</p>
+                <p className="text-xs text-slate-500">{t('web.registerDevice.uniqueDeviceId')}</p>
                 <div className="mt-2 flex items-center gap-2 text-2xl font-semibold text-emerald-600">
                   <span className="font-mono text-xl md:text-2xl">
                     {deviceId}
@@ -1851,14 +1856,14 @@ export default function RegisterDevicePage(): React.JSX.Element {
                   <button
                     type="button"
                     onClick={() => void copyDeviceCode(deviceId, 'Device ID')}
-                    aria-label="Copy device ID"
-                    title="Copy device ID"
+                    aria-label={t('web.registerDevice.copyDeviceId')}
+                    title={t('web.registerDevice.copyDeviceId')}
                     className="rounded-md p-1 text-blue-600 hover:bg-blue-50">
                     <Copy className="h-4 w-4" />
                   </button>
                 </div>
                 <p className="mt-5 text-xs text-slate-500">
-                  Secret Code
+                  {t('web.registerDevice.secretCode')}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <p className="min-w-40 rounded-lg bg-slate-50 px-3 py-2 font-mono text-lg font-semibold text-emerald-600">
@@ -1875,25 +1880,25 @@ export default function RegisterDevicePage(): React.JSX.Element {
                     )}
                     {secretVisible
                       ? `${secretSecondsRemaining}s`
-                      : 'Show Secret'}
+                      : t('web.registerDevice.showSecret')}
                   </button>
                   <button
                     type="button"
                     disabled={!secretVisible}
                     onClick={() => void copyDeviceCode(secretCode, 'Secret code')}
                     className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
-                    Copy
+                    {t('web.registerDevice.copy')}
                   </button>
                 </div>
                 <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3 text-xs">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-slate-500">Registered Devices</span>
+                    <span className="text-slate-500">{t('web.registerDevice.registeredDevices')}</span>
                     <span className="font-semibold text-slate-900">
                       {certificatePayload.registeredDevices}
                     </span>
                   </div>
                   <div className="mt-2 flex items-center justify-between gap-3">
-                    <span className="text-slate-500">Certificate Format</span>
+                    <span className="text-slate-500">{t('web.registerDevice.certificateFormat')}</span>
                     <span className="font-semibold text-blue-700">
                       {certificatePayload.certificateType}
                     </span>
@@ -1909,55 +1914,55 @@ export default function RegisterDevicePage(): React.JSX.Element {
                   />
                 </div>
                 <p className="mt-2 text-center text-xs text-slate-500">
-                  Scan to view device registration certificate
+                  {t('web.registerDevice.scanToViewDeviceRegistration')}
                 </p>
                 <div className="mt-3 w-full rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
                   <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
                     <img
                       src={logoPath}
-                      alt="iSaveCloud"
+                      alt={t('web.register.isavecloud')}
                       className="h-9 w-9 object-contain"
                     />
                     <div>
-                      <p className="font-semibold text-slate-900">iSaveCloud</p>
+                      <p className="font-semibold text-slate-900">{t('web.register.isavecloud')}</p>
                       <p className="text-[11px] font-semibold text-blue-700">
-                        Device Registration Certificate
+                        {t('web.registerDevice.deviceRegistrationCertificate')}
                       </p>
                     </div>
                   </div>
                   <div className="mt-3 grid gap-1.5 text-[11px] text-slate-700">
                     <div className="flex justify-between gap-3">
-                      <span>Unique Device ID:</span>
+                      <span>{t('web.registerDevice.uniqueDeviceId2')}</span>
                       <span className="font-mono font-semibold">
                         {certificatePayload.deviceRegistrationId}
                       </span>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <span>Secret Code:</span>
+                      <span>{t('web.registerDevice.secretCode2')}</span>
                       <span className="font-mono font-semibold">
                         {certificatePayload.secretCodeMasked}
                       </span>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <span>Registered Devices:</span>
+                      <span>{t('web.registerDevice.registeredDevices2')}</span>
                       <span className="font-semibold">
                         {certificatePayload.registeredDevices}
                       </span>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <span>Certificate Format:</span>
+                      <span>{t('web.registerDevice.certificateFormat2')}</span>
                       <span className="font-semibold">
                         {certificatePayload.certificateType}
                       </span>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <span>Security Standard:</span>
+                      <span>{t('web.registerDevice.securityStandard')}</span>
                       <span className="font-semibold">
                         {certificatePayload.securityStandard}
                       </span>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <span>Verification Status:</span>
+                      <span>{t('web.registerDevice.verificationStatus')}</span>
                       <span className="font-semibold text-emerald-700">
                         {certificatePayload.ownerVerification}
                       </span>
@@ -1972,24 +1977,24 @@ export default function RegisterDevicePage(): React.JSX.Element {
           </Card>
 
           <Card>
-            <SectionTitle n={2} title="Personal Information" />
+            <SectionTitle n={2} title={t('web.registerDevice.personalInformation')} />
             <div className="grid grid-cols-1 gap-5 md:grid-cols-[120px_1fr]">
               <div>
                 <div className="grid h-28 w-28 place-items-center overflow-hidden rounded-lg bg-slate-100">
                   {profilePhoto ? (
                     <img
                       src={profilePhoto.url}
-                      alt="Uploaded profile"
+                      alt={t('web.registerDevice.uploadedProfile')}
                       className="h-full w-full object-cover"
                     />
                   ) : (
                     <span className="px-2 text-center text-xs text-slate-500">
-                      Upload Photo
+                      {t('web.registerDevice.uploadPhoto')}
                     </span>
                   )}
                 </div>
                 <label className="mt-3 inline-flex cursor-pointer items-center justify-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100">
-                  Upload Photo
+                  {t('web.registerDevice.uploadPhoto')}
                   <input
                     type="file"
                     accept="image/*"
@@ -2007,17 +2012,17 @@ export default function RegisterDevicePage(): React.JSX.Element {
               </div>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <TextField
-                  label="Full Name"
+                  label={t('web.registerDevice.fullName')}
                   value={personalInfo.fullName}
                   onChange={value => updatePersonalInfo('fullName', value)}
                 />
                 <TextField
-                  label="Email"
+                  label={t('web.registerDevice.email')}
                   value={personalInfo.email}
                   onChange={value => updatePersonalInfo('email', value)}
                 />
                 <div>
-                  <p className="text-xs text-slate-500">Phone</p>
+                  <p className="text-xs text-slate-500">{t('web.registerDevice.phone')}</p>
                   <div className="mt-1 flex w-full overflow-hidden rounded-lg border border-slate-200 bg-white">
                     <span className="grid min-w-16 place-items-center border-r border-slate-200 bg-slate-100 px-3 text-sm font-semibold text-slate-700">
                       {getDialingCodeForCountry(personalInfo.country)}
@@ -2027,20 +2032,20 @@ export default function RegisterDevicePage(): React.JSX.Element {
                       onChange={event =>
                         handleLocalPhoneChange(event.target.value)
                       }
-                      aria-label="Phone number"
-                      title="Phone number"
-                      placeholder="Phone number"
+                      aria-label={t('web.createAccount.phoneNumber')}
+                      title={t('web.createAccount.phoneNumber')}
+                      placeholder={t('web.createAccount.phoneNumber')}
                       className="min-w-0 flex-1 px-3 py-2 text-sm outline-none"
                     />
                   </div>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-500">Country</p>
+                  <p className="text-xs text-slate-500">{t('web.register.country')}</p>
                   <select
                     value={personalInfo.country}
                     onChange={event => handleCountryChange(event.target.value)}
-                    aria-label="Country"
-                    title="Country"
+                    aria-label={t('web.register.country')}
+                    title={t('web.register.country')}
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
                     {countries.map(entry => {
                       const countryName = getCountryName(entry);
@@ -2054,7 +2059,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                 </div>
                 <div className="md:col-span-2">
                   <TextField
-                    label="Address"
+                    label={t('web.locationTimeline.address')}
                     value={personalInfo.address}
                     onChange={value => updatePersonalInfo('address', value)}
                   />
@@ -2066,18 +2071,18 @@ export default function RegisterDevicePage(): React.JSX.Element {
           <Card>
             <SectionTitle
               n={3}
-              title="ID Determination"
-              subtitle="(2 identifications validated)"
+              title={t('web.registerDevice.idDetermination')}
+              subtitle={t('web.registerDevice.2IdentificationsValidated')}
             />
             <div className="rounded-lg border border-blue-200 bg-blue-50 p-4">
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <div>
-                  <p className="text-xs text-slate-500">Primary ID Type</p>
+                  <p className="text-xs text-slate-500">{t('web.registerDevice.primaryIdType')}</p>
                   <select
                     value={primaryId}
                     onChange={event => setPrimaryId(event.target.value)}
-                    aria-label="Primary ID Type"
-                    title="Primary ID Type"
+                    aria-label={t('web.registerDevice.primaryIdType')}
+                    title={t('web.registerDevice.primaryIdType')}
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
                     {idTypes.map(value => (
                       <option key={value} value={value}>
@@ -2087,12 +2092,12 @@ export default function RegisterDevicePage(): React.JSX.Element {
                   </select>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-500">Secondary ID Type</p>
+                  <p className="text-xs text-slate-500">{t('web.registerDevice.secondaryIdType')}</p>
                   <select
                     value={secondaryId}
                     onChange={event => setSecondaryId(event.target.value)}
-                    aria-label="Secondary ID Type"
-                    title="Secondary ID Type"
+                    aria-label={t('web.registerDevice.secondaryIdType')}
+                    title={t('web.registerDevice.secondaryIdType')}
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
                     {idTypes.map(value => (
                       <option key={value} value={value}>
@@ -2107,8 +2112,8 @@ export default function RegisterDevicePage(): React.JSX.Element {
                   twoIdsValid ? 'text-emerald-700' : 'text-red-600'
                 }`}>
                 {twoIdsValid
-                  ? 'Two unique identifications selected and validated.'
-                  : 'Please choose two different ID types before registration.'}
+                  ? t('web.registerDevice.twoUniqueIdentificationsSelectedAnd')
+                  : t('web.registerDevice.pleaseChooseTwoDifferentId')}
               </p>
             </div>
 
@@ -2120,7 +2125,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="font-semibold">{value}</p>
                     <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs text-emerald-700">
-                      Validated
+                      {t('web.registerDevice.validated')}
                     </span>
                     {idUploads[value] ? (
                       <span className="max-w-[220px] truncate rounded bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">
@@ -2128,7 +2133,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                       </span>
                     ) : (
                       <span className="rounded bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
-                        Upload required
+                        {t('web.registerDevice.uploadRequired')}
                       </span>
                     )}
                   </div>
@@ -2144,7 +2149,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                       }
                     />
                     <TextField
-                      label="Year Issued"
+                      label={t('web.registerDevice.yearIssued')}
                       value={
                         idDetails[value]?.yearIssued ||
                         getDefaultIdDetails(value).yearIssued
@@ -2154,7 +2159,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                       }
                     />
                     <TextField
-                      label="Expiry Date"
+                      label={t('web.registerDevice.expiryDate')}
                       value={
                         idDetails[value]?.expiryDate ||
                         getDefaultIdDetails(value).expiryDate
@@ -2165,7 +2170,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                     />
                     {/birth/i.test(value) ? (
                       <TextField
-                        label="Date of Birth"
+                        label={t('web.registerDevice.dateOfBirth')}
                         value={idDetails[value]?.dateOfBirth ?? ''}
                         onChange={nextValue =>
                           updateIdDetail(value, 'dateOfBirth', nextValue)
@@ -2175,7 +2180,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100">
-                      Upload {value}
+                      {t('web.registerDevice.upload')} {value}
                       <input
                         type="file"
                         accept="image/*,application/pdf"
@@ -2190,7 +2195,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                       disabled={!idUploads[value]}
                       onClick={() => setPreviewFile(idUploads[value])}
                       className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-50">
-                      Preview ID
+                      {t('web.registerDevice.previewId')}
                     </button>
                   </div>
                   {scanStatus[value] ? (
@@ -2205,13 +2210,13 @@ export default function RegisterDevicePage(): React.JSX.Element {
 
           <Card>
             <div className="mb-4 flex items-center justify-between">
-              <SectionTitle n={4} title="Device Information" />
+              <SectionTitle n={4} title={t('web.caseOverview.deviceInformation')} />
               <button
                 type="button"
                 onClick={() => void lookupDevice()}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-600">
                 <Search className="h-3.5 w-3.5" />
-                Lookup
+                {t('web.registerDevice.lookup')}
               </button>
             </div>
             <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -2235,10 +2240,10 @@ export default function RegisterDevicePage(): React.JSX.Element {
                     }`}>
                     <span className="flex items-center gap-2 text-sm font-semibold">
                       <MethodIcon className="h-4 w-4" />
-                      {method.label}
+                      {tx(method.label)}
                     </span>
                     <span className="mt-1 block text-xs text-slate-500">
-                      {method.description}
+                      {tx(method.description)}
                     </span>
                   </button>
                 );
@@ -2250,7 +2255,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                   {deviceInfo.customImageUrl || deviceInfo.deviceImageUrl ? (
                     <img
                       src={deviceInfo.customImageUrl || deviceInfo.deviceImageUrl}
-                      alt={deviceInfo.deviceName || 'Device'}
+                      alt={deviceInfo.deviceName || t('web.dashboard.device')}
                       className="h-full w-full object-contain"
                     />
                   ) : (
@@ -2259,7 +2264,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                 </div>
                 <label className="mt-3 inline-flex cursor-pointer items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100">
                   <ImageUp className="h-4 w-4" />
-                  Upload Image
+                  {t('web.registerDevice.uploadImage')}
                   <input
                     type="file"
                     accept="image/*"
@@ -2273,72 +2278,72 @@ export default function RegisterDevicePage(): React.JSX.Element {
               <div className="space-y-3">
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   <TextField
-                    label="Device Name"
+                    label={t('web.caseOverview.deviceName')}
                     value={deviceInfo.deviceName}
                     onChange={value => updateDeviceInfo('deviceName', value)}
                   />
                   <div>
-                    <p className="text-xs text-slate-500">Device Type</p>
+                    <p className="text-xs text-slate-500">{t('web.registerDevice.deviceType')}</p>
                     <select
                       value={deviceInfo.deviceType}
                       onChange={event =>
                         updateDeviceInfo('deviceType', event.target.value)
                       }
                       className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
-                      <option value="phone">Phone</option>
-                      <option value="tablet">Tablet</option>
-                      <option value="laptop">Laptop</option>
-                      <option value="desktop">Desktop</option>
-                      <option value="computer">Computer</option>
+                      <option value="phone">{t('web.registerDevice.phone')}</option>
+                      <option value="tablet">{t('web.registerDevice.tablet')}</option>
+                      <option value="laptop">{t('web.registerDevice.laptop')}</option>
+                      <option value="desktop">{t('web.registerDevice.desktop')}</option>
+                      <option value="computer">{t('web.registerDevice.computer')}</option>
                     </select>
                   </div>
                   <TextField
-                    label="Brand"
+                    label={t('web.registerDevice.brand')}
                     value={deviceInfo.brand}
                     onChange={value => updateDeviceInfo('brand', value)}
                   />
                   <TextField
-                    label="Model"
+                    label={t('web.caseOverview.model')}
                     value={deviceInfo.model}
                     onChange={value => updateDeviceInfo('model', value)}
                   />
                   <TextField
-                    label="Model Number"
+                    label={t('web.registerDevice.modelNumber')}
                     value={deviceInfo.modelNumber}
                     onChange={value => updateDeviceInfo('modelNumber', value)}
                   />
                   <TextField
-                    label="OS Family"
+                    label={t('web.registerDevice.osFamily')}
                     value={deviceInfo.osFamily}
                     onChange={value => updateDeviceInfo('osFamily', value)}
                   />
                   <TextField
-                    label="OS Type & Version"
+                    label={t('web.registerDevice.osTypeVersion')}
                     value={deviceInfo.osVersion}
                     onChange={value => updateDeviceInfo('osVersion', value)}
                   />
                   <TextField
-                    label="IMEI"
+                    label={t('web.createAccount.imei')}
                     value={deviceInfo.imei}
                     onChange={value => updateDeviceInfo('imei', value)}
                   />
                   <TextField
-                    label="ESN / MEID"
+                    label={t('web.registerDevice.esnMeid')}
                     value={deviceInfo.esn}
                     onChange={value => updateDeviceInfo('esn', value)}
                   />
                   <TextField
-                    label="Serial"
+                    label={t('web.registerDevice.serial')}
                     value={deviceInfo.serial}
                     onChange={value => updateDeviceInfo('serial', value)}
                   />
                   <TextField
-                    label="Storage Capacity"
+                    label={t('web.registerDevice.storageCapacity')}
                     value={deviceInfo.storageCapacity}
                     onChange={value => updateDeviceInfo('storageCapacity', value)}
                   />
                   <TextField
-                    label="Color"
+                    label={t('web.registerDevice.color')}
                     value={deviceInfo.color}
                     onChange={value => updateDeviceInfo('color', value)}
                   />
@@ -2353,11 +2358,11 @@ export default function RegisterDevicePage(): React.JSX.Element {
 
         <div className="space-y-5 xl:col-span-5">
           <Card>
-            <SectionTitle n={5} title="Purchase & Warranty" />
+            <SectionTitle n={5} title={t('web.registerDevice.purchaseWarranty')} />
             <div className="rounded-lg border border-slate-200 p-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <p className="font-semibold">Receipt Uploaded</p>
+                  <p className="font-semibold">{t('web.registerDevice.receiptUploaded')}</p>
                   <p className="text-xs text-slate-500">invoice_05242024.jpg</p>
                 </div>
                 <button
@@ -2368,46 +2373,46 @@ export default function RegisterDevicePage(): React.JSX.Element {
                     )
                   }
                   className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">
-                  View
+                  {t('web.advanced.view')}
                 </button>
               </div>
             </div>
             <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
-              <p className="text-slate-500">Store Name</p>
-              <p>Digimap Store - SM Cebu</p>
-              <p className="text-slate-500">Date Purchased</p>
-              <p>May 24, 2024</p>
-              <p className="text-slate-500">Warranty Expiry</p>
+              <p className="text-slate-500">{t('web.registerDevice.storeName')}</p>
+              <p>{t('web.registerDevice.digimapStoreSmCebu')}</p>
+              <p className="text-slate-500">{t('web.registerDevice.datePurchased')}</p>
+              <p>{t('web.registerDevice.may242024')}</p>
+              <p className="text-slate-500">{t('web.registerDevice.warrantyExpiry')}</p>
               <p>
-                May 23, 2026{' '}
+                {t('web.registerDevice.may232026')}{' '}
                 <span className="ml-1 rounded bg-emerald-100 px-2 py-0.5 text-xs text-emerald-700">
-                  1 year warranty
+                  {t('web.registerDevice.1YearWarranty')}
                 </span>
               </p>
             </div>
           </Card>
 
           <Card>
-            <SectionTitle n={6} title="Security Setup" />
+            <SectionTitle n={6} title={t('web.registerDevice.securitySetup')} />
             <div className="space-y-3">
               {[
                 {
                   key: 'tracking',
                   icon: MapPin,
-                  title: 'Enable Real-Time Tracking',
-                  desc: 'Allow iSave to access your location in real-time.',
+                  title: t('web.registerDevice.enableRealTimeTracking'),
+                  desc: t('web.registerDevice.allowIsaveToAccessYour'),
                 },
                 {
                   key: 'lockWipe',
                   icon: Lock,
-                  title: 'Enable Remote Lock & Wipe',
-                  desc: 'Remotely lock or wipe your device when lost or stolen.',
+                  title: t('web.registerDevice.enableRemoteLockWipe'),
+                  desc: t('web.registerDevice.remotelyLockOrWipeYour'),
                 },
                 {
                   key: 'encryption',
                   icon: Shield,
-                  title: 'Encryption Setup',
-                  desc: 'Enable end-to-end encryption to protect your data.',
+                  title: t('web.registerDevice.encryptionSetup'),
+                  desc: t('web.registerDevice.enableEndToEndEncryption'),
                 },
               ].map(item => (
                 <div
@@ -2418,7 +2423,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                       <item.icon className="h-5 w-5 text-blue-600" />
                     </div>
                     <div>
-                      <p className="text-sm font-semibold">{item.title}</p>
+                      <p className="text-sm font-semibold">{tx(item.title)}</p>
                       <p className="text-xs text-slate-500">{item.desc}</p>
                     </div>
                   </div>
@@ -2453,44 +2458,44 @@ export default function RegisterDevicePage(): React.JSX.Element {
                     <Cloud className="h-5 w-5 text-blue-600" />
                   </div>
                   <div>
-                    <p className="text-sm font-semibold">Cloud & Backup</p>
+                    <p className="text-sm font-semibold">{t('web.registerDevice.cloudBackup')}</p>
                     <p className="text-xs text-slate-500">
-                      Cloud Storage Allocation
+                      {t('web.registerDevice.cloudStorageAllocation')}
                     </p>
                   </div>
                 </div>
                 <span className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">
-                  25 GB
+                  {t('web.registerDevice.25Gb')}
                 </span>
               </div>
             </div>
           </Card>
 
           <Card>
-            <SectionTitle n={7} title="Confirmation & Family" />
+            <SectionTitle n={7} title={t('web.registerDevice.confirmationFamily')} />
             <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
               <p className="font-semibold text-emerald-700">
                 <CheckCircle2 className="mr-1 inline h-5 w-5" />
-                Your device is ready to be registered!
+                {t('web.registerDevice.yourDeviceIsReadyTo')}
               </p>
               <div className="mt-3 grid grid-cols-[1fr_96px] gap-3">
                 <div>
-                  <p className="text-xs text-slate-500">Device ID</p>
+                  <p className="text-xs text-slate-500">{t('web.registerDevice.deviceId')}</p>
                   <p className="font-mono text-xl font-semibold text-emerald-700">
                     {certificatePayload.deviceRegistrationId}
                   </p>
-                  <p className="mt-2 text-xs text-slate-500">Secret Code</p>
+                  <p className="mt-2 text-xs text-slate-500">{t('web.registerDevice.secretCode')}</p>
                   <p className="font-mono font-semibold text-emerald-700">
                     {certificatePayload.secretCodeMasked}
                   </p>
                   <p className="mt-2 text-xs text-slate-500">
-                    Status:{' '}
+                    {t('web.registerDevice.status')}{' '}
                     <span className="font-semibold text-emerald-700">
                       {certificatePayload.deviceStatus}
                     </span>
                   </p>
                   <p className="text-xs text-slate-500">
-                    Verification:{' '}
+                    {t('web.registerDevice.verification')}{' '}
                     <span className="font-semibold text-emerald-700">
                       {certificatePayload.ownerVerification}
                     </span>
@@ -2507,24 +2512,24 @@ export default function RegisterDevicePage(): React.JSX.Element {
             </div>
             <div className="mt-4 flex items-center gap-2">
               <span className="text-sm text-slate-700">
-                Add to Family Group
+                {t('web.registerDevice.addToFamilyGroup')}
               </span>
               {[1, 2, 3, 4].map(value => (
                 <span
                   key={value}
                   className="grid h-8 w-8 place-items-center rounded-full bg-slate-200 text-xs text-slate-700">
-                  U{value}
+                  {t('web.registerDevice.u')}{value}
                 </span>
               ))}
               <button
                 type="button"
                 onClick={() =>
                   setMessage(
-                    'Family invite workflow is active. Save this registration first, then assign family members from My Devices.',
+                    t('web.registerDevice.familyInviteWorkflowIsActive'),
                   )
                 }
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold">
-                <Plus className="h-3.5 w-3.5" /> Add Member
+                <Plus className="h-3.5 w-3.5" /> {t('web.registerDevice.addMember')}
               </button>
             </div>
             <button
@@ -2533,7 +2538,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
               onClick={() => void registerDevice()}
               className="mt-4 w-full rounded-lg bg-blue-600 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-300">
               <Shield className="mr-1 inline h-4 w-4" />{' '}
-              {submitting ? 'Registering with API...' : 'Register Device'}
+              {submitting ? t('web.registerDevice.registeringWithApi') : t('nav.registerDevice')}
             </button>
             {errors.length ? (
               <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
@@ -2545,40 +2550,40 @@ export default function RegisterDevicePage(): React.JSX.Element {
             {registeredDevice ? (
               <div className="mt-3 rounded-lg border border-emerald-200 bg-white p-3 text-sm">
                 <p className="font-semibold text-emerald-700">
-                  Backend confirmation complete.
+                  {t('web.registerDevice.backendConfirmationComplete')}
                 </p>
                 <p className="mt-1 text-slate-600">
-                  Server Device ID: {registeredDevice.id}
+                  {t('web.registerDevice.serverDeviceId')} {registeredDevice.id}
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Link
                     href="/devices"
                     className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white">
-                    Open My Devices
+                    {t('web.registerDevice.openMyDevices')}
                   </Link>
                   <button
                     type="button"
                     onClick={() => router.push('/dashboard')}
                     className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700">
-                    Return to Dashboard
+                    {t('web.registerDevice.returnToDashboard')}
                   </button>
                 </div>
               </div>
             ) : null}
             {message ? (
               <p className="mt-3 rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm text-blue-700">
-                {message}
+                {tx(message)}
               </p>
             ) : null}
           </Card>
 
           <Card>
-            <SectionTitle n={8} title="Initial Device Health Scan" />
+            <SectionTitle n={8} title={t('web.registerDevice.initialDeviceHealthScan')} />
             <div className="space-y-2 text-sm">
               {[
                 ['OS Version', 'iOS 17.5.1'],
-                ['Root / Jailbreak Detection', 'No Jailbreak Detected'],
-                ['Encryption Status', 'Device is Encrypted'],
+                [t('web.registerDevice.rootJailbreakDetection'), t('web.registerDevice.noJailbreakDetected')],
+                ['Encryption Status', t('web.registerDevice.deviceIsEncrypted')],
                 ['Security Patch', 'Up to date'],
               ].map(item => (
                 <div
@@ -2586,22 +2591,21 @@ export default function RegisterDevicePage(): React.JSX.Element {
                   className="grid grid-cols-[1fr_auto] items-center rounded-lg border border-slate-200 p-2.5">
                   <p>{item[0]}</p>
                   <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs text-emerald-700">
-                    Passed
+                    {t('web.registerDevice.passed')}
                   </span>
                 </div>
               ))}
             </div>
             <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
-              <CheckCircle2 className="mr-1 inline h-4 w-4" /> Initial scan
-              completed successfully.
+              <CheckCircle2 className="mr-1 inline h-4 w-4" /> {t('web.registerDevice.initialScanCompletedSuccessfully')}
             </div>
           </Card>
         </div>
       </main>
 
       <footer className="flex flex-col justify-between gap-2 border-t bg-white px-5 py-4 text-xs text-slate-500 md:flex-row md:px-8">
-        <p>iSave keeps your devices, data, and loved ones protected.</p>
-        <p>End-to-end encrypted · Your privacy is our priority</p>
+        <p>{t('web.registerDevice.isaveKeepsYourDevicesData')}</p>
+        <p>{t('web.registerDevice.endToEndEncryptedYour')}</p>
       </footer>
 
       {previewFile ? (
@@ -2613,7 +2617,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-lg font-semibold text-slate-900">
-                  ID Preview
+                  {t('web.registerDevice.idPreview')}
                 </h3>
                 <p className="text-sm text-slate-500">{previewFile.name}</p>
               </div>
@@ -2621,7 +2625,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                 type="button"
                 onClick={() => setPreviewFile(null)}
                 className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold">
-                Close
+                {t('web.advanced.close')}
               </button>
             </div>
             <div className="mt-4 max-h-[70vh] overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3">

@@ -1,7 +1,11 @@
+'use client';
+
 import {CloudDownload, Lock, RotateCcw, Shield, Users} from 'lucide-react';
 import {Card, CardContent} from '@/components/ui/card';
+import {useI18n} from '@/components/i18n-provider';
 
 export function RecoveryStats({stats}: {stats: any}) {
+  const {t} = useI18n();
   const getValue = (...candidates: Array<string>) => {
     for (const key of candidates) {
       const value = stats?.[key];
@@ -16,7 +20,7 @@ export function RecoveryStats({stats}: {stats: any}) {
   const items = [
     {
       icon: Shield,
-      label: 'Open Cases',
+      label: t('web.recoveryStats.openCases'),
       value: getValue('openCases', 'open_cases'),
       helper: 'View all cases ->',
       glow: 'bg-blue-500/20 text-blue-300',
@@ -24,7 +28,7 @@ export function RecoveryStats({stats}: {stats: any}) {
     },
     {
       icon: Lock,
-      label: 'Lost Mode Active',
+      label: t('web.devices.lostModeActive'),
       value: getValue('lostModeActive', 'lost_mode_active'),
       helper: 'Devices protected',
       glow: 'bg-emerald-500/20 text-emerald-300',
@@ -32,15 +36,15 @@ export function RecoveryStats({stats}: {stats: any}) {
     },
     {
       icon: CloudDownload,
-      label: 'Backups Available',
+      label: t('web.recoveryStats.backupsAvailable'),
       value: getValue('backupsAvailable', 'backups_available'),
-      helper: 'Ready to download',
+      helper: t('web.recoveryStats.readyToDownload'),
       glow: 'bg-violet-500/20 text-violet-300',
       helperClass: 'text-slate-300',
     },
     {
       icon: RotateCcw,
-      label: 'Restore Jobs',
+      label: t('web.recoveryStats.restoreJobs'),
       value: getValue('restoreJobs', 'restore_jobs'),
       helper: 'In progress',
       glow: 'bg-amber-500/20 text-amber-300',
@@ -48,7 +52,7 @@ export function RecoveryStats({stats}: {stats: any}) {
     },
     {
       icon: Users,
-      label: 'Trusted Contacts',
+      label: t('web.caseOverview.trustedContacts'),
       value: getValue('trustedContacts', 'trusted_contacts'),
       helper: 'Contacted',
       glow: 'bg-yellow-500/20 text-yellow-300',

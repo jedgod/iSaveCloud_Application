@@ -25,6 +25,7 @@ import {
   buildDeviceEventStreamUrl,
   getCurrentUserId,
 } from '../services/device-api-client';
+import {useI18n} from '@/components/i18n-provider';
 
 export function LocateDeviceMenu({
   deviceId,
@@ -37,6 +38,7 @@ export function LocateDeviceMenu({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const {t} = useI18n();
   const [loading, setLoading] = useState(false);
   const [lastLocation, setLastLocation] = useState<DeviceLocationPoint | null>(
     null,
@@ -164,13 +166,13 @@ export function LocateDeviceMenu({
         <header className="flex items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-5 sm:py-4">
           <div>
             <p className="text-xs tracking-[0.26em] text-cyan-300 sm:text-sm sm:tracking-[0.3em]">
-              DEVICE LOCATION
+              {t('web.locateDeviceMenu.deviceLocation')}
             </p>
             <h2 className="mt-1 text-xl font-black sm:text-2xl">
               {deviceName}
             </h2>
             <p className="text-xs text-slate-400 sm:text-sm">
-              Real-time and last-known location tracking.
+              {t('web.locateDeviceMenu.realTimeAndLastKnown')}
             </p>
           </div>
 
@@ -188,21 +190,21 @@ export function LocateDeviceMenu({
             <div className="mb-3 flex gap-2 xl:mb-4 xl:gap-2.5">
               <TabButton active={tab === 'live'} onClick={() => setTab('live')}>
                 <Map className="h-4 w-4" />
-                Live Map
+                {t('web.locateDeviceMenu.liveMap')}
               </TabButton>
 
               <TabButton
                 active={tab === 'history'}
                 onClick={() => setTab('history')}>
                 <History className="h-4 w-4" />
-                Location History
+                {t('web.locateDeviceMenu.locationHistory')}
               </TabButton>
 
               <TabButton
                 active={tab === 'playback'}
                 onClick={() => setTab('playback')}>
                 <Route className="h-4 w-4" />
-                Route Playback
+                {t('web.locateDeviceMenu.routePlayback')}
               </TabButton>
             </div>
 
@@ -228,7 +230,7 @@ export function LocateDeviceMenu({
                 ) : (
                   <RefreshCw className="mr-2 h-5 w-5" />
                 )}
-                Refresh Location
+                {t('web.caseOverview.refreshLocation')}
               </Button>
 
               <Button
@@ -236,7 +238,7 @@ export function LocateDeviceMenu({
                 onClick={() => setTab('live')}
                 className="h-10 w-full border-slate-700 bg-slate-900 text-[13px] xl:h-11">
                 <Navigation className="mr-2 h-5 w-5" />
-                Open Live Tracking
+                {t('web.locateDeviceMenu.openLiveTracking')}
               </Button>
 
               <Button
@@ -244,7 +246,7 @@ export function LocateDeviceMenu({
                 onClick={() => setTab('history')}
                 className="h-10 w-full border-slate-700 bg-slate-900 text-[13px] xl:h-11">
                 <History className="mr-2 h-5 w-5" />
-                View Location History
+                {t('web.locateDeviceMenu.viewLocationHistory')}
               </Button>
 
               <Button
@@ -253,7 +255,7 @@ export function LocateDeviceMenu({
                 disabled={!lastLocation}
                 className="h-10 w-full border-slate-700 bg-slate-900 text-[13px] xl:h-11">
                 <Copy className="mr-2 h-5 w-5" />
-                Copy Coordinates
+                {t('web.locateDeviceMenu.copyCoordinates')}
               </Button>
 
               <Button
@@ -261,7 +263,7 @@ export function LocateDeviceMenu({
                 onClick={exportTimeline}
                 className="h-10 w-full border-slate-700 bg-slate-900 text-[13px] xl:h-11">
                 <Download className="mr-2 h-5 w-5" />
-                Export Timeline
+                {t('web.locateDeviceMenu.exportTimeline')}
               </Button>
             </div>
 
@@ -308,6 +310,7 @@ function LiveMap({
   timeline: DeviceLocationPoint[];
   loading: boolean;
 }) {
+  const {t} = useI18n();
   const mapElRef = React.useRef<HTMLDivElement | null>(null);
   const mapRef = React.useRef<Leaflet.Map | null>(null);
   const layerRef = React.useRef<Leaflet.LayerGroup | null>(null);
@@ -440,23 +443,23 @@ function LiveMap({
 
       <div className="absolute bottom-3 left-3 z-430 rounded-xl border border-slate-800 bg-slate-950/80 p-3">
         <p className="text-sm font-bold">
-          {location?.address ?? 'Last known location unavailable'}
+          {location?.address ?? t('web.locateDeviceMenu.lastKnownLocationUnavailable')}
         </p>
         <p className="mt-1 text-xs text-slate-400">
           {location
             ? `${location.lat}, ${location.lng}`
-            : 'Request a fresh location from the device agent.'}
+            : t('web.locateDeviceMenu.requestAFreshLocationFrom')}
         </p>
       </div>
 
       <div className="pointer-events-none absolute left-3 top-3 z-430 rounded-lg border border-cyan-400/40 bg-slate-950/90 px-2.5 py-1 text-[10px] text-cyan-300">
-        Live tracking refresh: 5s
+        {t('web.locateDeviceMenu.liveTrackingRefresh5s')}
       </div>
 
       {!location && !loading && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <div className="rounded-xl border border-slate-700 bg-slate-950/80 px-4 py-3 text-sm text-slate-300">
-            No live location yet. Tap Refresh Location.
+            {t('web.locateDeviceMenu.noLiveLocationYetTap')}
           </div>
         </div>
       )}
@@ -473,35 +476,36 @@ function LiveMap({
 }
 
 function LocationDetails({location}: {location: DeviceLocationPoint | null}) {
+  const {t} = useI18n();
   return (
     <div className="mt-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 xl:mt-5 xl:p-5">
-      <h3 className="mb-3 text-base font-bold xl:text-lg">Location Details</h3>
+      <h3 className="mb-3 text-base font-bold xl:text-lg">{t('web.locateDeviceMenu.locationDetails')}</h3>
 
       <div className="space-y-2.5 text-[13px] xl:text-sm">
         <Detail
-          label="Coordinates"
+          label={t('web.locateDeviceMenu.coordinates')}
           value={location ? `${location.lat}, ${location.lng}` : 'N/A'}
         />
-        <Detail label="Address" value={location?.address ?? 'N/A'} />
+        <Detail label={t('web.locationTimeline.address')} value={location?.address ?? 'N/A'} />
         <Detail
-          label="Timestamp"
+          label={t('web.activity.timestamp')}
           value={
             location ? new Date(location.recordedAt).toLocaleString() : 'N/A'
           }
         />
         <Detail
-          label="Accuracy"
+          label={t('web.locationTimeline.accuracy')}
           value={location?.accuracy ? `${location.accuracy}m` : 'N/A'}
         />
         <Detail
-          label="Battery"
+          label={t('web.locationTimeline.battery')}
           value={location?.battery ? `${location.battery}%` : 'N/A'}
         />
-        <Detail label="Network" value={location?.networkType ?? 'N/A'} />
+        <Detail label={t('web.backendControls.network')} value={location?.networkType ?? 'N/A'} />
       </div>
 
       <Badge className="mt-4 text-[11px] bg-emerald-950 text-emerald-300 xl:mt-5">
-        Consent-based location tracking
+        {t('web.locateDeviceMenu.consentBasedLocationTracking')}
       </Badge>
     </div>
   );
@@ -519,13 +523,14 @@ function Detail({label, value}: {label: string; value: string}) {
 }
 
 function LocationTimeline({timeline}: {timeline: DeviceLocationPoint[]}) {
+  const {t} = useI18n();
   return (
     <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-      <h3 className="mb-5 text-xl font-bold">Location History</h3>
+      <h3 className="mb-5 text-xl font-bold">{t('web.locateDeviceMenu.locationHistory')}</h3>
 
       <div className="space-y-4">
         {timeline.length === 0 ? (
-          <p className="text-slate-400">No location history yet.</p>
+          <p className="text-slate-400">{t('web.locateDeviceMenu.noLocationHistoryYet')}</p>
         ) : (
           timeline.map(point => (
             <div
@@ -549,15 +554,16 @@ function LocationTimeline({timeline}: {timeline: DeviceLocationPoint[]}) {
 }
 
 function RoutePlayback({timeline}: {timeline: DeviceLocationPoint[]}) {
+  const {t} = useI18n();
   return (
     <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-      <h3 className="mb-3 text-xl font-bold">Route Playback</h3>
+      <h3 className="mb-3 text-xl font-bold">{t('web.locateDeviceMenu.routePlayback')}</h3>
       <p className="text-slate-400">
-        Route playback uses the ordered location timeline from the device agent.
+        {t('web.locateDeviceMenu.routePlaybackUsesTheOrdered')}
       </p>
 
       <div className="mt-5 rounded-xl border border-slate-800 bg-slate-950 p-5">
-        {timeline.length} timeline points available.
+        {timeline.length} {t('web.locateDeviceMenu.timelinePointsAvailable')}
       </div>
     </div>
   );

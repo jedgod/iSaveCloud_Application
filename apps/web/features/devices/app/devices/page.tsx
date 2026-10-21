@@ -1,1616 +1,1034 @@
 'use client';
-/* eslint-disable @typescript-eslint/no-unused-vars */
 
-import React, {useEffect, useMemo, useRef, useState} from 'react';
-import type * as Leaflet from 'leaflet';
+import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react';
+import Link from 'next/link';
 import {
   Bell,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
+  CircleHelp,
   Cloud,
-  Download,
-  EllipsisVertical,
-  Headphones,
+  Filter,
+  HardDrive,
   Laptop,
+  Loader2,
   Lock,
   MapPin,
+  Monitor,
+  MoreHorizontal,
   Plus,
-  RefreshCw,
   Search,
+  Settings,
   Shield,
   ShieldCheck,
   Smartphone,
-  Tablet,
+  Trash2,
   Volume2,
-  Watch,
+  X,
 } from 'lucide-react';
-
 import {AppShell} from '@/components/app-shell';
-import {Button} from '@/components/ui/button';
-import {Badge} from '@/components/ui/badge';
-import DeviceListPanel from '@/app/devices/components/DeviceListPanel';
-import {deviceApi} from '@/features/devices/services/device.api';
-import {backupApi} from '@/features/backups/services/backup.api';
-import {recoveryApi} from '@/features/recovery/services/recovery.api';
-import {getCurrentUserId} from '@/features/devices/services/device-api-client';
+import {RegisterDeviceModal} from '@/features/devices/components/RegisterDeviceModal';
+import {OwnershipParityPanel} from '@/features/devices/components/OwnershipParityPanel';
+import {RegistrationMetadataPanel} from '@/features/devices/components/RegistrationMetadataPanel';
 import {LastKnownLocationsPanel} from '@/features/devices/components/LastKnownLocationsPanel';
+import {deviceApi} from '@/features/devices/services/device.api';
+import {deviceMoreApi} from '@/features/devices/services/device-more.api';
+import {
+  deviceLocationPanelApi,
+  type LastKnownLocation,
+} from '@/features/devices/services/device-location-panel.api';
+import {
+  backupApi,
+  type DeviceBackup,
+} from '@/features/backups/services/backup.api';
+import {recoveryApi} from '@/features/recovery/services/recovery.api';
+import type {RegisterDevicePayload} from '@/features/devices/types/device.types';
+import {toast} from 'sonner';
+import {useI18n} from '@/components/i18n-provider';
 
-type DeviceStatus = 'ONLINE' | 'OFFLINE' | 'LOCKED';
-type DeviceType = 'phone' | 'laptop' | 'watch' | 'tablet' | 'earbuds';
-
-type Device = {
+type DashboardDevice = {
   id: string;
   name: string;
-  type: DeviceType;
+  type: string;
   model: string;
-  os: string;
-  imei: string;
-  status: DeviceStatus;
-  lastSeen: string;
+  platform: string;
+  osVersion?: string;
+  status: string;
+  trustStatus?: string;
+  protected: boolean;
+  backupEnabled: boolean;
+  lastBackupAt?: string;
+  backupSizeBytes: number;
+  lastSeenAt?: string;
   location: string;
-  battery: number | null;
-  activeRecoveryCaseId?: string;
-  action: 'Lost Mode' | 'Backup' | 'Recovery' | 'Play Sound';
-  primary?: boolean;
-  lat: number;
-  lng: number;
+  battery?: number;
+  lostMode: boolean;
+  recoveryCaseId?: string;
+  storageUsedGb: number;
+  storageTotalGb: number;
+  serialNumber?: string;
+  imei?: string;
 };
 
-const initialDevices: Device[] = [
-  {
-    id: '1',
-    name: 'iPhone 14 Pro Max',
-    type: 'phone',
-    model: 'A2894',
-    os: 'iOS 17.4.1',
-    imei: '358604012345678',
-    status: 'ONLINE',
-    lastSeen: '2 min ago',
-    location: 'San Francisco, CA, USA',
-    battery: 83,
-    action: 'Lost Mode',
-    primary: true,
-    lat: 37.7749,
-    lng: -122.4194,
-  },
-  {
-    id: '2',
-    name: 'MacBook Pro 16"',
-    type: 'laptop',
-    model: 'M2 Pro',
-    os: 'macOS 14.3',
-    imei: 'C02Z12345ML7',
-    status: 'OFFLINE',
-    lastSeen: '12 hours ago',
-    location: 'San Francisco, CA, USA',
-    battery: null,
-    action: 'Backup',
-    lat: 37.7848,
-    lng: -122.4097,
-  },
-  {
-    id: '3',
-    name: 'Apple Watch Ultra 2',
-    type: 'watch',
-    model: 'Ultra 2',
-    os: 'watchOS 10.4',
-    imei: 'G9H2X3Y4Z5',
-    status: 'ONLINE',
-    lastSeen: '15 min ago',
-    location: 'San Francisco, CA, USA',
-    battery: 67,
-    action: 'Lost Mode',
-    lat: 37.7687,
-    lng: -122.4292,
-  },
-  {
-    id: '4',
-    name: 'iPad Air (5th Gen)',
-    type: 'tablet',
-    model: '5th Gen',
-    os: 'iPadOS 17.4',
-    imei: 'DMPX23X4Q16R',
-    status: 'OFFLINE',
-    lastSeen: '1 day ago',
-    location: 'Oakland, CA',
-    battery: 34,
-    action: 'Backup',
-    lat: 37.8044,
-    lng: -122.2712,
-  },
-  {
-    id: '5',
-    name: 'iPhone 12',
-    type: 'phone',
-    model: 'A2172',
-    os: 'iOS 16.7.7',
-    imei: '353049112233445',
-    status: 'LOCKED',
-    lastSeen: '3 days ago',
-    location: 'Los Angeles, CA',
-    battery: 22,
-    action: 'Recovery',
-    lat: 34.0522,
-    lng: -118.2437,
-  },
-  {
-    id: '6',
-    name: 'AirPods Pro (2nd Gen)',
-    type: 'earbuds',
-    model: '6A300',
-    os: 'Firmware 6A300',
-    imei: 'H3XF2Y9L00P',
-    status: 'ONLINE',
-    lastSeen: '3 min ago',
-    location: 'San Francisco, CA, USA',
-    battery: 100,
-    action: 'Play Sound',
-    lat: 37.7764,
-    lng: -122.4171,
-  },
-];
+const panel =
+  'rounded-xl border border-[#17304f] bg-gradient-to-br from-[#0b1a2d] to-[#071321] shadow-[0_12px_34px_rgba(0,0,0,.22)]';
+const selectClass =
+  'h-10 rounded-lg border border-[#294260] bg-[#071321] px-3 text-xs text-white outline-none';
 
 export default function MyDevicesPage() {
+  const {t} = useI18n();
+  const [devices, setDevices] = useState<DashboardDevice[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState('');
+  const [registerOpen, setRegisterOpen] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [wipeOpen, setWipeOpen] = useState(false);
+  const [wipeCode, setWipeCode] = useState('');
+  const [details, setDetails] = useState<any>(null);
   const [query, setQuery] = useState('');
-  const [deviceItems, setDeviceItems] = useState<Device[]>([]);
-  const [activeMapDeviceId, setActiveMapDeviceId] = useState(
-    initialDevices[0]?.id ?? '',
-  );
-  const [actionMessage, setActionMessage] = useState('');
-  const [currentPage, setCurrentPage] = useState(1);
-  const devicesPerPage = 6;
+  const [status, setStatus] = useState('ALL');
+  const [type, setType] = useState('ALL');
+  const [platform, setPlatform] = useState('ALL');
+  const [protectedOnly, setProtectedOnly] = useState(false);
+  const [backupOnly, setBackupOnly] = useState(false);
+  const [moreFilters, setMoreFilters] = useState(false);
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(8);
 
-  const mapApiDevices = (list: any[]): Device[] => {
-    const mapType = (rawType: unknown): DeviceType => {
-      const value = String(rawType || '').toUpperCase();
-      if (value === 'LAPTOP' || value === 'DESKTOP') {
-        return 'laptop';
-      }
-      if (value === 'TABLET') {
-        return 'tablet';
-      }
-      if (value === 'WATCH') {
-        return 'watch';
-      }
-      return 'phone';
-    };
-
-    return list.map((item: any, index: number) => ({
-      id: String(item.id),
-      name: item.name || `Device ${index + 1}`,
-      type: mapType(item.type),
-      model: item.model || 'Unknown Model',
-      os: item.platform || 'Unknown OS',
-      imei: item.imei || item.serialNumber || 'N/A',
-      status:
-        item.status === 'LOCKED'
-          ? 'LOCKED'
-          : item.status === 'ONLINE'
-          ? 'ONLINE'
-          : 'OFFLINE',
-      lastSeen: item.lastSyncAt
-        ? new Date(item.lastSyncAt).toLocaleString()
-        : 'Unknown',
-      location: item.location || 'Location unavailable',
-      battery: null,
-      activeRecoveryCaseId: item.activeRecoveryCaseId,
-      action: item.status === 'LOCKED' ? 'Recovery' : 'Lost Mode',
-      primary: index === 0,
-      lat: 37.7749,
-      lng: -122.4194,
-    }));
-  };
-
-  const filtered = deviceItems.filter(d =>
-    `${d.name} ${d.model} ${d.os} ${d.status}`
-      .toLowerCase()
-      .includes(query.toLowerCase()),
-  );
-  const totalPages = Math.max(1, Math.ceil(filtered.length / devicesPerPage));
-  const currentPageSafe = Math.min(currentPage, totalPages);
-  const pageStart =
-    filtered.length === 0 ? 0 : (currentPageSafe - 1) * devicesPerPage + 1;
-  const pageEnd = Math.min(currentPageSafe * devicesPerPage, filtered.length);
-  const visibleDevices = filtered.slice(
-    pageStart === 0 ? 0 : pageStart - 1,
-    pageEnd,
-  );
-
-  useEffect(() => {
-    const loadDevices = async () => {
-      try {
-        const list = await deviceApi.list();
-        const mapped = Array.isArray(list) ? mapApiDevices(list) : [];
-
-        setDeviceItems(mapped);
-        if (mapped[0]?.id) {
-          setActiveMapDeviceId(current => current || mapped[0].id);
-        }
-      } catch {
-        setDeviceItems([]);
-        setMessage('Unable to connect to the live device API.');
-      }
-    };
-
-    void loadDevices();
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [deviceResult, locationResult, backupResult, caseResult] =
+        await Promise.allSettled([
+          deviceApi.list(),
+          deviceLocationPanelApi.list(),
+          backupApi.list(),
+          recoveryApi.listCases(),
+        ]);
+      if (deviceResult.status !== 'fulfilled') throw deviceResult.reason;
+      const rawDevices = Array.isArray(deviceResult.value)
+        ? deviceResult.value
+        : [];
+      const locations: LastKnownLocation[] =
+        locationResult.status === 'fulfilled' ? locationResult.value : [];
+      const backups: DeviceBackup[] =
+        backupResult.status === 'fulfilled' ? backupResult.value : [];
+      const cases: any[] =
+        caseResult.status === 'fulfilled' ? caseResult.value : [];
+      const mapped = rawDevices.map((raw: any): DashboardDevice => {
+        const location = locations.find(item => item.deviceId === raw.id);
+        const completed = backups
+          .filter(
+            item => item.deviceId === raw.id && item.status === 'COMPLETED',
+          )
+          .sort(
+            (a, b) =>
+              Date.parse(b.completedAt || b.createdAt) -
+              Date.parse(a.completedAt || a.createdAt),
+          )[0];
+        const activeCase = cases.find(
+          item =>
+            item.deviceId === raw.id &&
+            !['CLOSED', 'RECOVERED'].includes(
+              String(item.status).toUpperCase(),
+            ),
+        );
+        return {
+          id: String(raw.id),
+          name: raw.name || 'Unnamed device',
+          type: String(raw.type || 'OTHER').toUpperCase(),
+          model: raw.model || raw.modelNumber || 'Unknown model',
+          platform: raw.osFamily || raw.platform || platformForType(raw.type),
+          osVersion: raw.osVersion,
+          status: String(raw.status || 'OFFLINE').toUpperCase(),
+          trustStatus: raw.trustStatus,
+          protected: Boolean(
+            raw.wipeProtectionEnabled &&
+              raw.factoryResetProtectionEnabled &&
+              raw.remoteLockEnabled &&
+              raw.monitoringEnabled,
+          ),
+          backupEnabled: Boolean(completed),
+          lastBackupAt: completed?.completedAt || completed?.createdAt,
+          backupSizeBytes: Number(completed?.sizeBytes || 0),
+          lastSeenAt: location?.recordedAt || raw.lastSyncAt,
+          location: location?.address || raw.location || 'Location unavailable',
+          battery: location?.battery,
+          lostMode:
+            String(activeCase?.status || '').toUpperCase() ===
+            'LOST_MODE_ACTIVE',
+          recoveryCaseId: activeCase?.id,
+          storageUsedGb: Number(raw.storageUsedGb || 0),
+          storageTotalGb: Number(raw.storageTotalGb || 0),
+          serialNumber: raw.serialNumber,
+          imei: raw.imei,
+        };
+      });
+      setDevices(mapped);
+      setSelectedId(current =>
+        current && mapped.some(item => item.id === current)
+          ? current
+          : mapped[0]?.id || null,
+      );
+    } catch (error: any) {
+      toast.error(error?.message || t('m.myDevicesScreen.unableToLoadDevices'));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
-    setCurrentPage(1);
-  }, [query]);
-
+    void load();
+    const timer = window.setInterval(() => void load(), 30000);
+    return () => window.clearInterval(timer);
+  }, [load]);
   useEffect(() => {
-    if (currentPage > totalPages) {
-      setCurrentPage(totalPages);
-    }
-  }, [currentPage, totalPages]);
+    const eventSource = new EventSource('/api/events', {withCredentials: true});
+    const refresh = () => void load();
+    const events = [
+      'device.created',
+      'device.updated',
+      'device.registration.updated',
+      'ownership.document.created',
+      'ownership.document.updated',
+      'backup.updated',
+      'recovery.updated',
+    ];
+    events.forEach(name => eventSource.addEventListener(name, refresh));
+    return () => eventSource.close();
+  }, [load]);
+  useEffect(() => {
+    setPage(1);
+  }, [query, status, type, platform, protectedOnly, backupOnly, limit]);
 
-  const setMessage = (message: string): void => {
-    setActionMessage(message);
-    window.setTimeout(() => {
-      setActionMessage(current => (current === message ? '' : current));
-    }, 2800);
-  };
-
-  const handleLocate = (id: string): void => {
-    const device = deviceItems.find(item => item.id === id);
-    if (!device) {
-      return;
-    }
-    setActiveMapDeviceId(id);
-    setMessage(`Locating ${device.name} on the map.`);
-  };
-
-  const handleToggleLock = (id: string): void => {
-    setDeviceItems(previous =>
-      previous.map(device => {
-        if (device.id !== id) {
-          return device;
-        }
-        const nextStatus: DeviceStatus =
-          device.status === 'LOCKED' ? 'ONLINE' : 'LOCKED';
-        return {
-          ...device,
-          status: nextStatus,
-          action:
-            nextStatus === 'LOCKED'
-              ? 'Recovery'
-              : device.action === 'Recovery'
-              ? 'Lost Mode'
-              : device.action,
-        };
-      }),
-    );
-
-    const target = deviceItems.find(item => item.id === id);
-    if (target) {
-      setMessage(
-        `${target.status === 'LOCKED' ? 'Unlocked' : 'Locked'} ${target.name}.`,
-      );
-    }
-  };
-
-  const handleMainAction = (id: string, action: Device['action']): void => {
-    const device = deviceItems.find(item => item.id === id);
-    if (!device) {
-      return;
-    }
-
-    if (action === 'Backup') {
-      void backupApi
-        .create({
-          deviceId: device.id,
-          backupType: 'INCREMENTAL',
-          encrypted: true,
-          reason: 'Quick backup from device row',
-        })
-        .then(() => {
-          setMessage(`Backup queued for ${device.name}.`);
-        })
-        .catch(error => {
-          const message =
-            error instanceof Error ? error.message : 'Backup request failed';
-          setMessage(message);
-        });
-      return;
-    }
-
-    if (action === 'Lost Mode') {
-      setMessage(
-        `Open Lost Mode to configure recovery actions for ${device.name}.`,
-      );
-      return;
-    }
-
-    if (action === 'Recovery') {
-      setMessage(`Recovery workflow opened for ${device.name}.`);
-      return;
-    }
-
-    setMessage(`Playing sound on ${device.name}.`);
-  };
-
-  const refreshDevices = async (): Promise<void> => {
-    try {
-      const list = await deviceApi.list();
-      const mapped = Array.isArray(list) ? mapApiDevices(list) : [];
-
-      setDeviceItems(mapped);
-      setMessage('Device list refreshed.');
-    } catch {
-      setMessage('Unable to refresh devices right now.');
-    }
-  };
-
-  const ensureRecoveryCase = async (
-    deviceId: string,
-  ): Promise<string | undefined> => {
-    const existing = deviceItems.find(
-      item => item.id === deviceId,
-    )?.activeRecoveryCaseId;
-    if (existing) {
-      return existing;
-    }
-
-    try {
-      const created = await recoveryApi.reportMissing({
-        deviceId,
-        type: 'MISSING',
-        description: 'Recovery case created from My Devices Lost Mode flow.',
-      });
-      const newCaseId =
-        typeof created?.id === 'string' ? created.id : undefined;
-
-      if (newCaseId) {
-        setDeviceItems(previous =>
-          previous.map(item =>
-            item.id === deviceId
-              ? {
-                  ...item,
-                  activeRecoveryCaseId: newCaseId,
-                }
-              : item,
-          ),
+  const selected = devices.find(item => item.id === selectedId) || null;
+  const types = useMemo(
+    () => [...new Set(devices.map(item => item.type))],
+    [devices],
+  );
+  const platforms = useMemo(
+    () => [...new Set(devices.map(item => item.platform))],
+    [devices],
+  );
+  const filtered = useMemo(
+    () =>
+      devices.filter(device => {
+        const needle = query.trim().toLowerCase();
+        return (
+          (!needle ||
+            [
+              device.name,
+              device.model,
+              device.type,
+              device.platform,
+              device.location,
+            ]
+              .join(' ')
+              .toLowerCase()
+              .includes(needle)) &&
+          (status === 'ALL' ||
+            (status === 'LOST' ? device.lostMode : device.status === status)) &&
+          (type === 'ALL' || device.type === type) &&
+          (platform === 'ALL' || device.platform === platform) &&
+          (!protectedOnly || device.protected) &&
+          (!backupOnly || device.backupEnabled)
         );
-        setMessage('Recovery case created for Lost Mode.');
-      }
-
-      return newCaseId;
-    } catch {
-      setMessage('Unable to create recovery case. Please try again.');
-      return undefined;
-    }
-  };
-
+      }),
+    [devices, query, status, type, platform, protectedOnly, backupOnly],
+  );
+  const pages = Math.max(1, Math.ceil(filtered.length / limit));
+  const visible = filtered.slice((page - 1) * limit, page * limit);
   const stats = useMemo(
     () => ({
-      total: deviceItems.length,
-      online: deviceItems.filter(d => d.status === 'ONLINE').length,
-      offline: deviceItems.filter(d => d.status === 'OFFLINE').length,
-      locked: deviceItems.filter(d => d.status === 'LOCKED').length,
-      protected: 4,
-      backups: 3,
-      lost: 2,
+      total: devices.length,
+      online: devices.filter(item => item.status === 'ONLINE').length,
+      offline: devices.filter(
+        item => !['ONLINE', 'LOCKED'].includes(item.status),
+      ).length,
+      lost: devices.filter(item => item.lostMode).length,
+      locked: devices.filter(item => item.status === 'LOCKED').length,
+      backups: devices.filter(item => item.backupEnabled).length,
+      secure: devices.every(
+        item => item.protected && !['COMPROMISED'].includes(item.status),
+      ),
     }),
-    [deviceItems],
+    [devices],
   );
+
+  async function register(payload: RegisterDevicePayload) {
+    setBusy('register');
+    try {
+      await deviceApi.register(payload);
+      toast.success(t('web.devices.deviceRegisteredSuccessfully'));
+      await load();
+    } catch (error: any) {
+      toast.error(error?.message || t('web.devices.unableToRegisterDevice'));
+      throw error;
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function action(
+    kind: string,
+    target: DashboardDevice | null = selected,
+  ) {
+    if (!target) return toast.error(t('web.devices.selectADeviceFirst'));
+    setBusy(kind);
+    try {
+      if (kind === 'lock')
+        await deviceMoreApi.lock(target.id, {
+          requirePin: true,
+          triggerLostMode: false,
+        });
+      if (kind === 'sound')
+        await deviceMoreApi.playSiren(target.id, {durationSeconds: 30});
+      if (kind === 'backup')
+        await deviceMoreApi.backupNow(target.id, {backupType: 'INCREMENTAL'});
+      if (kind === 'scan') await deviceMoreApi.securityScan(target.id, 'FULL');
+      if (kind === 'lost') {
+        if (target.lostMode && target.recoveryCaseId)
+          await recoveryApi.stopLostMode(target.recoveryCaseId, {
+            reason: 'Disabled from My Devices',
+          });
+        else {
+          const caseId =
+            target.recoveryCaseId ||
+            (
+              await recoveryApi.reportMissing({
+                deviceId: target.id,
+                type: 'MISSING',
+                description: t('web.devices.lostModeStartedFromMy'),
+              })
+            )?.id;
+          if (!caseId) throw new Error(t('web.devices.unableToCreateRecoveryCase'));
+          await recoveryApi.activateLostMode(caseId, {
+            lockDevice: true,
+            continuousLocation: true,
+            preserveBackup: true,
+          });
+        }
+      }
+      const labels: Record<string, string> = {
+        lock: t('web.devices.remoteLockQueued'),
+        sound: t('web.devices.soundCommandQueued'),
+        backup: t('web.devices.encryptedBackupQueued'),
+        scan: t('web.devices.fullSecurityScanQueued'),
+        lost: target.lostMode ? t('web.devices.lostModeDisabled') : t('m.myDevicesScreen.lostModeActivated'),
+      };
+      toast.success(`${labels[kind]} for ${target.name}`);
+      await load();
+    } catch (error: any) {
+      toast.error(error?.message || t('web.devices.deviceActionFailed'));
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function openInfo(target: DashboardDevice) {
+    setSelectedId(target.id);
+    setInfoOpen(true);
+    setDetails(null);
+    try {
+      setDetails(await deviceMoreApi.details(target.id));
+    } catch {
+      setDetails(null);
+    }
+  }
+
+  async function wipe() {
+    if (!selected || !wipeCode.trim())
+      return toast.error(t('web.devices.enterTheVerificationCode'));
+    setBusy('wipe');
+    try {
+      await deviceMoreApi.wipe(selected.id, {
+        verificationCode: wipeCode.trim(),
+      });
+      toast.success(`Remote wipe queued for ${selected.name}`);
+      setWipeOpen(false);
+      setWipeCode('');
+      await load();
+    } catch (error: any) {
+      toast.error(error?.message || t('web.devices.unableToQueueWipe'));
+    } finally {
+      setBusy('');
+    }
+  }
 
   return (
     <AppShell
-      backgroundClassName="bg-[#071426] text-white"
-      contentClassName="mx-auto max-w-[1600px] space-y-7 p-8">
-      <main>
-        <div className="space-y-6">
-          <header className="flex items-start justify-between">
+      backgroundClassName="bg-[#020b17] text-white"
+      contentClassName="w-full space-y-4 p-4 md:p-6">
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex items-center gap-4">
+          <div className="grid h-12 w-12 place-items-center rounded-xl bg-blue-600/15 text-blue-400">
+            <Smartphone size={27} />
+          </div>
+          <div>
+            <h1 className="text-2xl font-black md:text-3xl">{t('nav.devices')}</h1>
+            <p className="mt-1 text-xs text-slate-300">
+              {t('web.devices.registerMonitorProtectLockAnd')}
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="hidden items-center gap-3 rounded-xl border border-emerald-500/10 bg-emerald-500/5 px-4 py-2.5 sm:flex">
+            <ShieldCheck
+              className={stats.secure ? 'text-emerald-400' : 'text-amber-400'}
+            />
             <div>
-              <h1 className="text-3xl font-black">My Devices</h1>
-              <p className="mt-1 text-[12.5px] text-slate-300">
-                Register, monitor, protect, lock, and recover your trusted
-                devices.
+              <p className="text-xs font-bold">
+                {stats.secure ? t('web.protection.allSystemsSecure') : t('web.devices.reviewProtection')}
+              </p>
+              <p className="text-[10px] text-slate-400">
+                {stats.secure
+                  ? t('web.protection.noActiveThreats')
+                  : t('web.devices.protectionActionRequired')}
               </p>
             </div>
+          </div>
+          <Link href="/activity" aria-label={t('web.devices.activity')}>
+            <Bell size={19} />
+          </Link>
+          <Link href="/support" aria-label={t('web.dashboard.help')}>
+            <CircleHelp size={19} />
+          </Link>
+          <Link href="/settings" aria-label={t('nav.settings')}>
+            <Settings size={19} />
+          </Link>
+          <button
+            onClick={() => setRegisterOpen(true)}
+            className="flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-bold hover:bg-blue-500">
+            <Plus size={18} /> {t('web.devices.registerNewDevice')}
+          </button>
+        </div>
+      </header>
 
-            <div className="flex gap-3">
-              <Button
-                variant="outline"
-                className="h-11 border-slate-700 bg-slate-900/60 px-4 text-[12.5px]">
-                <RefreshCw className="mr-2 h-4 w-4" />
-                Sync All
-              </Button>
-              <Button
-                variant="outline"
-                className="h-11 border-slate-700 bg-slate-900/60 px-4 text-[12.5px]">
-                <Download className="mr-2 h-4 w-4" />
-                Export
-              </Button>
-              <Button className="h-11 bg-blue-600 px-4 text-[12.5px] hover:bg-blue-500">
-                <Plus className="mr-2 h-4 w-4" />
-                Register New Device
-              </Button>
-            </div>
-          </header>
+      <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <Stat
+          icon={<Smartphone />}
+          label={t('web.devices.totalDevices')}
+          value={stats.total}
+          note={t('web.devices.allRegisteredDevices')}
+          tone="blue"
+        />
+        <Stat
+          icon={<ShieldCheck />}
+          label={t('web.dashboard.online')}
+          value={stats.online}
+          note={t('web.devices.currentlyOnline')}
+          tone="green"
+        />
+        <Stat
+          icon={<Laptop />}
+          label={t('web.dashboard.offline')}
+          value={stats.offline}
+          note={t('web.devices.notSeenRecently')}
+          tone="slate"
+        />
+        <Stat
+          icon={<Lock />}
+          label={t('web.devices.lostModeActive')}
+          value={stats.lost}
+          note={t('web.devices.protectionEnabled')}
+          tone="orange"
+        />
+        <Stat
+          icon={<Lock />}
+          label={t('web.deviceListPanel.locked')}
+          value={stats.locked}
+          note={t('web.devices.remotelyLocked')}
+          tone="red"
+        />
+        <Stat
+          icon={<Cloud />}
+          label={t('web.devices.backupEnabled')}
+          value={stats.backups}
+          note={t('web.devices.backupsAvailable')}
+          tone="purple"
+        />
+      </section>
 
-          <section className="grid gap-4 xl:grid-cols-6">
-            <Stat
-              icon={Smartphone}
-              label="Total Devices"
-              value={stats.total}
-              helper="All registered devices"
-            />
-            <Stat
-              icon={ShieldCheck}
-              label="Online"
-              value={stats.online}
-              helper="Currently online"
-              tone="emerald"
-            />
-            <Stat
-              icon={Laptop}
-              label="Offline"
-              value={stats.offline}
-              helper="Not seen recently"
-            />
-            <Stat
-              icon={Lock}
-              label="Lost Mode Active"
-              value={stats.lost}
-              helper="Protection enabled"
-              tone="orange"
-            />
-            <Stat
-              icon={Lock}
-              label="Locked"
-              value={stats.locked}
-              helper="Remotely locked"
-              tone="red"
-            />
-            <Stat
-              icon={Cloud}
-              label="Backup Enabled"
-              value={stats.backups}
-              helper="Backups available"
-              tone="cyan"
-            />
-          </section>
-
-          <section className="grid gap-4 xl:grid-cols-12">
-            <div className="space-y-4 xl:col-span-7">
-              <div className="grid grid-cols-1 gap-2.5 rounded-2xl border border-slate-800 bg-slate-900/70 p-2.5 md:grid-cols-[minmax(0,1fr)_76px_80px_102px_116px] md:items-center">
-                <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950 px-4">
-                  <Search className="h-5 w-5 text-slate-400" />
-                  <input
-                    value={query}
-                    onChange={e => setQuery(e.target.value)}
-                    placeholder="Search by name, model, type, or status..."
-                    className="h-10 w-full bg-transparent text-[11px] font-medium leading-tight text-slate-100 outline-none placeholder:font-normal placeholder:text-slate-500"
-                  />
-                </div>
-
-                <Filter label="All Status" compact boxClass="h-7 px-0.5" />
-                <Filter
-                  label="All Types"
-                  compact
-                  textSizeClass="text-[10px]!"
-                  boxClass="h-7 px-0.5"
-                />
-                <Filter
-                  label="All Platforms"
-                  compact
-                  textSizeClass="text-[10px]!"
-                  boxClass="h-7 px-0.5"
-                />
-                <Filter
-                  label="Sort: Last Seen"
-                  compact
-                  textSizeClass="text-[10px]!"
-                  boxClass="h-7 px-0.5"
-                />
-              </div>
-
-              {actionMessage ? (
-                <div className="rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-3 py-2 text-[10px] text-cyan-200">
-                  {actionMessage}
-                </div>
-              ) : null}
-
-              <DeviceListPanel
-                devices={visibleDevices}
-                pageStart={pageStart}
-                pageEnd={pageEnd}
-                total={filtered.length}
-                currentPage={currentPageSafe}
-                totalPages={totalPages}
-                onPrevPage={() => setCurrentPage(page => Math.max(1, page - 1))}
-                onNextPage={() =>
-                  setCurrentPage(page => Math.min(totalPages, page + 1))
-                }
-                onSetPage={setCurrentPage}
-                onLocate={handleLocate}
-                onToggleLock={handleToggleLock}
-                onMainAction={handleMainAction}
-                onRefreshDevices={() => {
-                  void refreshDevices();
-                }}
-                onEnsureRecoveryCase={ensureRecoveryCase}
+      <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_400px]">
+        <div className="min-w-0 space-y-3">
+          <section className={`${panel} flex flex-col gap-2 p-3 lg:flex-row`}>
+            <label className="flex min-w-0 flex-1 items-center gap-3 rounded-lg border border-[#294260] bg-[#050e1a] px-3">
+              <Search size={17} className="text-slate-500" />
+              <input
+                value={query}
+                onChange={event => setQuery(event.target.value)}
+                placeholder={t('web.devices.searchDevicesByNameModel')}
+                className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none"
               />
-            </div>
+            </label>
+            <Select
+              value={status}
+              setValue={setStatus}
+              label={t('web.files.allStatus')}
+              options={['ONLINE', 'OFFLINE', 'LOCKED', 'LOST']}
+            />
+            <Select
+              value={type}
+              setValue={setType}
+              label={t('web.files.allTypes')}
+              options={types}
+            />
+            <Select
+              value={platform}
+              setValue={setPlatform}
+              label={t('web.devices.allPlatforms')}
+              options={platforms}
+            />
+            <button
+              onClick={() => setMoreFilters(value => !value)}
+              className={`flex h-10 items-center justify-center gap-2 rounded-lg border border-[#294260] px-4 text-xs ${
+                moreFilters ? 'bg-blue-600' : 'bg-[#071321]'
+              }`}>
+              <Filter size={15} /> {t('web.devices.moreFilters')} <ChevronDown size={13} />
+            </button>
+          </section>
+          {moreFilters && (
+            <section
+              className={`${panel} flex flex-wrap items-center gap-5 px-4 py-3 text-xs`}>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={protectedOnly}
+                  onChange={event => setProtectedOnly(event.target.checked)}
+                />{' '}
+                {t('web.devices.protectedDevicesOnly')}
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={backupOnly}
+                  onChange={event => setBackupOnly(event.target.checked)}
+                />{' '}
+                {t('web.devices.backupEnabledOnly')}
+              </label>
+              <button
+                onClick={() => {
+                  setQuery('');
+                  setStatus('ALL');
+                  setType('ALL');
+                  setPlatform('ALL');
+                  setProtectedOnly(false);
+                  setBackupOnly(false);
+                }}
+                className="ml-auto text-blue-400">
+                {t('web.devices.clearAllFilters')}
+              </button>
+            </section>
+          )}
 
-            <aside className="space-y-4 xl:col-span-5">
-              <LastKnownLocationsPanel />
-              <ActivityPanel />
-            </aside>
+          <section className={`${panel} overflow-hidden`}>
+            <div className="flex items-center justify-between px-5 py-4">
+              <h2 className="font-bold">{t('web.devices.devices')}{filtered.length})</h2>
+              {loading && (
+                <Loader2 className="animate-spin text-blue-400" size={18} />
+              )}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-225 text-left text-xs">
+                <thead className="border-y border-[#17304f] bg-[#071422] text-slate-400">
+                  <tr>
+                    <th className="px-5 py-3">{t('web.dashboard.device')}</th>
+                    <th className="px-3 py-3">{t('web.advanced.status')}</th>
+                    <th className="px-3 py-3">{t('web.dashboard.protection')}</th>
+                    <th className="px-3 py-3">{t('web.advanced.lastSeen')}</th>
+                    <th className="px-3 py-3">{t('web.backendControls.backup')}</th>
+                    <th className="px-3 py-3">{t('web.devices.location')}</th>
+                    <th className="px-5 py-3 text-right">{t('web.advanced.actions')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#142840]">
+                  {visible.map(device => (
+                    <DeviceRow
+                      key={device.id}
+                      device={device}
+                      active={selectedId === device.id}
+                      select={() => setSelectedId(device.id)}
+                      lock={() => void action('lock', device)}
+                      info={() => void openInfo(device)}
+                      busy={busy}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {!loading && !visible.length && (
+              <div className="py-16 text-center">
+                <HardDrive className="mx-auto text-slate-600" size={38} />
+                <p className="mt-3 font-semibold">{t('web.devices.noDevicesFound')}</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {t('web.devices.registerADeviceOrAdjust')}
+                </p>
+              </div>
+            )}
+            <div className="flex flex-col items-center justify-between gap-3 border-t border-[#17304f] px-5 py-4 text-xs text-slate-300 sm:flex-row">
+              <p>
+                {t('web.activity.showing')} {filtered.length ? (page - 1) * limit + 1 : 0} to{' '}
+                {Math.min(page * limit, filtered.length)} of {filtered.length}{' '}
+                devices
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  disabled={page <= 1}
+                  onClick={() => setPage(value => Math.max(1, value - 1))}
+                  className="rounded border border-[#294260] p-2 disabled:opacity-30">
+                  <ChevronLeft size={14} />
+                </button>
+                <span className="grid h-8 min-w-8 place-items-center rounded bg-blue-600 px-2 font-bold">
+                  {page}
+                </span>
+                <span className="text-slate-500">/ {pages}</span>
+                <button
+                  disabled={page >= pages}
+                  onClick={() => setPage(value => Math.min(pages, value + 1))}
+                  className="rounded border border-[#294260] p-2 disabled:opacity-30">
+                  <ChevronRight size={14} />
+                </button>
+                <select
+                  value={limit}
+                  onChange={event => setLimit(Number(event.target.value))}
+                  className="ml-2 h-8 rounded border border-[#294260] bg-[#071321] px-2">
+                  <option value={8}>{t('web.devices.8Page')}</option>
+                  <option value={10}>{t('web.files.10Page')}</option>
+                  <option value={20}>{t('web.files.20Page')}</option>
+                </select>
+              </div>
+            </div>
           </section>
         </div>
-      </main>
+
+        <aside className="space-y-3">
+          <LastKnownLocationsPanel />
+          <section className={`${panel} p-4`}>
+            <h2 className="font-bold">{t('web.dashboard.quickActions')}</h2>
+            <p className="mt-1 truncate text-[10px] text-slate-400">
+              {selected
+                ? `Selected: ${selected.name}`
+                : t('web.devices.selectADeviceToManage')}
+            </p>
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              <Quick
+                icon={<Lock />}
+                label={t('web.advanced.lockDevice2')}
+                disabled={
+                  !selected || selected.status === 'LOCKED' || Boolean(busy)
+                }
+                onClick={() => void action('lock')}
+              />
+              <Quick
+                icon={<Trash2 />}
+                label={t('web.protection.wipeDevice')}
+                danger
+                disabled={!selected || Boolean(busy)}
+                onClick={() => setWipeOpen(true)}
+              />
+              <Quick
+                icon={<Lock />}
+                label={selected?.lostMode ? t('web.devices.disableLost') : t('web.deviceListPanel.lostMode')}
+                amber
+                disabled={!selected || Boolean(busy)}
+                onClick={() => void action('lost')}
+              />
+              <Quick
+                icon={<Volume2 />}
+                label={t('web.caseOverview.playSound')}
+                purple
+                disabled={!selected || Boolean(busy)}
+                onClick={() => void action('sound')}
+              />
+              <Quick
+                icon={<Cloud />}
+                label={t('web.protection.backupNow')}
+                cyan
+                disabled={!selected || Boolean(busy)}
+                onClick={() => void action('backup')}
+              />
+              <Quick
+                icon={<CircleHelp />}
+                label={t('web.devices.deviceInfo')}
+                disabled={!selected}
+                onClick={() => selected && void openInfo(selected)}
+              />
+            </div>
+            <button
+              disabled={!selected || Boolean(busy)}
+              onClick={() => void action('scan')}
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-[#294260] bg-[#091727] py-3 text-xs font-semibold hover:bg-[#10243d] disabled:opacity-35">
+              {busy === 'scan' ? (
+                <Loader2 className="animate-spin" size={16} />
+              ) : (
+                <Shield size={16} className="text-blue-400" />
+              )}{' '}
+              {t('web.devices.scanForThreats')}
+            </button>
+          </section>
+        </aside>
+      </div>
+
+      <footer
+        className={`${panel} flex flex-col items-center justify-between gap-3 px-5 py-4 text-xs text-slate-400 sm:flex-row`}>
+        <p className="flex items-center gap-2">
+          <ShieldCheck size={16} className="text-blue-400" /> {t('web.devices.allDevicesAreEncryptedAnd')}
+        </p>
+        <p>
+          {t('web.settings.needHelp')}{' '}
+          <Link href="/support" className="font-semibold text-blue-400">
+            {t('web.settings.visitSupportCenter')}
+          </Link>
+        </p>
+      </footer>
+
+      <RegisterDeviceModal
+        open={registerOpen}
+        onOpenChange={setRegisterOpen}
+        onSubmit={register}
+      />
+      {infoOpen && selected && (
+        <Modal close={() => setInfoOpen(false)} title={selected.name}>
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            {[
+              ['Model', selected.model],
+              ['Platform', `${selected.platform} ${selected.osVersion || ''}`],
+              ['Status', selected.status],
+              ['Trust', selected.trustStatus || 'Pending'],
+              [
+                'Battery',
+                selected.battery === undefined
+                  ? 'Unknown'
+                  : `${selected.battery}%`,
+              ],
+              ['Location', selected.location],
+              [
+                'Storage',
+                `${selected.storageUsedGb} / ${selected.storageTotalGb} GB`,
+              ],
+              [
+                'Serial',
+                selected.serialNumber || selected.imei || 'Not provided',
+              ],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-lg bg-[#091727] p-3">
+                <p className="text-slate-500">{label}</p>
+                <p className="mt-1 break-words font-semibold">
+                  {String(value)}
+                </p>
+              </div>
+            ))}
+          </div>
+          {details && (
+            <RegistrationMetadataPanel metadata={details.registrationMetadata} />
+          )}
+          <OwnershipParityPanel deviceId={selected.id} />
+        </Modal>
+      )}
+      {wipeOpen && selected && (
+        <Modal
+          close={() => {
+            setWipeOpen(false);
+            setWipeCode('');
+          }}
+          title={`Wipe ${selected.name}`}>
+          <p className="text-xs leading-5 text-slate-400">
+            {t('web.devices.remoteWipeIsDestructiveAnd')}
+          </p>
+          <input
+            value={wipeCode}
+            onChange={event => setWipeCode(event.target.value)}
+            placeholder={t('web.devices.verificationCode')}
+            className="h-11 w-full rounded-lg border border-rose-500/30 bg-[#050e1a] px-3 text-sm outline-none"
+          />
+          <div className="flex justify-end gap-3">
+            <button
+              onClick={() => setWipeOpen(false)}
+              className="rounded-lg border border-[#294260] px-4 py-2 text-sm">
+              {t('web.advanced.cancel')}
+            </button>
+            <button
+              disabled={!wipeCode.trim() || busy === 'wipe'}
+              onClick={() => void wipe()}
+              className="flex items-center gap-2 rounded-lg bg-rose-600 px-4 py-2 text-sm font-bold disabled:opacity-35">
+              {busy === 'wipe' && (
+                <Loader2 className="animate-spin" size={15} />
+              )}{' '}
+              {t('web.devices.queueRemoteWipe')}
+            </button>
+          </div>
+        </Modal>
+      )}
     </AppShell>
   );
 }
 
-function Stat({icon: Icon, label, value, helper, tone = 'blue'}: any) {
-  const tones: any = {
-    blue: 'bg-blue-500/20 text-blue-300 border-blue-500/40',
-    emerald: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-    orange: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
-    red: 'bg-red-500/20 text-red-300 border-red-500/40',
-    cyan: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40',
-  };
-
-  return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5.5">
-      <div
-        className={`mb-4 flex h-12 w-12 items-center justify-center rounded-xl border ${tones[tone]}`}>
-        <Icon className="h-6 w-6" />
-      </div>
-      <p className="text-[12.5px] text-slate-300">{label}</p>
-      <h3 className="mt-1 text-2xl font-black">{value}</h3>
-      <p className="mt-1 text-[11px] text-slate-400">{helper}</p>
-    </div>
-  );
-}
-
-function Filter({
+function Stat({
+  icon,
   label,
-  compact = false,
-  textSizeClass = 'text-[8px]!',
-  boxClass,
+  value,
+  note,
+  tone,
 }: {
+  icon: ReactNode;
   label: string;
-  compact?: boolean;
-  textSizeClass?: string;
-  boxClass?: string;
+  value: number;
+  note: string;
+  tone: string;
 }) {
+  const colors: Record<string, string> = {
+    blue: 'text-blue-400 bg-blue-500/10 border-blue-500/25',
+    green: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25',
+    slate: 'text-slate-300 bg-slate-500/10 border-slate-500/25',
+    orange: 'text-orange-400 bg-orange-500/10 border-orange-500/25',
+    red: 'text-rose-400 bg-rose-500/10 border-rose-500/25',
+    purple: 'text-fuchsia-400 bg-fuchsia-500/10 border-fuchsia-500/25',
+  };
   return (
-    <div
-      className={[
-        'w-full whitespace-nowrap rounded-xl border border-slate-800 bg-slate-950 text-center font-medium leading-none! tracking-tight text-slate-100',
-        textSizeClass,
-        boxClass ?? (compact ? 'h-8 px-1' : 'h-10 px-2'),
-      ].join(' ')}>
-      {label}
-    </div>
-  );
-}
-
-function DeviceRow({
-  device,
-  onLocate,
-  onToggleLock,
-  onMainAction,
-  onMore,
-}: {
-  device: Device;
-  onLocate: (id: string) => void;
-  onToggleLock: (id: string) => void;
-  onMainAction: (id: string, action: Device['action']) => void;
-  onMore: (id: string) => void;
-}) {
-  const imageType =
-    device.type === 'laptop'
-      ? 'laptop-blue'
-      : device.type === 'watch'
-      ? 'watch-black'
-      : device.type === 'tablet'
-      ? 'tablet-purple'
-      : device.type === 'earbuds'
-      ? 'airpods'
-      : 'phone-default';
-
-  const statusTone =
-    device.status === 'ONLINE'
-      ? 'green'
-      : device.status === 'LOCKED'
-      ? 'orange'
-      : 'slate';
-
-  const thirdAction =
-    device.action === 'Backup' ||
-    device.action === 'Lost Mode' ||
-    device.action === 'Recovery' ||
-    device.action === 'Play Sound'
-      ? device.action
-      : undefined;
-
-  return (
-    <article className="grid grid-cols-12 items-center gap-4 rounded-xl border border-slate-800 bg-[#0b1a2d]/90 px-5 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
-      <div className="col-span-12 flex items-center gap-5 lg:col-span-5">
-        <DeviceArt type={imageType} />
-
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h3 className="truncate text-xl font-black text-white">
-              {device.name}
-            </h3>
-            {device.primary && (
-              <Badge className="border border-blue-400/50 bg-blue-600/30 px-2 py-0.5 text-xs text-blue-200">
-                PRIMARY
-              </Badge>
-            )}
-          </div>
-
-          <p className="mt-3 text-sm text-slate-300">
-            {device.type === 'phone' ? 'IMEI' : 'Serial'}: {device.imei}
-          </p>
-          <p className="mt-2 text-sm text-slate-300">
-            {device.os} • {device.model}
-          </p>
+    <article className={`${panel} p-4`}>
+      <div className="flex items-center gap-3">
+        <div
+          className={`grid h-10 w-10 place-items-center rounded-xl border ${colors[tone]}`}>
+          {icon}
+        </div>
+        <div>
+          <p className="text-xs font-semibold">{label}</p>
+          <p className="mt-1 text-2xl font-black">{value}</p>
         </div>
       </div>
-
-      <div className="col-span-12 lg:col-span-3">
-        <DeviceTelemetry
-          device={{
-            status: device.status,
-            statusTone,
-            lastSeen: device.lastSeen,
-            location: device.location,
-            battery: device.battery,
-          }}
-        />
-      </div>
-
-      <div className="hidden h-24 w-px bg-slate-800 lg:block" />
-
-      <div className="col-span-12 flex justify-start gap-8 lg:col-span-3 lg:justify-end">
-        <ActionButton
-          icon={MapPin}
-          label="Locate"
-          tone="blue"
-          onClick={() => onLocate(device.id)}
-        />
-
-        <ActionButton
-          icon={Lock}
-          label={device.status === 'LOCKED' ? 'Unlock' : 'Lock'}
-          tone="emerald"
-          onClick={() => onToggleLock(device.id)}
-        />
-
-        {thirdAction && (
-          <ActionButton
-            icon={
-              thirdAction === 'Backup'
-                ? Cloud
-                : thirdAction === 'Play Sound'
-                ? Volume2
-                : Shield
-            }
-            label={thirdAction === 'Recovery' ? 'Lost Mode' : thirdAction}
-            tone={thirdAction === 'Backup' ? 'purple' : 'orange'}
-            onClick={() => onMainAction(device.id, thirdAction)}
-          />
-        )}
-
-        <ActionButton
-          icon={EllipsisVertical}
-          label="More"
-          tone="slate"
-          onClick={() => onMore(device.id)}
-        />
-      </div>
+      <p className="mt-3 text-[10px] text-slate-400">{note}</p>
     </article>
   );
 }
-
-function DeviceTelemetry({
-  device,
+function Select({
+  value,
+  setValue,
+  label,
+  options,
 }: {
-  device: {
-    status: DeviceStatus;
-    statusTone: 'green' | 'orange' | 'red' | 'slate';
-    lastSeen: string;
-    location: string;
-    battery: number | null;
-  };
+  value: string;
+  setValue: (value: string) => void;
+  label: string;
+  options: string[];
 }) {
-  const tone =
-    device.statusTone === 'green'
-      ? 'text-emerald-400'
-      : device.statusTone === 'orange'
-      ? 'text-orange-400'
-      : device.statusTone === 'red'
-      ? 'text-red-400'
-      : 'text-slate-400';
-
   return (
-    <div className="space-y-2 text-sm">
-      <p className={`flex items-center gap-2 font-bold ${tone}`}>
-        <span
-          className={`h-3 w-3 rounded-full ${tone.replace('text-', 'bg-')}`}
-        />
-        {device.status === 'ONLINE'
-          ? 'Online'
-          : device.status === 'LOCKED'
-          ? 'Locked'
-          : 'Offline'}
-      </p>
-
-      <p className="text-slate-300">{device.lastSeen}</p>
-
-      <p className="flex items-center gap-2 text-slate-300">
-        <MapPin className="h-4 w-4 text-slate-400" />
-        <span className="truncate">{device.location}</span>
-      </p>
-
-      <p className="text-slate-300">
-        <span className="mr-2">🔋</span>
-        {device.battery === null || device.battery === undefined
-          ? '—'
-          : `${device.battery}%`}
-      </p>
-    </div>
+    <select
+      value={value}
+      onChange={event => setValue(event.target.value)}
+      className={selectClass}>
+      <option value="ALL">{label}</option>
+      {options.map(option => (
+        <option key={option} value={option}>
+          {option}
+        </option>
+      ))}
+    </select>
   );
 }
-
-function ActionButton({
-  icon: Icon,
-  label,
-  tone,
-  onClick,
+function DeviceRow({
+  device,
+  active,
+  select,
+  lock,
+  info,
+  busy,
 }: {
-  icon: React.ElementType;
-  label: string;
-  tone: 'blue' | 'emerald' | 'orange' | 'purple' | 'slate';
-  onClick: () => void;
+  device: DashboardDevice;
+  active: boolean;
+  select: () => void;
+  lock: () => void;
+  info: () => void;
+  busy: string;
 }) {
-  const tones = {
-    blue: 'bg-blue-500/10 text-blue-400 border-blue-500/20',
-    emerald: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
-    orange: 'bg-orange-500/10 text-orange-400 border-orange-500/20',
-    purple: 'bg-purple-500/10 text-purple-400 border-purple-500/20',
-    slate: 'bg-slate-800/60 text-slate-300 border-slate-700/60',
-  };
-
+  const {t} = useI18n();
+  return (
+    <tr
+      onClick={select}
+      className={`cursor-pointer hover:bg-blue-500/5 ${
+        active ? 'bg-blue-500/[.06]' : ''
+      }`}>
+      <td className="px-5 py-3">
+        <div className="flex items-center gap-3">
+          <div className="grid h-9 w-9 place-items-center rounded-lg border border-[#284360] bg-[#10243c] text-blue-300">
+            {device.type === 'PHONE' || device.type === 'TABLET' ? (
+              <Smartphone size={17} />
+            ) : device.type === 'LAPTOP' ? (
+              <Laptop size={17} />
+            ) : (
+              <Monitor size={17} />
+            )}
+          </div>
+          <div>
+            <p className="max-w-52 truncate font-semibold">{device.name}</p>
+            <p className="mt-1 text-[10px] text-slate-500">
+              {device.model} · {device.platform} {device.osVersion}
+            </p>
+          </div>
+        </div>
+      </td>
+      <td className="px-3 py-3">
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[10px] font-bold ${statusTone(
+            device,
+          )}`}>
+          <span className="h-1.5 w-1.5 rounded-full bg-current" />
+          {device.lostMode ? t('web.devices.lostMode') : device.status}
+        </span>
+      </td>
+      <td className="px-3 py-3">
+        <span
+          className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] ${
+            device.protected
+              ? 'bg-emerald-500/10 text-emerald-400'
+              : 'bg-amber-500/10 text-amber-400'
+          }`}>
+          <ShieldCheck size={12} />
+          {device.protected ? t('web.advanced.protected') : t('web.devices.review')}
+        </span>
+      </td>
+      <td className="px-3 py-3">{relative(device.lastSeenAt)}</td>
+      <td className="px-3 py-3">
+        <p>
+          {device.lastBackupAt
+            ? relative(device.lastBackupAt)
+            : t('web.devices.notBackedUp')}
+        </p>
+        <p className="mt-1 text-[10px] text-slate-500">
+          {formatBytes(device.backupSizeBytes)}
+        </p>
+      </td>
+      <td className="px-3 py-3">
+        <p className="max-w-44 truncate">{device.location}</p>
+        <p className="mt-1 text-[10px] text-slate-500">
+          {device.battery === undefined ? '' : `${device.battery}% battery`}
+        </p>
+      </td>
+      <td className="px-5 py-3">
+        <div className="flex justify-end gap-1">
+          <button
+            title={t('web.advanced.lockDevice')}
+            disabled={device.status === 'LOCKED' || Boolean(busy)}
+            onClick={event => {
+              event.stopPropagation();
+              lock();
+            }}
+            className="rounded p-2 hover:bg-white/10 disabled:opacity-30">
+            <Lock size={15} />
+          </button>
+          <button
+            title={t('web.devices.deviceInformation')}
+            onClick={event => {
+              event.stopPropagation();
+              info();
+            }}
+            className="rounded bg-[#10243c] p-2 hover:bg-[#173452]">
+            <MoreHorizontal size={15} />
+          </button>
+        </div>
+      </td>
+    </tr>
+  );
+}
+function Quick({
+  icon,
+  label,
+  onClick,
+  disabled,
+  danger,
+  amber,
+  purple,
+  cyan,
+}: {
+  icon: ReactNode;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  danger?: boolean;
+  amber?: boolean;
+  purple?: boolean;
+  cyan?: boolean;
+}) {
+  const tone = danger
+    ? 'text-rose-400'
+    : amber
+    ? 'text-amber-400'
+    : purple
+    ? 'text-fuchsia-400'
+    : cyan
+    ? 'text-cyan-400'
+    : 'text-blue-300';
   return (
     <button
-      type="button"
+      disabled={disabled}
       onClick={onClick}
-      className="flex min-w-17.5 flex-col items-center gap-2 text-sm font-medium text-slate-200">
-      <span
-        className={`flex h-14 w-14 items-center justify-center rounded-xl border ${tones[tone]}`}>
-        <Icon className="h-7 w-7" />
-      </span>
+      className="flex min-h-18 flex-col items-center justify-center gap-2 rounded-lg border border-[#294260] bg-[#091727] p-2 text-[10px] font-semibold hover:bg-[#10243d] disabled:opacity-35">
+      <span className={tone}>{icon}</span>
       {label}
     </button>
   );
 }
-
-function DeviceArt({
-  type,
+function Modal({
+  close,
+  title,
+  children,
 }: {
-  type:
-    | 'laptop-blue'
-    | 'watch-black'
-    | 'tablet-purple'
-    | 'phone-purple'
-    | 'airpods'
-    | 'phone-default';
+  close: () => void;
+  title: string;
+  children: ReactNode;
 }) {
-  if (type === 'laptop-blue') {
-    return (
-      <div className="flex h-20 w-24 shrink-0 items-end justify-center">
-        <div className="h-14 w-20 rounded border border-slate-600 bg-linear-to-br from-blue-900 via-fuchsia-600 to-cyan-400 p-1">
-          <div className="h-full rounded-sm bg-black/10" />
-        </div>
-        <div className="absolute mt-16 h-1 w-24 rounded-full bg-slate-500" />
-      </div>
-    );
-  }
-
-  if (type === 'watch-black') {
-    return (
-      <div className="flex h-24 w-20 shrink-0 items-center justify-center">
-        <div className="h-20 w-14 rounded-[1.2rem] border-4 border-slate-500 bg-black p-1">
-          <div className="flex h-full items-center justify-center rounded-xl border border-orange-500 bg-black">
-            <Watch className="h-8 w-8 text-orange-400" />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (type === 'tablet-purple') {
-    return (
-      <div className="h-20 w-16 shrink-0 rounded-lg border border-slate-500 bg-slate-950 p-1">
-        <div className="h-full rounded-md bg-linear-to-br from-purple-950 via-purple-500 to-slate-950" />
-      </div>
-    );
-  }
-
-  if (type === 'phone-purple') {
-    return (
-      <div className="h-20 w-14 shrink-0 rounded-lg border border-slate-500 bg-slate-950 p-1">
-        <div className="h-full rounded-md bg-linear-to-br from-slate-900 via-purple-500 to-black" />
-      </div>
-    );
-  }
-
-  if (type === 'airpods') {
-    return (
-      <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-xl bg-slate-950/40">
-        <div className="relative h-12 w-16 rounded-2xl bg-white shadow-lg">
-          <div className="absolute -top-4 left-2 h-8 w-6 rounded-full bg-white" />
-          <div className="absolute -top-4 right-2 h-8 w-6 rounded-full bg-white" />
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="h-20 w-14 shrink-0 rounded-lg border border-slate-500 bg-slate-950 p-1">
-      <div className="h-full rounded-md bg-linear-to-b from-slate-200 via-slate-900 to-orange-500" />
-    </div>
-  );
-}
-
-function MapPanel({
-  devices,
-  activeId,
-  onActiveIdChange,
-}: {
-  devices: Device[];
-  activeId: string;
-  onActiveIdChange: (id: string) => void;
-}) {
-  const mapElRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<Leaflet.Map | null>(null);
-  const layerRef = useRef<Leaflet.LayerGroup | null>(null);
-  const leafletRef = useRef<typeof import('leaflet') | null>(null);
-  const [discoveredDevices, setDiscoveredDevices] = useState<Device[]>([]);
-  const [showAllLocations, setShowAllLocations] = useState(false);
-  const [statusNow, setStatusNow] = useState(Date.now());
-  const [telemetryFilter, setTelemetryFilter] = useState<
-    'ALL' | 'LIVE' | 'STALE'
-  >('ALL');
-  const [positions, setPositions] = useState<
-    Record<string, {lat: number; lng: number; updatedAt: string}>
-  >(() => {
-    return Object.fromEntries(
-      devices.map(d => [
-        d.id,
-        {
-          lat: d.lat,
-          lng: d.lng,
-          updatedAt: new Date().toISOString(),
-        },
-      ]),
-    );
-  });
-
-  const normalizeDeviceType = (value?: string): DeviceType => {
-    const key = String(value || '').toUpperCase();
-    if (key === 'PHONE') {
-      return 'phone';
-    }
-    if (key === 'LAPTOP' || key === 'DESKTOP') {
-      return 'laptop';
-    }
-    if (key === 'TABLET') {
-      return 'tablet';
-    }
-    if (key === 'OTHER') {
-      return 'earbuds';
-    }
-    return 'phone';
-  };
-
-  const toUiStatus = (value?: string): DeviceStatus => {
-    const key = String(value || '').toUpperCase();
-    if (key === 'ONLINE' || key === 'OFFLINE' || key === 'LOCKED') {
-      return key;
-    }
-    return 'OFFLINE';
-  };
-
-  const allDevices = useMemo(() => {
-    const map = new Map<string, Device>();
-    devices.forEach(device => map.set(device.id, device));
-    discoveredDevices.forEach(device => {
-      if (!map.has(device.id)) {
-        map.set(device.id, device);
-      }
-    });
-    return Array.from(map.values());
-  }, [devices, discoveredDevices]);
-  const [trails, setTrails] = useState<Record<string, [number, number][]>>(
-    () => {
-      return Object.fromEntries(
-        devices.map(d => [d.id, [[d.lat, d.lng]] as [number, number][]]),
-      );
-    },
-  );
-  const markerColorById = useMemo(
-    () => ({
-      '1': '#22c55e',
-      '2': '#38bdf8',
-      '3': '#f59e0b',
-      '4': '#a855f7',
-      '5': '#ef4444',
-    }),
-    [],
-  );
-  const markerDotClassById = useMemo(
-    () => ({
-      '1': {dot: 'bg-emerald-400', ping: 'bg-emerald-400/70'},
-      '2': {dot: 'bg-sky-400', ping: 'bg-sky-400/70'},
-      '3': {dot: 'bg-amber-400', ping: 'bg-amber-400/70'},
-      '4': {dot: 'bg-purple-400', ping: 'bg-purple-400/70'},
-      '5': {dot: 'bg-red-400', ping: 'bg-red-400/70'},
-    }),
-    [],
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const initializeMap = async () => {
-      if (!mapElRef.current || mapRef.current) {
-        return;
-      }
-
-      const L = await import('leaflet');
-      if (cancelled || !mapElRef.current || mapRef.current) {
-        return;
-      }
-
-      leafletRef.current = L;
-
-      const map = L.map(mapElRef.current, {
-        zoomControl: true,
-        attributionControl: true,
-      }).setView([37.7749, -122.4194], 10);
-
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-        maxZoom: 19,
-      }).addTo(map);
-
-      const layer = L.layerGroup().addTo(map);
-      mapRef.current = map;
-      layerRef.current = layer;
-    };
-
-    void initializeMap();
-
-    return () => {
-      cancelled = true;
-      mapRef.current?.remove();
-      mapRef.current = null;
-      layerRef.current = null;
-      leafletRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!mapRef.current || !mapElRef.current) {
-      return;
-    }
-
-    const map = mapRef.current;
-    const container = mapElRef.current;
-    const observer = new ResizeObserver(() => {
-      map.invalidateSize();
-    });
-    observer.observe(container);
-
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
-
-  // Fetch latest known positions from the API on mount, then keep live via SSE
-  useEffect(() => {
-    const userId = getCurrentUserId();
-
-    const syncRegisteredDevices = async () => {
-      try {
-        const payload = await deviceApi.list();
-        if (!Array.isArray(payload)) {
-          return;
-        }
-
-        const mapped = payload.map((item: any) => ({
-          id: String(item.id),
-          name: String(item.name || `Device ${String(item.id).slice(0, 6)}`),
-          type: normalizeDeviceType(item.type),
-          model: String(item.model || 'Unknown Model'),
-          os: String(item.platform || item.type || 'Unknown OS'),
-          imei: String(item.imei || item.serialNumber || 'N/A'),
-          status: toUiStatus(item.status),
-          lastSeen: item.lastSyncAt ? 'just now' : 'not reported',
-          location: String(item.location || 'Awaiting location lock'),
-          battery: null,
-          action: 'Lost Mode' as const,
-          lat: 37.7749,
-          lng: -122.4194,
-        }));
-
-        setDiscoveredDevices(mapped);
-      } catch {
-        // Keep existing discovered set when API is temporarily unavailable.
-      }
-    };
-
-    void syncRegisteredDevices();
-    const devicePoll = window.setInterval(() => {
-      void syncRegisteredDevices();
-    }, 15000);
-
-    // Load initial positions from the latest-heartbeat endpoint
-    deviceApi
-      .latestLocations(userId)
-      .then(
-        (
-          data: {
-            deviceId: string;
-            lat: number;
-            lng: number;
-            updatedAt: string;
-          }[],
-        ) => {
-          if (!Array.isArray(data)) {
-            return;
-          }
-          setPositions(prev => {
-            const next = {...prev};
-            for (const item of data) {
-              next[item.deviceId] = {
-                lat: item.lat,
-                lng: item.lng,
-                updatedAt: item.updatedAt,
-              };
-            }
-            return next;
-          });
-        },
-      )
-      .catch(() => {
-        // API unavailable — static seed positions already in state
-      });
-
-    // Subscribe to real-time GPS updates via Server-Sent Events
-    const es = new EventSource(deviceApi.locationStreamUrl(userId));
-
-    es.onmessage = event => {
-      try {
-        const data = JSON.parse(event.data) as {
-          deviceId: string;
-          lat: number;
-          lng: number;
-          updatedAt: string;
-        };
-        if (typeof data.deviceId !== 'string' || typeof data.lat !== 'number') {
-          return;
-        }
-        setDiscoveredDevices(prev => {
-          if (
-            devices.some(item => item.id === data.deviceId) ||
-            prev.some(item => item.id === data.deviceId)
-          ) {
-            return prev;
-          }
-          return [
-            {
-              id: data.deviceId,
-              name: `Device ${data.deviceId.slice(0, 6)}`,
-              type: 'phone',
-              model: 'Auto-discovered',
-              os: 'Unknown OS',
-              imei: 'N/A',
-              status: 'ONLINE',
-              lastSeen: 'just now',
-              location: 'Live stream location',
-              battery: null,
-              action: 'Lost Mode',
-              lat: data.lat,
-              lng: data.lng,
-            },
-            ...prev,
-          ];
-        });
-        setPositions(prev => ({
-          ...prev,
-          [data.deviceId]: {
-            lat: data.lat,
-            lng: data.lng,
-            updatedAt: data.updatedAt,
-          },
-        }));
-      } catch {
-        // ignore malformed frames
-      }
-    };
-
-    es.onerror = () => {
-      // EventSource reconnects automatically on transient errors
-    };
-
-    return () => {
-      clearInterval(devicePoll);
-      es.close();
-    };
-  }, [devices]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setStatusNow(Date.now()), 30000);
-    return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    setTrails(prev => {
-      const next = {...prev};
-
-      Object.entries(positions).forEach(([id, pos]) => {
-        const current = prev[id] ?? [];
-        const last = current[current.length - 1];
-        if (
-          last &&
-          Math.abs(last[0] - pos.lat) < 0.00001 &&
-          Math.abs(last[1] - pos.lng) < 0.00001
-        ) {
-          next[id] = current;
-          return;
-        }
-
-        next[id] = [...current, [pos.lat, pos.lng] as [number, number]].slice(
-          -12,
-        );
-      });
-
-      return next;
-    });
-  }, [positions]);
-
-  useEffect(() => {
-    const L = leafletRef.current;
-    const map = mapRef.current;
-    const layer = layerRef.current;
-    if (!L || !map || !layer) {
-      return;
-    }
-
-    layer.clearLayers();
-
-    allDevices.forEach(device => {
-      const pos = positions[device.id];
-      if (!pos) {
-        return;
-      }
-
-      const isActive = activeId === device.id;
-      const markerColor =
-        markerColorById[device.id as keyof typeof markerColorById] || '#60a5fa';
-      const marker = L.circleMarker([pos.lat, pos.lng], {
-        radius: isActive ? 9 : 7,
-        color: markerColor,
-        fillColor: markerColor,
-        fillOpacity: 0.9,
-        weight: isActive ? 3 : 2,
-      }).addTo(layer);
-
-      marker.bindPopup(
-        `<div style="font-size:12px;line-height:1.4;min-width:180px;">
-          <strong>${device.name}</strong><br/>
-          Status: ${device.status}<br/>
-          Last Seen: ${device.lastSeen}<br/>
-          ${device.location}<br/>
-          Lat: ${pos.lat.toFixed(5)}<br/>
-          Lng: ${pos.lng.toFixed(5)}
-        </div>`,
-      );
-
-      marker.on('click', () => onActiveIdChange(device.id));
-    });
-
-    const activeTrail = trails[activeId] ?? [];
-    if (activeTrail.length > 1) {
-      L.polyline(activeTrail, {
-        color: '#22d3ee',
-        weight: 3,
-        opacity: 0.9,
-      }).addTo(layer);
-    }
-
-    const activePos = positions[activeId];
-    if (activePos) {
-      map.flyTo([activePos.lat, activePos.lng], Math.max(map.getZoom(), 11), {
-        animate: true,
-        duration: 0.8,
-      });
-    }
-  }, [
-    activeId,
-    allDevices,
-    onActiveIdChange,
-    positions,
-    trails,
-    markerColorById,
-  ]);
-
-  const getLastAgeLabel = (updatedAt?: string) => {
-    if (!updatedAt) {
-      return 'N/A';
-    }
-    const ageSeconds = Math.max(
-      0,
-      Math.floor((statusNow - new Date(updatedAt).getTime()) / 1000),
-    );
-    if (ageSeconds < 60) {
-      return `${ageSeconds}s ago`;
-    }
-    if (ageSeconds < 3600) {
-      return `${Math.floor(ageSeconds / 60)}m ago`;
-    }
-    return `${Math.floor(ageSeconds / 3600)}h ago`;
-  };
-
-  const getHealth = (device: Device) => {
-    const pos = positions[device.id];
-    if (!pos) {
-      return {
-        label: 'No Signal',
-        className: 'text-slate-300 bg-slate-800/80 border-slate-700',
-      };
-    }
-    const ageSeconds = Math.max(
-      0,
-      Math.floor((statusNow - new Date(pos.updatedAt).getTime()) / 1000),
-    );
-    if (ageSeconds <= 120) {
-      return {
-        label: 'Live',
-        className: 'text-emerald-300 bg-emerald-900/40 border-emerald-600/40',
-      };
-    }
-    if (ageSeconds <= 600) {
-      return {
-        label: 'Delayed',
-        className: 'text-amber-300 bg-amber-900/35 border-amber-600/40',
-      };
-    }
-    return {
-      label: 'Stale',
-      className: 'text-red-300 bg-red-900/35 border-red-600/40',
-    };
-  };
-
-  const getBatteryClass = (battery: number | null) => {
-    if (battery == null) {
-      return 'text-slate-300 bg-slate-800/80 border-slate-700';
-    }
-    if (battery >= 70) {
-      return 'text-emerald-300 bg-emerald-900/40 border-emerald-600/40';
-    }
-    if (battery >= 30) {
-      return 'text-amber-300 bg-amber-900/35 border-amber-600/40';
-    }
-    return 'text-red-300 bg-red-900/35 border-red-600/40';
-  };
-
-  const locationPreviewDevices = allDevices.slice(0, 5);
-
-  const filteredTelemetryDevices = allDevices.filter(device => {
-    if (telemetryFilter === 'ALL') {
-      return true;
-    }
-    const health = getHealth(device).label;
-    if (telemetryFilter === 'LIVE') {
-      return health === 'Live';
-    }
-    return health !== 'Live';
-  });
-
-  const telemetryCounts = allDevices.reduce(
-    (acc, device) => {
-      const health = getHealth(device).label;
-      acc.all += 1;
-      if (health === 'Live') {
-        acc.live += 1;
-      } else {
-        acc.stale += 1;
-      }
-      return acc;
-    },
-    {live: 0, stale: 0, all: 0},
-  );
-
-  return (
-    <div className="overflow-hidden rounded-3xl border border-slate-800 bg-linear-to-b from-[#0a1730] via-[#071426] to-[#06111d] shadow-[0_24px_80px_rgba(0,0,0,0.35)]">
-      <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-4">
-        <div>
-          <p className="text-[11px] font-black uppercase tracking-[0.22em] text-cyan-300">
-            Last Known Locations
-          </p>
-          <p className="mt-1 text-sm text-slate-400">
-            Live tracking from registered devices
-          </p>
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4 backdrop-blur-sm">
+      <div
+        className={`${panel} max-h-[90vh] w-full max-w-lg overflow-y-auto p-6`}>
+        <div className="mb-5 flex items-start justify-between">
+          <h2 className="text-xl font-black">{title}</h2>
+          <button onClick={close}>
+            <X size={19} />
+          </button>
         </div>
-
-        <button
-          type="button"
-          onClick={() => setShowAllLocations(value => !value)}
-          className="inline-flex items-center gap-1 text-[13px] font-medium text-cyan-300 hover:text-cyan-200">
-          {showAllLocations ? 'Hide All' : 'View All'}
-          {showAllLocations ? (
-            <ChevronUp className="h-4 w-4" />
-          ) : (
-            <ChevronDown className="h-4 w-4" />
-          )}
-        </button>
-      </div>
-
-      <div className="p-4">
-        <div className="relative h-[clamp(18rem,42vh,30rem)] overflow-hidden rounded-2xl border border-slate-800 bg-[#08172a]">
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,rgba(34,211,238,0.12),transparent_58%)]" />
-          <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(0deg,transparent_48%,rgba(34,211,238,0.08)_49%,rgba(34,211,238,0.08)_51%,transparent_52%),linear-gradient(90deg,transparent_48%,rgba(34,211,238,0.08)_49%,rgba(34,211,238,0.08)_51%,transparent_52%)] bg-size-[42px_42px] opacity-45" />
-          <div className="pointer-events-none absolute inset-0 origin-center animate-[spin_4.2s_linear_infinite] bg-[conic-gradient(from_0deg_at_50%_55%,rgba(34,211,238,0.34)_0deg,rgba(34,211,238,0.1)_24deg,transparent_58deg)]" />
-          <div ref={mapElRef} className="h-full w-full opacity-90" />
-
-          <div className="pointer-events-none absolute left-4 top-4 rounded-lg border border-cyan-400/40 bg-slate-950/90 px-2.5 py-1 text-[11px] text-cyan-300">
-            Live tracking refresh: 5s
-          </div>
-
-          <div className="pointer-events-none absolute bottom-4 left-4 rounded-xl border border-slate-700 bg-slate-950/85 px-4 py-3 shadow-2xl backdrop-blur-sm">
-            <p className="text-base font-bold text-white">
-              {allDevices.find(device => device.id === activeId)?.name ??
-                'San Francisco'}
-            </p>
-            <p className="mt-1 text-[12px] text-slate-300">
-              {positions[activeId]
-                ? `${positions[activeId].lat.toFixed(4)}, ${positions[
-                    activeId
-                  ].lng.toFixed(4)}`
-                : 'Tap a device to pin it on the map'}
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-4 overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/55">
-          {locationPreviewDevices.map((device, index) => {
-            const position = positions[device.id];
-            const health = getHealth(device);
-            const isActive = activeId === device.id;
-            const locationLabel = position
-              ? `${position.lat.toFixed(5)}, ${position.lng.toFixed(5)}`
-              : device.location;
-
-            return (
-              <button
-                key={device.id}
-                type="button"
-                onClick={() => onActiveIdChange(device.id)}
-                className={[
-                  'grid w-full grid-cols-[26px_1fr_auto_1.1fr] items-center gap-3 border-b border-slate-800/70 px-4 py-3 text-left transition last:border-b-0',
-                  index % 2 === 0 ? 'bg-slate-950/20' : 'bg-slate-900/20',
-                  isActive
-                    ? 'bg-cyan-500/10 ring-1 ring-cyan-400/35'
-                    : 'hover:bg-slate-900/40',
-                ].join(' ')}>
-                <span className="relative inline-flex h-4 w-4">
-                  <span
-                    className={`absolute inset-0 animate-ping rounded-full ${
-                      markerDotClassById[
-                        device.id as keyof typeof markerDotClassById
-                      ]?.ping || 'bg-sky-400/70'
-                    }`}
-                  />
-                  <span
-                    className={`relative h-4 w-4 rounded-full border border-white/35 ${
-                      markerDotClassById[
-                        device.id as keyof typeof markerDotClassById
-                      ]?.dot || 'bg-sky-400'
-                    }`}
-                  />
-                </span>
-
-                <div className="min-w-0">
-                  <p className="truncate text-[15px] font-semibold text-white">
-                    {device.name}
-                  </p>
-                </div>
-
-                <p className="text-[13px] text-slate-300">
-                  {getLastAgeLabel(position?.updatedAt)}
-                </p>
-
-                <div className="min-w-0 text-right text-[13px] text-slate-300">
-                  <span className="truncate">{locationLabel}</span>
-                </div>
-
-                <div className="col-span-4 mt-2 flex items-center gap-2 pl-7">
-                  <span
-                    className={`rounded-md border px-1.5 py-0.5 text-[10px] ${health.className}`}>
-                    {health.label}
-                  </span>
-                  <span
-                    className={`rounded-md border px-1.5 py-0.5 text-[10px] ${getBatteryClass(
-                      device.battery,
-                    )}`}>
-                    {device.battery == null
-                      ? 'Battery N/A'
-                      : `Battery ${device.battery}%`}
-                  </span>
-                  <span className="rounded-md border border-cyan-700/40 bg-cyan-950/30 px-1.5 py-0.5 text-[10px] text-cyan-200">
-                    {position ? 'Tracked' : 'Registered'}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {showAllLocations && (
-          <div className="mt-3 overflow-hidden rounded-2xl border border-slate-700 bg-[#071224]">
-            <div className="border-b border-slate-800 px-5 py-3">
-              <p className="text-xs font-bold uppercase tracking-wide text-cyan-300">
-                Device Location List
-              </p>
-              <h3 className="mt-0.5 text-lg font-black text-white">
-                All Last Known Locations
-              </h3>
-            </div>
-            <div className="overflow-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-900/70 text-xs uppercase tracking-wide text-slate-400">
-                  <tr>
-                    <th className="px-4 py-3">Device Name</th>
-                    <th className="px-4 py-3">Last Seen</th>
-                    <th className="px-4 py-3">Location</th>
-                    <th className="px-4 py-3">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {allDevices.map(device => {
-                    const position = positions[device.id];
-                    const health = getHealth(device);
-                    const locationLabel = position
-                      ? `${position.lat.toFixed(5)}, ${position.lng.toFixed(5)}`
-                      : device.location;
-                    return (
-                      <tr
-                        key={device.id}
-                        className="cursor-pointer border-t border-slate-800/80 hover:bg-slate-800/30"
-                        onClick={() => onActiveIdChange(device.id)}>
-                        <td className="px-4 py-3 font-medium text-white">
-                          {device.name}
-                        </td>
-                        <td className="px-4 py-3 text-slate-300">
-                          {getLastAgeLabel(position?.updatedAt)}
-                        </td>
-                        <td className="px-4 py-3 text-slate-300">
-                          <span className="inline-flex items-center gap-2">
-                            <MapPin className="h-4 w-4 text-cyan-400" />
-                            {locationLabel}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`rounded-md border px-1.5 py-0.5 text-[10px] ${health.className}`}>
-                            {health.label}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+        <div className="space-y-4">{children}</div>
       </div>
     </div>
   );
 }
-
-function ActivityPanel() {
-  const [showAllActivity, setShowAllActivity] = useState(false);
-  const activity = [
-    {
-      title: 'Lost Mode enabled on iPhone 14 Pro Max',
-      time: '2 min ago',
-      icon: Lock,
-      iconClassName: 'bg-emerald-500/12 text-emerald-400',
-    },
-    {
-      title: 'Device locked remotely on iPhone 12',
-      time: '3 days ago',
-      icon: Lock,
-      iconClassName: 'bg-red-500/12 text-red-400',
-    },
-    {
-      title: 'Backup completed for MacBook Pro 16"',
-      time: 'Yesterday, 11:42 PM',
-      icon: Cloud,
-      iconClassName: 'bg-emerald-500/12 text-emerald-400',
-    },
-    {
-      title: 'New device registered: iPad Air (5th Gen)',
-      time: 'May 19, 2024',
-      icon: Smartphone,
-      iconClassName: 'bg-sky-500/12 text-sky-400',
-    },
-    {
-      title: 'SIM change detected on iPhone 14 Pro Max',
-      time: 'May 18, 2024',
-      icon: Bell,
-      iconClassName: 'bg-fuchsia-500/12 text-fuchsia-400',
-    },
-    {
-      title: 'Last known location refreshed for Apple Watch Ultra 2',
-      time: 'May 17, 2024',
-      icon: MapPin,
-      iconClassName: 'bg-sky-500/12 text-sky-400',
-    },
-    {
-      title: 'Security alert reviewed for iPhone 14 Pro Max',
-      time: 'May 16, 2024',
-      icon: ShieldCheck,
-      iconClassName: 'bg-amber-500/12 text-amber-400',
-    },
-  ];
-  const visibleActivity = showAllActivity ? activity : activity.slice(0, 5);
-
-  return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-900/70 px-5 py-4.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]">
-      <div className="mb-4 flex items-center justify-between border-b border-slate-800 pb-4">
-        <h2 className="text-[14px] font-bold text-slate-100">
-          Recent Activity
-        </h2>
-        <button
-          type="button"
-          onClick={() => setShowAllActivity(value => !value)}
-          className="text-[12.5px] font-medium text-cyan-300 transition hover:text-cyan-200">
-          {showAllActivity ? 'Show Less' : 'View All'}
-        </button>
-      </div>
-
-      <div className="space-y-5">
-        {visibleActivity.map(item => {
-          const Icon = item.icon;
-
-          return (
-            <div key={item.title} className="flex items-start gap-4">
-              <div
-                className={[
-                  'flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]',
-                  item.iconClassName,
-                ].join(' ')}>
-                <Icon className="h-5.5 w-5.5" />
-              </div>
-              <div className="space-y-1 pt-0.5">
-                <p className="text-[12.5px] font-medium leading-snug text-slate-100">
-                  {item.title}
-                </p>
-                <p className="text-[11.5px] leading-none text-slate-400">
-                  {item.time}
-                </p>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
+function platformForType(type: unknown) {
+  const value = String(type || '').toUpperCase();
+  return value === 'PHONE' || value === 'TABLET'
+    ? 'Mobile'
+    : value === 'LAPTOP' || value === 'DESKTOP'
+    ? 'Desktop'
+    : 'Other';
+}
+function statusTone(device: DashboardDevice) {
+  if (device.lostMode)
+    return 'text-amber-400 bg-amber-500/10 border-amber-500/20';
+  if (device.status === 'ONLINE')
+    return 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20';
+  if (device.status === 'LOCKED')
+    return 'text-rose-400 bg-rose-500/10 border-rose-500/20';
+  return 'text-slate-400 bg-slate-500/10 border-slate-500/20';
+}
+function relative(value?: string) {
+  if (!value) return 'Unknown';
+  const ms = Date.now() - Date.parse(value);
+  if (!Number.isFinite(ms)) return value;
+  const min = Math.max(0, Math.floor(ms / 60000));
+  if (min < 1) return 'Just now';
+  if (min < 60) return `${min} min ago`;
+  const hours = Math.floor(min / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  return `${Math.floor(hours / 24)} day${hours >= 48 ? 's' : ''} ago`;
+}
+function formatBytes(value: number) {
+  if (!value) return '—';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const index = Math.min(
+    units.length - 1,
+    Math.floor(Math.log(value) / Math.log(1024)),
   );
+  return `${(value / 1024 ** index).toFixed(index > 1 ? 1 : 0)} ${
+    units[index]
+  }`;
 }

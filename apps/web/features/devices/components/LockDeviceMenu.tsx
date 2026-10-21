@@ -20,6 +20,7 @@ import {
 import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
 import {deviceLockApi} from '../services/device-lock.api';
+import {useI18n} from '@/components/i18n-provider';
 
 export function LockDeviceMenu({
   deviceId,
@@ -34,12 +35,13 @@ export function LockDeviceMenu({
   onOpenChange: (open: boolean) => void;
   onLocked?: () => void;
 }) {
+  const {t} = useI18n();
   const [loading, setLoading] = useState(false);
 
   const [requirePin, setRequirePin] = useState(true);
   const [disableBiometricBypass, setDisableBiometricBypass] = useState(false);
   const [recoveryMessage, setRecoveryMessage] = useState(
-    'This device has been locked by its owner. Please contact the number shown.',
+    t('web.lockDeviceMenu.thisDeviceHasBeenLocked'),
   );
   const [callbackNumber, setCallbackNumber] = useState('');
   const [enableSirenAfterLock, setEnableSirenAfterLock] = useState(false);
@@ -110,11 +112,11 @@ export function LockDeviceMenu({
         <header className="flex items-center justify-between border-b border-slate-800 p-6">
           <div>
             <p className="text-sm tracking-[0.3em] text-cyan-300">
-              REMOTE LOCK
+              {t('web.lockDeviceMenu.remoteLock')}
             </p>
             <h2 className="mt-1 text-3xl font-black">{deviceName}</h2>
             <p className="text-slate-400">
-              Secure this device immediately or schedule automatic lock.
+              {t('web.lockDeviceMenu.secureThisDeviceImmediatelyOr')}
             </p>
           </div>
 
@@ -134,11 +136,10 @@ export function LockDeviceMenu({
                 <AlertTriangle className="h-6 w-6 text-red-300" />
                 <div>
                   <h3 className="font-bold text-red-200">
-                    High-security action
+                    {t('web.lockDeviceMenu.highSecurityAction')}
                   </h3>
                   <p className="mt-1 text-sm text-red-100/80">
-                    Lock commands are recorded in audit history and require
-                    device-agent or MDM enrollment to enforce on the device.
+                    {t('web.lockDeviceMenu.lockCommandsAreRecordedIn')}
                   </p>
                 </div>
               </div>
@@ -147,56 +148,56 @@ export function LockDeviceMenu({
             <section className="grid grid-cols-2 gap-4">
               <ToggleCard
                 icon={KeyRound}
-                title="Require PIN/passcode"
-                text="Require strong authentication after lock."
+                title={t('web.lockDeviceMenu.requirePinPasscode')}
+                text={t('web.lockDeviceMenu.requireStrongAuthenticationAfterLock')}
                 checked={requirePin}
                 onChange={setRequirePin}
               />
 
               <ToggleCard
                 icon={Fingerprint}
-                title="Disable biometric bypass"
-                text="Force PIN/passcode instead of biometric unlock where supported."
+                title={t('web.lockDeviceMenu.disableBiometricBypass')}
+                text={t('web.lockDeviceMenu.forcePinPasscodeInsteadOf')}
                 checked={disableBiometricBypass}
                 onChange={setDisableBiometricBypass}
               />
 
               <ToggleCard
                 icon={Bell}
-                title="Enable siren after lock"
-                text="Play a loud sound after device is locked."
+                title={t('web.lockDeviceMenu.enableSirenAfterLock')}
+                text={t('web.lockDeviceMenu.playALoudSoundAfter')}
                 checked={enableSirenAfterLock}
                 onChange={setEnableSirenAfterLock}
               />
 
               <ToggleCard
                 icon={ShieldAlert}
-                title="Consent-based evidence mode"
-                text="Log consent-based telemetry such as heartbeats, IP/network and tamper signals."
+                title={t('web.lockDeviceMenu.consentBasedEvidenceMode')}
+                text={t('web.lockDeviceMenu.logConsentBasedTelemetrySuch')}
                 checked={evidenceModeEnabled}
                 onChange={setEvidenceModeEnabled}
               />
 
               <ToggleCard
                 icon={Usb}
-                title="Disable USB debugging"
-                text="Android enterprise/device-owner control where supported."
+                title={t('web.lockDeviceMenu.disableUsbDebugging')}
+                text={t('web.lockDeviceMenu.androidEnterpriseDeviceOwnerControl')}
                 checked={disableUsbDebugging}
                 onChange={setDisableUsbDebugging}
               />
 
               <ToggleCard
                 icon={Smartphone}
-                title="Prevent agent logout"
-                text="Prevents local logout/removal attempts where supported."
+                title={t('web.lockDeviceMenu.preventAgentLogout')}
+                text={t('web.lockDeviceMenu.preventsLocalLogoutRemovalAttempts')}
                 checked={preventAgentLogout}
                 onChange={setPreventAgentLogout}
               />
 
               <ToggleCard
                 icon={Lock}
-                title="Trigger Lost Mode"
-                text="Escalate this lock into the recovery workflow."
+                title={t('web.lockDeviceMenu.triggerLostMode')}
+                text={t('web.lockDeviceMenu.escalateThisLockIntoThe')}
                 checked={triggerLostMode}
                 onChange={setTriggerLostMode}
               />
@@ -206,11 +207,11 @@ export function LockDeviceMenu({
               <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
                 <label className="mb-2 flex items-center gap-2 text-sm font-semibold">
                   <MessageSquare className="h-4 w-4 text-cyan-300" />
-                  Recovery message
+                  {t('web.lockDeviceMenu.recoveryMessage')}
                 </label>
                 <textarea
-                  title="Recovery message"
-                  placeholder="Message shown on the locked device screen"
+                  title={t('web.lockDeviceMenu.recoveryMessage')}
+                  placeholder={t('web.lockDeviceMenu.messageShownOnTheLocked')}
                   value={recoveryMessage}
                   onChange={e => setRecoveryMessage(e.target.value)}
                   className="min-h-28 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm outline-none placeholder:text-slate-500"
@@ -220,7 +221,7 @@ export function LockDeviceMenu({
               <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
                 <label className="mb-2 flex items-center gap-2 text-sm font-semibold">
                   <Phone className="h-4 w-4 text-cyan-300" />
-                  Callback number
+                  {t('web.lockDeviceMenu.callbackNumber')}
                 </label>
                 <input
                   value={callbackNumber}
@@ -231,11 +232,11 @@ export function LockDeviceMenu({
 
                 <label className="mb-2 mt-5 flex items-center gap-2 text-sm font-semibold">
                   <CalendarClock className="h-4 w-4 text-cyan-300" />
-                  Schedule auto-lock
+                  {t('web.lockDeviceMenu.scheduleAutoLock')}
                 </label>
                 <input
                   type="datetime-local"
-                  title="Schedule auto-lock"
+                  title={t('web.lockDeviceMenu.scheduleAutoLock')}
                   value={autoLockAt}
                   onChange={e => setAutoLockAt(e.target.value)}
                   className="h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm outline-none"
@@ -246,37 +247,37 @@ export function LockDeviceMenu({
 
           <aside className="col-span-4 border-l border-slate-800 p-6">
             <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-              <h3 className="text-lg font-bold">Lock Summary</h3>
+              <h3 className="text-lg font-bold">{t('web.lockDeviceMenu.lockSummary')}</h3>
 
               <div className="mt-4 space-y-3 text-sm">
                 <Summary
-                  label="PIN required"
+                  label={t('web.lockDeviceMenu.pinRequired')}
                   value={requirePin ? 'Yes' : 'No'}
                 />
                 <Summary
-                  label="Biometric bypass disabled"
+                  label={t('web.lockDeviceMenu.biometricBypassDisabled')}
                   value={disableBiometricBypass ? 'Yes' : 'No'}
                 />
                 <Summary
-                  label="Siren after lock"
+                  label={t('web.lockDeviceMenu.sirenAfterLock')}
                   value={enableSirenAfterLock ? 'Enabled' : 'Disabled'}
                 />
                 <Summary
-                  label="Evidence mode"
+                  label={t('web.lockDeviceMenu.evidenceMode')}
                   value={evidenceModeEnabled ? 'Enabled' : 'Disabled'}
                 />
                 <Summary
-                  label="USB debugging"
+                  label={t('web.lockDeviceMenu.usbDebugging')}
                   value={disableUsbDebugging ? 'Disable' : 'No change'}
                 />
                 <Summary
-                  label="Lost Mode"
+                  label={t('web.deviceListPanel.lostMode')}
                   value={triggerLostMode ? 'Will trigger' : 'No'}
                 />
               </div>
 
               <Badge className="mt-5 bg-emerald-950 text-emerald-300">
-                Audit logged
+                {t('web.lockDeviceMenu.auditLogged')}
               </Badge>
             </div>
 
@@ -290,7 +291,7 @@ export function LockDeviceMenu({
                 ) : (
                   <Lock className="mr-2 h-5 w-5" />
                 )}
-                Instant Lock Now
+                {t('web.lockDeviceMenu.instantLockNow')}
               </Button>
 
               <Button
@@ -299,7 +300,7 @@ export function LockDeviceMenu({
                 variant="outline"
                 className="h-12 w-full border-slate-700 bg-slate-900">
                 <CalendarClock className="mr-2 h-5 w-5" />
-                Schedule Auto-Lock
+                {t('web.lockDeviceMenu.scheduleAutoLock2')}
               </Button>
             </div>
           </aside>

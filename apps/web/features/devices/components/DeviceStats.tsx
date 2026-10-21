@@ -1,3 +1,6 @@
+import {useI18n} from '@/components/i18n-provider';
+'use client';
+
 type DeviceStatsProps = {
   stats: {
     total: number;
@@ -8,12 +11,13 @@ type DeviceStatsProps = {
 };
 
 export function DeviceStats({stats}: DeviceStatsProps) {
+  const {t} = useI18n();
   return (
     <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <StatCard label="Total Devices" value={stats.total} tone="slate" />
-      <StatCard label="Online" value={stats.online} tone="emerald" />
-      <StatCard label="Locked" value={stats.locked} tone="amber" />
-      <StatCard label="Wipe Protected" value={stats.protected} tone="sky" />
+      <StatCard label={t('web.devices.totalDevices')} value={stats.total} tone="slate" />
+      <StatCard label={t('web.dashboard.online')} value={stats.online} tone="emerald" />
+      <StatCard label={t('web.deviceListPanel.locked')} value={stats.locked} tone="amber" />
+      <StatCard label={t('web.deviceStats.wipeProtected')} value={stats.protected} tone="sky" />
     </section>
   );
 }

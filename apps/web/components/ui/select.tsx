@@ -1,5 +1,8 @@
+'use client';
+
 import * as React from 'react';
 import {cn} from '@/lib/utils';
+import {useI18n} from '@/components/i18n-provider';
 
 type SelectContextValue = {
   value: string;
@@ -87,11 +90,12 @@ type SelectValueProps = {
 };
 
 export function SelectValue({placeholder}: SelectValueProps) {
+  const {t} = useI18n();
   const {value} = useSelectContext('SelectValue');
 
   return (
     <span className="truncate text-left">
-      {value || placeholder || 'Select'}
+      {value || placeholder || t('web.select.select')}
     </span>
   );
 }

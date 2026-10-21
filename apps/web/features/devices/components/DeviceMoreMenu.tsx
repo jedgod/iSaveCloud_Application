@@ -41,6 +41,7 @@ import {toast} from 'sonner';
 
 import {deviceMoreApi} from '../services/device-more.api';
 import {backupApi} from '@/features/backups/services/backup.api';
+import {useI18n} from '@/components/i18n-provider';
 
 type ActivePanel =
   | 'details'
@@ -66,6 +67,7 @@ export function DeviceMoreMenu({
   device: any;
   onChanged?: () => void;
 }) {
+  const {t} = useI18n();
   const [panel, setPanel] = useState<ActivePanel>(null);
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
@@ -104,7 +106,7 @@ export function DeviceMoreMenu({
             <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-slate-700/60 bg-slate-800/60 text-slate-300">
               <EllipsisVertical className="h-5 w-5" />
             </span>
-            <span>More</span>
+            <span>{t('web.deviceMoreMenu.more')}</span>
           </button>
         </DropdownMenuTrigger>
 
@@ -112,7 +114,7 @@ export function DeviceMoreMenu({
           align="end"
           className="z-120 w-72 border-slate-300! bg-white! text-slate-900! opacity-100! shadow-2xl backdrop-blur-none!">
           <DropdownMenuLabel className="rounded-sm bg-slate-900! text-cyan-100! text-base font-black tracking-wide">
-            Advanced Device Actions
+            {t('web.deviceMoreMenu.advancedDeviceActions')}
           </DropdownMenuLabel>
 
           <DropdownMenuItem
@@ -121,14 +123,14 @@ export function DeviceMoreMenu({
               openPanel('details', () => deviceMoreApi.details(device.id))
             }>
             <Info className="mr-2 h-4 w-4 text-cyan-300" />
-            Device Details
+            {t('web.deviceMoreMenu.deviceDetails')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
             className="bg-white! text-slate-900! hover:bg-slate-100!"
             onClick={() => openPanel('rename')}>
             <Pencil className="mr-2 h-4 w-4 text-blue-300" />
-            Rename Device
+            {t('web.deviceMoreMenu.renameDevice')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
@@ -139,7 +141,7 @@ export function DeviceMoreMenu({
               )
             }>
             <Activity className="mr-2 h-4 w-4 text-emerald-300" />
-            Device Diagnostics
+            {t('web.deviceMoreMenu.deviceDiagnostics')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
@@ -150,7 +152,7 @@ export function DeviceMoreMenu({
               )
             }>
             <ShieldAlert className="mr-2 h-4 w-4 text-orange-300" />
-            Security Status
+            {t('web.deviceMoreMenu.securityStatus')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
@@ -159,7 +161,7 @@ export function DeviceMoreMenu({
               openPanel('activity', () => deviceMoreApi.activityLog(device.id))
             }>
             <FileText className="mr-2 h-4 w-4 text-slate-300" />
-            View Activity Log
+            {t('web.deviceMoreMenu.viewActivityLog')}
           </DropdownMenuItem>
 
           <DropdownMenuSeparator className="bg-slate-800" />
@@ -168,49 +170,49 @@ export function DeviceMoreMenu({
             className="bg-white! text-slate-900! hover:bg-slate-100!"
             onClick={() => openPanel('backup-settings')}>
             <Cloud className="mr-2 h-4 w-4 text-purple-300" />
-            Backup Settings
+            {t('web.deviceMoreMenu.backupSettings')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
             className="bg-white! text-slate-900! hover:bg-slate-100!"
             onClick={() => openPanel('recovery-settings')}>
             <ShieldAlert className="mr-2 h-4 w-4 text-red-300" />
-            Recovery Settings
+            {t('web.deviceMoreMenu.recoverySettings')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
             className="bg-white! text-slate-900! hover:bg-slate-100!"
             onClick={() => openPanel('battery')}>
             <Battery className="mr-2 h-4 w-4 text-yellow-300" />
-            Battery Analytics
+            {t('web.deviceMoreMenu.batteryAnalytics')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
             className="bg-white! text-slate-900! hover:bg-slate-100!"
             onClick={() => openPanel('network')}>
             <Network className="mr-2 h-4 w-4 text-cyan-300" />
-            Network Information
+            {t('web.deviceMoreMenu.networkInformation')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
             className="bg-white! text-slate-900! hover:bg-slate-100!"
             onClick={() => openPanel('contacts')}>
             <Users className="mr-2 h-4 w-4 text-emerald-300" />
-            Trusted Contacts
+            {t('web.caseOverview.trustedContacts')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
             className="bg-white! text-slate-900! hover:bg-slate-100!"
             onClick={() => openPanel('transfer')}>
             <RefreshCw className="mr-2 h-4 w-4 text-blue-300" />
-            Transfer Backup
+            {t('web.backup.transferBackup')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
             className="bg-white! text-slate-900! hover:bg-slate-100!"
             onClick={() => openPanel('ownership')}>
             <FileCheck className="mr-2 h-4 w-4 text-cyan-300" />
-            Generate Ownership Proof
+            {t('web.deviceMoreMenu.generateOwnershipProof')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
@@ -219,7 +221,7 @@ export function DeviceMoreMenu({
               window.open(deviceMoreApi.exportReportUrl(device.id), '_blank')
             }>
             <Download className="mr-2 h-4 w-4 text-slate-300" />
-            Export Device Report
+            {t('web.deviceMoreMenu.exportDeviceReport')}
           </DropdownMenuItem>
 
           <DropdownMenuSeparator className="bg-slate-800" />
@@ -235,7 +237,7 @@ export function DeviceMoreMenu({
               )
             }>
             <Cloud className="mr-2 h-4 w-4 text-purple-300" />
-            Backup Now
+            {t('web.protection.backupNow')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
@@ -251,7 +253,7 @@ export function DeviceMoreMenu({
               )
             }>
             <Cloud className="mr-2 h-4 w-4 text-cyan-300" />
-            Create Encrypted Backup
+            {t('web.advanced.createEncryptedBackup')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
@@ -262,21 +264,21 @@ export function DeviceMoreMenu({
               )
             }>
             <Siren className="mr-2 h-4 w-4 text-orange-300" />
-            Play Siren
+            {t('web.deviceMoreMenu.playSiren')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
             className="bg-white! text-slate-900! hover:bg-slate-100!"
             onClick={() => openPanel('freeze')}>
             <LockKeyhole className="mr-2 h-4 w-4 text-red-300" />
-            Secure Freeze
+            {t('web.deviceMoreMenu.secureFreeze')}
           </DropdownMenuItem>
 
           <DropdownMenuItem
             onClick={() => openPanel('wipe')}
             className="text-red-400">
             <ShieldAlert className="mr-2 h-4 w-4" />
-            Factory Wipe
+            {t('web.deviceMoreMenu.factoryWipe')}
           </DropdownMenuItem>
 
           <DropdownMenuSeparator className="bg-slate-800" />
@@ -285,7 +287,7 @@ export function DeviceMoreMenu({
             onClick={() => quickAction(() => deviceMoreApi.remove(device.id))}
             className="text-red-400">
             <Trash2 className="mr-2 h-4 w-4" />
-            Remove Device
+            {t('web.deviceMoreMenu.removeDevice')}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -297,7 +299,7 @@ export function DeviceMoreMenu({
           </DialogHeader>
 
           {loading ? (
-            <div className="p-8 text-slate-400">Loading...</div>
+            <div className="p-8 text-slate-400">{t('web.deviceMoreMenu.loading')}</div>
           ) : (
             <MorePanel
               panel={panel}
@@ -326,6 +328,7 @@ function MorePanel({
   onClose: () => void;
   onChanged?: () => void;
 }) {
+  const {t} = useI18n();
   const [name, setName] = useState(device.name ?? '');
   const [verificationCode, setVerificationCode] = useState('');
 
@@ -344,7 +347,7 @@ function MorePanel({
             onClose();
           }}
           className="bg-cyan-400 text-slate-950 hover:bg-cyan-300">
-          Save Name
+          {t('web.deviceMoreMenu.saveName')}
         </Button>
       </div>
     );
@@ -366,7 +369,7 @@ function MorePanel({
   if (panel === 'backup-settings') {
     return (
       <SettingsPanel
-        title="Backup Settings"
+        title={t('web.deviceMoreMenu.backupSettings')}
         items={[
           ['Encrypted snapshots', 'Enabled'],
           ['Automatic backup', 'Enabled'],
@@ -379,7 +382,7 @@ function MorePanel({
   if (panel === 'recovery-settings') {
     return (
       <SettingsPanel
-        title="Recovery Settings"
+        title={t('web.deviceMoreMenu.recoverySettings')}
         items={[
           ['Lost Mode', 'Available'],
           [
@@ -395,7 +398,7 @@ function MorePanel({
   if (panel === 'battery') {
     return (
       <SettingsPanel
-        title="Battery Analytics"
+        title={t('web.deviceMoreMenu.batteryAnalytics')}
         items={[
           ['Current Battery', `${device.battery ?? 'N/A'}%`],
           ['Charging State', 'Unknown'],
@@ -408,11 +411,11 @@ function MorePanel({
   if (panel === 'network') {
     return (
       <SettingsPanel
-        title="Network Information"
+        title={t('web.deviceMoreMenu.networkInformation')}
         items={[
           ['Last Location', device.location ?? 'N/A'],
           ['Network Type', device.networkType ?? 'Unknown'],
-          ['IP Changes', 'Tracked in audit log'],
+          ['IP Changes', t('web.deviceMoreMenu.trackedInAuditLog')],
         ]}
       />
     );
@@ -421,7 +424,7 @@ function MorePanel({
   if (panel === 'contacts') {
     return (
       <SettingsPanel
-        title="Trusted Contacts"
+        title={t('web.caseOverview.trustedContacts')}
         items={[
           ['Primary Contact', 'Maria Cruz'],
           ['Recovery Notifications', 'Enabled'],
@@ -434,9 +437,9 @@ function MorePanel({
   if (panel === 'transfer') {
     return (
       <ActionPanel
-        title="Transfer Backup"
-        description="Restore encrypted backup to another registered device."
-        button="Queue Transfer"
+        title={t('web.backup.transferBackup')}
+        description={t('web.deviceMoreMenu.restoreEncryptedBackupToAnother')}
+        button={t('web.deviceMoreMenu.queueTransfer')}
         onClick={async () => {
           await deviceMoreApi.transferBackup(device.id, {
             backupId: 'latest',
@@ -451,9 +454,9 @@ function MorePanel({
   if (panel === 'ownership') {
     return (
       <ActionPanel
-        title="Generate Ownership Proof"
-        description="Create a police-ready ownership proof record for this device."
-        button="Generate Proof"
+        title={t('web.deviceMoreMenu.generateOwnershipProof')}
+        description={t('web.deviceMoreMenu.createAPoliceReadyOwnership')}
+        button={t('web.deviceMoreMenu.generateProof')}
         onClick={async () => {
           const proof = await deviceMoreApi.ownershipProof(device.id);
           toast.success(`Ownership proof generated: ${proof.proofCode}`);
@@ -466,10 +469,10 @@ function MorePanel({
   if (panel === 'freeze') {
     return (
       <ActionPanel
-        title="Secure Freeze"
+        title={t('web.deviceMoreMenu.secureFreeze')}
         danger
-        description="Disable account changes, SIM usage, and freeze auth tokens where supported."
-        button="Activate Secure Freeze"
+        description={t('web.deviceMoreMenu.disableAccountChangesSimUsage')}
+        button={t('web.deviceMoreMenu.activateSecureFreeze')}
         onClick={async () => {
           await deviceMoreApi.secureFreeze(device.id, {
             disableAccountChanges: true,
@@ -486,13 +489,13 @@ function MorePanel({
     return (
       <div className="space-y-4">
         <div className="rounded-xl border border-red-900 bg-red-950/30 p-4 text-red-200">
-          Factory wipe is destructive and requires high verification.
+          {t('web.deviceMoreMenu.factoryWipeIsDestructiveAnd')}
         </div>
 
         <Input
           value={verificationCode}
           onChange={e => setVerificationCode(e.target.value)}
-          placeholder="Type CONFIRM-WIPE"
+          placeholder={t('web.deviceMoreMenu.typeConfirmWipe')}
           className="border-slate-700 bg-slate-950"
         />
 
@@ -505,7 +508,7 @@ function MorePanel({
             });
             onClose();
           }}>
-          Queue Factory Wipe
+          {t('web.deviceMoreMenu.queueFactoryWipe')}
         </Button>
       </div>
     );
@@ -544,10 +547,11 @@ function JsonPanel({data}: {data: any}) {
 }
 
 function SecurityPanel({data}: {data: any}) {
+  const {t} = useI18n();
   return (
     <div className="space-y-4">
       <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-        <p className="text-sm text-slate-400">Security Score</p>
+        <p className="text-sm text-slate-400">{t('web.settings.securityScore')}</p>
         <p className="text-5xl font-black text-cyan-300">{data?.score ?? 0}%</p>
       </div>
       <JsonPanel data={data} />

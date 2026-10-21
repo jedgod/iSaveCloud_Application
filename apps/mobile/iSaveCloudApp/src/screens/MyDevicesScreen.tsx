@@ -1,0 +1,762 @@
+import React, {
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {SafeAreaView, useSafeAreaInsets} from "../components/industrial/SafeArea";
+import {
+  LinearGradient,
+} from "expo-linear-gradient";
+import {
+  Ionicons,
+} from "@expo/vector-icons";
+
+import type {
+  DeviceAction,
+  DevicesResponse,
+  MobileDevice,
+} from "../types/devices.types";
+import {
+  activateLostMode,
+  devicesFallback,
+  listDevices,
+  playDeviceAlarm,
+  requestDeviceBackup,
+  requestDeviceLocation,
+  requestRemoteLock,
+} from "../services/devices.service";
+import {
+  devicesTheme,
+} from "../theme/devices.theme";
+import {
+  ISaveCloudCompactLogo,
+} from "../components/devices/ISaveCloudCompactLogo";
+import {
+  DeviceSummaryTile,
+} from "../components/devices/DeviceSummaryTile";
+import {
+  DeviceCard,
+} from "../components/devices/DeviceCard";
+import {
+  DevicesBottomNavigation,
+  type DevicesTab,
+} from "../components/devices/DevicesBottomNavigation";
+import {useI18n} from '../i18n/I18nProvider';
+
+type ScreenName =
+  | "DASHBOARD"
+  | "DEVICES"
+  | "RECOVERY"
+  | "FAMILY"
+  | "MORE"
+  | "REGISTER_DEVICE"
+  | "OWNERSHIP"
+  | "MAP"
+  | "LOCATE"
+  | "PROTECTION"
+  | "ENROLLMENT"
+  | "BACKUP"
+  | "NOTIFY"
+  | "CASE";
+
+type Props = {
+  accessToken?: string | null;
+  onNavigate?: (
+    screen: ScreenName,
+    deviceId?: string,
+  ) => void;
+};
+
+export function MyDevicesScreen({
+  accessToken,
+  onNavigate,
+}: Props) {
+  const {t} = useI18n();
+  const insets =
+    useSafeAreaInsets();
+
+  const [data, setData] =
+    useState<DevicesResponse>(
+      devicesFallback,
+    );
+
+  const [loading, setLoading] =
+    useState(false);
+
+  const [refreshing, setRefreshing] =
+    useState(false);
+
+  const [activeTab, setActiveTab] =
+    useState<DevicesTab>(
+      "DEVICES",
+    );
+
+  const load =
+    useCallback(
+      async (
+        manual = false,
+      ) => {
+        if (!accessToken) {
+          setData(
+            devicesFallback,
+          );
+          return;
+        }
+
+        manual
+          ? setRefreshing(true)
+          : setLoading(true);
+
+        try {
+          setData(
+            await listDevices(
+              accessToken,
+            ),
+          );
+        } catch (error) {
+          Alert.alert(
+            t('m.myDevicesScreen.unableToLoadDevices'),
+            error instanceof Error
+              ? error.message
+              : t('m.createAccountScreen.pleaseTryAgain'),
+          );
+        } finally {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      },
+      [accessToken],
+    );
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleAction =
+    async (
+      action: DeviceAction,
+      device: MobileDevice,
+    ) => {
+      const currentDeviceBlocked =
+        device.isCurrentInstallation &&
+        [
+          "LOCK",
+          "LOST_MODE",
+          "PLAY_ALARM",
+        ].includes(action);
+
+      if (currentDeviceBlocked) {
+        Alert.alert(
+          t('m.myDevicesScreen.actionUnavailable'),
+          t('m.myDevicesScreen.remoteLockLostModeAnd'),
+        );
+        return;
+      }
+
+      if (!accessToken) {
+        routeLocalAction(
+          action,
+          device,
+        );
+        return;
+      }
+
+      try {
+        switch (action) {
+          case "LOCATE":
+            await requestDeviceLocation(
+              accessToken,
+              device.id,
+            );
+
+            Alert.alert(
+              t('m.myDevicesScreen.locationRequested'),
+              t('m.myDevicesScreen.isavecloudSentASecureLocation'),
+            );
+            return;
+
+          case "LOCK":
+            await requestRemoteLock(
+              accessToken,
+              device.id,
+            );
+
+            Alert.alert(
+              t('m.myDevicesScreen.lockRequested'),
+              t('m.myDevicesScreen.theCommandWasAcceptedAnd'),
+            );
+            return;
+
+          case "LOST_MODE":
+            await activateLostMode(
+              accessToken,
+              device.id,
+            );
+
+            Alert.alert(
+              t('m.myDevicesScreen.lostModeActivated'),
+              t('m.myDevicesScreen.recoveryTrackingAndProtectionWorkflows'),
+            );
+            return;
+
+          case "PLAY_ALARM":
+            await playDeviceAlarm(
+              accessToken,
+              device.id,
+            );
+
+            Alert.alert(
+              t('m.myDevicesScreen.alarmRequested'),
+              t('m.myDevicesScreen.theDeviceAlarmCommandWas'),
+            );
+            return;
+
+          case "BACKUP":
+            await requestDeviceBackup(
+              accessToken,
+              device.id,
+            );
+
+            Alert.alert(
+              t('m.myDevicesScreen.backupRequested'),
+              t('m.myDevicesScreen.theEncryptedBackupRequestWas'),
+            );
+            return;
+
+          default:
+            routeLocalAction(
+              action,
+              device,
+            );
+        }
+      } catch (error) {
+        Alert.alert(
+          t('m.myDevicesScreen.commandFailed'),
+          error instanceof Error
+            ? error.message
+            : t('m.createAccountScreen.pleaseTryAgain'),
+        );
+      }
+    };
+
+  const routeLocalAction =
+    (
+      action: DeviceAction,
+      device: MobileDevice,
+    ) => {
+      const map: Partial<
+        Record<
+          DeviceAction,
+          ScreenName
+        >
+      > = {
+        OWNERSHIP:
+          "OWNERSHIP",
+        MAP:
+          "MAP",
+        LOCATE:
+          "LOCATE",
+        PROTECTION:
+          "PROTECTION",
+        ENROLLMENT:
+          "ENROLLMENT",
+        BACKUP:
+          "BACKUP",
+        NOTIFY:
+          "NOTIFY",
+        CASE:
+          "CASE",
+      };
+
+      const screen =
+        map[action];
+
+      if (screen) {
+        onNavigate?.(
+          screen,
+          device.id,
+        );
+      }
+    };
+
+  const changeTab =
+    (tab: DevicesTab) => {
+      setActiveTab(tab);
+
+      if (
+        tab !== "DEVICES"
+      ) {
+        onNavigate?.(tab);
+      }
+    };
+
+  return (
+    <View style={styles.root}>
+      <LinearGradient
+        colors={[
+          devicesTheme.colors
+            .background,
+          devicesTheme.colors
+            .backgroundDeep,
+        ]}
+        style={StyleSheet.absoluteFill}
+      />
+
+      <SafeAreaView
+        style={styles.safe}
+        edges={[
+          "top",
+          "left",
+          "right",
+        ]}
+      >
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.content,
+            {
+              paddingBottom:
+                insets.bottom + 130,
+            },
+          ]}
+          refreshControl={
+            <RefreshControl
+              refreshing={
+                refreshing
+              }
+              onRefresh={() =>
+                void load(true)
+              }
+              tintColor={
+                devicesTheme.colors
+                  .primaryBright
+              }
+            />
+          }
+        >
+          <View style={styles.headerRow}>
+            <ISaveCloudCompactLogo />
+
+            <Pressable
+              style={styles.bell}
+              onPress={() =>
+                onNavigate?.(
+                  "MORE",
+                )
+              }
+            >
+              <Ionicons
+                name="notifications-outline"
+                size={24}
+                color={
+                  devicesTheme.colors
+                    .textPrimary
+                }
+              />
+
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>
+                  3
+                </Text>
+              </View>
+            </Pressable>
+          </View>
+
+          <Text style={styles.heading}>
+            {t('nav.devices')}
+          </Text>
+
+          <Text style={styles.subtitle}>
+            {t('m.dashboardScreen.locateLockRecoverAndProtect')}
+          </Text>
+
+          <View style={styles.summaryRow}>
+            <DeviceSummaryTile
+              icon="phone-portrait"
+              value={String(
+                data.counts.total,
+              )}
+              label={t('web.devices.totalDevices')}
+            />
+
+            <DeviceSummaryTile
+              icon="ellipse"
+              value={String(
+                data.counts.online,
+              )}
+              label={t('web.dashboard.online')}
+              indicatorColor={
+                devicesTheme.colors
+                  .success
+              }
+            />
+
+            <DeviceSummaryTile
+              icon="ellipse"
+              value={String(
+                data.counts.offline,
+              )}
+              label={t('web.dashboard.offline')}
+              indicatorColor={
+                devicesTheme.colors
+                  .textMuted
+              }
+            />
+
+            <DeviceSummaryTile
+              icon="refresh"
+              variant="action"
+              value="Refresh"
+              onPress={() =>
+                void load(true)
+              }
+            />
+          </View>
+
+          {data.devices.length ===
+          0 ? (
+            <View style={styles.emptyState}>
+              <Ionicons
+                name="phone-portrait-outline"
+                size={52}
+                color={
+                  devicesTheme.colors
+                    .primaryBright
+                }
+              />
+
+              <Text style={styles.emptyTitle}>
+                {t('m.myDevicesScreen.noDevicesRegistered')}
+              </Text>
+
+              <Text style={styles.emptyText}>
+                {t('m.myDevicesScreen.registerThisPhoneOrPair')}
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.list}>
+              {data.devices.map(
+                (device) => (
+                  <DeviceCard
+                    key={device.id}
+                    device={device}
+                    onAction={
+                      handleAction
+                    }
+                  />
+                ),
+              )}
+            </View>
+          )}
+
+          <Pressable
+            onPress={() =>
+              onNavigate?.(
+                "REGISTER_DEVICE",
+              )
+            }
+            style={({ pressed }) => [
+              styles.addPanel,
+              pressed &&
+                styles.pressed,
+            ]}
+          >
+            <View style={styles.addIcon}>
+              <Ionicons
+                name="add"
+                size={34}
+                color={
+                  devicesTheme.colors
+                    .primaryBright
+                }
+              />
+            </View>
+
+            <View style={styles.addCopy}>
+              <Text style={styles.addTitle}>
+                {t('web.advanced.addNewDevice')}
+              </Text>
+
+              <Text style={styles.addSubtitle}>
+                {t('m.myDevicesScreen.registerAnotherDeviceToProtect')}
+              </Text>
+            </View>
+          </Pressable>
+        </ScrollView>
+
+        <Pressable
+          onPress={() =>
+            onNavigate?.(
+              "REGISTER_DEVICE",
+            )
+          }
+          style={({ pressed }) => [
+            styles.floatingButton,
+            {
+              bottom:
+                Math.max(
+                  insets.bottom,
+                  8,
+                ) + 92,
+            },
+            pressed &&
+              styles.pressed,
+          ]}
+        >
+          <Ionicons
+            name="add"
+            size={38}
+            color="#FFFFFF"
+          />
+        </Pressable>
+
+        <View
+          style={[
+            styles.bottomDock,
+            {
+              paddingBottom:
+                Math.max(
+                  insets.bottom,
+                  8,
+                ),
+            },
+          ]}
+        >
+          <DevicesBottomNavigation
+            activeTab={
+              activeTab
+            }
+            onChange={
+              changeTab
+            }
+          />
+        </View>
+
+        {loading ? (
+          <View style={styles.loading}>
+            <ActivityIndicator
+              size="large"
+              color={
+                devicesTheme.colors
+                  .primaryBright
+              }
+            />
+          </View>
+        ) : null}
+      </SafeAreaView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+
+  safe: {
+    flex: 1,
+  },
+
+  content: {
+    paddingHorizontal: 18,
+    paddingTop: 8,
+    gap: 18,
+  },
+
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent:
+      "space-between",
+  },
+
+  bell: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor:
+      devicesTheme.colors.border,
+    backgroundColor:
+      devicesTheme.colors.surface,
+  },
+
+  badge: {
+    position: "absolute",
+    right: -2,
+    top: -3,
+    minWidth: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      devicesTheme.colors.danger,
+  },
+
+  badgeText: {
+    color:
+      devicesTheme.colors.textPrimary,
+    fontSize: 11,
+    fontWeight: "900",
+  },
+
+  heading: {
+    marginTop: 14,
+    color:
+      devicesTheme.colors.textPrimary,
+    fontSize: 38,
+    fontWeight: "900",
+    letterSpacing: -1,
+  },
+
+  subtitle: {
+    marginTop: -8,
+    color:
+      devicesTheme.colors.textSecondary,
+    fontSize: 17,
+    lineHeight: 25,
+  },
+
+  summaryRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+
+  list: {
+    gap: 16,
+  },
+
+  emptyState: {
+    minHeight: 270,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius:
+      devicesTheme.radius.large,
+    borderWidth: 1,
+    borderColor:
+      devicesTheme.colors.border,
+    backgroundColor:
+      devicesTheme.colors.surface,
+  },
+
+  emptyTitle: {
+    marginTop: 16,
+    color:
+      devicesTheme.colors.textPrimary,
+    fontSize: 20,
+    fontWeight: "900",
+  },
+
+  emptyText: {
+    maxWidth: 280,
+    marginTop: 8,
+    color:
+      devicesTheme.colors.textSecondary,
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: "center",
+  },
+
+  addPanel: {
+    minHeight: 112,
+    paddingHorizontal: 20,
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius:
+      devicesTheme.radius.large,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor:
+      devicesTheme.colors.primary,
+    backgroundColor:
+      devicesTheme.colors.surface,
+  },
+
+  addIcon: {
+    width: 62,
+    height: 62,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      devicesTheme.colors
+        .primaryMuted,
+  },
+
+  addCopy: {
+    flex: 1,
+    marginLeft: 16,
+  },
+
+  addTitle: {
+    color:
+      devicesTheme.colors.primaryBright,
+    fontSize: 18,
+    fontWeight: "900",
+  },
+
+  addSubtitle: {
+    marginTop: 6,
+    color:
+      devicesTheme.colors.textSecondary,
+    fontSize: 13,
+  },
+
+  floatingButton: {
+    position: "absolute",
+    right: 26,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      devicesTheme.colors.primary,
+    shadowColor:
+      devicesTheme.colors.primary,
+    shadowOpacity: 0.5,
+    shadowRadius: 18,
+    shadowOffset: {
+      width: 0,
+      height: 9,
+    },
+    elevation: 12,
+  },
+
+  pressed: {
+    opacity: 0.76,
+    transform: [
+      {
+        scale: 0.98,
+      },
+    ],
+  },
+
+  bottomDock: {
+    position: "absolute",
+    left: 18,
+    right: 18,
+    bottom: 0,
+  },
+
+  loading: {
+    ...StyleSheet.absoluteFill,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor:
+      "rgba(2, 11, 22, 0.48)",
+  },
+});

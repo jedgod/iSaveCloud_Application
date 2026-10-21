@@ -2,6 +2,7 @@
 
 import React, {useEffect, useMemo, useRef} from 'react';
 import L from 'leaflet';
+import {useI18n} from '@/components/i18n-provider';
 
 type MapDevice = {
   id: string;
@@ -19,6 +20,7 @@ export function DeviceMap({
 }: {
   devices: MapDevice[];
 }): React.JSX.Element {
+  const {t} = useI18n();
   const mapElementRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<L.LayerGroup | null>(null);
@@ -185,7 +187,7 @@ export function DeviceMap({
       {!validDevices.length ? (
         <div className="pointer-events-none absolute inset-0 grid place-items-center bg-slate-950/10">
           <div className="rounded-xl border border-slate-300/70 bg-white/90 px-4 py-3 text-center text-sm font-semibold text-slate-700 shadow-sm">
-            No device locations reported yet
+            {t('web.deviceMap.noDeviceLocationsReportedYet')}
           </div>
         </div>
       ) : null}

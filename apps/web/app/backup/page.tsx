@@ -1,502 +1,312 @@
-﻿'use client';
+'use client';
 
-import React, {useEffect, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
+import Link from 'next/link';
 import {
-  Archive,
-  ArrowRightLeft,
-  Building2,
+  ArchiveRestore,
+  CalendarDays,
+  Check,
   CheckCircle2,
-  DatabaseBackup,
-  Download,
+  CloudUpload,
+  Eye,
+  FileCheck2,
   HardDrive,
-  Loader2,
+  MoreHorizontal,
+  Pause,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
-  Trash2,
-  UploadCloud,
+  Smartphone,
+  X,
   XCircle,
-  Users,
 } from 'lucide-react';
-
 import {AppShell} from '@/components/app-shell';
-import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
-import {Checkbox} from '@/components/ui/checkbox';
+import {Button} from '@/components/ui/button';
 import {useBackups} from '@/features/backups/hooks/useBackups';
-import {getEntitlements} from '@/lib/entitlements';
 import {
-  canUseFeature,
-  getPreferredPlanFromStorage,
-  normalizePlan,
-  type Plan,
-} from '@/lib/feature-gating';
-import {GatedButton} from '@/components/auth/gated-button';
+  backupApi,
+  type BackupEligibleDevice,
+  type BackupPolicySummary,
+  type BackupType,
+  type DeviceBackup,
+} from '@/features/backups/services/backup.api';
+import {getEntitlements} from '@/lib/entitlements';
+import {normalizePlan, type Plan} from '@/lib/feature-gating';
+import {
+  AllRecordsModal,
+  BackendEligibleDevices,
+  BackendLiveJobs,
+  BackendNextSchedule,
+  BackendSnapshotsPanel,
+} from './backend-controls';
+import {useI18n} from '@/components/i18n-provider';
 
-export default function BackupsPage() {
+const panel = 'rounded-2xl border border-[#1d3a5b] bg-[#071a31]/90 shadow-[0_18px_50px_rgba(0,0,0,.18)]';
+const input = 'h-11 w-full rounded-lg border border-[#294866] bg-[#061427] px-3 text-sm text-white outline-none focus:border-blue-500';
+
+export default function BackupDashboardPage() {
+  const {t} = useI18n();
   const {
     backups,
-    stats,
+    usage,
+    readiness,
+    eligibleDevices,
     jobs,
     loading,
+    error,
     refresh,
     createBackup,
     restoreBackup,
-    deleteBackup,
   } = useBackups();
-
-  const [openCreate, setOpenCreate] = useState(false);
   const [plan, setPlan] = useState<Plan>('free');
+  const [createMode, setCreateMode] = useState<BackupType | null>(null);
+  const [notice, setNotice] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [allView, setAllView] = useState<
+    'snapshots' | 'jobs' | 'devices' | 'schedule' | null
+  >(null);
+  const [policies, setPolicies] = useState<BackupPolicySummary[]>([]);
 
   useEffect(() => {
-    let cancelled = false;
-
     getEntitlements()
-      .then(data => {
-        if (cancelled) {
-          return;
-        }
-
-        setPlan(normalizePlan(data.plan?.id));
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setPlan(getPreferredPlanFromStorage());
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
+      .then(result => setPlan(normalizePlan(result.plan?.id)))
+      .catch(() => setPlan('free'));
   }, []);
 
-  const canCreateBackup = canUseFeature(plan, 'backup:basic');
-  const canRestoreBackup = canUseFeature(plan, 'backup:basic');
-  const canTeamBackupAccess = canUseFeature(plan, 'backup:team');
+  const completed = useMemo(
+    () => backups.filter(backup => backup.status === 'COMPLETED'),
+    [backups],
+  );
+  const latestCompleted = completed[0];
+  const storagePercent = usage?.totalBytes
+    ? Math.min(100, Math.round((usage.usedBytes / usage.totalBytes) * 100))
+    : 0;
+  const eligibleCount = eligibleDevices.filter(device => device.eligible).length;
+  const hasCapacity = Boolean(
+    usage && usage.entitlementStatus === 'ACTIVE' && usage.availableBytes > 0 && !usage.overQuota,
+  );
+
+  async function startTransfer(backup?: DeviceBackup) {
+    if (!backup) {
+      setNotice(t('web.backup.createAndVerifyACompleted'));
+      return;
+    }
+    const destinations = await backupApi.eligibleDestinations(backup.id);
+    const choices = destinations.eligible
+      .map(device => `${device.id} — ${device.name}`)
+      .join('\n');
+    if (!choices) {
+      setNotice(t('web.backup.noVerifiedReplacementDeviceIs'));
+      return;
+    }
+    const targetDeviceId = window.prompt(
+      `Eligible destination devices:\n\n${choices}\n\nEnter a destination device ID:`,
+    );
+    if (!targetDeviceId || !destinations.eligible.some(device => device.id === targetDeviceId)) return;
+    const currentPassword = window.prompt(t('web.backup.confirmYourAccountPasswordTo'));
+    if (!currentPassword) return;
+    await restoreBackup({backupId: backup.id, targetDeviceId, currentPassword});
+    setNotice(t('web.advanced.verifiedReplacementRestoreCommandQueued'));
+  }
+
+  async function testRestore(backup?: DeviceBackup) {
+    if (!backup) {
+      setNotice(t('web.backup.noCompletedBackupIsAvailable'));
+      return;
+    }
+    try {
+      const result = await backupApi.testRestore(backup.id);
+      setNotice(result.passed
+        ? t('web.backup.restoreReadinessPassedManifestEncryption')
+        : t('web.backup.restoreReadinessDidNotPass'));
+    } catch (cause) {
+      setNotice(cause instanceof Error ? cause.message : t('web.backup.restoreReadinessTestFailed'));
+    }
+  }
+
+  async function refreshDashboard() {
+    setRefreshing(true);
+    setNotice('');
+    try {
+      await refresh();
+      setNotice(`Backup Center refreshed at ${new Date().toLocaleTimeString()}.`);
+    } catch (cause) {
+      setNotice(cause instanceof Error ? cause.message : 'Refresh failed.');
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function openSchedule() {
+    try {
+      const result = await backupApi.policies();
+      setPolicies(result.policies);
+      setAllView('schedule');
+    } catch (cause) {
+      setNotice(
+        cause instanceof Error
+          ? cause.message
+          : t('web.backup.unableToLoadScheduledBackup'),
+      );
+    }
+  }
 
   return (
     <AppShell
-      backgroundClassName="bg-slate-950 text-white"
-      contentClassName="mx-auto max-w-7xl space-y-6 p-5 md:p-8">
-      <header className="rounded-3xl border border-slate-800 bg-linear-to-r from-cyan-950/70 via-slate-900 to-blue-950/70 p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-black uppercase tracking-[0.22em] text-cyan-200">
-              ISAVECLOUD BACKUP
-            </p>
-            <h1 className="mt-2 text-3xl font-black">Backup Center</h1>
-            <p className="mt-2 max-w-3xl text-sm text-slate-300">
-              Create encrypted device snapshots, preserve recovery evidence, and
-              restore backups to another registered device.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              className="border-slate-700"
-              onClick={() => void refresh()}>
-              <RefreshCw className="mr-2 h-4 w-4" />
-              Refresh
-            </Button>
-
-            <Button
-              onClick={() => setOpenCreate(true)}
-              className="bg-cyan-400 text-slate-950 hover:bg-cyan-300"
-              disabled={!canCreateBackup}
-              title={
-                canCreateBackup
-                  ? 'Backup management enabled'
-                  : 'Upgrade to Basic to create backups'
-              }>
-              <UploadCloud className="mr-2 h-4 w-4" />
-              Create Backup
-            </Button>
-          </div>
-        </div>
-        {!canCreateBackup ? (
-          <p className="mt-4 rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
-            Backup actions are currently disabled for your plan. Upgrade in
-            Billing to enable backup creation and restore controls.
+      backgroundClassName="bg-[#031225] text-white"
+      contentClassName="mx-auto max-w-[1600px] space-y-4 p-5 md:p-6">
+      <header className="flex flex-wrap items-center justify-between gap-4 px-3">
+        <div>
+          <h1 className="text-3xl font-black tracking-tight">{t('web.backup.backupCenter')}</h1>
+          <p className="mt-1 text-sm text-slate-300">
+            {t('web.backup.createEncryptedDeviceBackupsRestore')}
           </p>
-        ) : null}
+        </div>
+        <div className="flex gap-3">
+          <Button variant="outline" className="border-[#294866] bg-[#071a31]" disabled={refreshing} onClick={() => void refreshDashboard()}>
+            <RefreshCw className={`mr-2 h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} /> {refreshing ? t('web.backup.refreshing') : t('web.advanced.refresh')}
+          </Button>
+          <Button className="bg-blue-600 text-white hover:bg-blue-500" disabled={!hasCapacity || eligibleCount === 0} onClick={() => setCreateMode('INCREMENTAL')}>
+            <CloudUpload className="mr-2 h-4 w-4" /> {t('web.advanced.createBackup')}
+          </Button>
+        </div>
       </header>
 
-      <section className="grid grid-cols-1 gap-2 md:grid-cols-3">
-        <GatedButton
-          plan={plan}
-          feature="backup:basic"
-          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900/60 px-3 text-sm font-semibold text-white">
-          <ArrowRightLeft className="h-4 w-4" />
-          Transfer Backup
-        </GatedButton>
-        <GatedButton
-          plan={plan}
-          feature="backup:team"
-          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900/60 px-3 text-sm font-semibold text-white">
-          <Users className="h-4 w-4" />
-          Team Backup Access
-        </GatedButton>
-        <GatedButton
-          plan={plan}
-          feature="backup:agency"
-          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900/60 px-3 text-sm font-semibold text-white">
-          <Building2 className="h-4 w-4" />
-          Agency Backup Policy
-        </GatedButton>
+      {error ? <Message tone="error">{error}</Message> : null}
+      {notice ? <Message tone="info">{notice}</Message> : null}
+
+      <section className={`${panel} grid gap-0 overflow-hidden p-4 lg:grid-cols-5`}>
+        <ReadinessScore score={readiness?.score ?? 0} eligible={eligibleCount} encryption={Boolean(readiness?.encryptionReady)} lastBackup={readiness?.lastSuccessfulBackup} issues={readiness?.blockingIssues.length ?? 0} />
+        <StorageOverview percent={storagePercent} used={usage?.usedBytes ?? 0} available={usage?.availableBytes ?? 0} reserved={usage?.reservedBytes ?? 0} total={usage?.totalBytes ?? 0} />
+        <CurrentPlan plan={plan} total={usage?.totalBytes ?? 0} />
+        <ProtectionStatus encryption={Boolean(readiness?.encryptionReady)} agent={eligibleCount > 0} automatic={Boolean(readiness?.automaticBackupEnabled)} />
+        <BackendNextSchedule value={readiness?.nextScheduledBackup} onOpen={() => void openSchedule()} />
       </section>
 
-      <section className="grid grid-cols-1 gap-3 md:grid-cols-5">
-        <Stat
-          icon={DatabaseBackup}
-          label="Total"
-          value={stats?.total ?? 0}
-          helper="All snapshots"
-        />
-        <Stat
-          icon={CheckCircle2}
-          label="Completed"
-          value={stats?.completed ?? 0}
-          helper="Ready backups"
-          tone="emerald"
-        />
-        <Stat
-          icon={Loader2}
-          label="Running"
-          value={stats?.running ?? 0}
-          helper="In progress"
-          tone="cyan"
-        />
-        <Stat
-          icon={XCircle}
-          label="Failed"
-          value={stats?.failed ?? 0}
-          helper="Need attention"
-          tone="red"
-        />
-        <Stat
-          icon={HardDrive}
-          label="Storage"
-          value={`${stats?.totalGb ?? 0} GB`}
-          helper="Encrypted volume"
-          tone="purple"
-        />
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <ActionCard icon={CloudUpload} title={t('web.advanced.createBackup')} text={t('web.backup.startANewBackupFor')} tone="blue" onClick={() => setCreateMode('INCREMENTAL')} />
+        <ActionCard icon={CloudUpload} title={t('web.backup.transferBackup')} text={t('web.backup.transferToAnotherRegisteredDevice')} tone="blue" onClick={() => void startTransfer(latestCompleted)} />
+        <ActionCard icon={ArchiveRestore} title={t('web.backup.restoreBackup')} text={t('web.backup.restoreDataToADevice')} tone="blue" onClick={() => void startTransfer(latestCompleted)} />
+        <ActionCard icon={ShieldCheck} title={t('web.backup.evidenceVault')} text={t('web.backup.immutableBackupsForRecoveryCases')} tone="violet" onClick={() => setCreateMode('EVIDENCE')} />
+        <ActionCard icon={CheckCircle2} title={t('web.advanced.testRestore2')} text={t('web.backup.verifyBackupIntegrityAndRestore')} tone="violet" onClick={() => void testRestore(latestCompleted)} />
       </section>
 
-      <section className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_360px]">
-        <div className="rounded-3xl border border-slate-800 bg-slate-900/40 p-5">
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-xl font-black">Backup Snapshots</h2>
-              <p className="text-sm text-slate-400">{backups.length} records</p>
-            </div>
-          </div>
-
-          {loading ? (
-            <div className="rounded-2xl border border-slate-800 bg-slate-950 p-8 text-center text-slate-400">
-              Loading backups...
-            </div>
-          ) : backups.length === 0 ? (
-            <EmptyBackups onCreate={() => setOpenCreate(true)} />
-          ) : (
-            <div className="space-y-3">
-              {backups.map(backup => (
-                <BackupRow
-                  key={backup.id}
-                  backup={backup}
-                  canRestore={canRestoreBackup}
-                  canManage={canTeamBackupAccess}
-                  onRestore={() =>
-                    void restoreBackup({
-                      backupId: backup.id,
-                      targetDeviceId: backup.deviceId,
-                    })
-                  }
-                  onDelete={() => void deleteBackup(backup.id)}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-
+      <section className="grid gap-4 xl:grid-cols-[1.75fr_1fr]">
         <div className="space-y-4">
-          <BackupJobsPanel jobs={jobs} />
-
-          <div className="rounded-3xl border border-slate-800 bg-slate-900/40 p-5">
-            <h3 className="mb-3 text-lg font-black">Backup Security</h3>
-
-            <div className="space-y-3">
-              <SecurityItem
-                icon={ShieldCheck}
-                title="AES-256 Encryption"
-                text="Backup payloads are encrypted before storage transit."
-              />
-              <SecurityItem
-                icon={Archive}
-                title="Evidence-Safe Snapshots"
-                text="Recovery evidence snapshots remain immutable and auditable."
-              />
-              <SecurityItem
-                icon={Download}
-                title="Controlled Restore"
-                text="Only completed backups can be restored to enrolled devices."
-              />
-            </div>
-          </div>
+          <BackendSnapshotsPanel backups={backups} loading={loading} onViewAll={() => setAllView('snapshots')} onDetails={backup => { window.location.href = `/backup/advanced?snapshot=${backup.id}`; }} onRestore={backup => void startTransfer(backup)} />
+          <BackendEligibleDevices devices={eligibleDevices} onViewAll={() => setAllView('devices')} />
+        </div>
+        <div className="space-y-4">
+          <BackendLiveJobs jobs={jobs} onViewAll={() => setAllView('jobs')} />
+          <StoragePlan usage={usage} percent={storagePercent} />
+          <PolicySummary readiness={readiness} devices={eligibleDevices} />
         </div>
       </section>
 
-      <CreateBackupModal
-        open={openCreate}
-        canManage={canCreateBackup}
-        onOpenChange={setOpenCreate}
-        onSubmit={async payload => {
-          await createBackup(payload);
-          setOpenCreate(false);
-        }}
-      />
+      <div className="flex justify-center pb-4">
+        <Link href="/backup/advanced" className="text-sm font-semibold text-blue-400 hover:text-blue-300">
+          {t('web.backup.openAdvancedBackupPoliciesSecurity')}
+        </Link>
+      </div>
+
+      {createMode ? (
+        <QuickCreate
+          initialType={createMode}
+          devices={eligibleDevices}
+          availableBytes={usage?.availableBytes ?? 0}
+          close={() => setCreateMode(null)}
+          submit={async payload => {
+            try {
+              await createBackup(payload);
+              setCreateMode(null);
+              setNotice(t('web.backup.encryptedBackupCommandQueuedFor'));
+            } catch (cause) {
+              setNotice(cause instanceof Error ? cause.message : t('web.backup.backupCreationFailed'));
+            }
+          }}
+        />
+      ) : null}
+      {allView ? (
+        <AllRecordsModal
+          view={allView}
+          backups={backups}
+          jobs={jobs}
+          devices={eligibleDevices}
+          policies={policies}
+          close={() => setAllView(null)}
+          restore={backup => void startTransfer(backup)}
+        />
+      ) : null}
     </AppShell>
   );
 }
 
-function Stat({icon: Icon, label, value, helper, tone = 'blue'}: any) {
-  const tones: any = {
-    blue: 'bg-blue-500/20 text-blue-300 border-blue-500/40',
-    emerald: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-    cyan: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40',
-    red: 'bg-red-500/20 text-red-300 border-red-500/40',
-    purple: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
-  };
-
-  return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-4">
-      <div
-        className={`mb-2 inline-flex items-center gap-2 rounded-lg border px-2 py-1 text-xs font-bold ${tones[tone]}`}>
-        <Icon className="h-3.5 w-3.5" />
-        {label}
-      </div>
-      <p className="text-2xl font-black text-white">{value}</p>
-      <p className="text-xs text-slate-400">{helper}</p>
-    </div>
-  );
+function formatBytes(value: number) {
+  const gb = Number(value || 0) / 1024 / 1024 / 1024;
+  return gb < 1 ? `${(gb * 1024).toFixed(1)} MB` : `${gb.toFixed(2)} GB`;
 }
 
-function BackupRow({backup, onRestore, onDelete, canRestore, canManage}: any) {
-  const statusTone =
-    backup.status === 'COMPLETED'
-      ? 'bg-emerald-950 text-emerald-300'
-      : backup.status === 'FAILED'
-      ? 'bg-red-950 text-red-300'
-      : backup.status === 'RUNNING'
-      ? 'bg-cyan-950 text-cyan-300'
-      : 'bg-slate-800 text-slate-300';
-
-  return (
-    <article className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-800 bg-slate-950 p-4 md:grid-cols-[1fr_auto_auto_auto] md:items-center">
-      <div>
-        <h3 className="font-semibold text-white">{backup.backupType} Backup</h3>
-        <p className="text-sm text-slate-400">
-          Device: {backup.device?.name ?? backup.deviceId}
-        </p>
-        <p className="text-xs text-slate-500">
-          {new Date(backup.createdAt).toLocaleString()}
-        </p>
-      </div>
-
-      <Badge className={statusTone}>{backup.status}</Badge>
-
-      <p className="text-sm text-slate-300">
-        {Number(backup.sizeBytes ?? 0) > 0
-          ? `${(Number(backup.sizeBytes) / 1024 / 1024).toFixed(2)} MB`
-          : 'Pending'}
-      </p>
-
-      <div className="flex items-center gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          className="border-slate-700"
-          onClick={onRestore}
-          disabled={!canRestore}
-          title={
-            canRestore
-              ? 'Restore backup'
-              : 'Upgrade to Basic to restore backups'
-          }>
-          Restore
-        </Button>
-
-        <Button
-          size="sm"
-          variant="destructive"
-          onClick={onDelete}
-          disabled={!canManage}
-          title={
-            canManage
-              ? 'Manage backup record'
-              : 'Upgrade to Pro to manage backups'
-          }>
-          <Trash2 className="mr-1 h-4 w-4" />
-          Delete
-        </Button>
-      </div>
-    </article>
-  );
+function Message({tone, children}: {tone: 'error' | 'info'; children: React.ReactNode}) {
+  return <div className={`rounded-xl border px-4 py-3 text-sm ${tone === 'error' ? 'border-red-500/30 bg-red-500/10 text-red-200' : 'border-blue-500/30 bg-blue-500/10 text-blue-100'}`}>{children}</div>;
 }
 
-function EmptyBackups({onCreate}: {onCreate: () => void}) {
-  return (
-    <div className="rounded-2xl border border-dashed border-slate-700 bg-slate-950/80 p-8 text-center">
-      <p className="text-lg font-semibold text-white">No backups yet</p>
-      <p className="mt-2 text-sm text-slate-400">
-        Create your first encrypted device backup snapshot.
-      </p>
-      <Button
-        className="mt-4 bg-cyan-400 text-slate-950 hover:bg-cyan-300"
-        onClick={onCreate}>
-        Create Backup
-      </Button>
-    </div>
-  );
+function SectionTitle({children, action}: {children: React.ReactNode; action?: React.ReactNode}) {
+  return <div className="flex items-center justify-between border-b border-[#1d3a5b] px-4 py-3"><h2 className="font-bold">{children}</h2>{action}</div>;
 }
 
-function BackupJobsPanel({jobs}: {jobs: any[]}) {
-  return (
-    <div className="rounded-3xl border border-slate-800 bg-slate-900/40 p-5">
-      <h3 className="mb-3 text-lg font-black">Recent Backup Jobs</h3>
-
-      <div className="space-y-2">
-        {jobs.length === 0 ? (
-          <p className="text-sm text-slate-400">No recent jobs.</p>
-        ) : (
-          jobs.slice(0, 6).map(job => (
-            <div
-              key={job.id}
-              className="rounded-xl border border-slate-800 bg-slate-950 p-3">
-              <div className="flex items-center justify-between">
-                <p className="text-sm font-semibold">{job.backupType}</p>
-                <Badge className="bg-slate-800 text-slate-300">
-                  {job.status}
-                </Badge>
-              </div>
-
-              <progress
-                className="mt-2 h-2 w-full overflow-hidden rounded [&::-webkit-progress-bar]:bg-slate-800 [&::-webkit-progress-value]:bg-cyan-400"
-                max={100}
-                value={Math.max(0, Math.min(100, Number(job.progress ?? 0)))}
-              />
-
-              <p className="mt-2 text-xs text-slate-400">
-                {job.progress ?? 0}% complete
-              </p>
-            </div>
-          ))
-        )}
-      </div>
-    </div>
-  );
+function ReadinessScore({score, eligible, encryption, lastBackup, issues}: {score: number; eligible: number; encryption: boolean; lastBackup?: string | null; issues: number}) {
+  const {t} = useI18n();
+  return <div className="border-[#1d3a5b] p-3 lg:border-r"><p className="text-sm font-semibold text-blue-200">{t('web.backup.backupReadinessScore')}</p><div className="mt-3 flex items-center gap-4"><div className="grid h-24 w-24 shrink-0 place-items-center rounded-full p-2" style={{background:`conic-gradient(#4ade80 0 ${score}%,#18344e ${score}% 100%)`}}><div className="grid h-full w-full place-items-center rounded-full bg-[#071a31] text-center"><div><p className="text-2xl font-black">{score}%</p><p className="text-xs text-green-400">{score >= 80 ? t('web.backup.good') : score >= 50 ? t('web.backup.fair') : t('web.backup.needsSetup')}</p></div></div></div><div className="space-y-2 text-xs"><StatusLine ok={eligible > 0}>{eligible} {t('web.backup.devicesEligible')}</StatusLine><StatusLine ok={encryption}>{t('web.backup.encryptionActive')}</StatusLine><StatusLine ok={issues === 0}>{issues ? `${issues} blocking issue${issues === 1 ? '' : 's'}` : t('web.backup.noCriticalIssues')}</StatusLine><StatusLine ok={Boolean(lastBackup)}>{t('web.backup.lastBackup')} {lastBackup ? new Date(lastBackup).toLocaleDateString() : t('web.backup.never')}</StatusLine></div></div></div>;
 }
 
-function SecurityItem({icon: Icon, title, text}: any) {
-  return (
-    <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
-      <div className="mb-1 flex items-center gap-2 text-cyan-300">
-        <Icon className="h-4 w-4" />
-        <p className="text-sm font-semibold text-white">{title}</p>
-      </div>
-      <p className="text-xs leading-5 text-slate-400">{text}</p>
-    </div>
-  );
+function StorageOverview({percent, used, available, reserved, total}: any) {
+  const {t} = useI18n();
+  return <div className="border-[#1d3a5b] p-3 lg:border-r"><p className="text-sm font-semibold text-blue-200">{t('web.backup.storageOverview')}</p><div className="mt-4 flex items-center gap-4"><div className="grid h-20 w-20 place-items-center rounded-full p-2" style={{background:`conic-gradient(#3b82f6 0 ${percent}%,#18344e ${percent}% 100%)`}}><div className="grid h-full w-full place-items-center rounded-full bg-[#071a31] text-xl font-black">{percent}%</div></div><div className="min-w-0 flex-1 space-y-2 text-xs"><Legend color="bg-blue-500" label={t('web.backup.used')} value={formatBytes(used)} /><Legend color="bg-cyan-300" label={t('web.advanced.available')} value={formatBytes(available)} /><Legend color="bg-amber-400" label={t('web.advanced.reserved2')} value={formatBytes(reserved)} /><div className="border-t border-[#1d3a5b] pt-2 text-right">{t('web.backup.total')} {formatBytes(total)}</div></div></div></div>;
 }
 
-function CreateBackupModal({
-  open,
-  canManage,
-  onOpenChange,
-  onSubmit,
-}: {
-  open: boolean;
-  canManage: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSubmit: (payload: any) => Promise<void>;
-}) {
-  const [deviceId, setDeviceId] = useState('');
-  const [backupType, setBackupType] = useState('INCREMENTAL');
-  const [encrypted, setEncrypted] = useState(true);
-  const [reason, setReason] = useState('');
-
-  if (!open) {
-    return null;
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-md rounded-3xl border border-slate-800 bg-[#071224] p-5">
-        <div className="mb-4 flex items-start justify-between">
-          <div>
-            <p className="text-xs font-black uppercase tracking-[0.22em] text-cyan-200">
-              BACKUP
-            </p>
-            <h3 className="text-xl font-black text-white">Create Backup</h3>
-          </div>
-
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-            className="border-slate-700">
-            Close
-          </Button>
-        </div>
-
-        <div className="space-y-3">
-          <input
-            value={deviceId}
-            onChange={e => setDeviceId(e.target.value)}
-            placeholder="Device ID"
-            className="h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 outline-none"
-          />
-
-          <select
-            title="Backup type"
-            value={backupType}
-            onChange={e => setBackupType(e.target.value)}
-            className="h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 outline-none">
-            <option value="INCREMENTAL">Incremental Backup</option>
-            <option value="FULL">Full Backup</option>
-            <option value="EVIDENCE">Evidence Backup</option>
-            <option value="RECOVERY">Recovery Backup</option>
-          </select>
-
-          <label className="flex items-center gap-2 text-sm text-slate-300">
-            <Checkbox checked={encrypted} onCheckedChange={setEncrypted} />
-            Encrypt backup snapshot
-          </label>
-
-          <textarea
-            value={reason}
-            onChange={e => setReason(e.target.value)}
-            placeholder="Reason optional"
-            className="min-h-24 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 outline-none"
-          />
-
-          <Button
-            className="w-full bg-cyan-400 text-slate-950 hover:bg-cyan-300"
-            disabled={!canManage || !deviceId.trim()}
-            title={
-              canManage ? 'Queue backup job' : 'Upgrade to Pro to queue backups'
-            }
-            onClick={() =>
-              void onSubmit({
-                deviceId,
-                backupType,
-                encrypted,
-                reason,
-              })
-            }>
-            Queue Backup
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
+function CurrentPlan({plan, total}: {plan: Plan; total: number}) {
+  const {t} = useI18n();
+  return <div className="border-[#1d3a5b] p-3 lg:border-r"><p className="text-sm font-semibold text-blue-200">{t('web.backup.currentPlan')}</p><div className="mt-4 flex gap-3"><div className="grid h-10 w-10 place-items-center rounded-lg bg-green-500/20 text-green-400"><ShieldCheck className="h-6 w-6" /></div><div><p className="font-bold capitalize">{plan} {t('web.advanced.plan')}</p><p className="mt-1 text-xs text-slate-400">{formatBytes(total)} {t('web.backup.storage')}</p><p className="mt-1 text-xs text-slate-500">{t('web.backup.subscriptionActive')}</p></div></div><Link href="/billing" className="mt-4 block w-fit rounded-lg bg-[#18344e] px-4 py-2 text-xs font-semibold hover:bg-[#214764]">{t('web.backup.managePlan')}</Link></div>;
 }
+
+function ProtectionStatus({encryption, agent, automatic}: {encryption: boolean; agent: boolean; automatic: boolean}) {
+  const {t} = useI18n();
+  return <div className="border-[#1d3a5b] p-3 lg:border-r"><p className="text-sm font-semibold text-blue-200">{t('web.backup.protectionStatus')}</p><div className="mt-4 space-y-3 text-xs"><ValueLine label={t('web.backup.aes256GcmEncryption')} active={encryption} /><ValueLine label={t('web.backup.keyManagement')} active={encryption} /><ValueLine label={t('web.backup.backupAgent')} active={agent} /><ValueLine label={t('web.backup.autoBackup')} active={automatic} disabledText={t('web.deviceSecurityStatus.disabled')} /></div></div>;
+}
+
+function NextSchedule({value}: {value?: string | null}) {
+  const {t} = useI18n();
+  const date = value && !value.startsWith('Managed') ? new Date(value) : null;
+  return <div className="p-3"><p className="text-sm font-semibold text-blue-200">{t('web.backendControls.nextScheduledBackup')}</p><div className="mt-4 flex gap-3"><div className="grid h-11 w-11 place-items-center rounded-lg bg-[#18344e]"><CalendarDays className="h-6 w-6" /></div><div><p className="font-bold text-blue-400">{date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString() : value || t('web.backendControls.notScheduled')}</p><p className="mt-1 text-xs text-slate-400">{t('web.backendControls.configuredPerDevicePolicy')}</p></div></div><Link href="/backup/advanced" className="mt-4 block text-xs font-semibold text-blue-400">{t('web.backup.viewSchedule')}</Link></div>;
+}
+
+function StatusLine({ok, children}: {ok: boolean; children: React.ReactNode}) {
+  return <p className="flex items-center gap-2"><span className={`grid h-4 w-4 place-items-center rounded-full ${ok ? 'bg-green-500 text-slate-950' : 'bg-amber-400 text-slate-950'}`}>{ok ? <Check className="h-3 w-3" /> : '!'}</span>{children}</p>;
+}
+function Legend({color,label,value}:any){return <p className="flex items-center"><span className={`mr-2 h-2 w-2 rounded-sm ${color}`} />{label}<span className="ml-auto text-slate-200">{value}</span></p>}
+function ValueLine({label,active,disabledText='Needs setup'}:any){
+  const {t} = useI18n();return <p className="flex justify-between gap-2 text-slate-400"><span>{label}</span><span className={active?'text-green-400':'text-amber-400'}>{active?t('web.backup.active'):disabledText}</span></p>}
+
+function ActionCard({icon: Icon,title,text,tone,onClick}:any){return <button onClick={onClick} className={`${panel} group flex min-h-24 items-center gap-4 p-4 text-left transition hover:-translate-y-0.5 hover:border-blue-500/70`}><span className={`grid h-12 w-12 shrink-0 place-items-center rounded-full ${tone==='violet'?'bg-violet-500/20 text-violet-300 shadow-[0_0_20px_rgba(139,92,246,.25)]':'bg-blue-500/20 text-blue-300 shadow-[0_0_20px_rgba(59,130,246,.25)]'}`}><Icon className="h-6 w-6" /></span><span><b className="text-sm">{title}</b><small className="mt-1 block leading-5 text-slate-400">{text}</small></span></button>}
+
+function SnapshotsPanel({backups,loading,onDetails,onRestore}:any){
+  const {t} = useI18n();return <div className={`${panel} overflow-hidden`}><SectionTitle action={<Link href="/backup/advanced" className="text-xs text-blue-400">{t('web.activity.viewAll')}</Link>}>{t('web.backendControls.recentBackupSnapshots')}</SectionTitle>{loading?<p className="p-8 text-center text-slate-400">{t('web.backendControls.loadingSnapshots')}</p>:backups.length===0?<p className="p-8 text-center text-slate-400">{t('web.backendControls.noBackupSnapshotsYetRegister')}</p>:<div className="overflow-x-auto"><table className="w-full min-w-[800px] text-left text-xs"><thead className="bg-[#091c33] text-slate-300"><tr><th className="p-3">{t('web.backendControls.snapshotName')}</th><th className="p-3">{t('web.backendControls.sourceDevice')}</th><th className="p-3">{t('web.advanced.type')}</th><th className="p-3">{t('web.advanced.status')}</th><th className="p-3">{t('web.backendControls.files')}</th><th className="p-3">{t('web.backendControls.size')}</th><th className="p-3">{t('web.advanced.created')}</th><th className="p-3">{t('web.advanced.actions')}</th></tr></thead><tbody>{backups.slice(0,5).map((backup:DeviceBackup)=><tr key={backup.id} className="border-t border-[#18344e]"><td className="p-3"><p className="font-semibold">{String(backup.metadata?.label||`${backup.backupType} Backup`)}</p><p className="mt-1 max-w-36 truncate text-slate-500">{t('web.backendControls.snapshotId')} {backup.id}</p></td><td className="p-3"><p>{backup.device?.name||t('web.backendControls.registeredDevice')}</p><p className="mt-1 max-w-28 truncate text-slate-500">{backup.deviceId}</p></td><td className="p-3"><BackupBadge type={backup.backupType}/></td><td className="p-3"><StatusBadge status={backup.status}/></td><td className="p-3">{Number(backup.metadata?.fileCount||0).toLocaleString()}</td><td className="p-3">{formatBytes(backup.sizeBytes)}</td><td className="p-3">{new Date(backup.createdAt).toLocaleDateString()}<br/><span className="text-slate-500">{new Date(backup.createdAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span></td><td className="p-3"><div className="flex gap-1"><button aria-label={t('web.backendControls.viewSnapshot')} className="grid h-7 w-7 place-items-center rounded-full bg-[#18344e]" onClick={()=>onDetails(backup)}><Eye className="h-3.5 w-3.5"/></button><button aria-label={t('web.backendControls.restoreSnapshot')} className="grid h-7 w-7 place-items-center rounded-full bg-[#18344e]" onClick={()=>onRestore(backup)}><RotateCcw className="h-3.5 w-3.5"/></button><span className="grid h-7 w-7 place-items-center rounded-full bg-[#18344e]"><MoreHorizontal className="h-3.5 w-3.5"/></span></div></td></tr>)}</tbody></table></div>}</div>}
+
+function BackupBadge({type}:{type:BackupType}){const color=type==='EVIDENCE'?'bg-violet-500/20 text-violet-300':type==='FULL'?'bg-slate-500/20 text-slate-200':'bg-blue-500/20 text-blue-300';return <Badge className={color}>{type}</Badge>}
+function StatusBadge({status}:{status:string}){const color=status==='COMPLETED'?'bg-green-500/20 text-green-300':status==='FAILED'?'bg-red-500/20 text-red-300':'bg-blue-500/20 text-blue-300';return <Badge className={color}>{status}</Badge>}
+
+function EligibleDevices({devices}:{devices:BackupEligibleDevice[]}){
+  const {t} = useI18n();return <div className={`${panel} overflow-hidden`}><SectionTitle action={<Link href="/devices" className="text-xs text-blue-400">{t('web.activity.viewAll')}</Link>}>{t('web.backendControls.eligibleDevicesForTransfer')}</SectionTitle>{devices.length===0?<p className="p-6 text-sm text-slate-400">{t('web.backendControls.noRegisteredDevicesAreAvailable')}</p>:<div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">{devices.slice(0,4).map(device=><div key={device.id} className="rounded-xl border border-[#294866] bg-[#091c33] p-3"><div className="flex items-start gap-3"><span className="grid h-14 w-10 place-items-center rounded-lg bg-[#18344e]"><Smartphone className="h-7 w-7 text-blue-300"/></span><div className="min-w-0"><div className="flex items-center gap-2"><p className="truncate text-xs font-semibold">{device.name}</p><Badge className={device.eligible?'bg-green-500/20 text-green-300':'bg-red-500/20 text-red-300'}>{device.eligible?t('web.advanced.eligible'):t('web.backendControls.notEligible')}</Badge></div><p className="mt-1 truncate text-[10px] text-slate-500">{device.id}</p><p className="mt-1 text-[10px] text-slate-400">{device.model||device.platform}</p></div></div><p className={`mt-3 flex items-center gap-2 text-xs ${device.eligible?'text-green-400':'text-amber-300'}`}>{device.eligible?<CheckCircle2 className="h-4 w-4"/>:<XCircle className="h-4 w-4"/>}{device.eligible?`Available: ${formatBytes(device.availableBytes)}`:`Reason: ${device.exclusions[0]||'Policy restriction'}`}</p></div>)}</div>}<p className="border-t border-[#1d3a5b] px-4 py-3 text-[11px] text-slate-400">{t('web.backup.devicesInLostModeMissing')}</p></div>}
+
+function LiveJobs({jobs}:{jobs:any[]}){
+  const {t} = useI18n();return <div className={`${panel} overflow-hidden`}><SectionTitle action={<Link href="/backup/advanced" className="text-xs text-blue-400">{t('web.activity.viewAll')}</Link>}>{t('web.backendControls.liveBackupJobs')}</SectionTitle><div className="space-y-1 p-3">{jobs.length===0?<p className="p-4 text-sm text-slate-400">{t('web.backendControls.noActiveBackupJobs')}</p>:jobs.slice(0,4).map(job=><div key={job.id} className="flex items-center gap-3 border-b border-[#18344e] py-3 last:border-0"><span className="grid h-8 w-8 place-items-center rounded-lg bg-blue-500/15 text-blue-300"><CloudUpload className="h-4 w-4"/></span><div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{job.backupType} {t('web.backendControls.backup')}</p><div className="mt-1 flex items-center gap-2"><progress className="h-1.5 flex-1 [&::-webkit-progress-bar]:bg-[#18344e] [&::-webkit-progress-value]:bg-blue-500" max={100} value={Number(job.progress||0)}/><span className="text-[10px]">{job.progress||0}%</span></div><p className="mt-1 text-[10px] text-slate-500">{job.status}</p></div><button className="grid h-8 w-8 place-items-center rounded-lg border border-[#294866]" aria-label={t('web.backup.pauseBackup')}><Pause className="h-3.5 w-3.5"/></button></div>)}</div></div>}
+
+function StoragePlan({usage,percent}:any){
+  const {t} = useI18n();return <div className={`${panel} overflow-hidden`}><SectionTitle action={<Link href="/billing" className="text-xs text-blue-400">{t('web.backup.managePlan')}</Link>}>{t('web.backup.storagePlan')}</SectionTitle><div className="p-4"><div className="grid grid-cols-3 divide-x divide-[#1d3a5b] text-xs"><div><p className="text-slate-400">{t('web.backup.storageUsed')}</p><p className="mt-1 text-base font-semibold">{formatBytes(usage?.usedBytes||0)}</p></div><div className="pl-4"><p className="text-slate-400">{t('web.advanced.available')}</p><p className="mt-1 text-base font-semibold">{formatBytes(usage?.availableBytes||0)}</p></div><div className="pl-4"><p className="text-slate-400">{t('web.backup.total')}</p><p className="mt-1 text-base font-semibold">{formatBytes(usage?.totalBytes||0)}</p></div></div><div className="mt-4 flex h-3 overflow-hidden rounded bg-[#18344e]"><span className="bg-blue-500" style={{width:`${percent}%`}}/><span className="bg-green-400/70" style={{width:`${Math.max(0,100-percent)}%`}}/></div><div className="mt-3 flex justify-between text-[11px] text-slate-400"><span>{usage?.overQuota?t('web.backup.storageLimitExceeded'):t('web.backup.storageIsWithinPlanLimits')}</span><Link href="/billing" className="text-blue-400">{t('web.backup.upgradeStorage')}</Link></div></div></div>}
+
+function PolicySummary({readiness,devices}:any){
+  const {t} = useI18n();return <div className={`${panel} overflow-hidden`}><SectionTitle action={<Link href="/backup/advanced" className="text-xs text-blue-400">{t('web.backup.manageAll')}</Link>}>{t('web.backup.backupPolicies')}</SectionTitle><div className="space-y-3 p-4 text-xs"><ValueLine label={t('web.backup.automaticBackup')} active={Boolean(readiness?.automaticBackupEnabled)} disabledText={t('web.deviceSecurityStatus.disabled')}/><ValueLine label={t('web.backup.backupOnWiFiOnly')} active={Boolean(readiness?.automaticBackupEnabled)}/><p className="flex justify-between text-slate-400"><span>{t('web.backup.retentionPeriod')}</span><span className="text-slate-200">{t('web.backup.policyManaged')}</span></p><p className="flex justify-between text-slate-400"><span>{t('web.backup.eligibleDevices')}</span><span className="text-slate-200">{devices.filter((device:BackupEligibleDevice)=>device.eligible).length}</span></p></div></div>}
+
+function QuickCreate({initialType,devices,availableBytes,close,submit}:any){
+  const {t} = useI18n();const eligible=devices.filter((device:BackupEligibleDevice)=>device.eligible);const [deviceId,setDeviceId]=useState(eligible[0]?.id||'');const [backupType,setBackupType]=useState<BackupType>(initialType);const [label,setLabel]=useState('');const [saving,setSaving]=useState(false);async function finish(){setSaving(true);try{await submit({deviceId,backupType,encrypted:true,label:label||`${backupType} Backup`,categories:backupType==='EVIDENCE'?['Recovery evidence','Ownership records']:['Documents','Photos'],retentionDays:backupType==='EVIDENCE'?2555:90,networkPolicy:'WIFI_PREFERRED',reason:'Backup Center dashboard request'})}finally{setSaving(false)}}return <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4"><div className="w-full max-w-lg rounded-2xl border border-[#294866] bg-[#071a31] p-6"><div className="flex items-start justify-between"><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-400">{t('web.backup.encryptedBackup')}</p><h2 className="mt-1 text-2xl font-black">{t('web.advanced.createBackup')}</h2></div><Button variant="outline" className="border-[#294866]" onClick={close}><X className="h-4 w-4"/></Button></div><div className="mt-6 space-y-4"><label className="block text-xs font-semibold text-slate-300">{t('web.advanced.sourceDevice')}<select className={`${input} mt-2`} value={deviceId} onChange={event=>setDeviceId(event.target.value)}><option value="">{t('web.backup.selectEligibleDevice')}</option>{eligible.map((device:BackupEligibleDevice)=><option key={device.id} value={device.id}>{device.name} — {device.model||device.platform}</option>)}</select></label><label className="block text-xs font-semibold text-slate-300">{t('web.backup.backupType')}<select className={`${input} mt-2`} value={backupType} onChange={event=>setBackupType(event.target.value as BackupType)}><option value="FULL">{t('web.backup.fullBackup')}</option><option value="INCREMENTAL">{t('web.backup.incrementalSelectedFiles')}</option><option value="RECOVERY">{t('web.backup.emergencyRecovery')}</option><option value="EVIDENCE">{t('web.backup.evidencePreservation')}</option></select></label><label className="block text-xs font-semibold text-slate-300">{t('web.backup.snapshotName')}<input className={`${input} mt-2`} value={label} onChange={event=>setLabel(event.target.value)} placeholder={`${backupType} Backup`}/></label><div className="rounded-xl border border-green-500/20 bg-green-500/5 p-4 text-xs text-slate-300"><p className="flex items-center gap-2 text-green-300"><FileCheck2 className="h-4 w-4"/>{t('web.backup.aes256GcmClientSide')}</p><p className="mt-2">{t('web.backup.availablePurchasedStorage')} {formatBytes(availableBytes)}</p></div><Button className="w-full bg-blue-600 hover:bg-blue-500" disabled={!deviceId||saving} onClick={()=>void finish()}>{saving?t('web.backup.queuingEncryptedBackup'):t('web.advanced.createEncryptedBackup')}</Button></div></div></div>}

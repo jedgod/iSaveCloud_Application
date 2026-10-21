@@ -1,8 +1,11 @@
+'use client';
+
 import {Activity, RefreshCcw} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
 import {Card, CardContent} from '@/components/ui/card';
 import {EmptyState, InfoBox} from './shared-helpers';
+import {useI18n} from '@/components/i18n-provider';
 
 type AuditItem = {
   id: string;
@@ -20,6 +23,7 @@ export function AuditDashboard({
   audit: AuditItem[];
   onRefresh: () => void;
 }) {
+  const {t} = useI18n();
   const successful = audit.filter(a => a.result === 'SUCCESS').length;
   const failed = audit.filter(a => a.result === 'FAILED').length;
 
@@ -30,9 +34,9 @@ export function AuditDashboard({
           <div className="flex items-center gap-3">
             <Activity className="h-5 w-5 text-cyan-300" />
             <div>
-              <p className="text-lg font-bold text-white">Audit Dashboard</p>
+              <p className="text-lg font-bold text-white">{t('web.caseOverview.auditDashboard')}</p>
               <p className="text-sm text-slate-100">
-                Case activity, remote commands, and chain-of-custody entries.
+                {t('web.auditDashboard.caseActivityRemoteCommandsAnd')}
               </p>
             </div>
           </div>
@@ -41,19 +45,19 @@ export function AuditDashboard({
             className="border-slate-700 bg-slate-950 text-slate-100 hover:bg-slate-900"
             onClick={onRefresh}>
             <RefreshCcw className="mr-2 h-4 w-4" />
-            Refresh Audit
+            {t('web.auditDashboard.refreshAudit')}
           </Button>
         </div>
 
         <div className="grid gap-3 md:grid-cols-4">
-          <InfoBox label="Total Logs" value={audit.length} />
-          <InfoBox label="Successful" value={successful} />
-          <InfoBox label="Failed" value={failed} />
-          <InfoBox label="Compliance" value="Ready" />
+          <InfoBox label={t('web.auditDashboard.totalLogs')} value={audit.length} />
+          <InfoBox label={t('web.auditDashboard.successful')} value={successful} />
+          <InfoBox label={t('web.advanced.failed')} value={failed} />
+          <InfoBox label={t('web.auditDashboard.compliance')} value="Ready" />
         </div>
 
         {audit.length === 0 ? (
-          <EmptyState text="No audit events yet for this case." />
+          <EmptyState text={t('web.auditDashboard.noAuditEventsYetFor')} />
         ) : (
           <div className="space-y-3">
             {audit.map(log => (
@@ -66,7 +70,7 @@ export function AuditDashboard({
                       {log.action}
                     </p>
                     <p className="text-xs text-slate-100">
-                      Actor: {log.actorRole ?? 'System'} · IP:{' '}
+                      {t('web.auditDashboard.actor')} {log.actorRole ?? 'System'} {t('web.auditDashboard.ip')}{' '}
                       {log.ipAddress ?? 'Unknown'}
                     </p>
                   </div>

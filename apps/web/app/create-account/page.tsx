@@ -3,6 +3,7 @@
 
 import React, {useState} from 'react';
 import {useRouter} from 'next/navigation';
+import {useI18n} from '@/components/i18n-provider';
 
 type FormState = {
   fullName: string;
@@ -105,6 +106,7 @@ const panelClassName =
   'rounded-none border border-white/10 bg-slate-900/95 text-white shadow-2xl';
 
 export default function CreateAccountPage(): React.JSX.Element {
+  const {t, tx} = useI18n();
   const router = useRouter();
   const [step, setStep] = useState(0);
   const [form, setForm] = useState<FormState>(initialForm);
@@ -137,13 +139,13 @@ export default function CreateAccountPage(): React.JSX.Element {
 
     if (form.fullName.trim().length < 2) {
       setStep(0);
-      setMessage('Enter your full name to continue.');
+      setMessage(t('web.createAccount.enterYourFullNameTo'));
       return;
     }
 
     if (form.email.trim().length < 4 || !form.email.includes('@')) {
       setStep(0);
-      setMessage('Enter a valid email address.');
+      setMessage(t('web.createAccount.enterAValidEmailAddress'));
       return;
     }
 
@@ -155,14 +157,14 @@ export default function CreateAccountPage(): React.JSX.Element {
 
     if (form.pin.length < 4 || form.pin !== form.confirmPin) {
       setStep(2);
-      setMessage('Use a 4-6 digit PIN and confirm it correctly.');
+      setMessage(t('web.createAccount.useA46Digit'));
       return;
     }
 
     if (!form.terms || !form.privacy || !form.ageConfirm) {
       setStep(5);
       setMessage(
-        'Accept the required consent items before creating your account.',
+        t('web.createAccount.acceptTheRequiredConsentItems'),
       );
       return;
     }
@@ -183,7 +185,7 @@ export default function CreateAccountPage(): React.JSX.Element {
         throw new Error(
           data.error ||
             data.message ||
-            'Unable to create your account right now.',
+            t('web.createAccount.unableToCreateYourAccount'),
         );
       }
       setVerificationUrl(data.verificationUrl || '');
@@ -192,7 +194,7 @@ export default function CreateAccountPage(): React.JSX.Element {
       const errorMessage =
         error instanceof Error
           ? error.message
-          : 'Unable to create your account right now.';
+          : t('web.createAccount.unableToCreateYourAccount');
       setMessage(errorMessage);
     } finally {
       setLoading(false);
@@ -208,16 +210,15 @@ export default function CreateAccountPage(): React.JSX.Element {
               <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-none bg-emerald-500/15">
                 <CheckCircleIcon className="h-9 w-9 text-emerald-400" />
               </div>
-              <h1 className="text-2xl font-black">Account Created</h1>
+              <h1 className="text-2xl font-black">{t('web.createAccount.accountCreated')}</h1>
               <p className="mt-3 text-sm text-slate-400">
-                Your account starts on the Free plan. Verify your email, then
-                sign in to open the dashboard.
+                {t('web.createAccount.yourAccountStartsOnThe')}
               </p>
               {verificationUrl ? (
                 <a
                   href={verificationUrl}
                   className="mt-4 inline-block text-sm font-bold text-emerald-300 underline">
-                  Open verification link
+                  {t('web.createAccount.openVerificationLink')}
                 </a>
               ) : null}
             </div>
@@ -226,7 +227,7 @@ export default function CreateAccountPage(): React.JSX.Element {
               type="button"
               onClick={() => router.push('/login')}
               className="mt-8 w-full rounded-none bg-emerald-500 px-4 py-3 text-xs font-bold text-slate-950 transition hover:bg-emerald-400">
-              Continue to Login
+              {t('web.createAccount.continueToLogin')}
             </button>
           </section>
         </div>
@@ -240,37 +241,35 @@ export default function CreateAccountPage(): React.JSX.Element {
         <aside className="hidden lg:block">
           <section className="sticky top-8 rounded-none border border-white/10 bg-white/10 p-8 text-white backdrop-blur-xl">
             <div className="inline-flex rounded-none bg-emerald-500/20 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-emerald-200">
-              iSave Cloud
+              {t('web.createAccount.isaveCloud')}
             </div>
             <h1 className="mt-4 text-3xl font-black leading-tight">
-              Secure your phone before it is lost
+              {t('web.createAccount.secureYourPhoneBeforeIt')}
             </h1>
             <p className="mt-4 text-sm text-slate-300">
-              Register your device identity, enable theft alerts, prepare
-              recovery contacts, and protect your phone with cloud-backed
-              security controls.
+              {t('web.createAccount.registerYourDeviceIdentityEnable')}
             </p>
 
             <div className="mt-8 space-y-4">
               <Feature
                 icon={<SmartphoneIcon className="h-5 w-5" />}
-                title="Device Vault"
-                text="Store IMEI, MEID, ESN, serial number, model, and owner data."
+                title={t('web.createAccount.deviceVault')}
+                text={t('web.createAccount.storeImeiMeidEsnSerial')}
               />
               <Feature
                 icon={<MapPinIcon className="h-5 w-5" />}
-                title="Lost Mode Ready"
-                text="Prepare real-time location, SIM-change reporting, and recovery alerts."
+                title={t('web.createAccount.lostModeReady')}
+                text={t('web.createAccount.prepareRealTimeLocationSim')}
               />
               <Feature
                 icon={<ShieldCheckIcon className="h-5 w-5" />}
-                title="Remote Security"
-                text="Support Android lock workflows and iOS managed-device recovery paths."
+                title={t('web.createAccount.remoteSecurity')}
+                text={t('web.createAccount.supportAndroidLockWorkflowsAnd')}
               />
               <Feature
                 icon={<LockKeyholeIcon className="h-5 w-5" />}
-                title="Privacy First"
-                text="Use encryption, 2FA, consent controls, and delayed KYC."
+                title={t('web.createAccount.privacyFirst')}
+                text={t('web.createAccount.useEncryption2faConsentControls')}
               />
             </div>
           </section>
@@ -281,7 +280,7 @@ export default function CreateAccountPage(): React.JSX.Element {
             <div className="mb-4">
               <div className="mb-2 flex justify-between text-xs text-slate-400">
                 <span>
-                  Step {step + 1} of {steps.length}
+                  {t('web.createAccount.step')} {step + 1} of {steps.length}
                 </span>
                 <span>{steps[step]}</span>
               </div>
@@ -300,25 +299,24 @@ export default function CreateAccountPage(): React.JSX.Element {
 
             <h2 className="text-xl font-black">{steps[step]}</h2>
             <p className="mt-2 text-sm text-slate-400">
-              Collect only what is needed now. Sensitive ownership or KYC
-              verification happens later when recovery actions require it.
+              {t('web.createAccount.collectOnlyWhatIsNeeded')}
             </p>
 
             <div className="mt-6 space-y-6">
               {step === 0 ? (
                 <div className="grid gap-4 md:grid-cols-2">
-                  <Field label="Full legal name">
+                  <Field label={t('web.createAccount.fullLegalName')}>
                     <input
                       type="text"
                       value={form.fullName}
                       onChange={event => update('fullName', event.target.value)}
-                      placeholder="Full name"
+                      placeholder={t('web.createAccount.fullName')}
                       className={inputClassName}
                       autoComplete="name"
                     />
                   </Field>
 
-                  <Field label="Email address">
+                  <Field label={t('web.createAccount.emailAddress')}>
                     <input
                       type="email"
                       value={form.email}
@@ -329,7 +327,7 @@ export default function CreateAccountPage(): React.JSX.Element {
                     />
                   </Field>
 
-                  <Field label="Phone number">
+                  <Field label={t('web.createAccount.phoneNumber')}>
                     <input
                       type="tel"
                       value={form.phone}
@@ -340,42 +338,42 @@ export default function CreateAccountPage(): React.JSX.Element {
                     />
                   </Field>
 
-                  <Field label="Country / region">
+                  <Field label={t('web.createAccount.countryRegion')}>
                     <select
                       value={form.country}
                       onChange={event => update('country', event.target.value)}
                       className={inputClassName}
-                      aria-label="Country or region"
-                      title="Country or region">
+                      aria-label={t('web.createAccount.countryOrRegion')}
+                      title={t('web.createAccount.countryOrRegion')}>
                       {countries.map(option => (
                         <option
                           key={option.value || 'placeholder'}
                           value={option.value}
                           className="bg-slate-950 text-white">
-                          {option.label}
+                          {tx(option.label)}
                         </option>
                       ))}
                     </select>
                   </Field>
 
-                  <Field label="Password">
+                  <Field label={t('login.password')}>
                     <SecureInput
                       value={form.password}
                       onChange={value => update('password', value)}
                       visible={showPassword}
                       setVisible={setShowPassword}
-                      placeholder="Create password"
+                      placeholder={t('web.createAccount.createPassword')}
                     />
                   </Field>
 
-                  <Field label="Confirm password">
+                  <Field label={t('web.createAccount.confirmPassword')}>
                     <input
                       type={showPassword ? 'text' : 'password'}
                       value={form.confirmPassword}
                       onChange={event =>
                         update('confirmPassword', event.target.value)
                       }
-                      placeholder="Confirm password"
+                      placeholder={t('web.createAccount.confirmPassword')}
                       className={inputClassName}
                       autoComplete="new-password"
                     />
@@ -387,16 +385,16 @@ export default function CreateAccountPage(): React.JSX.Element {
                 <div className="space-y-5">
                   <Info
                     icon={<MailIcon className="h-5 w-5" />}
-                    title="Verify email"
+                    title={t('web.createAccount.verifyEmail')}
                     text={`OTP will be sent to ${form.email || 'your email'}.`}
                   />
 
-                  <Field label="Email OTP">
+                  <Field label={t('web.createAccount.emailOtp')}>
                     <input
                       type="text"
                       value={form.emailOtp}
                       onChange={event => update('emailOtp', event.target.value)}
-                      placeholder="6-digit code"
+                      placeholder={t('web.createAccount.6DigitCode')}
                       className={inputClassName}
                       maxLength={6}
                       inputMode="numeric"
@@ -407,16 +405,16 @@ export default function CreateAccountPage(): React.JSX.Element {
 
                   <Info
                     icon={<PhoneIcon className="h-5 w-5" />}
-                    title="Verify phone"
+                    title={t('web.createAccount.verifyPhone')}
                     text={`OTP will be sent to ${form.phone || 'your phone'}.`}
                   />
 
-                  <Field label="Phone OTP">
+                  <Field label={t('web.createAccount.phoneOtp')}>
                     <input
                       type="text"
                       value={form.phoneOtp}
                       onChange={event => update('phoneOtp', event.target.value)}
-                      placeholder="6-digit code"
+                      placeholder={t('web.createAccount.6DigitCode')}
                       className={inputClassName}
                       maxLength={6}
                       inputMode="numeric"
@@ -427,7 +425,7 @@ export default function CreateAccountPage(): React.JSX.Element {
 
               {step === 2 ? (
                 <div className="grid gap-4 md:grid-cols-2">
-                  <Field label="Create security PIN">
+                  <Field label={t('web.createAccount.createSecurityPin')}>
                     <PinInput
                       value={form.pin}
                       onChange={value => update('pin', value)}
@@ -436,7 +434,7 @@ export default function CreateAccountPage(): React.JSX.Element {
                     />
                   </Field>
 
-                  <Field label="Confirm PIN">
+                  <Field label={t('web.createAccount.confirmPin')}>
                     <input
                       type={showPin ? 'text' : 'password'}
                       inputMode="numeric"
@@ -448,28 +446,28 @@ export default function CreateAccountPage(): React.JSX.Element {
                           event.target.value.replace(/\D/g, ''),
                         )
                       }
-                      placeholder="Confirm PIN"
+                      placeholder={t('web.createAccount.confirmPin')}
                       className={inputClassName}
                     />
                   </Field>
 
                   <ToggleRow
-                    title="Enable biometric unlock"
-                    description="Use Face ID, Touch ID, or supported device biometrics."
+                    title={t('web.createAccount.enableBiometricUnlock')}
+                    description={t('web.createAccount.useFaceIdTouchId')}
                     checked={form.biometricEnabled}
                     onChange={value => update('biometricEnabled', value)}
                   />
 
                   <ToggleRow
-                    title="Enable 2FA"
-                    description="Protect account login and remote security actions."
+                    title={t('web.createAccount.enable2fa')}
+                    description={t('web.createAccount.protectAccountLoginAndRemote')}
                     checked={form.twoFactorEnabled}
                     onChange={value => update('twoFactorEnabled', value)}
                   />
 
                   <ToggleRow
-                    title="Trust this device"
-                    description="Mark this current phone or browser as trusted after verification."
+                    title={t('web.createAccount.trustThisDevice')}
+                    description={t('web.createAccount.markThisCurrentPhoneOr')}
                     checked={form.trustedDevice}
                     onChange={value => update('trustedDevice', value)}
                   />
@@ -478,27 +476,27 @@ export default function CreateAccountPage(): React.JSX.Element {
 
               {step === 3 ? (
                 <div className="grid gap-4 md:grid-cols-2">
-                  <Field label="Device nickname">
+                  <Field label={t('web.createAccount.deviceNickname')}>
                     <input
                       type="text"
                       value={form.deviceName}
                       onChange={event =>
                         update('deviceName', event.target.value)
                       }
-                      placeholder="Jerry's iPhone / Samsung S24"
+                      placeholder={t('web.createAccount.jerrySIphoneSamsungS24')}
                       className={inputClassName}
                     />
                   </Field>
 
-                  <Field label="Device type">
+                  <Field label={t('web.createAccount.deviceType')}>
                     <select
                       value={form.deviceType}
                       onChange={event =>
                         update('deviceType', event.target.value)
                       }
                       className={inputClassName}
-                      aria-label="Device type"
-                      title="Device type">
+                      aria-label={t('web.createAccount.deviceType')}
+                      title={t('web.createAccount.deviceType')}>
                       {deviceTypes.map(option => (
                         <option
                           key={option}
@@ -510,89 +508,87 @@ export default function CreateAccountPage(): React.JSX.Element {
                     </select>
                   </Field>
 
-                  <Field label="Platform">
+                  <Field label={t('web.createAccount.platform')}>
                     <select
                       value={form.platform}
                       onChange={event => update('platform', event.target.value)}
                       className={inputClassName}
-                      aria-label="Platform"
-                      title="Platform">
+                      aria-label={t('web.createAccount.platform')}
+                      title={t('web.createAccount.platform')}>
                       {platforms.map(option => (
                         <option
                           key={option.value || 'placeholder'}
                           value={option.value}
                           className="bg-slate-950 text-white">
-                          {option.label}
+                          {tx(option.label)}
                         </option>
                       ))}
                     </select>
                   </Field>
 
-                  <Field label="Serial number">
+                  <Field label={t('web.createAccount.serialNumber')}>
                     <input
                       type="text"
                       value={form.serialNumber}
                       onChange={event =>
                         update('serialNumber', event.target.value)
                       }
-                      placeholder="Device serial number"
+                      placeholder={t('web.createAccount.deviceSerialNumber')}
                       className={inputClassName}
                     />
                   </Field>
 
-                  <Field label="IMEI">
+                  <Field label={t('web.createAccount.imei')}>
                     <input
                       type="text"
                       value={form.imei}
                       onChange={event => update('imei', event.target.value)}
-                      placeholder="Optional at signup"
+                      placeholder={t('web.createAccount.optionalAtSignup')}
                       className={inputClassName}
                     />
                   </Field>
 
-                  <Field label="MEID">
+                  <Field label={t('web.createAccount.meid')}>
                     <input
                       type="text"
                       value={form.meid}
                       onChange={event => update('meid', event.target.value)}
-                      placeholder="Optional"
+                      placeholder={t('web.createAccount.optional')}
                       className={inputClassName}
                     />
                   </Field>
 
-                  <Field label="ESN">
+                  <Field label={t('web.createAccount.esn')}>
                     <input
                       type="text"
                       value={form.esn}
                       onChange={event => update('esn', event.target.value)}
-                      placeholder="Optional"
+                      placeholder={t('web.createAccount.optional')}
                       className={inputClassName}
                     />
                   </Field>
 
                   <div className="rounded-none border border-emerald-500/20 bg-emerald-500/10 p-4 text-xs text-emerald-100 md:col-span-2">
-                    Ownership documents, purchase receipt, carrier proof, or ID
-                    verification should be requested later when the user enables
-                    advanced lost-device recovery.
+                    {t('web.createAccount.ownershipDocumentsPurchaseReceiptCarrier')}
                   </div>
                 </div>
               ) : null}
 
               {step === 4 ? (
                 <div className="grid gap-4 md:grid-cols-2">
-                  <Field label="Emergency contact name">
+                  <Field label={t('web.createAccount.emergencyContactName')}>
                     <input
                       type="text"
                       value={form.emergencyName}
                       onChange={event =>
                         update('emergencyName', event.target.value)
                       }
-                      placeholder="Trusted contact"
+                      placeholder={t('web.createAccount.trustedContact')}
                       className={inputClassName}
                     />
                   </Field>
 
-                  <Field label="Emergency contact phone">
+                  <Field label={t('web.createAccount.emergencyContactPhone')}>
                     <input
                       type="tel"
                       value={form.emergencyPhone}
@@ -604,7 +600,7 @@ export default function CreateAccountPage(): React.JSX.Element {
                     />
                   </Field>
 
-                  <Field label="Emergency contact email">
+                  <Field label={t('web.createAccount.emergencyContactEmail')}>
                     <input
                       type="email"
                       value={form.emergencyEmail}
@@ -617,9 +613,7 @@ export default function CreateAccountPage(): React.JSX.Element {
                   </Field>
 
                   <div className="rounded-none border border-blue-500/20 bg-blue-500/10 p-4 text-xs text-blue-100 md:col-span-2">
-                    Emergency contacts can receive recovery alerts, lost-mode
-                    instructions, and device-location assistance when enabled by
-                    the user.
+                    {t('web.createAccount.emergencyContactsCanReceiveRecovery')}
                   </div>
                 </div>
               ) : null}
@@ -629,44 +623,44 @@ export default function CreateAccountPage(): React.JSX.Element {
                   <Consent
                     checked={form.locationConsent}
                     onChange={value => update('locationConsent', value)}
-                    text="I allow iSave Cloud to use location services for lost-device tracking."
+                    text={t('web.createAccount.iAllowIsaveCloudTo')}
                   />
                   <Consent
                     checked={form.theftAlertConsent}
                     onChange={value => update('theftAlertConsent', value)}
-                    text="I allow theft alerts, SIM-change alerts, login alerts, and recovery notifications."
+                    text={t('web.createAccount.iAllowTheftAlertsSim')}
                   />
                   <Consent
                     checked={form.remoteLockConsent}
                     onChange={value => update('remoteLockConsent', value)}
-                    text="I understand remote lock or wipe features depend on platform permissions, Android Device Admin, iOS MDM or APNs, and device enrollment."
+                    text={t('web.createAccount.iUnderstandRemoteLockOr')}
                   />
                   <Consent
                     checked={form.backupConsent}
                     onChange={value => update('backupConsent', value)}
-                    text="I allow secure contact backup and recovery-copy features when enabled."
+                    text={t('web.createAccount.iAllowSecureContactBackup')}
                   />
                   <Consent
                     checked={form.terms}
                     onChange={value => update('terms', value)}
-                    text="I agree to the Terms of Service."
+                    text={t('web.createAccount.iAgreeToTheTerms')}
                   />
                   <Consent
                     checked={form.privacy}
                     onChange={value => update('privacy', value)}
-                    text="I agree to the Privacy Policy."
+                    text={t('web.createAccount.iAgreeToThePrivacy')}
                   />
                   <Consent
                     checked={form.ageConfirm}
                     onChange={value => update('ageConfirm', value)}
-                    text="I confirm that I am 18 years or older."
+                    text={t('web.createAccount.iConfirmThatIAm')}
                   />
                 </div>
               ) : null}
 
               {message ? (
                 <p className="rounded-none border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
-                  {message}
+                  {tx(message)}
                 </p>
               ) : null}
             </div>
@@ -678,7 +672,7 @@ export default function CreateAccountPage(): React.JSX.Element {
                   onClick={() => router.push('/login')}
                   disabled={loading}
                   className="inline-flex items-center rounded-none border border-blue-500/60 bg-blue-500/10 px-4 py-3 text-xs font-bold text-blue-100 transition hover:bg-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50">
-                  Sign In
+                  {t('login.signIn')}
                 </button>
 
                 <button
@@ -687,7 +681,7 @@ export default function CreateAccountPage(): React.JSX.Element {
                   disabled={step === 0 || loading}
                   className="inline-flex items-center rounded-none border border-slate-700 bg-transparent px-4 py-3 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">
                   <ArrowLeftIcon className="mr-2 h-4 w-4" />
-                  Back
+                  {t('web.advanced.back')}
                 </button>
               </div>
 
@@ -697,7 +691,7 @@ export default function CreateAccountPage(): React.JSX.Element {
                   onClick={next}
                   disabled={loading}
                   className="inline-flex items-center rounded-none bg-emerald-600 px-4 py-3 text-xs font-bold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50">
-                  Continue
+                  {t('web.advanced.continue')}
                   <ArrowRightIcon className="ml-2 h-4 w-4" />
                 </button>
               ) : (
@@ -708,7 +702,7 @@ export default function CreateAccountPage(): React.JSX.Element {
                   }}
                   disabled={loading}
                   className="inline-flex items-center rounded-none bg-emerald-500 px-4 py-3 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50">
-                  {loading ? 'Creating...' : 'Create Account'}
+                  {loading ? t('web.createAccount.creating') : t('login.createAccount')}
                   <CheckCircleIcon className="ml-2 h-4 w-4" />
                 </button>
               )}
@@ -727,9 +721,10 @@ function Field({
   label: string;
   children: React.ReactNode;
 }): React.JSX.Element {
+  const {tx} = useI18n();
   return (
     <div className="space-y-2">
-      <label className="text-xs font-semibold text-slate-200">{label}</label>
+      <label className="text-xs font-semibold text-slate-200">{tx(label)}</label>
       {children}
     </div>
   );
@@ -744,12 +739,13 @@ function Feature({
   title: string;
   text: string;
 }): React.JSX.Element {
+  const {tx} = useI18n();
   return (
     <div className="flex gap-4 rounded-none border border-white/10 bg-white/5 p-4">
       <div className="text-emerald-300">{icon}</div>
       <div>
-        <h3 className="text-sm font-semibold">{title}</h3>
-        <p className="text-xs text-slate-300">{text}</p>
+        <h3 className="text-sm font-semibold">{tx(title)}</h3>
+        <p className="text-xs text-slate-300">{tx(text)}</p>
       </div>
     </div>
   );
@@ -764,12 +760,13 @@ function Info({
   title: string;
   text: string;
 }): React.JSX.Element {
+  const {tx} = useI18n();
   return (
     <div className="flex items-center gap-4 rounded-none border border-slate-800 bg-slate-950 p-4">
       <div className="text-emerald-400">{icon}</div>
       <div>
-        <p className="text-sm font-medium">{title}</p>
-        <p className="text-xs text-slate-400">{text}</p>
+        <p className="text-sm font-medium">{tx(title)}</p>
+        <p className="text-xs text-slate-400">{tx(text)}</p>
       </div>
     </div>
   );
@@ -788,20 +785,21 @@ function SecureInput({
   setVisible: (value: boolean) => void;
   placeholder: string;
 }): React.JSX.Element {
+  const {t, tx} = useI18n();
   return (
     <div className="relative">
       <input
         type={visible ? 'text' : 'password'}
         value={value}
         onChange={event => onChange(event.target.value)}
-        placeholder={placeholder}
+        placeholder={tx(placeholder)}
         className={`${inputClassName} pr-11`}
       />
       <button
         type="button"
         onClick={() => setVisible(!visible)}
         className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition hover:text-white"
-        aria-label={visible ? 'Hide password' : 'Show password'}>
+        aria-label={visible ? t('login.hidePassword') : t('login.showPassword')}>
         {visible ? (
           <EyeOffIcon className="h-5 w-5" />
         ) : (
@@ -823,6 +821,7 @@ function PinInput({
   visible: boolean;
   setVisible: (value: boolean) => void;
 }): React.JSX.Element {
+  const {t} = useI18n();
   return (
     <div className="relative">
       <input
@@ -831,14 +830,14 @@ function PinInput({
         maxLength={6}
         value={value}
         onChange={event => onChange(event.target.value.replace(/\D/g, ''))}
-        placeholder="4-6 digit PIN"
+        placeholder={t('web.createAccount.46DigitPin')}
         className={`${inputClassName} pr-11`}
       />
       <button
         type="button"
         onClick={() => setVisible(!visible)}
         className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition hover:text-white"
-        aria-label={visible ? 'Hide PIN' : 'Show PIN'}>
+        aria-label={visible ? t('web.createAccount.hidePin') : t('web.createAccount.showPin')}>
         <LockKeyholeIcon className="h-5 w-5" />
       </button>
     </div>
@@ -856,12 +855,13 @@ function ToggleRow({
   checked: boolean;
   onChange: (value: boolean) => void;
 }): React.JSX.Element {
+  const {tx} = useI18n();
   return (
     <div className="rounded-none border border-slate-800 bg-slate-950 p-4 md:col-span-2">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <p className="text-sm font-medium">{title}</p>
-          <p className="text-xs text-slate-400">{description}</p>
+          <p className="text-sm font-medium">{tx(title)}</p>
+          <p className="text-xs text-slate-400">{tx(description)}</p>
         </div>
         <button
           type="button"
@@ -869,8 +869,8 @@ function ToggleRow({
           className={`relative inline-flex h-7 w-12 items-center rounded-none transition ${
             checked ? 'bg-emerald-500' : 'bg-slate-700'
           }`}
-          aria-label={title}
-          title={title}>
+          aria-label={tx(title)}
+          title={tx(title)}>
           <span
             className={`inline-block h-5 w-5 rounded-none bg-white transition ${
               checked ? 'translate-x-6' : 'translate-x-1'
@@ -891,6 +891,7 @@ function Consent({
   onChange: (value: boolean) => void;
   text: string;
 }): React.JSX.Element {
+  const {tx} = useI18n();
   return (
     <label className="flex cursor-pointer items-start gap-3 rounded-none border border-slate-800 bg-slate-950 p-4">
       <input
@@ -899,7 +900,7 @@ function Consent({
         onChange={event => onChange(event.target.checked)}
         className="mt-1 h-4 w-4 rounded-none border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500"
       />
-      <span className="text-xs text-slate-200">{text}</span>
+      <span className="text-xs text-slate-200">{tx(text)}</span>
     </label>
   );
 }
