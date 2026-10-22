@@ -20,8 +20,10 @@ export default function Terms() {
           Provide accurate account and ownership information, protect your
           credentials, and use available MFA controls. Do not share recovery
           links or codes. Tell the service operator if you suspect unauthorized
-          access. You must be 18 years of age or older to create an
-          account or use the service.
+          access. Minors require verified consent from a parent or legal
+          guardian before account activation. The guardian must review these
+          terms and the Privacy Policy. Minor enrollment is not available until
+          the verified guardian-consent process is operational and reviewed.
         </p>
       </section>
       <section>

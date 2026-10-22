@@ -1,0 +1,86 @@
+/* Layered on top of the shared admin shell. */
+@media (min-width: 961px) {
+  div.shell {
+    grid-template-columns: 230px minmax(0, 1fr);
+  }
+}
+.logo {
+  height: 72px;
+  line-height: 1.15;
+}
+.logo span {
+  display: block;
+}
+.logo small {
+  display: block;
+  font-size: 15px;
+  font-weight: 500;
+  color: #c5d0e2;
+}
+.navItem {
+  height: auto;
+  min-height: 42px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  line-height: 1.25;
+}
+.production {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 18px;
+  background: #e3f6ee;
+  color: #0a8a62;
+  font-weight: 600;
+}
+.production i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #12ad6a;
+}
+/* Narrower desktops: icon-only navigation. */
+@media (min-width: 961px) and (max-width: 1180px) {
+  div.shell {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+  .logo {
+    padding: 0;
+    justify-content: center;
+  }
+  .logo span,
+  .navItem span {
+    display: none;
+  }
+  .navItem {
+    justify-content: center;
+    padding: 0;
+  }
+}
+
+.profileWrap{margin-top:auto;position:relative;padding:10px;border-top:1px solid #ffffff12}
+.profileBtn{display:flex;align-items:center;gap:10px;width:100%;padding:8px;border:0;border-radius:8px;background:none;color:#fff;text-align:left}
+.profileBtn:hover{background:#ffffff10}
+.profileText{flex:1;min-width:0;display:grid;gap:1px}
+.profileText b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.profileText small{color:#a9b8d0;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.profileText small i,.avail i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px}
+.avatarDot{position:relative;flex:none}
+.avatarDot>i{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;border:2px solid #102039}
+.profileMenu{position:absolute;left:10px;right:10px;bottom:calc(100% + 4px);background:#fff;color:#132341;border-radius:10px;box-shadow:0 14px 40px #0b162755;padding:6px;z-index:60;min-width:240px}
+.profileMenu a,.profileMenu>button{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:0;border-radius:6px;background:none;color:#132341;text-decoration:none;font-size:13px;text-align:left}
+.profileMenu a:hover,.profileMenu>button:hover,.avail button:hover{background:#f1f5fb}
+.profileMenu em{margin-left:auto;font-style:normal;font-size:11px;background:#fff1dc;color:#b86800;padding:1px 8px;border-radius:10px}
+.menuHead{display:flex;gap:10px;align-items:center;padding:8px 10px 10px;border-bottom:1px solid #e2e9f2;margin-bottom:4px}
+.menuHead b{display:block}
+.menuHead small{color:#71819b}
+.avail{padding:6px 10px;border-top:1px solid #eef2f8;border-bottom:1px solid #eef2f8;margin:4px 0;display:grid;gap:2px}
+.avail>span{font-size:11px;color:#71819b;text-transform:uppercase;letter-spacing:.4px}
+.avail button{display:flex;align-items:center;gap:6px;border:0;background:none;padding:6px;border-radius:6px;color:#132341;font-size:13px;width:100%}
+.avail button[aria-checked="true"]{font-weight:700}
+.avail button svg{margin-left:auto;color:#0866e8}
+.signOut{color:#c63a3f !important;border-top:1px solid #eef2f8 !important;border-radius:0 0 6px 6px !important;margin-top:4px}
+.menuNote{padding:6px 10px;font-size:11.5px;color:#71819b}
+@media (min-width:961px) and (max-width:1180px){.profileText,.profileBtn>svg{display:none}.profileBtn{justify-content:center}.profileMenu{left:64px;bottom:10px;right:auto;width:260px}}

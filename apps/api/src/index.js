@@ -13,6 +13,10 @@ dotenv.config({
 });
 const healthRoutes = require('./routes/health');
 const dbRoutes = require('./routes/db');
+const adminRoutes = require('./routes/admin');
+const staffRoutes = require('./routes/staff');
+const {createOperationsRouter, operationalPolicy} = require('./routes/operations');
+const {createTopbarRouter} = require('./routes/operations-topbar');
 const authRoutes = require('./routes/auth');
 const mfaRoutes = require('./routes/mfa');
 const passkeyRoutes = require('./routes/passkeys');
@@ -215,6 +219,11 @@ function buildApp() {
   app.use('/api/v1', passkeyRoutes);
   app.use('/api/v1', trustedDeviceRoutes);
   app.use('/api/v1', pushMfaRoutes);
+  app.use('/api/v1', adminRoutes);
+  app.use('/api/v1', staffRoutes);
+  app.use('/api/v1', createTopbarRouter());
+  app.use('/api/v1', createOperationsRouter());
+  app.use('/api/v1', operationalPolicy());
   app.use('/api/v1', enforceActiveTrialForWrites());
   app.use('/api/v1', formatProtectionRoutes);
   app.use('/api/v1', dbRoutes);
@@ -241,6 +250,11 @@ function buildApp() {
   app.use('/api', passkeyRoutes);
   app.use('/api', trustedDeviceRoutes);
   app.use('/api', pushMfaRoutes);
+  app.use('/api', adminRoutes);
+  app.use('/api', staffRoutes);
+  app.use('/api', createTopbarRouter());
+  app.use('/api', createOperationsRouter());
+  app.use('/api', operationalPolicy());
   app.use('/api', enforceActiveTrialForWrites());
   app.use('/api', formatProtectionRoutes);
   app.use('/api', deviceRoutes);

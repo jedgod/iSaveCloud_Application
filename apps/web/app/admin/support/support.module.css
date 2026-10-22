@@ -1,0 +1,357 @@
+/* Shared admin controls come from ../users/users.module.css. */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 12px;
+  align-items: start;
+}
+.panel {
+  padding: 16px 18px;
+}
+.panelHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.panelHead h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.linkBtn {
+  background: none;
+  border: 0;
+  color: #0a56c2;
+  font-weight: 600;
+  padding: 0;
+}
+.trend {
+  margin-left: auto;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.trend small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+.good {
+  color: #0ea878;
+}
+.bad {
+  color: #e94b50;
+}
+.flat {
+  color: #71819b;
+}
+.kpiRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+}
+.row-overdue td {
+  background: #fff6f6;
+}
+.overdueRow td {
+  background: #fff6f6 !important;
+}
+.overdueTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  color: #c63a3f;
+  font-size: 11px;
+  font-weight: 600;
+}
+.priority {
+  display: inline-block;
+  padding: 3px 12px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.pHigh {
+  background: #fde4e5;
+  color: #c63a3f;
+}
+.pMedium {
+  background: #fff1dc;
+  color: #b86800;
+}
+.pLow {
+  background: #dcf5ea;
+  color: #0a8a62;
+}
+.status {
+  display: inline-block;
+  padding: 3px 11px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sOpen,
+.sEscalated {
+  background: #fde4e5;
+  color: #c63a3f;
+}
+.sProgress {
+  background: #e3efff;
+  color: #1459c7;
+}
+.sUnassigned,
+.sClosed {
+  background: #eceff4;
+  color: #4b5b75;
+}
+.sResolved {
+  background: #dcf5ea;
+  color: #0a8a62;
+}
+.assignee {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.mini {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #1f73e8;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  flex: none;
+}
+.miniGray {
+  background: #e5eaf2;
+  color: #71819b;
+}
+.actionBtn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 12px;
+}
+.actionBtn:hover:not(:disabled) {
+  background: #f5f8fc;
+}
+.actionBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.filterGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.2fr);
+  gap: 10px;
+  padding: 12px 18px 14px;
+  align-items: end;
+}
+.filterGrid label {
+  display: grid;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #3c4c68;
+}
+.slaBlock {
+  margin-bottom: 16px;
+}
+.slaHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.slaHead b {
+  font-size: 13.5px;
+}
+.slaHead strong {
+  font-size: 19px;
+}
+.slaTarget {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 1px 0 6px;
+}
+.bar {
+  height: 9px;
+  border-radius: 5px;
+  background: #e3e9f2;
+  overflow: hidden;
+}
+.bar span {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+}
+.slaFoot {
+  display: flex;
+  justify-content: space-between;
+  color: #3c4c68;
+  font-size: 12px;
+  margin-top: 5px;
+}
+.overdueBanner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  border: 1px solid #f6caca;
+  background: #fff1f1;
+  color: #c63a3f;
+  text-align: left;
+}
+.overdueBanner.ok {
+  border-color: #bfe8d6;
+  background: #effaf5;
+  color: #0a8a62;
+}
+.overdueBanner > span {
+  flex: 1;
+}
+.overdueBanner b {
+  display: block;
+  font-size: 14px;
+}
+.overdueBanner small {
+  color: #6b7a90;
+}
+.dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 7px;
+}
+.agentRow td {
+  white-space: nowrap;
+}
+.thread {
+  max-height: 260px;
+  overflow-y: auto;
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.bubble {
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: #f3f6fb;
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.bubble small {
+  display: block;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+.bubbleInternal {
+  background: #fff8e6;
+  border: 1px dashed #e8c670;
+}
+.original {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #f3f6fb;
+  margin: 0 0 12px;
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+.textarea {
+  width: 100%;
+  min-height: 90px;
+  padding: 8px 10px;
+  resize: vertical;
+}
+.checkRow {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500 !important;
+}
+.results {
+  max-height: 150px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-top: -6px;
+  margin-bottom: 12px;
+}
+.results button {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid #eef2f8;
+  text-align: left;
+  color: var(--text);
+}
+.results button:last-child {
+  border-bottom: 0;
+}
+.results button:hover,
+.results button[aria-selected="true"] {
+  background: #eef5ff;
+}
+.fieldRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.note {
+  color: var(--muted);
+  font-size: 11.5px;
+  margin: 8px 0 0;
+}
+.compact th,
+.compact td {
+  padding: 8px 5px !important;
+}
+.compact th {
+  font-size: 12px;
+}
+.subject {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ellipsis {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 1100px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .filterGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .filterGrid,
+  .fieldRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

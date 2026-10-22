@@ -876,6 +876,7 @@ router.post('/auth/login', async (req, res) => {
           ${storageLimitSelect},
           ${maxDevicesSelect},
           ${subscriptionStatusSelect},
+          COALESCE((to_jsonb(u)->>'operations_suspended')::boolean,false) AS operations_suspended,
           p.tier,
           p.name AS plan_name,
           p.storage_gb,
@@ -927,6 +928,9 @@ router.post('/auth/login', async (req, res) => {
       return;
     }
 
+    if (user.operations_suspended) {
+      return res.status(403).json({error: 'Account access is suspended. Contact support for an access review.'});
+    }
     if (!user.email_verified) {
       if (process.env.NODE_ENV !== 'production') {
         await pool.query(

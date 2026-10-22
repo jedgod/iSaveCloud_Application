@@ -1,0 +1,255 @@
+.menus {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-left: auto;
+  flex-shrink: 0;
+  color: #15223a;
+  font: 12px Inter, Arial, sans-serif;
+}
+.dropdown {
+  position: relative;
+}
+.trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+  min-height: 36px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 4px 7px;
+  font: inherit;
+}
+.dropdown:first-child .trigger {
+  border: 1px solid #d6e6e0;
+  background: #f4fcf8;
+  border-radius: 20px;
+  padding: 7px 11px;
+}
+.trigger:focus-visible,
+.item:focus-visible,
+.confirm button:focus-visible {
+  outline: 3px solid #7db9ff;
+  outline-offset: 2px;
+}
+.dot {
+  height: 8px;
+  width: 8px;
+  border-radius: 50%;
+  background: #0eaa78;
+  flex-shrink: 0;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #2868b9;
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.profileText {
+  display: block;
+  text-align: left;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.profileText small {
+  display: block;
+  font-size: 10px;
+  color: #687994;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.badge {
+  position: absolute;
+  right: 0;
+  top: -2px;
+  min-width: 17px;
+  height: 17px;
+  border: 2px solid white;
+  border-radius: 12px;
+  background: #e5484d;
+  color: white;
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+}
+.menu {
+  position: fixed;
+  z-index: 150;
+  width: min(320px, calc(100vw - 16px));
+  box-sizing: border-box;
+  overflow: auto;
+  background: white;
+  color: #15223a;
+  border: 1px solid #dfe7f1;
+  border-radius: 10px;
+  box-shadow: 0 12px 38px #10203924;
+  padding: 6px;
+  font: 13px Inter, Arial, sans-serif;
+}
+.identity {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  padding: 12px 10px 15px;
+  border-bottom: 1px solid #e3eaf3;
+  margin-bottom: 5px;
+}
+.identity strong,
+.identity span:not(.avatar),
+.identity small {
+  display: block;
+  line-height: 1.5;
+}
+.identity strong {
+  font-size: 14px;
+}
+.identity span:not(.avatar) {
+  font-size: 11px;
+  color: #687994;
+}
+.identity small {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  margin-top: 3px;
+}
+.identity > div {
+  min-width: 0;
+}
+.item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 6px;
+  background: white;
+  color: #223953;
+  text-align: left;
+  text-decoration: none;
+  padding: 10px 11px;
+  font: inherit;
+  cursor: pointer;
+  min-height: 39px;
+}
+.item:hover,
+.item:focus {
+  background: #edf5ff;
+}
+.item:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.item svg {
+  flex-shrink: 0;
+  color: #526f96;
+}
+.item small {
+  display: block;
+  font-size: 11px;
+  color: #687994;
+  line-height: 1.5;
+  margin-top: 3px;
+}
+.error {
+  font-size: 10px;
+  color: #a42424;
+  max-width: 140px;
+}
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  background: #0c203a80;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+.confirm {
+  max-width: 450px;
+  background: white;
+  border-radius: 12px;
+  padding: 28px;
+  color: #15223a;
+  font: 14px Inter, Arial, sans-serif;
+  box-shadow: 0 15px 60px #10203930;
+}
+.confirm > svg {
+  color: #0866e8;
+}
+.confirm h2 {
+  font-size: 22px;
+  margin: 14px 0 10px;
+}
+.confirm p {
+  line-height: 1.7;
+  color: #526582;
+}
+.destination {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.confirm > div {
+  display: flex;
+  gap: 9px;
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+.confirm button {
+  padding: 10px 14px;
+  border: 1px solid #cbd9ea;
+  background: white;
+  border-radius: 6px;
+  color: #15223a;
+  cursor: pointer;
+  font: inherit;
+}
+.confirm button:last-child {
+  background: #0866e8;
+  border-color: #0866e8;
+  color: white;
+}
+@media (max-width: 1050px) {
+  .profileText {
+    display: none;
+  }
+  .menus {
+    gap: 8px;
+  }
+}
+@media (max-width: 600px) {
+  .menus {
+    gap: 3px;
+  }
+  .trigger {
+    gap: 5px;
+    padding: 4px;
+  }
+  .trigger > svg:last-child:not(:first-child) {
+    width: 12px;
+  }
+  .dropdown:first-child .trigger {
+    font-size: 10px;
+    padding: 6px;
+  }
+  .avatar {
+    width: 29px;
+    height: 29px;
+  }
+  .error {
+    display: none;
+  }
+}

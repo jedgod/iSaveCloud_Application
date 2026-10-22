@@ -108,6 +108,11 @@ export default function SettingsPage() {
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [activeTab, setActiveTab] = useState('Account');
   const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    // Links such as /settings?tab=Security open that tab directly.
+    const wanted = new URLSearchParams(window.location.search).get('tab');
+    if (wanted && tabs.includes(wanted)) setActiveTab(wanted);
+  }, []);
   const [saving, setSaving] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);

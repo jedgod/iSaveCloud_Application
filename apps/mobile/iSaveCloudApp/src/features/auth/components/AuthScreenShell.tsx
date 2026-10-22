@@ -65,7 +65,7 @@ export function AuthScreenShell({title, subtitle, icon = 'shield-checkmark-outli
 const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: '#020B18'},
   flex: {flex: 1},
-  safeArea: {flex: 1},
+  safeArea: {flex: 1, paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0},
   scrollContent: {flexGrow: 1, paddingHorizontal: 20, paddingTop: 18, paddingBottom: 34},
   decorOne: {
     position: 'absolute',

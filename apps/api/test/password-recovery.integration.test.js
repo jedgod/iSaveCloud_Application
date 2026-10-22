@@ -407,4 +407,18 @@ describe('password recovery security', () => {
     expect(detail.status).toBe(404);
     expect((await request(app).get('/api/devices')).status).toBe(401);
   });
+  test('database administration requires a database role, not an admin/staff label or a token claim', async () => {
+    const sessionId = crypto.randomUUID();
+    await pool.query(`INSERT INTO auth_sessions(id,"userId",refresh_token_hash,refresh_token_family_id,expires_at) VALUES($1,$2,'test','test',NOW()+INTERVAL '1 day')`, [sessionId,user.id]);
+    const token = signAccessToken({sub:user.id,sid:sessionId,role:'SUPER_ADMIN'});
+    for (const role of ['user','admin','staff']) {
+      await pool.query('UPDATE users SET role=$1 WHERE id::text=$2',[role,user.id]);
+      expect((await request(app).get('/api/database/status').set('Authorization',`Bearer ${token}`)).status).toBe(403);
+      expect((await request(app).post('/api/database/initialize').set('Authorization',`Bearer ${token}`)).status).toBe(403);
+    }
+    for (const role of ['SUPER_ADMIN','DATABASE_ADMIN']) {
+      await pool.query('UPDATE users SET role=$1 WHERE id::text=$2',[role,user.id]);
+      expect((await request(app).get('/api/database/status').set('Authorization',`Bearer ${token}`)).status).toBe(200);
+    }
+  });
 });

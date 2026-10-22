@@ -31,6 +31,7 @@ const PROTECTED_ROUTE_MIN_PLAN: Array<
   ['/recovery-device', 'free'],
   ['/database', 'free'],
   ['/admin', 'free'],
+  ['/staff', 'free'],
 ];
 
 const PLAN_RANK = {
@@ -277,6 +278,28 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
       );
     }
 
+    if (pathname === '/staff' || pathname.startsWith('/staff/')) {
+      const role = String(entitlements.user?.role || '').toUpperCase();
+      return ['STAFF', 'ADMIN', 'SUPER_ADMIN'].includes(role)
+        ? NextResponse.next()
+        : NextResponse.redirect(new URL('/dashboard?staffAccess=denied', request.url));
+    }
+
+    if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+      const role = String(entitlements.user?.role || '').toUpperCase();
+      const database = pathname === '/admin/database' || pathname.startsWith('/admin/database/');
+      // Support Tickets is day-to-day staff work; every other admin page stays administrator-only.
+      const support = pathname === '/admin/support' || pathname.startsWith('/admin/support/');
+      const allowed = database
+        ? ['SUPER_ADMIN', 'DATABASE_ADMIN']
+        : support
+        ? ['STAFF', 'ADMIN', 'SUPER_ADMIN', 'DATABASE_ADMIN']
+        : ['ADMIN', 'SUPER_ADMIN', 'DATABASE_ADMIN'];
+      return allowed.includes(role)
+        ? NextResponse.next()
+        : NextResponse.redirect(new URL('/dashboard?adminAccess=denied', request.url));
+    }
+
     if (
       entitlements.trial?.expired &&
       pathname !== '/billing' &&
@@ -301,15 +324,6 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
 
     if (pathname === '/database' || pathname.startsWith('/database/')) {
       return NextResponse.redirect(new URL('/admin/database', request.url));
-    }
-
-    if (pathname === '/admin' || pathname.startsWith('/admin/')) {
-      const role = String(entitlements.user?.role || '').toUpperCase();
-      if (!['SUPER_ADMIN', 'DATABASE_ADMIN'].includes(role)) {
-        return NextResponse.redirect(
-          new URL('/dashboard?adminAccess=denied', request.url),
-        );
-      }
     }
 
     return NextResponse.next();
@@ -337,5 +351,6 @@ export const config = {
     '/database/:path*',
     '/recovery-device/:path*',
     '/admin/:path*',
+    '/staff/:path*',
   ],
 };

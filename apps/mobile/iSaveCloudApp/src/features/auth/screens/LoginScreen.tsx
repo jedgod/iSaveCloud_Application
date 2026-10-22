@@ -22,7 +22,6 @@ import {zodResolver} from '@hookform/resolvers/zod';
 
 import {BrandLogo} from '../components/BrandLogo';
 import {SecurityFeatureChip} from '../components/SecurityFeatureChip';
-import {StatCard} from '../components/StatCard';
 import {AuthBottomNav} from '../components/AuthBottomNav';
 import {AuthTextField} from '../components/AuthTextField';
 import {PrimaryAuthButton} from '../components/PrimaryAuthButton';
@@ -127,10 +126,7 @@ export default function LoginScreen({onAuthenticated, onMfaRequired, onNavigateC
                 <SecurityFeatureChip icon="wifi-outline" title={t('m.loginScreen.offlineReady')} />
               </View>
 
-              <View style={styles.statsRow}>
-                <StatCard icon="shield-checkmark-outline" value="99.9%" label={t('m.loginScreen.protectedSessions')} />
-                <StatCard icon="locate-outline" value="24/7" label={t('m.loginScreen.recoveryVisibility')} variant="green" />
-              </View>
+
             </View>
 
             <View style={styles.formCard}>
@@ -201,35 +197,6 @@ export default function LoginScreen({onAuthenticated, onMfaRequired, onNavigateC
 
               <PrimaryAuthButton title={t('auth.login')} icon="lock-closed-outline" loading={isSubmitting} onPress={handleSubmit(onSubmit)} />
 
-              <View style={styles.dividerRow}>
-                <View style={styles.divider} />
-                <Text style={styles.dividerText}>{t('auth.orContinueWith')}</Text>
-                <View style={styles.divider} />
-              </View>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t('auth.continueGoogle')}
-                onPress={() => Alert.alert(t('m.loginScreen.googleSignIn'), t('m.loginScreen.connectYourGoogleOauthFlow'))}
-                style={({pressed}) => [styles.socialButton, pressed && styles.socialPressed]}>
-                <View accessibilityElementsHidden style={styles.googleMark}>
-                  <Text style={styles.googlePiece}>{t('web.login.g')}</Text>
-                  <View style={styles.googleBar} />
-                </View>
-                <Text style={styles.socialText}>{t('auth.continueGoogle')}</Text>
-              </Pressable>
-
-              {Platform.OS === 'ios' ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={t('auth.continueApple')}
-                  onPress={() => Alert.alert(t('m.loginScreen.appleSignIn'), t('m.loginScreen.connectYourAppleOauthFlow'))}
-                  style={({pressed}) => [styles.socialButton, pressed && styles.socialPressed]}>
-                  <Ionicons name="logo-apple" size={23} color="#050505" />
-                  <Text style={styles.socialText}>{t('auth.continueApple')}</Text>
-                </Pressable>
-              ) : null}
-
               <View style={styles.securityNote}>
                 <Ionicons name="lock-closed-outline" size={13} color="#A4B1C5" />
                 <Text style={styles.securityNoteText}>{t('auth.e2eProtected')}</Text>
@@ -248,7 +215,7 @@ export default function LoginScreen({onAuthenticated, onMfaRequired, onNavigateC
 
 const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: '#010A22'},
-  safeArea: {flex: 1},
+  safeArea: {flex: 1, paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0},
   keyboardAvoider: {flex: 1},
   scrollContent: {paddingTop: Platform.OS === 'android' ? 22 : 8, paddingHorizontal: 12, paddingBottom: 18},
   decorTopRight: {

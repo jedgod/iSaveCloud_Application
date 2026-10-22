@@ -163,6 +163,8 @@ async function requireAuth(req, res, next) {
           u.revenuecat_customer_id,
           COALESCE(u.card_on_file, false) AS card_on_file,
           u.account_deleted_at,
+          COALESCE((to_jsonb(u)->>'operations_suspended')::boolean,false) AS operations_suspended,
+          NULLIF(to_jsonb(u)->>'storage_limit_gb','')::numeric AS storage_limit_gb,
           COALESCE(p.tier, 'FREE') AS tier,
           COALESCE(p.id, u.plan_id, 'free') AS plan_id
         FROM users u
@@ -181,6 +183,9 @@ async function requireAuth(req, res, next) {
     }
 
     req.user = result.rows[0];
+    if (req.user.operations_suspended) {
+      return res.status(403).json({error: 'Account access is suspended. Contact support for an access review.'});
+    }
     req.auth = {
       userId: String(decoded.sub),
       sessionId: String(decoded.sid || ''),

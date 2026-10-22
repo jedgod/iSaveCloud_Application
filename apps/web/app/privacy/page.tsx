@@ -83,12 +83,13 @@ export default function Privacy() {
       <section>
         <h2>Children and eligibility</h2>
         <p>
-          iSaveCloud accounts are for adults aged 18 or older. We do not
-          knowingly collect personal information from anyone under 18 and do
-          not offer accounts for minors. If we learn that an account belongs to
-          someone under 18, we will close it and delete the associated data.
-          If you believe a minor has registered, contact us using the address
-          below.
+          Minors may use iSaveCloud only with verified consent from a parent or
+          legal guardian. The guardian must review the account, device
+          permissions, location features, and data practices before enrollment.
+          Self-service enrollment for minors must remain closed until a verified
+          guardian-consent and withdrawal process is operational. Requirements
+          for children under 13 and other applicable age protections require
+          legal review before minor enrollment opens.
         </p>
       </section>
       <section>

@@ -20,8 +20,10 @@ import {
 import {loginWithPreference, sessionStore} from '../../lib/auth';
 import {useI18n} from '@/components/i18n-provider';
 
-function getDashboardRouteForPlan(_plan: string | undefined): string {
-  return '/dashboard';
+function getDashboardRouteForRole(role: string | undefined): string {
+  if (String(role || '').toUpperCase() === 'STAFF') return '/staff/dashboard';
+  return ['ADMIN', 'SUPER_ADMIN', 'DATABASE_ADMIN'].includes(String(role || '').toUpperCase())
+    ? '/admin/dashboard' : '/dashboard';
 }
 
 function LoginPageContent() {
@@ -80,12 +82,13 @@ function LoginPageContent() {
       sessionStore.save(session, rememberMe ? 'local' : 'session');
       setAuthStatus(t('login.signInSuccess'));
       const requestedDestination =
-        redirectTo?.startsWith('/') && !redirectTo.startsWith('//')
+        redirectTo?.startsWith('/') && !redirectTo.startsWith('//') && !/[\\\s]/.test(redirectTo)
+          && !(redirectTo === '/dashboard' && getDashboardRouteForRole(session.user?.role) !== '/dashboard')
           ? redirectTo
           : null;
       window.location.assign(
         requestedDestination ||
-          getDashboardRouteForPlan(session.user?.plan || session.user?.planId),
+          getDashboardRouteForRole(session.user?.role),
       );
     } catch (error) {
       setAuthStatus(

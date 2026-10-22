@@ -8,6 +8,10 @@ async function proxy(request: NextRequest, path: string[], method: string) {
   let lastError: string | null = null;
 
   const hasBody = !['GET', 'HEAD'].includes(method);
+  const origin = request.headers.get('origin');
+  if (hasBody && origin && origin !== request.nextUrl.origin) {
+    return NextResponse.json({error: 'Cross-origin changes are not allowed.'}, {status: 403});
+  }
   const requestContentType =
     request.headers.get('content-type') || 'application/json';
   const body = hasBody ? await request.text() : undefined;
@@ -18,7 +22,7 @@ async function proxy(request: NextRequest, path: string[], method: string) {
   const idempotencyKey = request.headers.get('idempotency-key') || '';
 
   for (const base of bases) {
-    const target = `${base.replace(/\/$/, '')}/${pathPart}`;
+    const target = `${base.replace(/\/$/, '')}/${pathPart}${request.nextUrl.search}`;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
 

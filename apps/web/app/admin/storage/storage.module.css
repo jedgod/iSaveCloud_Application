@@ -1,0 +1,312 @@
+/* Shared admin controls (cards, tables, buttons, dialogs) come from ../users/users.module.css. */
+.grid2 {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.half {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.panel {
+  padding: 16px 18px;
+}
+.panelHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.panelHead h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.panelHead p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ring {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  flex: none;
+}
+.ring span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+.kpiWarn strong {
+  color: #e8590c;
+}
+.chartWrap {
+  position: relative;
+}
+.chartWrap svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.tip {
+  position: absolute;
+  top: 6px;
+  pointer-events: none;
+  background: #132341;
+  color: #fff;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+  z-index: 3;
+}
+.legend {
+  display: flex;
+  gap: 18px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  color: #3c4c68;
+  font-size: 12px;
+}
+.legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.healthBox {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 9px;
+  background: #f4f7fb;
+  margin-bottom: 10px;
+}
+.healthBox > div {
+  flex: 1;
+}
+.healthBox b {
+  display: block;
+  font-size: 14px;
+}
+.healthBox small {
+  color: var(--muted);
+}
+.healthOk {
+  color: #0ea878;
+  font-weight: 700;
+}
+.healthWarn {
+  color: #d98a00;
+  font-weight: 700;
+}
+.healthBad {
+  color: #e94b50;
+  font-weight: 700;
+}
+.growth {
+  padding: 14px;
+  border-radius: 9px;
+  background: #f4f7fb;
+}
+.growthTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.growth strong {
+  display: block;
+  font-size: 26px;
+  margin: 2px 0;
+}
+.growth small {
+  color: var(--muted);
+}
+.badgeBlue {
+  background: #dcebff;
+  color: #1459c7;
+  border-radius: 999px;
+  padding: 5px 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.bar {
+  height: 9px;
+  border-radius: 5px;
+  background: #e3e9f2;
+  overflow: hidden;
+}
+.bar span {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+}
+.projection {
+  margin-top: 12px;
+}
+.projection p {
+  margin: 6px 0 0;
+  text-align: right;
+  color: #3c4c68;
+  font-size: 12px;
+}
+.note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.utilCell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 120px;
+}
+.utilCell .bar {
+  flex: 1;
+  height: 7px;
+}
+.planName {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 600;
+}
+.sev {
+  display: inline-block;
+  padding: 3px 12px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.sevCritical {
+  background: #fde4e5;
+  color: #c63a3f;
+}
+.sevWarning {
+  background: #fff1dc;
+  color: #b86800;
+}
+.manage {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+  font-weight: 600;
+}
+.manage:hover {
+  background: #f5f8fc;
+}
+.policyGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.policyGrid label {
+  display: grid;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  align-content: start;
+}
+.policyGrid small {
+  font-weight: 400;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.policyActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 14px;
+}
+.pendingBox {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #f3dca6;
+  background: #fff8e6;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.pendingBox small {
+  display: block;
+  color: #7a5b0e;
+  margin: 2px 0 8px;
+}
+.smallBtn {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+  font-weight: 600;
+  margin-right: 6px;
+}
+.smallBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.changeList {
+  margin: 0 0 12px;
+  padding-left: 18px;
+}
+.textarea {
+  width: 100%;
+  min-height: 80px;
+  padding: 8px 10px;
+  resize: vertical;
+}
+.usageLine {
+  margin: 0 0 14px;
+}
+.fieldRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.dateSelect {
+  min-width: 160px;
+}
+@media (max-width: 1400px) and (min-width: 1101px) {
+  .policyGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1100px) {
+  .grid2,
+  .half {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .policyGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .policyGrid,
+  .fieldRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.compact th,
+.compact td {
+  padding: 8px 6px !important;
+  white-space: normal;
+}
+.compact th {
+  font-size: 12px;
+}

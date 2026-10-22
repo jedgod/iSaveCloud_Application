@@ -1,0 +1,249 @@
+.shell {
+  --navy: #102039;
+  --navy-selected: #0870ed;
+  --blue: #0866e8;
+  --teal: #12ad9c;
+  --page: #f4f7fb;
+  --card: #ffffff;
+  --text: #132341;
+  --muted: #71819b;
+  --border: #e2e9f2;
+  --success: #0ea878;
+  --warning: #f3a500;
+  --danger: #e94b50;
+  --radius: 9px;
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  min-height: 100vh;
+  background: var(--page);
+  color: var(--text);
+  font-family: Inter, Arial, system-ui, sans-serif;
+  font-size: 13px;
+}
+.shell * {
+  box-sizing: border-box;
+}
+.shell button,
+.shell input,
+.shell select {
+  font: inherit;
+}
+.shell button {
+  cursor: pointer;
+}
+.shell button:focus-visible,
+.shell a:focus-visible,
+.shell input:focus-visible,
+.shell select:focus-visible {
+  outline: 3px solid #70b0ff;
+  outline-offset: 2px;
+}
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  background: var(--navy);
+  color: #d3dceb;
+  display: flex;
+  flex-direction: column;
+  z-index: 40;
+}
+.logo {
+  height: 60px;
+  padding: 0 22px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 21px;
+  font-weight: 700;
+  color: #fff;
+  text-decoration: none;
+  border-bottom: 1px solid #ffffff12;
+}
+.logo svg {
+  color: #20a6ff;
+}
+.nav {
+  padding: 12px 10px;
+  display: grid;
+  gap: 4px;
+  overflow-y: auto;
+}
+.navItem {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 42px;
+  padding: 0 14px;
+  border-radius: 8px;
+  color: #c5d0e2;
+  text-decoration: none;
+  font-size: 14px;
+  width: 100%;
+}
+.navItem:hover:not([aria-disabled="true"]) {
+  background: #ffffff10;
+}
+.navItem[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.navItem[aria-current="page"] {
+  background: var(--navy-selected);
+  color: #fff;
+  font-weight: 600;
+}
+.sidebarBottom {
+  margin-top: auto;
+  padding: 16px 20px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: #8fa0bb;
+  font-size: 12px;
+  border-top: 1px solid #ffffff12;
+}
+.main {
+  min-width: 0;
+}
+.topbar {
+  height: 60px;
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 20px;
+}
+.menuButton {
+  display: none;
+  background: none;
+  border: 0;
+  color: var(--text);
+}
+.search {
+  flex: 1;
+  max-width: 640px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  background: #f1f4f9;
+  border-radius: 8px;
+  color: var(--muted);
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  outline: 0;
+}
+.search kbd {
+  font: 11px Inter, Arial, sans-serif;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #e3e9f2;
+  color: var(--muted);
+}
+.topRight {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.env {
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--text);
+}
+.bell {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  background: none;
+  border: 0;
+  color: #3b4b66;
+}
+.badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  display: grid;
+  place-items: center;
+}
+.profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+}
+.avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--blue);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+}
+.profile small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+.content {
+  padding: 18px 20px 24px;
+}
+.scrim {
+  display: none;
+}
+@media (max-width: 960px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: 240px;
+    transform: translateX(-100%);
+    transition: transform 0.18s;
+  }
+  .sidebar.open {
+    transform: none;
+  }
+  .scrim.show {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: #0b162799;
+    z-index: 35;
+  }
+  .menuButton {
+    display: grid;
+    place-items: center;
+  }
+  .env,
+  .profile span:last-child,
+  .search kbd {
+    display: none;
+  }
+}

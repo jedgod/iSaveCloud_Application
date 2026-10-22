@@ -1495,12 +1495,20 @@ function decodeSupportAttachments(input) {
   });
 }
 
-router.get('/mobile/support', requireAuth, (_req, res) => {
+router.get('/mobile/support', requireAuth, async (_req, res) => {
+  // The support address is an organisation setting; fall back to the default if it cannot be read.
+  let email = 'support@isavecloud.com';
+  try {
+    const row = await pool.query(`SELECT value->'general'->>'supportEmail' AS email FROM operations_settings WHERE key='system_settings'`);
+    if (row.rows[0]?.email) email = row.rows[0].email;
+  } catch {
+    // keep the default
+  }
   res.json({
     responseTime: 'Under 4 hours',
     priority: 'Standard',
     phone: '+1 (415) 123-4567',
-    email: 'support@isavecloud.com',
+    email,
     liveSupportAvailable: true,
   });
 });
