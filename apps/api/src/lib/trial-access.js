@@ -135,7 +135,10 @@ function enforceActiveTrialForWrites() {
       return next();
     }
 
-    if (isBillingOrAccountPath(req.path || req.originalUrl || '')) {
+    // req.path is relative to the mount point ('/billing/...' under app.use('/api/v1')), so the exemption must
+    // be matched against the full original path or billing/account/auth writes would never be exempt.
+    const fullPath = String(req.originalUrl || req.url || '').split('?')[0].toLowerCase();
+    if (isBillingOrAccountPath(fullPath)) {
       return next();
     }
 
@@ -157,7 +160,12 @@ function enforceActiveTrialForWrites() {
         });
       }
     } catch {
-      return next();
+      // Fail closed: if entitlement state cannot be read, protected writes are denied rather than allowed.
+      // Billing/account/auth paths are exempt above, so users can still sign in and recover their subscription.
+      return res.status(503).json({
+        error: 'Subscription status could not be verified. Please try again shortly.',
+        code: 'ENTITLEMENT_CHECK_UNAVAILABLE',
+      });
     }
 
     return next();

@@ -1,5 +1,10 @@
 import {NextRequest, NextResponse} from 'next/server';
-import {getAccessTokenFromCookies} from '@/lib/auth-cookies';
+import {
+  ACCESS_TOKEN_COOKIE,
+  REFRESH_TOKEN_COOKIE,
+  getAccessTokenFromCookies,
+} from '@/lib/auth-cookies';
+import {guardMutation} from '@/lib/csrf';
 import {getBackendBases} from '@/lib/backend-bases';
 
 async function proxy(request: NextRequest, path: string[], method: string) {
@@ -8,9 +13,9 @@ async function proxy(request: NextRequest, path: string[], method: string) {
   let lastError: string | null = null;
 
   const hasBody = !['GET', 'HEAD'].includes(method);
-  const origin = request.headers.get('origin');
-  if (hasBody && origin && origin !== request.nextUrl.origin) {
-    return NextResponse.json({error: 'Cross-origin changes are not allowed.'}, {status: 403});
+  const guard = guardMutation(request, request.nextUrl.origin, [ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE]);
+  if (!guard.ok) {
+    return NextResponse.json({error: 'Cross-origin changes are not allowed.', code: 'CSRF_REJECTED'}, {status: 403});
   }
   const requestContentType =
     request.headers.get('content-type') || 'application/json';

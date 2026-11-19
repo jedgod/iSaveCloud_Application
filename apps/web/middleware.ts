@@ -8,6 +8,7 @@ import {
   getAccessTokenFromCookies,
   setSessionCookies,
 } from '@/lib/auth-cookies';
+import {guardMutation} from '@/lib/csrf';
 import {allowLocalAuthFallback, getBackendBases} from '@/lib/backend-bases';
 
 const ALLOWED_AUTH_METHODS = new Set(['POST', 'OPTIONS']);
@@ -222,6 +223,16 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
         {error: 'Cross-origin auth requests are not allowed'},
         {status: 403},
       );
+    }
+
+    if (request.method !== 'OPTIONS') {
+      const guard = guardMutation(request, requestOrigin, [ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE]);
+      if (!guard.ok) {
+        return NextResponse.json(
+          {error: 'Cross-origin auth requests are not allowed', code: 'CSRF_REJECTED'},
+          {status: 403},
+        );
+      }
     }
 
     if (request.method === 'OPTIONS') {

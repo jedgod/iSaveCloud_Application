@@ -11,7 +11,9 @@ const { buildPaymentActivationUrl } = require('../lib/trial-access');
 const { requireAuth, signAccessToken, verifyAccessToken } = require('../middleware/auth');
 
 const router = Router();
-router.use(requireAuth);
+// Scope session auth to billing endpoints. A bare router.use(requireAuth) on a router mounted at the API root
+// also intercepted every request that fell through to it, hiding which later routers were actually protected.
+router.use('/billing', requireAuth);
 
 const PLAN_ALIAS_TO_CANONICAL = {
   personal: 'basic',

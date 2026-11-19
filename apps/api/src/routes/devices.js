@@ -8,6 +8,7 @@ const { pool } = require('../db');
 const { resolveUserId } = require('../lib/request-user');
 const { maskIdentifier } = require('../lib/identifier-mask');
 const { requireAuth, verifyAccessToken } = require('../middleware/auth');
+const { checkDeviceRegistrationAllowed, lockUserForDeviceRegistration } = require('../lib/entitlements');
 const { publishUserEvent } = require('./events');
 const {
   ensureOwnershipDocumentSchema,
@@ -159,34 +160,12 @@ async function ensureUserForDeviceRegistration(client, req, userId) {
     `
       INSERT INTO users (id, email, name, "createdAt")
       VALUES ($1, $2, $3, NOW())
-      ON CONFLICT (id)
-      DO UPDATE SET
-        email = EXCLUDED.email,
-        name = COALESCE(users.name, EXCLUDED.name)
+      ON CONFLICT (id) DO NOTHING
     `,
     [String(userId), email, name],
   );
 
   return planId;
-}
-
-async function loadUserLimits(client, userId, planHint = null) {
-  const userResult = await client.query(
-    'SELECT plan_id, max_devices, storage_limit_gb, subscription_status FROM users WHERE id::text = $1 LIMIT 1',
-    [String(userId)]
-  );
-
-  const user = userResult.rows[0] || {};
-  const planId = normalizePlanId(planHint || user.plan_id);
-
-  return {
-    planId,
-    subscriptionStatus: String(user.subscription_status || 'active'),
-    maxDevices:
-      user.max_devices == null
-        ? (planId === 'enterprise' ? null : planId === 'pro' ? 25 : planId === 'basic' ? 5 : 1)
-        : Number(user.max_devices),
-  };
 }
 
 function createId() {
@@ -704,22 +683,14 @@ router.post('/devices', async (req, res) => {
     await ensureCompatibility(client);
     await client.query('BEGIN');
     const userId = getUserId(req);
-    const planHint = await ensureUserForDeviceRegistration(client, req, userId);
-    const userLimits = await loadUserLimits(client, userId, planHint);
-    if (userLimits.maxDevices != null) {
-      const currentCountResult = await client.query('SELECT COUNT(*)::int AS count FROM devices WHERE "userId" = $1', [userId]);
-      const currentCount = Number(currentCountResult.rows[0]?.count || 0);
-      if (currentCount >= userLimits.maxDevices) {
-        await client.query('ROLLBACK');
-        res.status(402).json({
-          error: 'Device limit reached',
-          upgradeRequired: true,
-          currentPlan: userLimits.planId,
-          requiredPlan: 'basic',
-          limits: { devices: userLimits.maxDevices },
-        });
-        return;
-      }
+    await ensureUserForDeviceRegistration(client, req, userId);
+    // Per-user advisory lock, then DB-authoritative entitlement lookup + count, then (below) the INSERT, all in
+    // this one transaction. Token claims are never consulted for limits.
+    const gate = await checkDeviceRegistrationAllowed(client, userId);
+    if (!gate.allowed) {
+      await client.query('ROLLBACK');
+      res.status(gate.status).json(gate.body);
+      return;
     }
 
     const created = await client.query(
@@ -875,8 +846,8 @@ router.post(
       await client.query('BEGIN');
       await ensureOwnershipDocumentSchema(client);
       const userId = getUserId(req);
-      const planHint = await ensureUserForDeviceRegistration(client, req, userId);
-      const userLimits = await loadUserLimits(client, userId, planHint);
+      await ensureUserForDeviceRegistration(client, req, userId);
+      await lockUserForDeviceRegistration(client, userId); // serialise before the duplicate check and the limit check
 
       const duplicate = await client.query(
         `SELECT id FROM devices WHERE "userId" = $1 AND (
@@ -891,13 +862,11 @@ router.post(
         return;
       }
 
-      if (userLimits.maxDevices != null) {
-        const count = await client.query('SELECT COUNT(*)::int AS count FROM devices WHERE "userId" = $1', [userId]);
-        if (Number(count.rows[0]?.count || 0) >= userLimits.maxDevices) {
-          await client.query('ROLLBACK');
-          res.status(402).json({ error: 'Device limit reached', upgradeRequired: true, currentPlan: userLimits.planId });
-          return;
-        }
+      const gate = await checkDeviceRegistrationAllowed(client, userId);
+      if (!gate.allowed) {
+        await client.query('ROLLBACK');
+        res.status(gate.status).json(gate.body);
+        return;
       }
 
       const registrationMetadata = {
