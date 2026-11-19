@@ -286,139 +286,23 @@ router.post('/billing/payment-activation', async (req, res, next) => {
   }
 });
 
-router.post('/billing/confirm-payment', async (req, res, next) => {
-  try {
-    const resolvedPlanId = normalizePlanId(req.body?.planId || 'pro');
-    const plan = getCanonicalPlanRecord(resolvedPlanId);
-    if (!plan || resolvedPlanId === 'free') {
-      res.status(400).json({ error: 'A paid plan is required.' });
-      return;
-    }
-
-    const authPayload = getAuthPayload(req);
-    const userId = String(authPayload?.sub || getUserId(req) || 'local-demo-user');
-    const email = String(authPayload?.email || req.body?.email || 'jwonder@isavecloud.com');
-    const tier = getPlanTier(resolvedPlanId);
-    const limits = getPlanLimits(resolvedPlanId);
-
-    const updateUserResult = await tryQuery(
-      `
-        UPDATE users
-        SET plan = $1,
-            plan_id = $1,
-            subscription_status = 'active',
-            card_on_file = true,
-            storage_limit_gb = $2,
-            max_devices = $3,
-            updated_at = now()
-        WHERE id::text = $4
-      `,
-      [resolvedPlanId, limits.storageLimitGb, limits.maxDevices, userId],
-    );
-
-    if (!updateUserResult || updateUserResult.rowCount === 0) {
-      await tryQuery(
-        `
-          INSERT INTO users (
-            id,
-            email,
-            name,
-            full_name,
-            role,
-            plan,
-            plan_id,
-            subscription_status,
-            card_on_file,
-            storage_limit_gb,
-            max_devices,
-            email_verified,
-            "createdAt",
-            "updatedAt"
-          )
-          VALUES ($1,$2,$3,$3,'user',$4,$4,'active',true,$5,$6,true,now(),now())
-        `,
-        [
-          userId,
-          email,
-          email === 'jwonder@isavecloud.com' ? 'Jerry Wonder' : email.split('@')[0],
-          resolvedPlanId,
-          limits.storageLimitGb,
-          limits.maxDevices,
-        ],
-      );
-    }
-
-    await tryQuery(
-      `
-        INSERT INTO subscriptions (
-          id,
-          user_id,
-          plan_id,
-          provider,
-          provider_customer_id,
-          provider_subscription_id,
-          status,
-          current_period_start,
-          current_period_end
-        )
-        VALUES ($1,$2,$3,'demo-payment',$2,$4,'active',now(),now() + interval '1 month')
-      `,
-      [`sub_${crypto.randomUUID()}`, userId, resolvedPlanId, `demo_${crypto.randomUUID()}`],
-    );
-
-    await logBillingEvent({
-      userId,
-      category: 'billing',
-      action: 'PAYMENT_CONFIRMED',
-      planId: resolvedPlanId,
-      provider: 'demo-payment',
-      status: 'success',
-      ipAddress: req.ip,
-      metadata: { planId: resolvedPlanId },
-    });
-
-    const accessToken = signAccessToken({
-      sub: userId,
-      email,
-      planId: resolvedPlanId,
-      tier,
-    });
-
-    res.json({
-      ok: true,
-      accessToken,
-      token: accessToken,
-      refreshToken: `pay_${crypto.randomUUID()}`,
-      redirectTo: '/dashboard',
-      subscription: {
-        planId: resolvedPlanId,
-        status: 'active',
-        provider: 'demo-payment',
-      },
-      user: {
-        id: userId,
-        userId,
-        name: email === 'jwonder@isavecloud.com' ? 'Jerry Wonder' : email.split('@')[0],
-        fullName: email === 'jwonder@isavecloud.com' ? 'Jerry Wonder' : email.split('@')[0],
-        email,
-        role: 'user',
-        plan: resolvedPlanId,
-        planId: resolvedPlanId,
-        tier,
-        planName: getPlanName(resolvedPlanId),
-        subscriptionStatus: 'active',
-        cardOnFile: true,
-        limits: {
-          storageGb: limits.storageLimitGb,
-          devices: limits.maxDevices,
-          recoveryCases: plan.recoveryCasesLimit,
-          evidenceExport: plan.evidenceExportTier,
-        },
-      },
-    });
-  } catch (error) {
-    next(error);
-  }
+// SECURITY: this endpoint previously granted a paid plan with no payment verification (and fell back to a
+// hardcoded demo identity). Paid entitlements are now granted ONLY by verified provider billing state, applied
+// by the authenticated RevenueCat webhook (routes/revenuecat-webhook.js + lib/billing-reconcile.js).
+router.post('/billing/confirm-payment', async (req, res) => {
+  await logBillingEvent({
+    userId: getUserId(req),
+    category: 'billing',
+    action: 'CONFIRM_PAYMENT_BLOCKED',
+    planId: normalizePlanId(req.body?.planId),
+    provider: 'revenuecat',
+    status: 'blocked',
+    ipAddress: req.ip,
+  });
+  res.status(403).json({
+    error: 'Payment confirmation from the client is not supported. Your plan updates after your payment is verified by the billing provider.',
+    code: 'PAYMENT_CONFIRMATION_DISABLED',
+  });
 });
 
 router.get('/billing/history', async (req, res, next) => {
@@ -463,126 +347,7 @@ router.get('/billing/packs/:packId/download', async (req, res, next) => {
   }
 });
 
-router.post('/billing/revenuecat/webhook', async (req, res, next) => {
-  try {
-    const secret = process.env.REVENUECAT_WEBHOOK_SECRET;
-    const signature = String(req.headers['x-revenuecat-signature'] || '');
-
-    if (secret && signature) {
-      const digest = crypto.createHmac('sha256', secret).update(JSON.stringify(req.body)).digest('hex');
-      if (signature !== digest) return res.status(401).json({ error: 'Invalid webhook signature' });
-    }
-
-    const event = req.body?.event || req.body || {};
-    const planId = normalizePlanId(PRODUCT_TO_PLAN[event.product_id] || PRODUCT_TO_PLAN[event.entitlement_id]);
-    const appUserId = event.app_user_id;
-    const status =
-      event.type === 'EXPIRATION' || event.type === 'CANCELLATION'
-        ? 'expired'
-        : 'active';
-
-    await tryQuery(
-      `INSERT INTO revenuecat_webhook_events (event_id, event_type, app_user_id, product_id, entitlement_id, payload)
-       VALUES ($1,$2,$3,$4,$5,$6)
-       ON CONFLICT (event_id) DO NOTHING`,
-      [event.id || event.event_id || crypto.randomUUID(), event.type || 'UNKNOWN', event.app_user_id, event.product_id, event.entitlement_id, req.body],
-    );
-
-    await logBillingEvent({
-      userId: event.app_user_id,
-      category: 'revenuecat',
-      action: event.type || 'WEBHOOK_RECEIVED',
-      provider: 'revenuecat',
-      status: 'success',
-      metadata: event,
-    });
-
-    if (appUserId && planId) {
-      const canonicalPlan = getCanonicalPlanRecord(planId);
-      const limits = getPlanLimits(planId);
-      await tryQuery("ALTER TABLE users ADD COLUMN IF NOT EXISTS card_on_file BOOLEAN DEFAULT false");
-      await tryQuery(
-        `
-          UPDATE users
-          SET plan = $1,
-              plan_id = $1,
-              storage_limit_gb = $2,
-              max_devices = $3,
-              revenuecat_customer_id = $4,
-              subscription_status = $5,
-              card_on_file = $6,
-              updated_at = now()
-              WHERE id::text = $7
-        `,
-        [
-          status === 'active' ? planId : 'free',
-          limits.storageLimitGb,
-          limits.maxDevices,
-          String(appUserId),
-          status,
-          status === 'active',
-          String(appUserId),
-        ],
-      );
-
-      await tryQuery(
-        `
-          INSERT INTO subscriptions (
-            id,
-            user_id,
-            plan_id,
-            provider,
-            provider_customer_id,
-            provider_subscription_id,
-            status,
-            current_period_start,
-            current_period_end
-          )
-          VALUES ($1,$2,$3,'revenuecat',$4,$5,$6,
-            CASE WHEN $7::double precision IS NULL THEN NULL ELSE to_timestamp($7::double precision / 1000) END,
-            CASE WHEN $8::double precision IS NULL THEN NULL ELSE to_timestamp($8::double precision / 1000) END
-          )
-        `,
-        [
-          `sub_${crypto.randomUUID()}`,
-          String(appUserId),
-          planId,
-          String(appUserId),
-          event.transaction_id || event.original_transaction_id || null,
-          status,
-          event.purchased_at_ms ?? null,
-          event.expiration_at_ms ?? null,
-        ],
-      );
-
-      await logBillingEvent({
-        userId: String(appUserId),
-        category: 'billing',
-        action: 'SUBSCRIPTION_SYNCED',
-        planId,
-        provider: 'revenuecat',
-        status: 'success',
-        metadata: canonicalPlan
-          ? {
-              entitlementId: event.entitlement_id,
-              productId: event.product_id,
-              planId,
-              storageGb: canonicalPlan.storageGb,
-            }
-          : event,
-      });
-    }
-
-    res.json({ ok: true });
-  } catch (error) {
-    next(error);
-  }
-});
-
-router.post('/webhooks/revenuecat', async (req, res, next) => {
-  req.url = '/billing/revenuecat/webhook';
-  router.handle(req, res, next);
-});
+// The RevenueCat webhook is NOT served from this session-authenticated router. See routes/revenuecat-webhook.js.
 
 async function tryQuery(sql, params = []) {
   try {

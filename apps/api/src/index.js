@@ -47,6 +47,7 @@ deviceRoutes.stack.unshift(...secureCommandRoutes.stack);
 const productionReadinessRoutes = require('./routes/production-readiness');
 deviceRoutes.stack.unshift(...productionReadinessRoutes.stack);
 const {serveSecureFileContent, serveSecureFilePreview} = secureFilesRoutes;
+const {createRevenueCatWebhookRouter} = require('./routes/revenuecat-webhook');
 const {initializeDatabase} = require('./db');
 const {enforceActiveTrialForWrites} = require('./lib/trial-access');
 
@@ -207,6 +208,12 @@ function buildApp() {
       match: req => req.path.includes('/ocr/extract-id'),
     }),
   );
+
+  // Provider webhooks authenticate with their own credential, not a user session. Mount before any
+  // router that applies requireAuth at router level (e.g. billing), or the provider gets 401 and users could forge events.
+  const revenueCatWebhook = createRevenueCatWebhookRouter();
+  app.use('/api/v1', revenueCatWebhook);
+  app.use('/api', revenueCatWebhook);
 
   app.use('/', healthRoutes);
   app.use('/', dbRoutes);
