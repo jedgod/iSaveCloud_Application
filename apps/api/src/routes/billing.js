@@ -388,7 +388,9 @@ async function loadPlans() {
 }
 
 async function loadSubscription(userId) {
-  const result = await tryQuery('SELECT * FROM user_subscriptions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1', [userId]);
+  // `subscriptions` is the single subscription ledger (written only by lib/billing-reconcile.js).
+  // `user_subscriptions` is legacy and is never written, so reading it always produced an empty subscription.
+  const result = await tryQuery('SELECT * FROM subscriptions WHERE user_id=$1 ORDER BY COALESCE(updated_at, created_at) DESC LIMIT 1', [userId]);
   const row = result?.rows?.[0];
   return row ? { ...row, plan_id: normalizePlanId(row.plan_id) } : null;
 }
