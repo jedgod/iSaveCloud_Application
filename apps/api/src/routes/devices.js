@@ -9,6 +9,9 @@ const { resolveUserId } = require('../lib/request-user');
 const { maskIdentifier } = require('../lib/identifier-mask');
 const { requireAuth, verifyAccessToken } = require('../middleware/auth');
 const { checkDeviceRegistrationAllowed, lockUserForDeviceRegistration } = require('../lib/entitlements');
+const { ensureOnce } = require('../lib/schema-once');
+const { getCurrentDeviceId, isBlockedSameDeviceCommand } = require('../lib/same-device');
+const { mapCommand } = require('../lib/device-command');
 const { publishUserEvent } = require('./events');
 const {
   ensureOwnershipDocumentSchema,
@@ -20,7 +23,6 @@ const {
 
 const router = Router();
 router.use(requireAuth);
-let compatibilityEnsured = false;
 const mobileProofDirectory = path.resolve(process.cwd(), 'storage', 'device-registration-proofs');
 fs.mkdirSync(mobileProofDirectory, { recursive: true });
 const mobileProofUpload = multer({
@@ -57,15 +59,6 @@ const COMMAND_TYPES = new Set([
   'REVOKE_DEVICE',
 ]);
 const COMMAND_STATUSES = new Set(['QUEUED', 'SENT', 'ACKNOWLEDGED', 'RUNNING', 'COMPLETED', 'FAILED', 'EXPIRED']);
-const BLOCKED_SAME_DEVICE_COMMANDS = new Set([
-  'LOCK_DEVICE',
-  'REMOTE_LOCK',
-  'LOST_MODE',
-  'PLAY_ALARM',
-  'REMOTE_LOCATE',
-  'LOCATE_DEVICE',
-  'REMOTE_WIPE',
-]);
 const SECURITY_EVENT_TYPES = new Set([
   'SIM_CHANGED',
   'NETWORK_CHANGED',
@@ -106,20 +99,6 @@ function requireConfiguredVerificationCode(req, res, envName, providedCode) {
     return false;
   }
   return true;
-}
-
-function getCurrentDeviceId(req) {
-  const fromBody = String(req.body?.currentDeviceId || '').trim();
-  if (fromBody) return fromBody;
-  return String(typeof req.header === 'function' ? req.header('x-current-device-id') : req.headers?.['x-current-device-id'] || '').trim();
-}
-
-function isBlockedSameDeviceCommand({ commandType, currentDeviceId, targetDeviceId }) {
-  return (
-    Boolean(currentDeviceId)
-    && String(currentDeviceId) === String(targetDeviceId)
-    && BLOCKED_SAME_DEVICE_COMMANDS.has(commandType)
-  );
 }
 
 function sendSameDeviceBlocked(res) {
@@ -283,23 +262,6 @@ function mapDevice(row) {
     remoteLockEnabled: row.remoteLockEnabled,
     monitoringEnabled: row.monitoringEnabled,
     createdAt: row.createdAt.toISOString(),
-  };
-}
-
-function mapCommand(row) {
-  return {
-    id: row.id,
-    deviceId: row.deviceId,
-    command: row.command,
-    status: row.status,
-    reason: row.reason || undefined,
-    payload: row.payload || undefined,
-    issuedAt: row.issuedAt.toISOString(),
-    sentAt: row.sentAt ? row.sentAt.toISOString() : undefined,
-    acknowledgedAt: row.acknowledgedAt ? row.acknowledgedAt.toISOString() : undefined,
-    completedAt: row.completedAt ? row.completedAt.toISOString() : undefined,
-    failedAt: row.failedAt ? row.failedAt.toISOString() : undefined,
-    failureReason: row.failureReason || undefined,
   };
 }
 
@@ -522,11 +484,12 @@ async function ensureLockSchema(client) {
   `);
 }
 
-async function ensureCompatibility(client) {
-  if (compatibilityEnsured) return;
-  await client.query('DROP TRIGGER IF EXISTS devices_set_updated_at ON devices');
-  await client.query("ALTER TABLE devices ADD COLUMN IF NOT EXISTS registration_metadata JSONB NOT NULL DEFAULT '{}'::jsonb");
-  compatibilityEnsured = true;
+// Runs once per process on its own connection (see lib/schema-once.js); the caller's transaction client is not used.
+async function ensureCompatibility(_client) {
+  return ensureOnce('devices-compat', async client => {
+    await client.query('DROP TRIGGER IF EXISTS devices_set_updated_at ON devices');
+    await client.query("ALTER TABLE devices ADD COLUMN IF NOT EXISTS registration_metadata JSONB NOT NULL DEFAULT '{}'::jsonb");
+  });
 }
 
 async function loadDevice(client, deviceId, userId) {

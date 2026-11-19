@@ -197,6 +197,11 @@ const text = (value, max, label) => {
 const isAdmin = req =>
   ADMIN.includes(String(req.user?.role || '').toUpperCase());
 const actor = req => String(req.user?.id || req.auth?.userId || '');
+// v8.2: granting Administrator access or changing an Administrator account is a Super Admin action.
+// Set OPERATIONS_ADMIN_CHANGES_REQUIRE_SUPER_ADMIN=false to restore the previous "any admin" behaviour.
+const adminChangesNeedSuperAdmin = () => String(process.env.OPERATIONS_ADMIN_CHANGES_REQUIRE_SUPER_ADMIN || 'true').toLowerCase() !== 'false';
+const isSuperAdmin = req => String(req.user?.role || '').toUpperCase() === 'SUPER_ADMIN';
+const LOOKUP_GRANTS_PER_HOUR = Math.max(1, Number(process.env.OPERATIONS_LOOKUP_GRANTS_PER_HOUR || 30));
 
 function createOperationsRouter(database = pool, authenticate = requireAuth, deps = {}) {
   const router = Router();
@@ -227,12 +232,17 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
     async (req, res) => {
       res.set('Cache-Control', 'private, no-store');
       const role = String(req.user?.role || '').toUpperCase();
-      if (!(admin ? ADMIN : STAFF).includes(role))
+      if (!(admin ? ADMIN : STAFF).includes(role)) {
+        // Denied attempts leave a trace (best effort: never block or alter the 403).
+        ensure()
+          .then(() => audit(database, req, 'Operations access denied', String(req.path || '').slice(0, 200), {method: req.method, role: role || 'NONE', required: admin ? 'ADMIN' : 'STAFF'}))
+          .catch(() => {});
         return res.status(403).json({
           error: admin
             ? 'Administrator access is required.'
             : 'Staff access is required.',
         });
+      }
       try {
         await ensure();
         await fn(req, res);
@@ -357,7 +367,15 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       if (!['role', 'plan', 'quota', 'access', 'team'].includes(body.action))
         throw fail('Select an account action.');
       await transaction(async db => {
-        await account(db, req.params.id, req);
+        const target = await account(db, req.params.id, req);
+        if (adminChangesNeedSuperAdmin() && !isSuperAdmin(req)) {
+          const targetRole = String(target.role || 'USER').toUpperCase();
+          if (targetRole === 'ADMIN' || (body.action === 'role' && body.value === 'ADMIN')) {
+            // Persist the denial outside the transaction that is about to roll back.
+            await audit(database, req, 'Administrator change denied', req.params.id, {action: body.action, targetRole}).catch(() => {});
+            throw fail('Only a Super Admin can grant Administrator access or change an Administrator account.', 403);
+          }
+        }
         if (body.action === 'role') {
           if (!['USER', 'STAFF', 'ADMIN'].includes(body.value))
             throw fail('Select User, Staff, or Admin.');
@@ -2024,8 +2042,13 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       if (body.confirmed !== true) throw fail('Confirm that you verified the customer’s identity.');
       const reference = body.reference ? text(body.reference, 80, 'reference') : null;
       const grant = await transaction(async db => {
-        const customer = (await db.query(`SELECT id::text AS id FROM users WHERE id::text=$1 AND account_deleted_at IS NULL`, [String(body.userId || '')])).rows[0];
+        await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`lookup-grants:${actor(req)}`]);
+        const customer = (await db.query(`SELECT id::text AS id, COALESCE(role,'USER') AS role FROM users WHERE id::text=$1 AND account_deleted_at IS NULL`, [String(body.userId || '')])).rows[0];
         if (!customer) throw fail('Account not found.', 404);
+        // Customer-data grants are for ordinary customer accounts, never for staff/administrator accounts.
+        if (String(customer.role).toUpperCase() !== 'USER') throw fail('Identity verification is only available for customer accounts.', 403);
+        const recent = (await db.query(`SELECT COUNT(*)::int AS count FROM operations_lookup_grants WHERE staff_id=$1 AND created_at > NOW() - INTERVAL '1 hour'`, [actor(req)])).rows[0];
+        if (Number(recent.count) >= LOOKUP_GRANTS_PER_HOUR) throw fail('Too many identity verifications this hour. Try again later.', 429);
         const id = crypto.randomUUID();
         const row = (
           await db.query(
@@ -4396,6 +4419,11 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
             throw fail(
               'Complete identity verification before requesting restored access.',
             );
+          const grant = await database.query(
+            `SELECT 1 FROM operations_lookup_grants WHERE staff_id=$1 AND user_id=$2 AND expires_at>NOW() LIMIT 1`,
+            [actor(req), payload.userId],
+          );
+          if (!grant.rowCount) throw fail('Verify the customer identity first, then request restored access.', 403);
           payload.identityVerified = true;
         }
       } else if (kind === 'policy_change') {
@@ -4634,6 +4662,10 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
         !['ADMIN', 'STAFF'].includes(role)
       )
         throw fail('Enter an email and choose Admin or Staff.');
+      if (role === 'ADMIN' && adminChangesNeedSuperAdmin() && !isSuperAdmin(req)) {
+        await audit(database, req, 'Administrator invitation denied', email.slice(0, 120), {role}).catch(() => {});
+        throw fail('Only a Super Admin can invite an Administrator.', 403);
+      }
       const token = crypto.randomBytes(32).toString('hex');
       const id = crypto.randomUUID();
       await transaction(async db => {

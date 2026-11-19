@@ -46,4 +46,64 @@ async function createScratchDatabase(prefix = 'isavecloud_scratch_test') {
   };
 }
 
-module.exports = {createScratchDatabase};
+/**
+ * Apply the repo's own Prisma migration SQL (apps/api/prisma/migrations) to a blank scratch database, so tests run
+ * against the real table definitions rather than hand-written approximations.
+ */
+async function applyRepoMigrations(pool) {
+  const fs = require('fs');
+  const path = require('path');
+  const dir = path.resolve(__dirname, '../../prisma/migrations');
+  const folders = fs.readdirSync(dir).filter(d => fs.statSync(path.join(dir, d)).isDirectory()).sort();
+  for (const folder of folders) {
+    await pool.query(fs.readFileSync(path.join(dir, folder, 'migration.sql'), 'utf8'));
+  }
+}
+
+/**
+ * Apply apps/api/db/migrations/*.sql (MFA hardening, advanced auth, mobile/web parity, billing). They extend tables the
+ * application bootstrap creates, so call this AFTER initializeDatabase()/ensureAuthColumns()/ensureSessionSchema().
+ */
+async function applyDbMigrations(pool, {skip = []} = {}) {
+  const fs = require('fs');
+  const path = require('path');
+  const dir = path.resolve(__dirname, '../../db/migrations');
+  let pending = fs.readdirSync(dir).filter(f => f.endsWith('.sql') && !skip.includes(f)).sort();
+  // These files were written against an already-populated database and can depend on each other's objects, so retry
+  // in passes; whatever still cannot apply is reported instead of silently skipped.
+  let lastErrors = {};
+  for (let pass = 0; pass < 4 && pending.length; pass += 1) {
+    const next = [];
+    lastErrors = {};
+    for (const file of pending) {
+      try {
+        await pool.query(fs.readFileSync(path.join(dir, file), 'utf8'));
+      } catch (error) {
+        next.push(file);
+        lastErrors[file] = error.message;
+      }
+    }
+    pending = next;
+  }
+  if (pending.length) {
+    throw new Error(`Unapplied repo migrations: ${pending.map(f => `${f}: ${lastErrors[f]}`).join('; ')}`);
+  }
+}
+
+/**
+ * Prisma-managed @updatedAt columns are created NOT NULL with no database default (Prisma fills them client-side),
+ * but the API's hand-written SQL inserts never set them. Give them a default so API inserts work against a database
+ * built from the repo migrations. (Real deployments must have an equivalent default; verify before relying on this.)
+ */
+async function addUpdatedAtDefaults(pool) {
+  const cols = await pool.query(
+    `SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND column_name = 'updatedAt' AND is_nullable = 'NO' AND column_default IS NULL`,
+  );
+  for (const {table_name: table, column_name: column} of cols.rows) {
+    await pool.query(`ALTER TABLE "${table}" ALTER COLUMN "${column}" SET DEFAULT NOW()`);
+  }
+  return cols.rows.length;
+}
+
+module.exports = {createScratchDatabase, applyRepoMigrations, applyDbMigrations, addUpdatedAtDefaults};

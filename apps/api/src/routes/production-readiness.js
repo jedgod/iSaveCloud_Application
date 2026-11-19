@@ -12,7 +12,46 @@ router.post('/enrollment/apple',requireAuth,async(req,res)=>{const device=await 
 router.get('/enrollment/:deviceId/status',requireAuth,async(req,res)=>{const device=await ownedDevice(req.params.deviceId,req.auth.userId);if(!device)return res.status(404).json({error:'Device not found'});const enrollment=(await pool.query(`SELECT id,platform,status,verified_at AS "verifiedAt",failure_reason AS "failureReason",expires_at AS "expiresAt" FROM device_enrollments WHERE "deviceId"=$1`,[device.id])).rows[0];if(!enrollment)return res.status(404).json({error:'Enrollment not found'});res.json(enrollment)});
 
 router.post('/recovery/policy/evaluate',requireAuth,(req,res)=>{const b=req.body||{},same=Boolean(b.requestingInstallationId&&b.requestingInstallationId===b.targetInstallationId),c=b.targetCapabilities||{};res.json({sameDevice:same,actions:{locate:Boolean(c.canLocateInBackground),lock:Boolean(!same&&c.canLock&&c.pushReady),lostMode:Boolean(!same&&c.canLostMode&&c.pushReady),playAlarm:Boolean(!same&&c.canPlayAlarm&&c.pushReady)},reasons:{lock:same?'A device cannot remotely lock itself from the same active session.':undefined,lostMode:same?'Lost Mode must be initiated from another trusted device or the web portal.':undefined}})});
-router.post('/recovery/cases',requireAuth,async(req,res)=>{const device=await ownedDevice(String(req.body?.deviceId||''),req.auth.userId);if(!device)return res.status(404).json({error:'Device not found'});const existing=(await pool.query(`SELECT id FROM recovery_cases_v2 WHERE "userId"=$1 AND "deviceId"=$2 AND status=ANY($3) LIMIT 1`,[req.auth.userId,device.id,['OPEN','TRACKING','POLICE_REPORTED']])).rows[0];if(existing)return res.status(409).json({error:'An active recovery case already exists',caseId:existing.id});const caseId=id(),caseNumber=`ISC-${new Date().getUTCFullYear()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,recoveryCode=crypto.randomBytes(16).toString('base64url'),client=await pool.connect();try{await client.query('BEGIN');await client.query(`INSERT INTO recovery_cases_v2(id,"userId","deviceId",case_number,lost_at,recovery_code_hash) VALUES($1,$2,$3,$4,$5,$6)`,[caseId,req.auth.userId,device.id,caseNumber,req.body?.lostAt||null,crypto.createHash('sha256').update(recoveryCode).digest('hex')]);await client.query(`INSERT INTO recovery_events_v2(id,case_id,type,title) VALUES($1,$2,'CASE_CREATED','Recovery case created')`,[id(),caseId]);await client.query('COMMIT');res.status(201).json({id:caseId,caseNumber,status:'OPEN',recoveryCode})}catch(error){await client.query('ROLLBACK');res.status(500).json({error:'Unable to create recovery case'})}finally{client.release()}});
+// ---- v8.2: recovery case creation (v2) -----------------------------------------------------------------------
+// Previously: no subscription/plan check, and the "one active case per device" check ran outside any transaction.
+// Now: per-user advisory lock -> DB-authoritative entitlement + limit (counting v1 and v2 cases) -> duplicate check ->
+// insert -> audit, all in one transaction, so concurrent requests cannot exceed the limit or duplicate a case.
+const {checkRecoveryCaseCreationAllowed}=require('../lib/entitlements');
+const {recordSecurityEvent}=require('../lib/security-audit');
+router.post('/recovery/cases',requireAuth,async(req,res)=>{
+  const userId=String(req.auth.userId);
+  const device=await ownedDevice(String(req.body?.deviceId||''),userId);
+  if(!device){
+    await recordSecurityEvent(pool,{userId,action:'RECOVERY_CASE_DENIED:DEVICE_NOT_OWNED',severity:'WARNING',metadata:{deviceId:String(req.body?.deviceId||'').slice(0,64)}});
+    return res.status(404).json({error:'Device not found'});
+  }
+  const caseId=id(),caseNumber=`ISC-${new Date().getUTCFullYear()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,recoveryCode=crypto.randomBytes(16).toString('base64url');
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const gate=await checkRecoveryCaseCreationAllowed(client,userId);
+    if(!gate.allowed){
+      await client.query('ROLLBACK');
+      await recordSecurityEvent(pool,{userId,deviceId:device.id,action:`RECOVERY_CASE_DENIED:${gate.body.code}`,severity:'WARNING',metadata:{}});
+      return res.status(gate.status).json(gate.body);
+    }
+    const existing=(await client.query(`SELECT id FROM recovery_cases_v2 WHERE "userId"=$1 AND "deviceId"=$2 AND status=ANY($3) LIMIT 1`,[userId,device.id,['OPEN','TRACKING','POLICE_REPORTED']])).rows[0];
+    if(existing){
+      await client.query('ROLLBACK');
+      return res.status(409).json({error:'An active recovery case already exists',caseId:existing.id});
+    }
+    await client.query(`INSERT INTO recovery_cases_v2(id,"userId","deviceId",case_number,lost_at,recovery_code_hash) VALUES($1,$2,$3,$4,$5,$6)`,[caseId,userId,device.id,caseNumber,req.body?.lostAt||null,crypto.createHash('sha256').update(recoveryCode).digest('hex')]);
+    await client.query(`INSERT INTO recovery_events_v2(id,case_id,type,title) VALUES($1,$2,'CASE_CREATED','Recovery case created')`,[id(),caseId]);
+    await recordSecurityEvent(client,{userId,deviceId:device.id,action:'RECOVERY_CASE_CREATED',severity:'INFO',metadata:{caseId,caseNumber}},{strict:true});
+    await client.query('COMMIT');
+    res.status(201).json({id:caseId,caseNumber,status:'OPEN',recoveryCode});
+  }catch(error){
+    await client.query('ROLLBACK').catch(()=>{});
+    res.status(500).json({error:'Unable to create recovery case'});
+  }finally{
+    client.release();
+  }
+});
 router.get('/recovery/cases/:caseId',requireAuth,async(req,res)=>{const item=(await pool.query(`SELECT * FROM recovery_cases_v2 WHERE id=$1 AND "userId"=$2`,[req.params.caseId,req.auth.userId])).rows[0];if(!item)return res.status(404).json({error:'Recovery case not found'});const [events,evidence]=await Promise.all([pool.query(`SELECT * FROM recovery_events_v2 WHERE case_id=$1 ORDER BY occurred_at`,[item.id]),pool.query(`SELECT * FROM recovery_evidence_v2 WHERE case_id=$1 ORDER BY created_at`,[item.id])]);res.json({...item,events:events.rows,evidence:evidence.rows})});
 router.get('/recovery/cases/:caseId/report',requireAuth,async(req,res)=>{try{const item=(await pool.query(`SELECT * FROM recovery_cases_v2 WHERE id=$1 AND "userId"=$2`,[req.params.caseId,req.auth.userId])).rows[0];if(!item)return res.status(404).json({error:'Recovery case not found'});const [events,evidence]=await Promise.all([pool.query(`SELECT * FROM recovery_events_v2 WHERE case_id=$1 ORDER BY occurred_at`,[item.id]),pool.query(`SELECT * FROM recovery_evidence_v2 WHERE case_id=$1 ORDER BY created_at`,[item.id])]);const payload={reportVersion:1,title:'iSaveCloud Device Recovery Report',case:item,events:events.rows,evidence:evidence.rows,generatedAt:now()};res.json({payload,integrity:{algorithm:'HMAC-SHA256',signature:reportSignature(payload)}})}catch{res.status(503).json({error:'Signed recovery reporting is not configured'})}});
 

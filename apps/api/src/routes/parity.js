@@ -5,6 +5,7 @@ const {Router} = require('express');
 const multer = require('multer');
 const {pool} = require('../db');
 const {requireAuth} = require('../middleware/auth');
+const {ensureOnce} = require('../lib/schema-once');
 const {publishUserEvent} = require('./events');
 
 const router = Router();
@@ -13,7 +14,11 @@ const BACKUP_CHUNK_ROOT = process.env.BACKUP_CHUNK_ROOT || path.resolve(process.
 
 router.use(requireAuth);
 
-async function ensureParitySchema() {
+function ensureParitySchema() {
+  return ensureOnce('parity-schema', ensureParitySchemaDdl);
+}
+
+async function ensureParitySchemaDdl(pool) {
   await pool.query(`
     ALTER TABLE users
       ADD COLUMN IF NOT EXISTS registration_profile JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -136,6 +141,15 @@ router.post('/mobile-audit-events', async (req, res, next) => {
     const sourceEventId = String(req.body?.sourceEventId || '').trim() || null;
     if (!action || !occurredAt || Number.isNaN(Date.parse(occurredAt))) {
       return res.status(400).json({error: 'action and a valid occurredAt are required.'});
+    }
+    if (action.length > 120 || JSON.stringify(req.body?.metadata || {}).length > 16 * 1024) {
+      return res.status(413).json({error: 'Audit event is too large.'});
+    }
+    // An audit event may only reference one of the caller's own devices.
+    const auditDeviceId = req.body?.deviceId ? String(req.body.deviceId) : null;
+    if (auditDeviceId) {
+      const owned = await pool.query('SELECT 1 FROM devices WHERE id = $1 AND "userId" = $2', [auditDeviceId, String(req.auth.userId)]);
+      if (!owned.rowCount) return res.status(404).json({error: 'Device not found.'});
     }
     const result = await pool.query(
       `INSERT INTO mobile_audit_events

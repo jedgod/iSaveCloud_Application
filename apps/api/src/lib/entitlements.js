@@ -78,10 +78,63 @@ async function checkDeviceRegistrationAllowed(client, userId) {
   return {allowed: true, entitlement};
 }
 
+const PLAN_DEFAULT_MAX_RECOVERY_CASES = {free: 1, basic: 5, pro: 25, enterprise: null};
+
+/**
+ * Atomic recovery-case creation gate. Call inside an open transaction, BEFORE inserting the case.
+ * Takes a per-user advisory lock, reads plan/limit from the users row (never from the token), and counts the
+ * user's open cases under that lock, so concurrent creations cannot overshoot the plan limit.
+ *
+ * Existing cases, evidence and records are never touched here: a lapsed subscription only limits NEW cases.
+ * Written with quoted camelCase identifiers and to_jsonb() so it works on both raw and snake_case-compat clients
+ * and on databases that lack optional limit columns.
+ * @returns {{allowed:true, planId:string, limit:number|null}|{allowed:false, status:number, body:object}}
+ */
+async function checkRecoveryCaseCreationAllowed(client, userId) {
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`recovery-case-creation:${userId}`]);
+  const result = await client.query(
+    `SELECT COALESCE(u.plan_id, u.plan, 'free') AS "planId", u.subscription_status AS "subscriptionStatus",
+            COALESCE(NULLIF(to_jsonb(u)->>'recovery_case_limit', ''), NULLIF(to_jsonb(u)->>'max_recovery_cases', '')) AS "caseLimit"
+       FROM users u WHERE u.id::text = $1 LIMIT 1`,
+    [String(userId)],
+  );
+  if (!result.rowCount) {
+    return {allowed: false, status: 403, body: {error: 'Account not found', code: 'ACCOUNT_NOT_FOUND'}};
+  }
+  const row = result.rows[0];
+  const planId = normalizePlanId(row.planId);
+  const status = String(row.subscriptionStatus || 'active').toLowerCase();
+  if (planId !== 'free' && !ACTIVE_STATUSES.has(status)) {
+    return {allowed: false, status: 403, body: {error: 'Your subscription is not active', code: 'SUBSCRIPTION_INACTIVE', currentPlan: planId}};
+  }
+  const parsed = row.caseLimit == null ? NaN : Number(row.caseLimit);
+  const limit = Number.isFinite(parsed) ? parsed : PLAN_DEFAULT_MAX_RECOVERY_CASES[planId];
+  if (limit != null) {
+    const count = await client.query('SELECT COUNT(*)::int AS count FROM recovery_cases WHERE "userId" = $1 AND status <> $2', [String(userId), 'CLOSED']);
+    let active = Number(count.rows[0]?.count || 0);
+    // v2 cases live in their own table (created lazily); they count against the same plan limit.
+    const hasV2 = await client.query("SELECT to_regclass('recovery_cases_v2') IS NOT NULL AS present");
+    if (hasV2.rows[0]?.present) {
+      const v2 = await client.query('SELECT COUNT(*)::int AS count FROM recovery_cases_v2 WHERE "userId" = $1 AND status = ANY($2)', [String(userId), ['OPEN', 'TRACKING', 'POLICE_REPORTED']]);
+      active += Number(v2.rows[0]?.count || 0);
+    }
+    if (active >= limit) {
+      return {
+        allowed: false,
+        status: 402, // existing client contract for "upgrade for more recovery cases"
+        body: {error: 'Recovery case limit reached', code: 'RECOVERY_CASE_LIMIT_REACHED', upgradeRequired: true, currentPlan: planId, requiredPlan: 'basic', limits: {recoveryCases: limit}},
+      };
+    }
+  }
+  return {allowed: true, planId, limit};
+}
+
 module.exports = {
   ACTIVE_STATUSES,
   PLAN_DEFAULT_MAX_DEVICES,
+  PLAN_DEFAULT_MAX_RECOVERY_CASES,
   checkDeviceRegistrationAllowed,
+  checkRecoveryCaseCreationAllowed,
   loadDeviceEntitlement,
   lockUserForDeviceRegistration,
   normalizePlanId,

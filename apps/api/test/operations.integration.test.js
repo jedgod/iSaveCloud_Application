@@ -1103,6 +1103,11 @@ describe('customer queue', () => {
 
 describe('user lookup', () => {
   let grant;
+  // Identity-verification grants are only issued for ordinary customer accounts (v8.2). An earlier test in this file
+  // promotes the shared `customer` fixture (invitation acceptance), so restore its customer role before this block.
+  beforeAll(async () => {
+    await db.query(`UPDATE users SET role='USER' WHERE id='customer'`);
+  });
   test('is staff only and needs at least three characters', async () => {
     expect((await call('get', 'lookup?q=customer', 'USER', 'customer')).status).toBe(403);
     expect((await call('get', 'lookup?q=cu', 'STAFF', 'staff')).body.matches).toEqual([]);

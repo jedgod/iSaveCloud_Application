@@ -129,6 +129,26 @@ function isBillingOrAccountPath(pathname) {
   );
 }
 
+/**
+ * Writes that PRESERVE or COMPLETE safety evidence stay available after a trial/subscription lapses: an expired
+ * plan must never strand an owner mid-recovery or stop evidence capture. New cases, new commands and every other
+ * write remain blocked. Nothing here deletes data; ownership documents can still be added/confirmed, never removed.
+ */
+const EVIDENCE_PRESERVING_WRITES = [
+  ['PATCH', /^\/api(?:\/v1)?\/recovery\/cases\/[^/]+\/(?:recovered|close)$/],
+  ['POST', /^\/api(?:\/v1)?\/recovery\/cases\/[^/]+\/lost-mode\/stop$/],
+  ['POST', /^\/api(?:\/v1)?\/recovery\/locations$/],
+  ['POST', /^\/api(?:\/v1)?\/device-agent\/[^/]+(?:\/[^/]+)*$/],
+  ['POST', /^\/api(?:\/v1)?\/devices\/[^/]+\/ownership-documents$/],
+  ['PATCH', /^\/api(?:\/v1)?\/ownership-documents\/[^/]+\/confirm$/],
+];
+
+function isEvidencePreservingWrite(method, fullPath) {
+  const verb = String(method || '').toUpperCase();
+  const path = String(fullPath || '').toLowerCase().replace(/\/+$/, '');
+  return EVIDENCE_PRESERVING_WRITES.some(([m, pattern]) => m === verb && pattern.test(path));
+}
+
 function enforceActiveTrialForWrites() {
   return async (req, res, next) => {
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
@@ -138,7 +158,7 @@ function enforceActiveTrialForWrites() {
     // req.path is relative to the mount point ('/billing/...' under app.use('/api/v1')), so the exemption must
     // be matched against the full original path or billing/account/auth writes would never be exempt.
     const fullPath = String(req.originalUrl || req.url || '').split('?')[0].toLowerCase();
-    if (isBillingOrAccountPath(fullPath)) {
+    if (isBillingOrAccountPath(fullPath) || isEvidencePreservingWrite(req.method, fullPath)) {
       return next();
     }
 
@@ -179,4 +199,5 @@ module.exports = {
   enforceActiveTrialForWrites,
   getAuthenticatedUserId,
   getTrialStatus,
+  isEvidencePreservingWrite,
 };

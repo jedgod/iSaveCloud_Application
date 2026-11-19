@@ -3,6 +3,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const sharp = require('sharp');
 const {PDFParse} = require('pdf-parse');
+const {ensureOnce} = require('../lib/schema-once');
 
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
 const STORAGE_ROOT = process.env.OWNERSHIP_DOCUMENT_ROOT || path.resolve(process.cwd(), 'storage', 'ownership-documents');
@@ -15,7 +16,7 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/webp',
 ]);
 
-async function ensureOwnershipDocumentSchema(client) {
+async function ensureOwnershipDocumentSchemaDdl(client) {
   await client.query(`
     CREATE TABLE IF NOT EXISTS ownership_documents (
       id TEXT PRIMARY KEY,
@@ -123,6 +124,11 @@ async function ensureOwnershipDocumentSchema(client) {
       UNIQUE("deviceId", identifier_type)
     )
   `);
+}
+
+// Once per process, on its own connection: never DDL inside a request transaction (see lib/schema-once.js).
+function ensureOwnershipDocumentSchema(_client) {
+  return ensureOnce('ownership-documents', ensureOwnershipDocumentSchemaDdl);
 }
 
 async function inspectOwnershipFile(buffer, declaredMimeType) {

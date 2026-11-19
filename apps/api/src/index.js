@@ -204,7 +204,9 @@ function buildApp() {
     createRateLimiter({
       windowMs: 60_000,
       max: Math.max(3, Number(process.env.OCR_RATE_LIMIT_MAX || 15)),
-      keyFn: req => String(req.headers['x-forwarded-for'] || req.ip || 'unknown'),
+      // req.ip honours the TRUST_PROXY setting; a raw X-Forwarded-For header is client-controlled, so keying on it
+      // let anyone bypass the limit (and run up the paid OCR provider) by varying the header.
+      keyFn: req => String(req.ip || 'unknown'),
       match: req => req.path.includes('/ocr/extract-id'),
     }),
   );
