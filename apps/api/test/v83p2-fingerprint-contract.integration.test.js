@@ -44,7 +44,7 @@ describeDb('fingerprint contract (real PostgreSQL)', () => {
     const {toContract, validate} = require('../scripts/fingerprint-contract');
     fs.writeFileSync(file, JSON.stringify(toContract(legacy, {source: 'clean-install'}), null, 2));
     const problems = validate(file);
-    expect(problems.filter(p => !/approvedForSharing/.test(p))).toEqual([]);
+    expect(problems).toEqual([]);
   });
 
   it('a production-sourced file with unverified privileges is flagged, so it cannot slip through as read-only', () => {

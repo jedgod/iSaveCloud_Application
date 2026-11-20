@@ -311,7 +311,7 @@ function safetyScan(text) {
   return rules.filter(([, re]) => re.test(text)).map(([name]) => name);
 }
 
-function validate(file, schemaFile) {
+function validate(file, schemaFile, {requireApproved = false} = {}) {
   const schemaPath = schemaFile || path.join(__dirname, 'contract', 'prod-schema.schema.json');
   const text = fs.readFileSync(file, 'utf8');
   const problems = safetyScan(text).map(n => `safety scan: ${n} found`);
@@ -321,7 +321,8 @@ function validate(file, schemaFile) {
   if (r.error) problems.push(`could not run python jsonschema (${r.error.code || r.error.message}); install it with: python -m pip install jsonschema`);
   else if (r.status !== 0) problems.push(`schema validation failed: ${String(r.stderr || r.stdout).trim().split('\n').slice(0, 6).join(' | ')}`);
   const doc = JSON.parse(text);
-  if (doc.reviewNotes && !doc.reviewNotes.approvedForSharing) problems.push('reviewNotes.approvedForSharing is false: a reviewer must read the file and set it to true before it is shared');
+  // A freshly generated file is never approved, so this is only a problem at the final gate (--require-approved).
+  if (requireApproved && doc.reviewNotes && !doc.reviewNotes.approvedForSharing) problems.push('reviewNotes.approvedForSharing is false: a reviewer must read the file and set it to true before it is shared');
   if (doc.fingerprintMetadata && doc.fingerprintMetadata.source === 'production-readonly') {
     const ev = doc.database && doc.database.privilegeEvidence;
     if (!ev || ev.verifiedReadOnly !== true) problems.push('production fingerprint without verifiedReadOnly=true privilege evidence');
@@ -340,9 +341,13 @@ function main() {
     return;
   }
   if (cmd === 'validate' && a) {
-    const problems = validate(a, opt('--schema'));
-    if (!problems.length) console.log('valid');
-    else problems.forEach(p => console.log(`- ${p}`));
+    const requireApproved = process.argv.includes('--require-approved');
+    const problems = validate(a, opt('--schema'), {requireApproved});
+    if (!problems.length) {
+      console.log('valid');
+      const approved = (JSON.parse(fs.readFileSync(a, 'utf8')).reviewNotes || {}).approvedForSharing === true;
+      if (!approved) console.log('NOTICE: not yet reviewed/approved for sharing. Read the file, then set reviewNotes.reviewed, reviewer, reviewedAt and approvedForSharing yourself; re-check with --require-approved.');
+    } else problems.forEach(p => console.log(`- ${p}`));
     process.exit(problems.length ? 1 : 0);
   }
   console.error('usage: fingerprint-contract.js convert <in.json> <out.json> --source <kind> | validate <file.json> [--schema <schema.json>]');

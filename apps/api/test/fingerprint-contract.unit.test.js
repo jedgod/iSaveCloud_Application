@@ -158,3 +158,47 @@ describe('redactDefault', () => {
     expect(redactDefault("nextval('seq'::regclass)")).toBe("nextval('seq'::regclass)");
   });
 });
+
+describe('schema-fingerprint.js URL handling (no database is ever contacted in these cases)', () => {
+  const {spawnSync} = require('child_process');
+  const path = require('path');
+  const script = path.join(__dirname, '..', 'scripts', 'schema-fingerprint.js');
+  const run = (args, env = {}) => spawnSync(process.execPath, [script, ...args, '--out', path.join(require('os').tmpdir(), 'never-written.json')], {encoding: 'utf8', env: {PATH: process.env.PATH, ...env}});
+
+  it('refuses a missing --database-url value (empty env var expanded to nothing)', () => {
+    const r = run(['--database-url', '--format', 'contract']);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr + r.stdout).toMatch(/needs a postgres/);
+  });
+
+  it('refuses --database-url-env when the variable is not set, and names the problem without any value', () => {
+    const r = run(['--database-url-env', 'ISC_TEST_UNSET_VAR']);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr + r.stdout).toMatch(/environment variable that is set/);
+  });
+
+  it('refuses a set but non-postgres value and never echoes it', () => {
+    const r = run(['--database-url-env', 'ISC_TEST_BAD'], {ISC_TEST_BAD: 'mysql://user:topsecret@host/db'});
+    expect(r.status).not.toBe(0);
+    expect(r.stderr + r.stdout).not.toContain('topsecret');
+  });
+
+  it('refuses both flags together', () => {
+    const r = run(['--database-url', 'postgres://a:b@h/d', '--database-url-env', 'X'], {X: 'postgres://a:b@h/d'});
+    expect(r.status).not.toBe(0);
+    expect(r.stderr + r.stdout).toMatch(/either/);
+  });
+});
+
+describe('validate(): approval is a notice, not a failure, until --require-approved', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const {validate} = require('../scripts/fingerprint-contract');
+  it('an unapproved file passes by default and fails with requireApproved', () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fpv-')), 'c.json');
+    fs.writeFileSync(file, JSON.stringify(toContract(legacy(), {source: 'clean-install'})));
+    expect(validate(file)).toEqual([]);
+    expect(validate(file, undefined, {requireApproved: true}).join(' ')).toMatch(/approvedForSharing is false/);
+  });
+});

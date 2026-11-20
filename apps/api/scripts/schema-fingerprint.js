@@ -153,8 +153,15 @@ function writeOutput(out, result, source) {
 async function main() {
   const out = arg('--out');
   if (!out) throw new Error('--out <file.json> is required');
-  const url = arg('--database-url');
-  if (args.includes('--database-url') && (!url || url.startsWith('--') || !/^postgres(ql)?:\/\//i.test(url))) {
+  // --database-url-env NAME reads the URL from an environment variable so it never appears on the process command line.
+  const envName = arg('--database-url-env');
+  if (envName && args.includes('--database-url')) throw new Error('use either --database-url or --database-url-env, not both');
+  if (args.includes('--database-url-env') && (!envName || envName.startsWith('--') || !process.env[envName])) {
+    throw new Error(`--database-url-env needs the NAME of an environment variable that is set in THIS session. Nothing was contacted.`);
+  }
+  const wantsUrl = args.includes('--database-url') || args.includes('--database-url-env');
+  const url = envName ? process.env[envName] : arg('--database-url');
+  if (wantsUrl && (!url || url.startsWith('--') || !/^postgres(ql)?:\/\//i.test(url))) {
     // An empty environment variable expands to nothing, so the next flag would be taken as the URL. Never guess.
     throw new Error('--database-url needs a postgres:// or postgresql:// URL (is the environment variable set in THIS session?). Nothing was contacted.');
   }
