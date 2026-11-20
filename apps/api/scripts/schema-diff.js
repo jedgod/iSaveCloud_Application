@@ -74,8 +74,10 @@ function main() {
     console.error('usage: schema-diff.js <expected.json> <actual.json> [--json]');
     process.exit(2);
   }
-  const expected = load(expectedFile);
-  const actual = load(actualFile);
+  // Either file may be a legacy fingerprint or a v8.3 contract file; both are reduced to the same literal-free shape.
+  const {canonicalize} = require('./fingerprint-contract');
+  const expected = canonicalize(load(expectedFile));
+  const actual = canonicalize(load(actualFile));
   const differences = diff(expected, actual);
   const repoDirIndex = process.argv.indexOf('--repo-migrations');
   const history = repoDirIndex > -1 ? diffMigrationHistory(actual, process.argv[repoDirIndex + 1]) : null;

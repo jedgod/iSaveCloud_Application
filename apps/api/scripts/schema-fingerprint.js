@@ -72,7 +72,7 @@ async function fingerprint(pool, {keepLiterals = false, migrationHistory = true}
      WHERE ${schemaFilter} AND NOT t.tgisinternal ORDER BY c.relname, t.tgname`);
 
   const enums = await q(`
-    SELECT t.typname AS name, array_agg(e.enumlabel ORDER BY e.enumsortorder) AS labels
+    SELECT t.typname AS name, array_agg(e.enumlabel::text ORDER BY e.enumsortorder) AS labels
       FROM pg_type t JOIN pg_enum e ON e.enumtypid = t.oid JOIN pg_namespace n ON n.oid = t.typnamespace
      WHERE n.nspname = 'public' GROUP BY t.typname ORDER BY t.typname`);
 
@@ -89,6 +89,30 @@ async function fingerprint(pool, {keepLiterals = false, migrationHistory = true}
     } catch {
       migrationNames = null;
     }
+  }
+  // Privilege evidence: what THIS role can do, from catalog functions. Evidence, not proof (functions/sequences/default
+  // privileges are not checked). Custom role names are not written; only pg_* membership names are kept.
+  let privilegeEvidence = null;
+  try {
+    const role = (await q(`SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole, has_schema_privilege(current_user, 'public', 'CREATE') AS create_public
+                              FROM pg_roles r WHERE r.rolname = current_user`))[0];
+    const memberships = (await q(`SELECT r.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid
+                                   WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = current_user) ORDER BY 1`)).map(r => (/^pg_/.test(r.rolname) ? r.rolname : '<custom-role>'));
+    const tablePrivs = (await q(`SELECT c.relname AS "table",
+        has_table_privilege(current_user, c.oid, 'SELECT') AS "select", has_table_privilege(current_user, c.oid, 'INSERT') AS "insert",
+        has_table_privilege(current_user, c.oid, 'UPDATE') AS "update", has_table_privilege(current_user, c.oid, 'DELETE') AS "delete",
+        has_table_privilege(current_user, c.oid, 'TRUNCATE') AS "truncate", has_table_privilege(current_user, c.oid, 'REFERENCES') AS "references",
+        has_table_privilege(current_user, c.oid, 'TRIGGER') AS "trigger"
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r','p') ORDER BY c.relname`))
+      .map(r => ({schema: 'public', ...r}));
+    const writes = tablePrivs.some(t => t.insert || t.update || t.delete || t.truncate);
+    privilegeEvidence = {
+      isSuperuser: role.rolsuper, canCreateDatabase: role.rolcreatedb, canCreateRole: role.rolcreaterole, canCreateInPublic: role.create_public,
+      roleMemberships: memberships, tablePrivilegeSummary: tablePrivs, verifiedAt: new Date().toISOString(),
+      verifiedReadOnly: !role.rolsuper && !role.rolcreatedb && !role.rolcreaterole && !role.create_public && !writes && !memberships.includes('pg_write_all_data'),
+    };
+  } catch {
+    privilegeEvidence = null;
   }
   const definitionsWithLiterals = [
     ...constraints.filter(c => hasLiteral(c.definition)).map(c => `constraint ${c.table_name}.${c.name}`),
@@ -110,11 +134,20 @@ async function fingerprint(pool, {keepLiterals = false, migrationHistory = true}
     extensions,
     migrationHistoryTables: historyTables,
     migrationHistory: migrationNames,
+    privilegeEvidence,
     reviewNotes: {
       note: 'Definitions below contain string literals; they are kept because they are schema. Inspect before sharing.',
       definitionsWithLiterals,
     },
   };
+}
+
+/** --format contract writes the v8.3 contract (scripts/contract/prod-schema.schema.json); default is the legacy shape. */
+function writeOutput(out, result, source) {
+  const format = arg('--format') || 'legacy';
+  if (!['legacy', 'contract'].includes(format)) throw new Error('--format must be legacy or contract');
+  const payload = format === 'contract' ? require('./fingerprint-contract').toContract(result, {source: arg('--source') || source}) : result;
+  fs.writeFileSync(path.resolve(out), JSON.stringify(payload, null, 2));
 }
 
 async function main() {
@@ -128,7 +161,8 @@ async function main() {
     const pool = new Pool({connectionString: url, max: 1, options: '-c default_transaction_read_only=on'});
     try {
       const result = await fingerprint(pool, {keepLiterals: args.includes('--keep-literals'), migrationHistory: !args.includes('--no-migration-history')});
-      fs.writeFileSync(path.resolve(out), JSON.stringify(result, null, 2));
+      writeOutput(out, result, 'production-readonly');
+      if (result.privilegeEvidence && result.privilegeEvidence.verifiedReadOnly !== true) console.warn('WARNING: the connected role is NOT verified read-only (see privilegeEvidence). Stop and use a dedicated read-only account.');
       console.log(`wrote ${out}: ${result.tables.length} tables, ${result.columns.length} columns (schema only; defaults ${result.redactedDefaults ? 'REDACTED' : 'NOT redacted'}); ${result.reviewNotes.definitionsWithLiterals.length} definition(s) contain literals - review before sharing`);
     } finally {
       await pool.end();
@@ -147,7 +181,7 @@ async function main() {
     const installed = await require('../test/helpers/schema-install').installSchema(pool);
     appPool = installed.appPool;
     const result = await fingerprint(pool, {keepLiterals: args.includes('--keep-literals'), migrationHistory: false});
-    fs.writeFileSync(path.resolve(out), JSON.stringify(result, null, 2));
+    writeOutput(out, result, 'clean-install');
     console.log(`wrote ${out}: ${result.tables.length} tables, ${result.columns.length} columns (clean install of this repo)`);
   } finally {
     if (appPool) await appPool.end().catch(() => {});
