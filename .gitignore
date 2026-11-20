@@ -114,3 +114,5 @@ apps/api/storage/
 
 # production schema fingerprints: review/redact before sharing, never commit
 prod-schema*.json
+!apps/api/scripts/contract/prod-schema.schema.json
+!apps/api/scripts/contract/prod-schema.template.json
