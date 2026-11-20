@@ -154,6 +154,10 @@ async function main() {
   const out = arg('--out');
   if (!out) throw new Error('--out <file.json> is required');
   const url = arg('--database-url');
+  if (args.includes('--database-url') && (!url || url.startsWith('--') || !/^postgres(ql)?:///i.test(url))) {
+    // An empty environment variable expands to nothing, so the next flag would be taken as the URL. Never guess.
+    throw new Error('--database-url needs a postgres:// or postgresql:// URL (is the environment variable set in THIS session?). Nothing was contacted.');
+  }
   const {Pool} = require('pg');
 
   if (url) {
