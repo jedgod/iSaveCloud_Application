@@ -34,6 +34,9 @@ async function proxy(request: NextRequest, path: string[], method: string) {
     try {
       const outboundHeaders: Record<string, string> = {
         'content-type': requestContentType,
+        // Set by this server, never taken from the browser: sessions opened through the web proxy (including MFA and
+        // passkey verification, which also create sessions) are recorded as web sessions.
+        'x-client-kind': 'web',
       };
 
       if (authorizationHeader) {

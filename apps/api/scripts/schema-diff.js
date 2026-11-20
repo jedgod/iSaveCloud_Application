@@ -3,7 +3,10 @@
 /**
  * Compare two schema fingerprints (see schema-fingerprint.js). Pure file comparison: no database access.
  *
- *   node scripts/schema-diff.js <expected.json> <actual.json> [--json]
+ *   node scripts/schema-diff.js <expected.json> <actual.json> [--json] [--repo-migrations <dir>]
+ *
+ *   --repo-migrations <dir>  also compare the actual database's migration history (names from _prisma_migrations, if the
+ *                            fingerprint captured it) against the migration folders in <dir> (apps/api/prisma/migrations).
  *
  * "expected" is normally the clean-install fingerprint of this repo; "actual" is the production export.
  * Differences are classified by what they mean for the migrations:
@@ -53,15 +56,32 @@ function diff(expected, actual) {
   return differences;
 }
 
+/** Compare recorded migration names with the repo's migration folders. */
+function diffMigrationHistory(actual, dir) {
+  if (!Array.isArray(actual.migrationHistory)) return {skipped: 'the fingerprint has no migration history (table absent, or --no-migration-history)'};
+  const repo = fs.readdirSync(dir).filter(d => fs.statSync(require('path').join(dir, d)).isDirectory()).sort();
+  const applied = new Map(actual.migrationHistory.map(m => [m.name, m]));
+  return {
+    inRepoNotApplied: repo.filter(n => !applied.has(n)),
+    appliedNotInRepo: [...applied.keys()].filter(n => !repo.includes(n)),
+    unfinishedOrRolledBack: actual.migrationHistory.filter(m => !m.finished || m.rolledBack).map(m => m.name),
+  };
+}
+
 function main() {
   const [expectedFile, actualFile] = process.argv.slice(2).filter(a => !a.startsWith('--'));
   if (!expectedFile || !actualFile) {
     console.error('usage: schema-diff.js <expected.json> <actual.json> [--json]');
     process.exit(2);
   }
-  const differences = diff(load(expectedFile), load(actualFile));
+  const expected = load(expectedFile);
+  const actual = load(actualFile);
+  const differences = diff(expected, actual);
+  const repoDirIndex = process.argv.indexOf('--repo-migrations');
+  const history = repoDirIndex > -1 ? diffMigrationHistory(actual, process.argv[repoDirIndex + 1]) : null;
+  if (expected.redactedDefaults !== actual.redactedDefaults) console.warn('WARNING: one fingerprint has redacted defaults and the other does not; default values will differ for that reason alone.');
   if (process.argv.includes('--json')) {
-    console.log(JSON.stringify(differences, null, 2));
+    console.log(JSON.stringify({differences, migrationHistory: history}, null, 2));
   } else if (!differences.length) {
     console.log('schemas are identical');
   } else {
@@ -73,6 +93,15 @@ function main() {
       for (const d of list) {
         console.log(`  [${d.object}] ${d.key}${d.kind === 'changed' ? `\n      expected: ${JSON.stringify(d.expected)}\n      actual:   ${JSON.stringify(d.actual)}` : ''}`);
       }
+    }
+  }
+  if (history && !process.argv.includes('--json')) {
+    console.log('\n== migration history vs repo ==');
+    if (history.skipped) console.log(`  skipped: ${history.skipped}`);
+    else {
+      console.log(`  in repo, not applied: ${history.inRepoNotApplied.join(', ') || 'none'}`);
+      console.log(`  applied, not in repo: ${history.appliedNotInRepo.join(', ') || 'none'}`);
+      console.log(`  unfinished / rolled back: ${history.unfinishedOrRolledBack.join(', ') || 'none'}`);
     }
   }
   process.exit(differences.length ? 1 : 0);

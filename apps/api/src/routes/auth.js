@@ -5,6 +5,7 @@ const { requireAuth, signAccessToken } = require('../middleware/auth');
 const { TRIAL_DAYS, addTrialDays, getTrialStatus } = require('../lib/trial-access');
 const mfaStore = require('../lib/mfa-store');
 const {markStepUp} = require('../lib/recent-auth');
+const {revokeToken} = require('../lib/token-revocation');
 const riskEngine = require('../lib/risk-engine');
 const pushMfa = require('../lib/push-mfa');
 
@@ -435,7 +436,16 @@ async function issueAuthResponse(user, req) {
   const refreshToken = createToken();
   const familyId = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-  await pool.query(`INSERT INTO auth_sessions(id,"userId",refresh_token_hash,refresh_token_family_id,expires_at,user_agent,ip_address) VALUES($1,$2,$3,$4,$5,$6,$7)`,[sessionId,String(user.id),hashRefreshToken(refreshToken),familyId,expiresAt,String(req.headers['user-agent']||''),req.ip||null]);
+  // The server records which kind of client opened the session (web | mobile | unknown). Sensitive actions treat the kinds
+  // differently (lib/sensitive-authorization.js). If migration 20261122 is not applied yet, fall back to the old insert.
+  const declaredKind = String(req.headers['x-client-kind'] || '').toLowerCase();
+  const clientKind = declaredKind === 'web' || declaredKind === 'mobile' ? declaredKind : null;
+  try {
+    await pool.query(`INSERT INTO auth_sessions(id,"userId",refresh_token_hash,refresh_token_family_id,expires_at,user_agent,ip_address,client_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[sessionId,String(user.id),hashRefreshToken(refreshToken),familyId,expiresAt,String(req.headers['user-agent']||''),req.ip||null,clientKind]);
+  } catch (insertError) {
+    if (insertError.code !== '42703') throw insertError;
+    await pool.query(`INSERT INTO auth_sessions(id,"userId",refresh_token_hash,refresh_token_family_id,expires_at,user_agent,ip_address) VALUES($1,$2,$3,$4,$5,$6,$7)`,[sessionId,String(user.id),hashRefreshToken(refreshToken),familyId,expiresAt,String(req.headers['user-agent']||''),req.ip||null]);
+  }
   const base = toAuthResponse(user);
   const accessToken = signAccessToken({sub:user.id,email:user.email,planId:resolvePlan(user),tier:normalizeTier(user),sid:sessionId,demo:Boolean(user.is_demo)});
   return {...base,token:accessToken,accessToken,accessTokenExpiresAt:new Date(Date.now()+15*60*1000).toISOString(),refreshToken,refreshTokenExpiresAt:expiresAt.toISOString(),sessionId};
@@ -1152,6 +1162,21 @@ router.post('/auth/reauthenticate', requireAuth, async (req, res) => {
     res.json({ok: true});
   } catch (error) {
     res.status(500).json({error: error.message || 'Unable to reauthenticate'});
+  }
+});
+
+// Revoke the access token used for THIS request (the session stays signed in; use /auth/logout to end the session).
+router.post('/auth/tokens/revoke-current', requireAuth, async (req, res) => {
+  if (!req.auth?.jti) return res.status(409).json({code: 'TOKEN_NOT_REVOCABLE', error: 'This token predates token ids; sign out to end the session.'});
+  try {
+    const result = await revokeToken(pool, {
+      jti: req.auth.jti, userId: req.auth.userId, expiresAt: req.auth.tokenExpiresAt ? new Date((req.auth.tokenExpiresAt + 60) * 1000) : null,
+      revokedBy: req.auth.userId, reason: 'self-revoked',
+    });
+    return res.json(result);
+  } catch (error) {
+    if (error && error.code === '42P01') return res.status(503).json({error: 'Token revocation is not available yet.'});
+    return res.status(500).json({error: 'Unable to revoke token'});
   }
 });
 

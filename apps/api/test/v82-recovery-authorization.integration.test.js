@@ -27,7 +27,7 @@ describeDb('v8.2 recovery and authorization (real PostgreSQL)', () => {
     );
     const sid = crypto.randomUUID();
     await db.query(
-      `INSERT INTO auth_sessions(id,"userId",refresh_token_hash,refresh_token_family_id,expires_at,last_step_up_at) VALUES($1,$2,$3,$4,$5,$6)`,
+      `INSERT INTO auth_sessions(id,"userId",refresh_token_hash,refresh_token_family_id,expires_at,last_step_up_at,client_kind) VALUES($1,$2,$3,$4,$5,$6,'web')`,
       [sid, id, 'x', crypto.randomUUID(), new Date(Date.now() + 86400000), stepUp ? new Date() : null],
     );
     return {id, email, sid, token: signAccessToken({sub: id, email, sid})};

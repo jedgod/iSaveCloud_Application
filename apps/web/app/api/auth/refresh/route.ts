@@ -42,7 +42,7 @@ export async function POST(request: NextRequest) {
     try {
       const upstream = await fetch(`${base.replace(/\/$/, '')}/auth/refresh`, {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json', 'x-client-kind': 'web'}, // the server records the client kind; sensitive actions treat web and mobile differently
         body: JSON.stringify({sessionId, refreshToken}),
         cache: 'no-store',
       });

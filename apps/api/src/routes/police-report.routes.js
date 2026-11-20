@@ -4,13 +4,20 @@ const QRCode = require('qrcode');
 const crypto = require('crypto');
 const { pool } = require('../db');
 const { renderPoliceRecoveryReport } = require('./police-report-renderer');
+const { requireAuth } = require('../middleware/auth');
 
 const router = Router();
 
-router.get('/recovery-cases/:caseId/police-report', async (req, res) => {
+// Authenticated, and the case must belong to the caller. (Previously the case was fetched by id alone and the report
+// contained the owner's contact details, government-id digits, IMEI and location history.)
+router.get('/recovery-cases/:caseId/police-report', requireAuth, async (req, res) => {
   try {
     const { caseId } = req.params;
-    const data = await loadPoliceReportData(caseId);
+    const data = await loadPoliceReportData(caseId, String(req.auth.userId));
+    if (!data) {
+      res.status(404).json({ error: 'Recovery case not found' });
+      return;
+    }
 
     const verificationUrl = `https://isavecloud.com/verify/${data.verificationId}`;
     const hash = crypto.createHash('sha256').update(JSON.stringify(data)).digest('hex');
@@ -18,7 +25,7 @@ router.get('/recovery-cases/:caseId/police-report', async (req, res) => {
     const qrBuffer = Buffer.from(qrDataUrl.split(',')[1], 'base64');
 
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="police-report-${caseId}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="police-report-${String(caseId).replace(/[^A-Za-z0-9_-]/g, '')}.pdf"`);
 
     const doc = new PDFDocument({ size: 'A4', margin: 18, bufferPages: true });
     doc.pipe(res);
@@ -33,11 +40,19 @@ router.get('/recovery-cases/:caseId/police-report', async (req, res) => {
 
     doc.end();
   } catch (error) {
-    res.status(500).json({ error: error.message || 'Unable to generate police report PDF' });
+    // No internal error text for clients; headers may already be sent if rendering failed mid-stream.
+    console.error('Police report generation failed:', error?.message || error);
+    if (!res.headersSent) res.status(500).json({ error: 'Unable to generate police report PDF' });
+    else res.end();
   }
 });
 
-async function loadPoliceReportData(caseId) {
+async function loadPoliceReportData(caseId, userId) {
+  // Ownership first, as its own minimal query: it must not depend on the wide join below (which references many optional
+  // user/device columns) and a non-owner must get the same answer whether or not those columns exist.
+  const owned = await pool.query('SELECT 1 FROM recovery_cases WHERE id = $1 AND "userId" = $2', [caseId, userId]);
+  if (!owned.rowCount) return null;
+
   const recoveryCase = await pool.query(
     `
     SELECT
@@ -64,14 +79,14 @@ async function loadPoliceReportData(caseId) {
     FROM recovery_cases rc
     LEFT JOIN users u ON u.id = rc."userId"
     LEFT JOIN devices d ON d.id = rc."deviceId"
-    WHERE rc.id = $1
+    WHERE rc.id = $1 AND rc."userId" = $2
     LIMIT 1
     `,
-    [caseId]
+    [caseId, userId]
   );
 
   if (!recoveryCase.rows[0]) {
-    throw new Error(`Recovery case not found: ${caseId}`);
+    return null;
   }
 
   const caseRef = recoveryCase.rows[0];
@@ -82,8 +97,8 @@ async function loadPoliceReportData(caseId) {
     pool.query('SELECT * FROM location_points WHERE case_id = $1 ORDER BY created_at ASC', [caseKey]).catch(() => pool.query('SELECT * FROM recovery_location_points WHERE recovery_case_id = $1 ORDER BY created_at ASC', [caseRef.id])),
     pool.query('SELECT * FROM recovery_commands WHERE case_id = $1 ORDER BY created_at ASC', [caseKey]).catch(() => pool.query('SELECT * FROM device_commands WHERE device_id = $1 OR "deviceId" = $1 ORDER BY issued_at ASC', [caseRef.device_id || caseRef.deviceId])),
     pool.query('SELECT * FROM backup_snapshots WHERE case_id = $1 ORDER BY created_at DESC', [caseKey]).catch(() => pool.query('SELECT * FROM device_backups WHERE device_id = $1 OR "deviceId" = $1 ORDER BY created_at DESC', [caseRef.device_id || caseRef.deviceId])),
-    pool.query(`SELECT * FROM secure_files WHERE case_id = $1 OR folder IN ('Ownership Proof','Evidence','Insurance','Reports','Backups') ORDER BY created_at DESC`, [caseKey]).catch(() => pool.query(`SELECT * FROM secure_files WHERE folder IN ('Ownership Proof','Evidence','Insurance','Reports','Backups') ORDER BY created_at DESC`)),
-    pool.query('SELECT * FROM chain_of_custody WHERE case_id = $1 ORDER BY created_at ASC', [caseKey]),
+    pool.query(`SELECT * FROM secure_files WHERE case_id = $1 OR (user_id = $2 AND folder IN ('Ownership Proof','Evidence','Insurance','Reports','Backups')) ORDER BY created_at DESC`, [caseKey, userId]).catch(() => pool.query(`SELECT * FROM secure_files WHERE folder IN ('Ownership Proof','Evidence','Insurance','Reports','Backups') ORDER BY created_at DESC`)),
+    pool.query('SELECT * FROM chain_of_custody WHERE case_id = $1 ORDER BY created_at ASC', [caseKey]).catch(() => ({ rows: [] })),
   ]);
 
   return {

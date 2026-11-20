@@ -144,10 +144,16 @@ router.patch('/secure-sharing/:id/extend', async (req, res) => {
   try {
     const { id } = req.params;
     const hours = Number(req.body?.hours ?? 48);
+    if (!Number.isFinite(hours) || hours < 1 || hours > 720) {
+      return res.status(400).json({ error: 'hours must be between 1 and 720' });
+    }
 
     const share = await prisma.secureShare.findFirst({ where: { id, createdById: ownerId(req) } });
     if (!share) {
       return res.status(404).json({ error: 'Share not found' });
+    }
+    if (String(share.status).toUpperCase() === 'REVOKED') {
+      return res.status(409).json({ error: 'A revoked share cannot be extended' });
     }
 
     const expiresAt = new Date(share.expiresAt);

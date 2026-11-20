@@ -92,10 +92,9 @@ router.get('/db-check', async (_req, res) => {
       now: result.rows[0].now,
     });
   } catch (error) {
-    res.status(500).json({
-      ok: false,
-      error: error.message,
-    });
+    // Connection errors can include host, port and user names: log them, never return them to an unauthenticated caller.
+    console.error('db-check failed:', error?.message || error);
+    res.status(503).json({ ok: false });
   }
 });
 

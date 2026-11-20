@@ -205,6 +205,8 @@ const LOOKUP_GRANTS_PER_HOUR = Math.max(1, Number(process.env.OPERATIONS_LOOKUP_
 const {checkActorAndIp} = require('../lib/rate-limit');
 const {applyAdminPlanOverride} = require('../lib/billing-reconcile');
 const {requireRecentAuthentication} = require('../lib/recent-auth');
+const {recordApproval} = require('../lib/admin-bootstrap');
+const {revokeToken} = require('../lib/token-revocation');
 // Per-operation limits (per account per minute unless noted); override with OPERATIONS_LIMIT_<NAME>.
 const limitFor = (name, fallback) => Math.max(1, Number(process.env[`OPERATIONS_LIMIT_${name.toUpperCase()}`] || fallback));
 
@@ -4739,6 +4741,50 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
         await audit(db, req, 'Invitation created', id, {role});
       });
       res.status(201).json({id, token, expiresInHours: 24});
+    }, true),
+  );
+  // Incident response: end ONE access token (by jti) without ending the account's sessions. Administrator, step-up, reason, audited.
+  router.post(
+    '/operations/tokens/revoke',
+    ...routeStepUp(async (req, res) => {
+      const reason = String(req.body?.reason || '').trim();
+      if (reason.length < 10 || reason.length > 500) throw fail('Provide a reason of 10-500 characters.');
+      await rateLimit(req, 'account_change', 20);
+      let result;
+      try {
+        result = await revokeToken(database, {jti: req.body?.jti, userId: req.body?.userId || null, revokedBy: actor(req), reason});
+      } catch (error) {
+        if (error.status === 400) throw fail(error.message);
+        if (error.code === '42P01') throw fail('Token revocation is not available yet.', 503);
+        throw error;
+      }
+      await audit(database, req, 'Access token revoked', String(req.body?.jti || '').slice(0, 64), {userId: req.body?.userId || null, reason, newlyRevoked: result.revoked});
+      res.status(201).json(result);
+    }, true),
+  );
+  // ---- First Super Admin bootstrap (two-person approval; see lib/admin-bootstrap.js) ----
+  // Open requests, so administrators can find what to approve. Reveals no secrets.
+  router.get(
+    '/operations/bootstrap/requests',
+    ...route(async (req, res) => {
+      const rows = (
+        await database.query(
+          `SELECT r.id, r.reason, r.created_at AS "createdAt", r.expires_at AS "expiresAt",
+                  (SELECT count(*)::int FROM admin_bootstrap_approvals a WHERE a.request_id=r.id) AS approvals
+             FROM admin_bootstrap_requests r WHERE r.status='PENDING' AND r.expires_at>NOW() ORDER BY r.created_at DESC LIMIT 5`,
+        )
+      ).rows;
+      res.json({requests: rows});
+    }, true),
+  );
+  // An administrator approves with FRESH MFA on their own session. The MFA time is read from the database, never from the caller.
+  router.post(
+    '/operations/bootstrap/requests/:id/approve',
+    ...routeStepUp(async (req, res) => {
+      await rateLimit(req, 'bootstrap_approval', 10, 3600000);
+      const result = await recordApproval(database, {requestId: req.params.id, approverId: actor(req), sessionId: req.auth?.sessionId});
+      await audit(database, req, 'Super Admin bootstrap approved', req.params.id, {approvalRef: result.approvalRef});
+      res.status(201).json(result);
     }, true),
   );
   // Invitation acceptance intentionally permits an ordinary authenticated account.

@@ -331,7 +331,8 @@ router.post('/secure-files/upload', async (req, res) => {
   try {
     const body = req.body || {};
     const userId = resolveUserId(req, body);
-    const fileName = String(body.name || 'unnamed-file.bin');
+    // Stored names are display names only: never a path (the Office preview used to join this into a filesystem path).
+    const fileName = String(body.name || 'unnamed-file.bin').replace(/[\u0000-\u001f<>:"|?*\\/]/g, '_').replace(/^\.+/, '').slice(0, 200) || 'unnamed-file.bin';
     const checksum = checksumFor(fileName);
     const storageKey = `secure-files/${checksum}`;
     const contentBase64 = body.contentBase64 ? String(body.contentBase64) : '';
@@ -701,7 +702,9 @@ async function serveSecureFilePreview(req, res) {
     );
     await fs.mkdir(workDir, {recursive: true});
 
-    const inputPath = path.join(workDir, file.name);
+    // Fixed, server-chosen file name: a stored (client-influenced) name must never become a path component.
+    const safeExt = /^\.[a-z0-9]{1,5}$/.test(String(ext || '').toLowerCase()) ? String(ext).toLowerCase() : '';
+    const inputPath = path.join(workDir, `input${safeExt}`);
     await fs.writeFile(inputPath, await readSecureFile(file.storageKey));
 
     try {
@@ -713,7 +716,7 @@ async function serveSecureFilePreview(req, res) {
           '--outdir',
           workDir,
           inputPath,
-        ]);
+        ], {timeout: 60000, killSignal: 'SIGKILL'}); // a hung conversion must not tie up the host
       } catch (error) {
         if (error && error.code === 'ENOENT') {
           return res
@@ -725,7 +728,7 @@ async function serveSecureFilePreview(req, res) {
         return res.status(500).json({error: 'Preview conversion failed'});
       }
 
-      const outputName = `${path.basename(file.name, ext)}.pdf`;
+      const outputName = 'input.pdf'; // soffice names the output after the (fixed) input name
       const outputPath = path.join(workDir, outputName);
       await fs.access(outputPath, fsConstants.R_OK);
       const buffer = await fs.readFile(outputPath);

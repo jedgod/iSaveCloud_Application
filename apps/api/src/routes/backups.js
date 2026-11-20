@@ -2,8 +2,12 @@ const { Router } = require('express');
 const crypto = require('crypto');
 const { pool } = require('../db');
 const { resolveUserId } = require('../lib/request-user');
+const { requireAuth } = require('../middleware/auth');
 
 const router = Router();
+// Defence in depth: this router has no authentication of its own and is protected today only by mount order
+// (backup-upgrade.js applies requireAuth to /backups first). Require it here so a reorder cannot expose it.
+router.use('/backups', requireAuth);
 
 function createId() {
   return crypto.randomUUID();

@@ -7,7 +7,7 @@ const { pool } = require('../db');
 const { resolveUserId } = require('../lib/request-user');
 const { requireAuth } = require('../middleware/auth');
 const { ensureOnce } = require('../lib/schema-once');
-const { requireRecentAuthentication } = require('../lib/recent-auth');
+const { requireSensitiveAuthorization } = require('../lib/sensitive-authorization');
 const { checkRecoveryCaseCreationAllowed } = require('../lib/entitlements');
 const { getCallingDeviceIds, isBlockedSameDeviceCommand } = require('../lib/same-device');
 const { recordSecurityEvent } = require('../lib/security-audit');
@@ -2710,7 +2710,7 @@ router.get('/recovery/cases/:caseId', async (req, res) => {
   }
 });
 
-router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async (req, res) => {
+router.post('/recovery/cases/:id/lost-mode', requireSensitiveAuthorization('lost_mode_start'), async (req, res) => {
   const userId = getUserId(req);
   const recoveryCaseId = String(req.params.id || '').trim();
   const client = await getClient();
@@ -2992,7 +2992,7 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
   }
 });
 
-router.post('/recovery/cases/:id/lost-mode/stop', requireRecentAuthentication, async (req, res) => {
+router.post('/recovery/cases/:id/lost-mode/stop', requireSensitiveAuthorization('lost_mode_stop'), async (req, res) => {
   const userId = getUserId(req);
   const recoveryCaseId = String(req.params.id || '').trim();
   const reason = typeof req.body?.reason === 'string' ? req.body.reason : 'User stopped Lost Mode';
@@ -3235,7 +3235,7 @@ router.post('/device-agent/lost-mode-status', async (req, res) => {
   }
 });
 
-router.post('/recovery/report', requireRecentAuthentication, async (req, res) => {
+router.post('/recovery/report', requireSensitiveAuthorization('recovery_report'), async (req, res) => {
   const userId = getUserId(req);
   const deviceId = String(req.body?.deviceId || '').trim();
   const type = String(req.body?.type || '').trim().toUpperCase();
@@ -3471,7 +3471,7 @@ router.get('/recovery/devices/:deviceId/backups', async (req, res) => {
   }
 });
 
-router.post('/recovery/transfer-backup', requireRecentAuthentication, async (req, res) => {
+router.post('/recovery/transfer-backup', requireSensitiveAuthorization('backup_transfer'), async (req, res) => {
   const userId = getUserId(req);
   const backupId = String(req.body?.backupId || '').trim();
   const sourceDeviceId = String(req.body?.sourceDeviceId || '').trim();
@@ -3665,7 +3665,7 @@ router.get('/recovery/cases/:caseId/evidence.zip', async (req, res) => {
   }
 });
 
-router.post('/recovery/backups/:backupId/signed-download-url', requireRecentAuthentication, async (req, res) => {
+router.post('/recovery/backups/:backupId/signed-download-url', requireSensitiveAuthorization('backup_download'), async (req, res) => {
   const userId = getUserId(req);
   const backupId = String(req.params.backupId || '').trim();
   const expiresInSeconds = Math.min(Math.max(Number(req.body?.expiresInSeconds || 900), 60), 3600);
@@ -3720,7 +3720,7 @@ router.post('/recovery/backups/:backupId/signed-download-url', requireRecentAuth
   }
 });
 
-router.post('/recovery/restore/start', requireRecentAuthentication, async (req, res) => {
+router.post('/recovery/restore/start', requireSensitiveAuthorization('restore_start'), async (req, res) => {
   const userId = getUserId(req);
   const backupId = String(req.body?.backupId || '').trim();
   const sourceDeviceId = String(req.body?.sourceDeviceId || '').trim();

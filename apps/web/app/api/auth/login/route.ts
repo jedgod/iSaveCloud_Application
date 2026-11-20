@@ -96,7 +96,7 @@ export async function POST(req: Request) {
     try {
       const response = await fetch(`${base.replace(/\/$/, '')}/auth/login`, {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json', 'x-client-kind': 'web'}, // the server records the client kind; sensitive actions treat web and mobile differently
         body: JSON.stringify({email, password}),
         cache: 'no-store',
       });

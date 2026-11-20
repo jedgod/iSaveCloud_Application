@@ -14,8 +14,15 @@
  *
  * Then compare:  node scripts/schema-diff.js clean-install-schema.json prod-schema.json
  *
- * Column DEFAULT expressions are included because they are schema; they can in principle embed literals, so skim the
- * file before sharing. Connection strings are never written to the output.
+ * REDACTION (on by default; --keep-literals disables it for a file you will review yourself):
+ *   - String literals inside column DEFAULT expressions are replaced with '<redacted>' (types, casts, functions,
+ *     numbers and booleans are kept, so nextval(), now(), gen_random_uuid(), true, 0 ... still compare correctly).
+ *   - Table/column names, types, nullability, constraints, indexes, triggers and foreign keys are kept intact.
+ *   - Constraint / index / trigger DEFINITIONS that contain string literals (e.g. CHECK (status IN ('A','B'))) are kept
+ *     because they are schema, but are listed under "reviewNotes.definitionsWithLiterals" so you can inspect them.
+ *   - Column, table and schema COMMENTS are never read. Row data is never read. Connection strings are never written.
+ *   - Migration history is captured as migration NAMES and finished/rolled-back flags only (from _prisma_migrations),
+ *     never any other column. Disable with --no-migration-history.
  */
 const fs = require('fs');
 const path = require('path');
@@ -26,7 +33,19 @@ const arg = name => {
   return i > -1 ? args[i + 1] : undefined;
 };
 
-async function fingerprint(pool) {
+const SAFE_DEFAULT = /^(nextval\(|now\(\)|CURRENT_TIMESTAMP|CURRENT_DATE|gen_random_uuid\(\)|uuid_generate_v\d\(\)|true$|false$|NULL$|-?\d+(\.\d+)?$)/i;
+
+/** Replace string literals in a column default with a placeholder, keeping casts and everything else. */
+function redactDefault(value) {
+  if (value == null) return null;
+  const text = String(value);
+  if (SAFE_DEFAULT.test(text.trim())) return text;
+  return text.replace(/'(?:[^']|'')*'/g, "'<redacted>'");
+}
+
+const hasLiteral = text => /'(?:[^']|'')*'/.test(String(text || ''));
+
+async function fingerprint(pool, {keepLiterals = false, migrationHistory = true} = {}) {
   const q = async (sql, params = []) => (await pool.query(sql, params)).rows;
   const schemaFilter = `n.nspname = 'public'`;
 
@@ -62,19 +81,39 @@ async function fingerprint(pool) {
 
   // Migration history: report which well-known tracking tables exist and their COLUMN SHAPE only (never row contents).
   const historyTables = tables.map(t => t.name).filter(n => /^(_prisma_migrations|schema_migrations|migrations|knex_migrations)$/i.test(n));
+  // Names and flags only: never checksums, logs or any other column of the history table.
+  let migrationNames = null;
+  if (migrationHistory && historyTables.includes('_prisma_migrations')) {
+    try {
+      migrationNames = (await q(`SELECT migration_name AS name, finished_at IS NOT NULL AS finished, rolled_back_at IS NOT NULL AS "rolledBack" FROM _prisma_migrations ORDER BY started_at`)).map(r => ({name: r.name, finished: r.finished, rolledBack: r.rolledBack}));
+    } catch {
+      migrationNames = null;
+    }
+  }
+  const definitionsWithLiterals = [
+    ...constraints.filter(c => hasLiteral(c.definition)).map(c => `constraint ${c.table_name}.${c.name}`),
+    ...indexes.filter(i => hasLiteral(i.definition)).map(i => `index ${i.table_name}.${i.name}`),
+    ...triggers.filter(t => hasLiteral(t.definition)).map(t => `trigger ${t.table_name}.${t.name}`),
+  ];
 
   return {
     fingerprintVersion: 1,
     generatedAt: new Date().toISOString(),
     serverVersion: server,
+    redactedDefaults: !keepLiterals,
     tables,
-    columns,
+    columns: keepLiterals ? columns : columns.map(c => ({...c, column_default: redactDefault(c.column_default)})),
     constraints,
     indexes,
     triggers,
     enums,
     extensions,
     migrationHistoryTables: historyTables,
+    migrationHistory: migrationNames,
+    reviewNotes: {
+      note: 'Definitions below contain string literals; they are kept because they are schema. Inspect before sharing.',
+      definitionsWithLiterals,
+    },
   };
 }
 
@@ -88,9 +127,9 @@ async function main() {
     // Read-only session: the server rejects any write even if this script were modified.
     const pool = new Pool({connectionString: url, max: 1, options: '-c default_transaction_read_only=on'});
     try {
-      const result = await fingerprint(pool);
+      const result = await fingerprint(pool, {keepLiterals: args.includes('--keep-literals'), migrationHistory: !args.includes('--no-migration-history')});
       fs.writeFileSync(path.resolve(out), JSON.stringify(result, null, 2));
-      console.log(`wrote ${out}: ${result.tables.length} tables, ${result.columns.length} columns (schema only)`);
+      console.log(`wrote ${out}: ${result.tables.length} tables, ${result.columns.length} columns (schema only; defaults ${result.redactedDefaults ? 'REDACTED' : 'NOT redacted'}); ${result.reviewNotes.definitionsWithLiterals.length} definition(s) contain literals - review before sharing`);
     } finally {
       await pool.end();
     }
@@ -107,7 +146,7 @@ async function main() {
   try {
     const installed = await require('../test/helpers/schema-install').installSchema(pool);
     appPool = installed.appPool;
-    const result = await fingerprint(pool);
+    const result = await fingerprint(pool, {keepLiterals: args.includes('--keep-literals'), migrationHistory: false});
     fs.writeFileSync(path.resolve(out), JSON.stringify(result, null, 2));
     console.log(`wrote ${out}: ${result.tables.length} tables, ${result.columns.length} columns (clean install of this repo)`);
   } finally {
@@ -124,4 +163,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = {fingerprint};
+module.exports = {fingerprint, redactDefault};

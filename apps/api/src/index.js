@@ -48,6 +48,8 @@ const productionReadinessRoutes = require('./routes/production-readiness');
 deviceRoutes.stack.unshift(...productionReadinessRoutes.stack);
 const {serveSecureFileContent, serveSecureFilePreview} = secureFilesRoutes;
 const {createRevenueCatWebhookRouter} = require('./routes/revenuecat-webhook');
+const deviceKeyRoutes = require('./routes/device-keys');
+const {requireAuth} = require('./middleware/auth');
 const {initializeDatabase} = require('./db');
 const {enforceActiveTrialForWrites} = require('./lib/trial-access');
 
@@ -237,6 +239,7 @@ function buildApp() {
   app.use('/api/v1', formatProtectionRoutes);
   app.use('/api/v1', dbRoutes);
   app.use('/api/v1', meRoutes);
+  app.use('/api/v1', deviceKeyRoutes);
   app.use('/api/v1', deviceRoutes);
   app.use('/api/v1', onboardingRoutes);
   app.use('/api/v1', dashboardRoutes);
@@ -266,6 +269,7 @@ function buildApp() {
   app.use('/api', operationalPolicy());
   app.use('/api', enforceActiveTrialForWrites());
   app.use('/api', formatProtectionRoutes);
+  app.use('/api', deviceKeyRoutes);
   app.use('/api', deviceRoutes);
   app.use('/api', onboardingRoutes);
   app.use('/api', dashboardRoutes);
@@ -283,8 +287,10 @@ function buildApp() {
   app.use('/api', ownershipDocumentRoutes);
   app.use('/api', mobileModulesRoutes);
   app.use('/api', parityRoutes);
-  app.get('/secure-files/:id/content', serveSecureFileContent);
-  app.get('/secure-files/:id/preview', serveSecureFilePreview);
+  // Session-checked (these were mounted without requireAuth: a revoked session's token still worked, and with no token the
+  // handler fell back to the shared 'local-user' account).
+  app.get('/secure-files/:id/content', requireAuth, serveSecureFileContent);
+  app.get('/secure-files/:id/preview', requireAuth, serveSecureFilePreview);
   app.use((err, _req, res, _next) => {
     const statusCode = Number(err?.statusCode || err?.status || 500);
     if (statusCode >= 500) {

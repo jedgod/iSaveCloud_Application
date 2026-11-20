@@ -13,13 +13,13 @@ function envelope(row){return {id:row.id,deviceId:row.deviceId,type:row.command,
 // - fresh authentication (step-up) for lock / lost-mode commands
 // - Idempotency-Key honoured atomically (per-user advisory lock) and bound to one device
 // - every issued and every denied command is written to the audit trail
-const {requireRecentAuthentication}=require('../lib/recent-auth');
+const {requireSensitiveAuthorization}=require('../lib/sensitive-authorization');
 const {getCallingDeviceIds,isBlockedSameDeviceCommand}=require('../lib/same-device');
 const {recordSecurityEvent}=require('../lib/security-audit');
 const STEP_UP_COMMANDS=new Set(['REMOTE_LOCK','LOCK_DEVICE','LOST_MODE']);
 const requireStepUpForSensitiveCommand=(req,res,next)=>{
   const type=String(req.body?.commandType||req.body?.command||'').toUpperCase();
-  return STEP_UP_COMMANDS.has(type)?requireRecentAuthentication(req,res,next):next();
+  return STEP_UP_COMMANDS.has(type)?requireSensitiveAuthorization('remote_command')(req,res,next):next();
 };
 
 router.post('/devices/:deviceId/commands',requireAuth,requireStepUpForSensitiveCommand,async(req,res)=>{

@@ -47,6 +47,28 @@ async function getBoundDeviceId(req, db) {
   }
 }
 
+/** Server-recorded device binding of the session: {deviceId, strength: 'none' | 'weak' | 'key'}. */
+async function getSessionBinding(req, db) {
+  const sessionId = req?.auth?.sessionId;
+  const userId = req?.auth?.userId;
+  if (!sessionId || !userId) return {deviceId: '', strength: 'none'};
+  const pool = db || require('../db').pool;
+  try {
+    const result = await pool.query(
+      `SELECT device_id, binding_strength FROM auth_sessions WHERE id = $1 AND "userId" = $2 AND revoked_at IS NULL`,
+      [String(sessionId), String(userId)],
+    );
+    return {deviceId: String(result.rows[0]?.device_id || ''), strength: String(result.rows[0]?.binding_strength || (result.rows[0]?.device_id ? 'weak' : 'none'))};
+  } catch (error) {
+    if (error.code === '42703') {
+      // binding_strength column not there yet: fall back to the device id alone (treated as weak)
+      const bound = await getBoundDeviceId(req, db);
+      return {deviceId: bound, strength: bound ? 'weak' : 'none'};
+    }
+    throw error;
+  }
+}
+
 /** Every device the caller may be: server-bound first, plus any client-declared one. Used for blocking only. */
 async function getCallingDeviceIds(req, db) {
   const ids = new Set();
@@ -63,4 +85,4 @@ function isBlockedSameDeviceCommand({commandType, currentDeviceId, targetDeviceI
   return callers.includes(String(targetDeviceId)) && BLOCKED_SAME_DEVICE_COMMANDS.has(commandType);
 }
 
-module.exports = {BLOCKED_SAME_DEVICE_COMMANDS, getBoundDeviceId, getCallingDeviceIds, getCurrentDeviceId, isBlockedSameDeviceCommand};
+module.exports = {BLOCKED_SAME_DEVICE_COMMANDS, getBoundDeviceId, getCallingDeviceIds, getSessionBinding, getCurrentDeviceId, isBlockedSameDeviceCommand};

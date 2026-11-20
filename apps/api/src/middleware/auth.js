@@ -83,6 +83,7 @@ function signAccessToken(payload) {
     JSON.stringify({
       ...payload,
       iat: now,
+      jti: crypto.randomUUID(), // lets ONE token be revoked (lib/token-revocation.js) without ending the session
       iss: issuer(),
       aud: audience(),
       ...(kid ? {kid} : {}),
@@ -141,12 +142,24 @@ async function requireAuth(req, res, next) {
 
     const decoded = verifyAccessToken(header.replace('Bearer ', ''));
     if (decoded.sid) {
+      // Session must be live AND this specific token must not be on the deny-list. If the deny-list table does not exist
+      // yet (migration 20261124 not applied) fall back to the session-only check; any other failure is fail-closed.
       const active = await pool
         .query(
-          `SELECT id FROM auth_sessions WHERE id=$1 AND "userId"=$2 AND revoked_at IS NULL AND expires_at>NOW()`,
-          [String(decoded.sid), String(decoded.sub)],
+          `SELECT s.id FROM auth_sessions s WHERE s.id=$1 AND s."userId"=$2 AND s.revoked_at IS NULL AND s.expires_at>NOW()
+              AND NOT EXISTS (SELECT 1 FROM revoked_tokens r WHERE r.jti=$3)`,
+          [String(decoded.sid), String(decoded.sub), String(decoded.jti || '')],
         )
-        .catch(() => ({rowCount: 0}));
+        .catch(error =>
+          error && error.code === '42P01'
+            ? pool
+                .query(
+                  `SELECT id FROM auth_sessions WHERE id=$1 AND "userId"=$2 AND revoked_at IS NULL AND expires_at>NOW()`,
+                  [String(decoded.sid), String(decoded.sub)],
+                )
+                .catch(() => ({rowCount: 0}))
+            : {rowCount: 0},
+        );
       if (!active.rowCount)
         return res.status(401).json({error: 'Session is no longer active'});
     } else if (process.env.NODE_ENV === 'production') {
@@ -248,6 +261,8 @@ async function requireAuth(req, res, next) {
       userId: String(decoded.sub),
       sessionId: String(decoded.sid || ''),
       email: String(decoded.email || req.user.email),
+      jti: decoded.jti ? String(decoded.jti) : '',
+      tokenExpiresAt: Number.isFinite(decoded.exp) ? decoded.exp : null,
     };
     next();
   } catch (error) {

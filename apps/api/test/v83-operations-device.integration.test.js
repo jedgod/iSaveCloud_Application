@@ -24,7 +24,7 @@ describeDb('v8.3 operations policy, device binding, chunk quota (real PostgreSQL
   async function createSession(userId, {stepUp = true, deviceId = null} = {}) {
     const sid = crypto.randomUUID();
     await db.query(
-      `INSERT INTO auth_sessions(id,"userId",refresh_token_hash,refresh_token_family_id,expires_at,last_step_up_at,device_id) VALUES($1,$2,'x',$3,$4,$5,$6)`,
+      `INSERT INTO auth_sessions(id,"userId",refresh_token_hash,refresh_token_family_id,expires_at,last_step_up_at,device_id,client_kind) VALUES($1,$2,'x',$3,$4,$5,$6,'web')`,
       [sid, userId, crypto.randomUUID(), new Date(Date.now() + 86400000), stepUp ? new Date() : null, deviceId],
     );
     return sid;
