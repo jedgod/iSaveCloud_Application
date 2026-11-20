@@ -420,5 +420,7 @@ describe('password recovery security', () => {
       await pool.query('UPDATE users SET role=$1 WHERE id::text=$2',[role,user.id]);
       expect((await request(app).get('/api/database/status').set('Authorization',`Bearer ${token}`)).status).toBe(200);
     }
-  });
+    // Timeout rationale: the status snapshot calls pg_database_size(), which took ~37 s per call on the Windows development
+    // machine (file-stat cost), so the default 30 s limit made this authorization test flaky. The assertions are unchanged.
+  }, 240000);
 });

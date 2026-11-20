@@ -100,19 +100,34 @@ async function activeKey(db, deviceId, userId) {
 
 async function issueChallenge(db, {userId, sessionId, deviceId, action}) {
   if (!ACTIONS.has(action)) throw new ProofError('UNSUPPORTED_ACTION', 400, 'Unsupported challenge action');
-  const open = await db.query(
-    `SELECT COUNT(*)::int AS n FROM device_challenges WHERE session_id = $1 AND consumed_at IS NULL AND expires_at > NOW()`,
-    [String(sessionId)],
-  );
-  if (open.rows[0].n >= MAX_OPEN_CHALLENGES_PER_SESSION) throw new ProofError('TOO_MANY_CHALLENGES', 429, 'Too many open challenges');
-  const id = crypto.randomUUID();
-  const nonce = crypto.randomBytes(32).toString('base64url');
-  const row = await db.query(
-    `INSERT INTO device_challenges (id, user_id, session_id, device_id, action, nonce, expires_at)
-     VALUES ($1,$2,$3,$4,$5,$6, NOW() + make_interval(secs => $7::int)) RETURNING expires_at`,
-    [id, String(userId), String(sessionId), String(deviceId), action, nonce, CHALLENGE_TTL_SECONDS],
-  );
-  return {challengeId: id, nonce, action, expiresAt: row.rows[0].expires_at, algorithm: 'ES256', messagePrefix: MESSAGE_PREFIX};
+  // The open-challenge cap is check-then-insert, so it must be serialized per session: without the lock, parallel requests
+  // all see "9 open" and all insert (the load test saw 13 against a cap of 10). A pool gets its own short transaction;
+  // a client passed in is assumed to be inside the caller's transaction.
+  const own = typeof db.connect === 'function' ? await db.connect() : null;
+  const q = own || db;
+  try {
+    if (own) await own.query('BEGIN');
+    await q.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`device_challenge:${String(sessionId)}`]);
+    const open = await q.query(
+      `SELECT COUNT(*)::int AS n FROM device_challenges WHERE session_id = $1 AND consumed_at IS NULL AND expires_at > NOW()`,
+      [String(sessionId)],
+    );
+    if (open.rows[0].n >= MAX_OPEN_CHALLENGES_PER_SESSION) throw new ProofError('TOO_MANY_CHALLENGES', 429, 'Too many open challenges');
+    const id = crypto.randomUUID();
+    const nonce = crypto.randomBytes(32).toString('base64url');
+    const row = await q.query(
+      `INSERT INTO device_challenges (id, user_id, session_id, device_id, action, nonce, expires_at)
+       VALUES ($1,$2,$3,$4,$5,$6, NOW() + make_interval(secs => $7::int)) RETURNING expires_at`,
+      [id, String(userId), String(sessionId), String(deviceId), action, nonce, CHALLENGE_TTL_SECONDS],
+    );
+    if (own) await own.query('COMMIT');
+    return {challengeId: id, nonce, action, expiresAt: row.rows[0].expires_at, algorithm: 'ES256', messagePrefix: MESSAGE_PREFIX};
+  } catch (error) {
+    if (own) await own.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    if (own) own.release();
+  }
 }
 
 /**
