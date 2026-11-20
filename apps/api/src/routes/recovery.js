@@ -9,7 +9,7 @@ const { requireAuth } = require('../middleware/auth');
 const { ensureOnce } = require('../lib/schema-once');
 const { requireRecentAuthentication } = require('../lib/recent-auth');
 const { checkRecoveryCaseCreationAllowed } = require('../lib/entitlements');
-const { getCurrentDeviceId, isBlockedSameDeviceCommand } = require('../lib/same-device');
+const { getCallingDeviceIds, isBlockedSameDeviceCommand } = require('../lib/same-device');
 const { recordSecurityEvent } = require('../lib/security-audit');
 const { mapCommand } = require('../lib/device-command');
 
@@ -2730,7 +2730,7 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
     }
 
     // A device cannot activate Lost Mode against itself.
-    if (isBlockedSameDeviceCommand({ commandType: 'LOST_MODE_ACTIVATE', currentDeviceId: getCurrentDeviceId(req), targetDeviceId: recoveryCase.device_id })) {
+    if (isBlockedSameDeviceCommand({ commandType: 'LOST_MODE_ACTIVATE', currentDeviceId: await getCallingDeviceIds(req), targetDeviceId: recoveryCase.device_id })) {
       await client.query('ROLLBACK');
       await recordSecurityEvent(pool, { userId, deviceId: recoveryCase.device_id, action: 'LOST_MODE_DENIED:SAME_DEVICE', severity: 'WARNING', metadata: { recoveryCaseId } });
       res.status(403).json({ error: 'COMMAND_BLOCKED_SAME_DEVICE', message: 'Remote security commands cannot be executed against the same mobile device.' });
@@ -3270,7 +3270,7 @@ router.post('/recovery/report', requireRecentAuthentication, async (req, res) =>
     }
 
     // Reporting a device lost/stolen locks it, so the same-device rule applies here too.
-    if (isBlockedSameDeviceCommand({ commandType: 'LOST_MODE', currentDeviceId: getCurrentDeviceId(req), targetDeviceId: device.id })) {
+    if (isBlockedSameDeviceCommand({ commandType: 'LOST_MODE', currentDeviceId: await getCallingDeviceIds(req), targetDeviceId: device.id })) {
       await client.query('ROLLBACK');
       await recordSecurityEvent(pool, { userId, deviceId: device.id, action: 'RECOVERY_REPORT_DENIED:SAME_DEVICE', severity: 'WARNING', metadata: { type } });
       res.status(403).json({ error: 'COMMAND_BLOCKED_SAME_DEVICE', message: 'Remote security commands cannot be executed against the same mobile device.' });

@@ -16,55 +16,113 @@ function base64Url(input) {
   return Buffer.from(input).toString('base64url');
 }
 
-function getSecret() {
-  const configured = process.env.JWT_SECRET || process.env.AUTH_TOKEN_SECRET;
-  if (!configured) {
-    throw new Error('JWT_SECRET is required');
+/** Raised for any token that must be rejected. The message is safe to show a client (no configuration detail). */
+class AuthTokenError extends Error {
+  constructor(message = 'Invalid token') {
+    super(message);
+    this.name = 'AuthTokenError';
   }
-  return configured;
+}
+
+const CLOCK_SKEW_SECONDS = 60;
+const MIN_KEY_LENGTH = 32;
+
+// ---- configuration (read per call so rotation and tests need no restart)
+const issuer = () => process.env.JWT_ISSUER || 'isavecloud-api';
+const audience = () => process.env.JWT_AUDIENCE || 'isavecloud-clients';
+const requireIssAud = () => String(process.env.JWT_REQUIRE_ISS_AUD || '').toLowerCase() === 'true';
+const legacySecret = () => process.env.JWT_SECRET || process.env.AUTH_TOKEN_SECRET || '';
+
+function keyRing() {
+  if (!process.env.JWT_KEYS) return {};
+  let ring;
+  try {
+    ring = JSON.parse(process.env.JWT_KEYS);
+  } catch {
+    throw new Error('JWT_KEYS is not valid JSON');
+  }
+  if (!ring || typeof ring !== 'object' || Array.isArray(ring)) throw new Error('JWT_KEYS must be an object of kid -> secret');
+  return ring;
+}
+
+/** The key new tokens are signed with: the active ring key if JWT_ACTIVE_KID is set, otherwise the legacy secret. */
+function activeSigningKey() {
+  const kid = process.env.JWT_ACTIVE_KID;
+  if (kid) {
+    const secret = keyRing()[kid];
+    if (typeof secret !== 'string' || secret.length < MIN_KEY_LENGTH) {
+      throw new Error('JWT_ACTIVE_KID must name a JWT_KEYS entry of at least 32 characters');
+    }
+    return {kid, secret};
+  }
+  const secret = legacySecret();
+  if (!secret) throw new Error('JWT_SECRET is required');
+  return {kid: null, secret};
+}
+
+/** The key a presented token must verify against. Unknown kid -> reject; no kid -> legacy secret only. */
+function verificationSecret(kid) {
+  if (kid !== null) {
+    const secret = Object.prototype.hasOwnProperty.call(keyRing(), kid) ? keyRing()[kid] : undefined;
+    if (typeof secret !== 'string' || secret.length < MIN_KEY_LENGTH) throw new AuthTokenError();
+    return secret;
+  }
+  const secret = legacySecret();
+  if (!secret) throw new AuthTokenError();
+  return secret;
+}
+
+function hmac(secret, body) {
+  return crypto.createHmac('sha256', secret).update(body).digest('base64url');
 }
 
 function signAccessToken(payload) {
+  const {kid, secret} = activeSigningKey();
+  const now = Math.floor(Date.now() / 1000);
   const body = base64Url(
     JSON.stringify({
       ...payload,
-      exp:
-        Math.floor(Date.now() / 1000) +
-        Number(process.env.ACCESS_TOKEN_TTL_SECONDS || 900),
+      iat: now,
+      iss: issuer(),
+      aud: audience(),
+      ...(kid ? {kid} : {}),
+      exp: now + Number(process.env.ACCESS_TOKEN_TTL_SECONDS || 900),
     }),
   );
-  const signature = crypto
-    .createHmac('sha256', getSecret())
-    .update(body)
-    .digest('base64url');
-  return `${body}.${signature}`;
+  return `${body}.${hmac(secret, body)}`;
 }
 
 function verifyAccessToken(token) {
   const parts = String(token || '').split('.');
   const [body, signature] = parts;
-  if (parts.length !== 2 || !body || !signature) {
-    throw new Error('Invalid token');
-  }
+  if (parts.length !== 2 || !body || !signature) throw new AuthTokenError();
 
-  const expected = crypto
-    .createHmac('sha256', getSecret())
-    .update(body)
-    .digest('base64url');
-
-  const expectedBuffer = Buffer.from(expected);
-  const actualBuffer = Buffer.from(signature);
-  if (
-    expectedBuffer.length !== actualBuffer.length ||
-    !crypto.timingSafeEqual(expectedBuffer, actualBuffer)
-  ) {
-    throw new Error('Invalid token signature');
+  // The payload is decoded ONLY to learn which key to verify with (kid). No other claim is trusted until the signature
+  // has been verified against a key from the configured ring / legacy secret.
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+  } catch {
+    throw new AuthTokenError();
   }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new AuthTokenError();
+  const kid = payload.kid === undefined ? null : payload.kid;
+  if (kid !== null && (typeof kid !== 'string' || kid.length > 64)) throw new AuthTokenError();
 
-  const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-  if (!Number.isFinite(payload.exp) || payload.exp <= Math.floor(Date.now() / 1000)) {
-    throw new Error('Token expired');
-  }
+  const expected = Buffer.from(hmac(verificationSecret(kid), body));
+  const actual = Buffer.from(signature);
+  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) throw new AuthTokenError();
+
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(payload.exp) || payload.exp <= now) throw new AuthTokenError('Token expired');
+  if (payload.nbf !== undefined && !(Number.isFinite(payload.nbf) && payload.nbf <= now + CLOCK_SKEW_SECONDS)) throw new AuthTokenError();
+  if (payload.iat !== undefined && !(Number.isFinite(payload.iat) && payload.iat <= now + CLOCK_SKEW_SECONDS)) throw new AuthTokenError();
+
+  // Tokens minted before issuer/audience existed are accepted until JWT_REQUIRE_ISS_AUD=true (one token lifetime after
+  // rollout); a token that carries them must match this deployment.
+  if (payload.iss !== undefined && payload.iss !== issuer()) throw new AuthTokenError();
+  if (payload.aud !== undefined && !(Array.isArray(payload.aud) ? payload.aud : [payload.aud]).includes(audience())) throw new AuthTokenError();
+  if (requireIssAud() && (payload.iss === undefined || payload.aud === undefined)) throw new AuthTokenError();
   return payload;
 }
 
@@ -193,7 +251,8 @@ async function requireAuth(req, res, next) {
     };
     next();
   } catch (error) {
-    res.status(401).json({error: error.message || 'Invalid token'});
+    // Token problems carry a client-safe message; anything else (configuration, database) must not leak detail.
+    res.status(401).json({error: error instanceof AuthTokenError ? error.message : 'Authentication failed'});
   }
 }
 
@@ -212,6 +271,7 @@ function requireFeature(feature) {
 }
 
 module.exports = {
+  AuthTokenError,
   requireAuth,
   requireFeature,
   signAccessToken,

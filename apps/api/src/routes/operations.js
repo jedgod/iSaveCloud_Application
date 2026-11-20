@@ -202,6 +202,11 @@ const actor = req => String(req.user?.id || req.auth?.userId || '');
 const adminChangesNeedSuperAdmin = () => String(process.env.OPERATIONS_ADMIN_CHANGES_REQUIRE_SUPER_ADMIN || 'true').toLowerCase() !== 'false';
 const isSuperAdmin = req => String(req.user?.role || '').toUpperCase() === 'SUPER_ADMIN';
 const LOOKUP_GRANTS_PER_HOUR = Math.max(1, Number(process.env.OPERATIONS_LOOKUP_GRANTS_PER_HOUR || 30));
+const {checkActorAndIp} = require('../lib/rate-limit');
+const {applyAdminPlanOverride} = require('../lib/billing-reconcile');
+const {requireRecentAuthentication} = require('../lib/recent-auth');
+// Per-operation limits (per account per minute unless noted); override with OPERATIONS_LIMIT_<NAME>.
+const limitFor = (name, fallback) => Math.max(1, Number(process.env[`OPERATIONS_LIMIT_${name.toUpperCase()}`] || fallback));
 
 function createOperationsRouter(database = pool, authenticate = requireAuth, deps = {}) {
   const router = Router();
@@ -247,6 +252,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
         await ensure();
         await fn(req, res);
       } catch (error) {
+        if (error.retryAfter) res.set('Retry-After', String(error.retryAfter));
         res.status(error.status || (error.code === '23505' ? 409 : 503)).json({
           error: error.status
             ? error.message
@@ -257,6 +263,21 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       }
     },
   ];
+  // Limit by account AND client IP. Exceeding a limit is audited (best effort) and answered with 429 + Retry-After.
+  const rateLimit = async (req, name, max, windowMs = 60000) => {
+    const result = checkActorAndIp({name, actorId: actor(req), ip: req.ip, max: limitFor(name, max), windowMs});
+    if (result.allowed) return;
+    audit(database, req, 'Rate limit exceeded', name, {scope: result.scope}).catch(() => {});
+    const error = fail('Too many requests. Try again shortly.', 429);
+    error.retryAfter = result.retryAfterSeconds;
+    throw error;
+  };
+  // Approvals need a fresh step-up on the approver's own session (two distinct, recently authenticated principals).
+  const routeStepUp = (fn, admin = false) => {
+    const [authenticateStep, handler] = route(fn, admin);
+    // Injectable so a test harness with its own session store can exercise the handlers; production always uses the real check.
+    return [authenticateStep, deps.requireStepUp || requireRecentAuthentication, handler];
+  };
   const transaction = async fn => {
     const connection = await database.connect();
     try {
@@ -342,15 +363,25 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       const q = String(req.query.q || '')
         .trim()
         .slice(0, 160);
+      await rateLimit(req, 'user_search', 30);
+      const admin = isAdmin(req);
+      // Staff may look up ONE account by exact email or exact id (support purposes). No listing, no substring/name search,
+      // so the endpoint cannot be used to enumerate customers. Administrators keep the broader search.
+      if (!admin && !q) return res.json({users: []});
       const rows = (
         await database.query(
           `SELECT id::text AS id,email,COALESCE(full_name,name,'Customer') AS name,role,plan_id,
       COALESCE(storage_limit_gb,CASE WHEN plan_id='enterprise' THEN 110 WHEN plan_id='pro' THEN 20 WHEN plan_id='basic' THEN 10 ELSE 3 END) AS "quotaGb",
       operations_suspended AS suspended,COALESCE((to_jsonb(users)->>'email_verified')::boolean,false) AS verified
-      FROM users WHERE account_deleted_at IS NULL AND ($1='' OR position(lower($1) in lower(email))>0 OR id::text=$1 OR position(lower($1) in lower(COALESCE(full_name,name,'')))>0) ORDER BY email LIMIT 100`,
-          [q],
+      FROM users WHERE account_deleted_at IS NULL AND (
+        ($2::boolean AND ($1='' OR position(lower($1) in lower(email))>0 OR id::text=$1 OR position(lower($1) in lower(COALESCE(full_name,name,'')))>0))
+        OR (NOT $2::boolean AND (lower(email)=lower($1) OR id::text=$1))
+      ) ORDER BY email LIMIT (CASE WHEN $2::boolean THEN 100 ELSE 1 END)`,
+          [q, admin],
         )
       ).rows;
+      // Searches are audited with a one-way fingerprint of the query, never the raw term.
+      audit(database, req, 'Account search', crypto.createHash('sha256').update(q.toLowerCase()).digest('hex').slice(0, 16), {admin, matches: rows.length}).catch(() => {});
       res.json({
         users: rows.map(row =>
           isAdmin(req)
@@ -366,6 +397,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       const body = req.body || {};
       if (!['role', 'plan', 'quota', 'access', 'team'].includes(body.action))
         throw fail('Select an account action.');
+      await rateLimit(req, 'account_change', 20);
       await transaction(async db => {
         const target = await account(db, req.params.id, req);
         if (adminChangesNeedSuperAdmin() && !isSuperAdmin(req)) {
@@ -404,14 +436,16 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
             );
           }
         } else if (body.action === 'plan') {
-          const plan = await db.query('SELECT id FROM plans WHERE id=$1', [
-            String(body.value),
-          ]);
+          // Plan changes are billing events. The only supported staff path is a time-limited, audited OVERRIDE applied by
+          // the billing authority (lib/billing-reconcile.js): Super Admin only, written reason required, plan/limits/ledger
+          // updated together. Writing users.plan_id directly (the previous behaviour) is no longer possible.
+          if (!isSuperAdmin(req)) {
+            await audit(database, req, 'Plan override denied', req.params.id, {plan: String(body.value)}).catch(() => {});
+            throw fail('Only a Super Admin can override an account plan, and every override needs a reason.', 403);
+          }
+          const plan = await db.query('SELECT id FROM plans WHERE id=$1', [String(body.value)]);
           if (!plan.rows.length) throw fail('Select an existing plan.');
-          await db.query('UPDATE users SET plan_id=$1 WHERE id::text=$2', [
-            body.value,
-            req.params.id,
-          ]);
+          await applyAdminPlanOverride(db, {userId: req.params.id, planId: String(body.value), reason: body.reason, actorId: actor(req), days: body.days === undefined ? 30 : body.days});
         } else if (body.action === 'quota') {
           if (
             typeof body.value !== 'number' ||
@@ -1333,23 +1367,44 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
         : [];
       if (!ids.length) throw fail('Select at least one device.');
       const revoked = await transaction(async db => {
-        const owners = (
-          await db.query(
-            `SELECT DISTINCT "userId" FROM devices WHERE id=ANY($1::text[]) AND "userId" IS NOT NULL`,
-            [ids],
-          )
-        ).rows
-          .map(row => String(row.userId))
-          .filter(id => id !== actor(req));
-        if (!owners.length) return 0;
+        // Device-scoped: ONLY sessions bound to the selected devices. Other sessions of the same owners (other phones,
+        // the web) stay signed in. Account-wide revocation is a separate, explicitly authorised operation
+        // (POST /operations/accounts/revoke-sessions). The caller's own session and the caller's own account are excluded.
         const result = await db.query(
-          `UPDATE auth_sessions SET revoked_at=NOW() WHERE "userId"::text=ANY($1::text[]) AND revoked_at IS NULL AND expires_at>NOW() AND id<>$2 RETURNING id`,
-          [owners, String(req.auth?.sessionId || '')],
+          `UPDATE auth_sessions s SET revoked_at=NOW()
+            WHERE s.device_id=ANY($1::text[]) AND s.revoked_at IS NULL AND s.expires_at>NOW()
+              AND s.id<>$2 AND s."userId"::text<>$3 RETURNING s.id`,
+          [ids, String(req.auth?.sessionId || ''), actor(req)],
         );
         await audit(db, req, 'Sessions revoked for devices', ids.join(',').slice(0, 200), {
           sessions: result.rowCount,
-          accounts: owners.length,
+          scope: 'device',
         });
+        return result.rowCount;
+      });
+      res.json({ok: true, revoked});
+    }, true),
+  );
+  // Account-wide session revocation: a deliberately separate operation with its own authorisation, reason and audit.
+  router.post(
+    '/operations/accounts/revoke-sessions',
+    ...routeStepUp(async (req, res) => {
+      const userId = String(req.body?.userId || '');
+      const reason = String(req.body?.reason || '').trim();
+      if (!userId) throw fail('Select an account.');
+      if (reason.length < 10 || reason.length > 500) throw fail('Provide a reason of 10-500 characters.');
+      await rateLimit(req, 'account_change', 20);
+      const revoked = await transaction(async db => {
+        const target = await account(db, userId, req); // not self, not a privileged account
+        if (adminChangesNeedSuperAdmin() && !isSuperAdmin(req) && String(target.role || 'USER').toUpperCase() === 'ADMIN') {
+          await audit(database, req, 'Administrator change denied', userId, {action: 'revoke-sessions'}).catch(() => {});
+          throw fail('Only a Super Admin can change an Administrator account.', 403);
+        }
+        const result = await db.query(
+          'UPDATE auth_sessions SET revoked_at=NOW() WHERE "userId"::text=$1 AND revoked_at IS NULL RETURNING id',
+          [userId],
+        );
+        await audit(db, req, 'Account sessions revoked', userId, {sessions: result.rowCount, reason, scope: 'account'});
         return result.rowCount;
       });
       res.json({ok: true, revoked});
@@ -1563,7 +1618,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
   );
   router.patch(
     '/operations/invoices/:id',
-    ...route(async (req, res) => {
+    ...routeStepUp(async (req, res) => {
       const action = req.body?.action;
       const rules = {
         mark_paid: {from: ['PENDING', 'FAILED'], to: 'PAID', label: 'Invoice marked paid'},
@@ -2015,6 +2070,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
     ...route(async (req, res) => {
       const term = String(req.query.q || '').trim().slice(0, 120);
       if (term.length < 3) return res.json({matches: [], hint: 'Enter at least 3 characters.'});
+      await rateLimit(req, 'lookup_search', 20);
       const lowered = term.toLowerCase();
       const ticket = lowered.match(/^(?:isc|tck)?[-#\s]*(\d{4,})$/);
       const select = `SELECT u.id::text AS id,u.email,COALESCE(u.full_name,u.name,'Customer') AS name,COALESCE(u.plan_id,'free') AS plan FROM users u WHERE u.account_deleted_at IS NULL AND `;
@@ -2026,9 +2082,10 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       }
       if (!rows.length) {
         rows = (
-          await database.query(`${select} (lower(u.id::text)=$1 OR lower(u.email) LIKE $2) ORDER BY u.email LIMIT 8`, [lowered, `${lowered.replace(/[%_\\]/g, '')}%`])
+          await database.query(`${select} (lower(u.id::text)=$1 OR lower(u.email)=$1) ORDER BY u.email LIMIT 1`, [lowered])
         ).rows;
       }
+      audit(database, req, 'Customer lookup searched', crypto.createHash('sha256').update(lowered).digest('hex').slice(0, 16), {matches: rows.length}).catch(() => {});
       res.json({
         matches: rows.map(row => ({id: row.id, name: initialsName(row.name), email: maskEmail(row.email), reference: maskId(row.id), plan: String(row.plan)})),
       });
@@ -2041,6 +2098,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       if (!Object.prototype.hasOwnProperty.call(LOOKUP_METHODS, body.method)) throw fail('Choose how the identity was verified.');
       if (body.confirmed !== true) throw fail('Confirm that you verified the customer’s identity.');
       const reference = body.reference ? text(body.reference, 80, 'reference') : null;
+      await rateLimit(req, 'lookup_verify', 10);
       const grant = await transaction(async db => {
         await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`lookup-grants:${actor(req)}`]);
         const customer = (await db.query(`SELECT id::text AS id, COALESCE(role,'USER') AS role FROM users WHERE id::text=$1 AND account_deleted_at IS NULL`, [String(body.userId || '')])).rows[0];
@@ -2358,6 +2416,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
         if (!user) throw fail('Account not found.', 404);
         if (user.role !== 'USER') throw fail('Customer assistance cannot change privileged accounts.', 403);
         if (quotaGb <= user.quotaGb) throw fail(`Choose a limit above the current ${user.quotaGb} GB.`);
+        await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`ops-quota-request:${user.id}`]);
         const open = await db.query(
           `SELECT 1 FROM operations_records WHERE kind='review' AND status='PENDING' AND payload->>'action'='quota' AND payload->>'userId'=$1`,
           [user.id],
@@ -2768,6 +2827,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
         } else {
           if (target.status !== 'ACTIVE' || (target.expiresAt && new Date(target.expiresAt).getTime() < Date.now())) throw fail('This link is not active.', 409);
         }
+        await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`ops-sharing-action:${target.id}`]);
         const open = await db.query(`SELECT 1 FROM operations_records WHERE kind='sharing_action' AND status='PENDING' AND payload->>'targetId'=$1`, [target.id]);
         if (open.rows.length) throw fail('A request for this item is already awaiting review.', 409);
         const recordId = crypto.randomUUID();
@@ -2973,7 +3033,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
   );
   router.post(
     '/operations/kb-suggestions/:id/decision',
-    ...route(async (req, res) => {
+    ...routeStepUp(async (req, res) => {
       const decision = req.body?.decision;
       if (!['APPROVED', 'REJECTED'].includes(decision)) throw fail('Choose Approve or Reject.');
       await transaction(async db => {
@@ -3165,6 +3225,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
         const to = (await db.query(`SELECT id::text AS id,COALESCE(full_name,name,'Staff') AS name FROM users WHERE id::text=$1 AND account_deleted_at IS NULL AND UPPER(COALESCE(role,'USER')) IN ('STAFF','ADMIN','SUPER_ADMIN')`, [toId])).rows[0];
         if (!to) throw fail('Choose the incoming staff member.');
         if (to.id === actor(req)) throw fail('Choose someone other than yourself.');
+        await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['ops-handoff']);
         const open = await db.query(`SELECT 1 FROM operations_handoffs WHERE status='PENDING'`);
         if (open.rows.length) throw fail('A handoff is already waiting to be acknowledged.', 409);
         const live = await handoffLive();
@@ -3831,6 +3892,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       const filters = cleanAuditFilters(req.body?.filters || {});
       const isAlert = req.body?.alert === true;
       const created = await transaction(async db => {
+        await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`ops-saved-search:${actor(req)}`]);
         const count = (await db.query('SELECT count(*)::int AS n FROM operations_saved_searches WHERE owner_id=$1', [actor(req)])).rows[0].n;
         if (count >= 30) throw fail('You can keep up to 30 saved searches and alerts.', 409);
         const id = crypto.randomUUID();
@@ -4504,7 +4566,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
   );
   router.post(
     '/operations/records/:id/decision',
-    ...route(async (req, res) => {
+    ...routeStepUp(async (req, res) => {
       const decision = req.body?.decision;
       if (!['APPROVED', 'REJECTED', 'RESOLVED'].includes(decision))
         throw fail('Select a valid decision.');
@@ -4655,6 +4717,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
   router.post(
     '/operations/invitations',
     ...route(async (req, res) => {
+      await rateLimit(req, 'invitation', 10, 3600000);
       const email = text(req.body?.email, 254, 'email').toLowerCase();
       const role = req.body?.role;
       if (

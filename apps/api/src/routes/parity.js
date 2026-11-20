@@ -6,6 +6,7 @@ const multer = require('multer');
 const {pool} = require('../db');
 const {requireAuth} = require('../middleware/auth');
 const {ensureOnce} = require('../lib/schema-once');
+const quota = require('../services/backup-quota');
 const {publishUserEvent} = require('./events');
 
 const router = Router();
@@ -190,28 +191,83 @@ router.post('/backups/:backupId/chunks', upload.single('chunk'), async (req, res
     if (!backup.rowCount) return res.status(404).json({error: 'Backup not found.'});
     const chunkIndex = Number(metadata.chunkIndex);
     const totalChunks = Number(metadata.totalChunks);
-    if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || !Number.isInteger(totalChunks) || totalChunks < 1) {
+    if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || !Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 100000 || chunkIndex >= totalChunks) {
       return res.status(400).json({error: 'Backup chunk indexes are invalid.'});
     }
-    const storageKey = `${req.auth.userId}/${req.params.backupId}/${chunkIndex}.bin`;
+
+    // ---- Storage quota: no byte is accepted without an active reservation made through the quota authority
+    // (services/backup-quota.js: entitlement + plan allowance, serialised per user). The first chunk reserves the
+    // declared total (metadata.totalBytes) or, if the client did not declare one, an upper bound of chunkSize x totalChunks.
+    // Every chunk must then fit inside the reservation.
+    const userId = String(req.auth.userId);
+    const backupId = String(req.params.backupId);
+    // Find-or-create the reservation under a per-backup lock so parallel first chunks cannot each reserve (double-counting
+    // the user's quota). The reservation itself is still created by the quota authority, serialised per user.
+    let reservation;
+    const reserveClient = await pool.connect();
+    try {
+      await reserveClient.query('BEGIN');
+      await reserveClient.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`backup-reserve:${backupId}`]);
+      reservation = (await reserveClient.query(
+        `SELECT id, bytes FROM storage_reservations WHERE user_id = $1 AND backup_id = $2 AND status = 'ACTIVE' AND expires_at > NOW() ORDER BY created_at DESC LIMIT 1`,
+        [userId, backupId],
+      ).catch(() => ({rows: []}))).rows[0];
+      if (!reservation) {
+        const declared = Number(metadata.totalBytes);
+        const estimate = Number.isFinite(declared) && declared > 0 ? Math.ceil(declared) : req.file.size * totalChunks;
+        try {
+          reservation = await quota.reserve({userId, user: req.user, backupId, bytes: estimate});
+        } catch (error) {
+          await reserveClient.query('ROLLBACK');
+          const status = {BACKUP_QUOTA_EXCEEDED: 413, BACKUP_SUBSCRIPTION_REQUIRED: 402}[error.code];
+          if (!status) throw error;
+          return res.status(status).json({error: error.message, code: error.code});
+        }
+      }
+      await reserveClient.query('COMMIT');
+    } catch (error) {
+      await reserveClient.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      reserveClient.release();
+    }
+
+    const storageKey = `${userId}/${backupId}/${chunkIndex}.bin`;
     const storagePath = path.join(BACKUP_CHUNK_ROOT, storageKey);
-    await fs.mkdir(path.dirname(storagePath), {recursive: true});
-    await fs.writeFile(storagePath, req.file.buffer);
-    const result = await pool.query(
-      `INSERT INTO backup_chunks
-         (id, backup_id, user_id, device_id, chunk_index, total_chunks, checksum, storage_key, size_bytes)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-       ON CONFLICT (backup_id, chunk_index) DO UPDATE SET
-         checksum = EXCLUDED.checksum, storage_key = EXCLUDED.storage_key,
-         size_bytes = EXCLUDED.size_bytes, uploaded_at = NOW()
-       RETURNING id`,
-      [
-        crypto.randomUUID(), req.params.backupId, String(req.auth.userId), backup.rows[0].deviceId,
-        chunkIndex, totalChunks, actualChecksum, storageKey, req.file.size,
-      ],
-    );
-    publishUserEvent(req.auth.userId, 'backup.updated', {deviceId: backup.rows[0].deviceId});
-    res.status(201).json({id: result.rows[0].id, uploaded: true});
+    const client = await pool.connect();
+    let wroteFile = false;
+    try {
+      await client.query('BEGIN');
+      // Serialise chunk accounting per backup so concurrent chunks cannot jointly exceed the reservation.
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`backup-chunks:${backupId}`]);
+      const stored = (await client.query(`SELECT COALESCE(SUM(size_bytes),0)::bigint AS bytes FROM backup_chunks WHERE backup_id = $1 AND chunk_index <> $2`, [backupId, chunkIndex])).rows[0].bytes;
+      if (BigInt(stored) + BigInt(req.file.size) > BigInt(reservation.bytes)) {
+        await client.query('ROLLBACK');
+        return res.status(413).json({error: 'Chunk exceeds the storage reserved for this backup.', code: 'BACKUP_RESERVATION_EXCEEDED'});
+      }
+      await fs.mkdir(path.dirname(storagePath), {recursive: true});
+      await fs.writeFile(storagePath, req.file.buffer);
+      wroteFile = true;
+      const result = await client.query(
+        `INSERT INTO backup_chunks
+           (id, backup_id, user_id, device_id, chunk_index, total_chunks, checksum, storage_key, size_bytes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+         ON CONFLICT (backup_id, chunk_index) DO UPDATE SET
+           checksum = EXCLUDED.checksum, storage_key = EXCLUDED.storage_key,
+           size_bytes = EXCLUDED.size_bytes, uploaded_at = NOW()
+         RETURNING id`,
+        [crypto.randomUUID(), backupId, userId, backup.rows[0].deviceId, chunkIndex, totalChunks, actualChecksum, storageKey, req.file.size],
+      );
+      await client.query('COMMIT');
+      publishUserEvent(req.auth.userId, 'backup.updated', {deviceId: backup.rows[0].deviceId});
+      res.status(201).json({id: result.rows[0].id, uploaded: true});
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      if (wroteFile) await fs.rm(storagePath, {force: true}).catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
   } catch (error) {
     next(error);
   }

@@ -14,7 +14,7 @@ function envelope(row){return {id:row.id,deviceId:row.deviceId,type:row.command,
 // - Idempotency-Key honoured atomically (per-user advisory lock) and bound to one device
 // - every issued and every denied command is written to the audit trail
 const {requireRecentAuthentication}=require('../lib/recent-auth');
-const {getCurrentDeviceId,isBlockedSameDeviceCommand}=require('../lib/same-device');
+const {getCallingDeviceIds,isBlockedSameDeviceCommand}=require('../lib/same-device');
 const {recordSecurityEvent}=require('../lib/security-audit');
 const STEP_UP_COMMANDS=new Set(['REMOTE_LOCK','LOCK_DEVICE','LOST_MODE']);
 const requireStepUpForSensitiveCommand=(req,res,next)=>{
@@ -37,7 +37,7 @@ router.post('/devices/:deviceId/commands',requireAuth,requireStepUpForSensitiveC
       await recordSecurityEvent(pool,{userId,action:'DEVICE_COMMAND_DENIED:NOT_OWNED_OR_UNVERIFIED',severity:'WARNING',metadata:{type,deviceId:String(req.params.deviceId).slice(0,64)}});
       return res.status(404).json({error:'Verified device was not found'});
     }
-    if(isBlockedSameDeviceCommand({commandType:type,currentDeviceId:getCurrentDeviceId(req),targetDeviceId:device.id})){
+    if(isBlockedSameDeviceCommand({commandType:type,currentDeviceId:await getCallingDeviceIds(req),targetDeviceId:device.id})){
       await recordSecurityEvent(pool,{userId,deviceId:device.id,action:'DEVICE_COMMAND_DENIED:SAME_DEVICE',severity:'WARNING',metadata:{type}});
       return res.status(403).json({error:'COMMAND_BLOCKED_SAME_DEVICE',message:'Remote security commands cannot be executed against the same mobile device.'});
     }

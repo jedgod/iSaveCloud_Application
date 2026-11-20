@@ -126,7 +126,8 @@ describeDb('schema reconciliation (real PostgreSQL)', () => {
 ${result.stderr}`;
       expect(output).not.toContain('FAILED');
       expect(result.status).toBe(0);
-      expect(output).toMatch(/clean install ok: 14 prisma migrations, 7 db migrations/); // all 7, no skip list
+      const expectedDb = require('fs').readdirSync(require('path').resolve(__dirname, '../db/migrations')).filter(f => f.endsWith('.sql')).length;
+      expect(output).toContain(`clean install ok: 14 prisma migrations, ${expectedDb} db migrations`); // every migration file, no skip list
       expect(output).toContain('scratch database dropped');
       const missingSection = output.split('created by NO CREATE TABLE anywhere in the repo')[1] || '';
       expect(missingSection).not.toMatch(/backup_transfers/);

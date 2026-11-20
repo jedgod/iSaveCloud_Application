@@ -47,6 +47,10 @@ beforeAll(async () => {
       };
       req.auth = {userId: id, sessionId: 'current'};
       next();
+    }, {
+      // This harness keeps its own minimal session store, so the production step-up check (which reads auth_sessions.last_step_up_at
+      // from the shared pool) cannot see it. Step-up enforcement itself is tested in v83-operations-device.integration.test.js.
+      requireStepUp: (_req, _res, next) => next(),
     }),
   );
 });
@@ -554,11 +558,11 @@ describe('devices and sessions', () => {
       ('d2','customer','Old tablet','TABLET','Tab','OFFLINE','pending_verification',NULL,NULL,NULL),
       ('d3','staff','Staff laptop','LAPTOP','XPS','LOCKED','untrusted','Windows','11',NOW());
     INSERT INTO device_locations(id,"deviceId",city,country) VALUES('l1','d1','Austin','US');
-    ALTER TABLE auth_sessions ADD COLUMN user_agent TEXT, ADD COLUMN mfa_verified_at TIMESTAMP;
-    INSERT INTO auth_sessions(id,"userId",expires_at,last_used_at,user_agent,mfa_verified_at) VALUES
-      ('session-browser','customer',NOW()+INTERVAL '1 day',NOW(),'Mozilla/5.0 (Windows NT 10.0) Chrome/120.0 Safari/537.36',NOW()),
-      ('session-staff','staff',NOW()+INTERVAL '1 day',NOW(),'okhttp/4.12.0',NULL),
-      ('session-admin','admin',NOW()+INTERVAL '1 day',NOW(),'curl/8.0',NOW());`);
+    ALTER TABLE auth_sessions ADD COLUMN user_agent TEXT, ADD COLUMN mfa_verified_at TIMESTAMP, ADD COLUMN device_id TEXT;
+    INSERT INTO auth_sessions(id,"userId",expires_at,last_used_at,user_agent,mfa_verified_at,device_id) VALUES
+      ('session-browser','customer',NOW()+INTERVAL '1 day',NOW(),'Mozilla/5.0 (Windows NT 10.0) Chrome/120.0 Safari/537.36',NOW(),NULL),
+      ('session-staff','staff',NOW()+INTERVAL '1 day',NOW(),'okhttp/4.12.0',NULL,'d3'),
+      ('session-admin','admin',NOW()+INTERVAL '1 day',NOW(),'curl/8.0',NOW(),NULL);`);
   });
 
   test('is limited to administrators', async () => {
@@ -1114,7 +1118,8 @@ describe('user lookup', () => {
   });
 
   test('search returns only masked matches by email, id or ticket number', async () => {
-    const byEmail = await call('get', 'lookup?q=private@', 'STAFF', 'staff');
+    expect((await call('get', 'lookup?q=private@', 'STAFF', 'staff')).body.matches).toEqual([]); // partial email: no enumeration (v8.3)
+    const byEmail = await call('get', 'lookup?q=private@example.invalid', 'STAFF', 'staff');
     expect(byEmail.body.matches).toHaveLength(1);
     expect(byEmail.body.matches[0]).toMatchObject({id: 'customer', name: 'C.'});
     expect(JSON.stringify(byEmail.body)).not.toContain('private@example.invalid');

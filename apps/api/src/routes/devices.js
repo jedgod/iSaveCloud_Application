@@ -10,7 +10,8 @@ const { maskIdentifier } = require('../lib/identifier-mask');
 const { requireAuth, verifyAccessToken } = require('../middleware/auth');
 const { checkDeviceRegistrationAllowed, lockUserForDeviceRegistration } = require('../lib/entitlements');
 const { ensureOnce } = require('../lib/schema-once');
-const { getCurrentDeviceId, isBlockedSameDeviceCommand } = require('../lib/same-device');
+const { getBoundDeviceId, getCallingDeviceIds, isBlockedSameDeviceCommand } = require('../lib/same-device');
+const { requireRecentAuthentication } = require('../lib/recent-auth');
 const { mapCommand } = require('../lib/device-command');
 const { publishUserEvent } = require('./events');
 const {
@@ -751,6 +752,43 @@ router.post('/devices', async (req, res) => {
   }
 });
 
+// Bind the CURRENT session to a device the caller already owns (e.g. after re-login on the phone).
+// Requires fresh authentication and the installationId recorded at enrollment; both must match, and the binding is
+// written server-side. This raises the bar over a free-form client claim but is not proof of possession: see
+// docs/v8.3-device-identity-design.md for the key-based upgrade.
+router.post('/devices/:deviceId/bind-session', requireRecentAuthentication, async (req, res) => {
+  const userId = getUserId(req);
+  const deviceId = String(req.params.deviceId || '').trim();
+  const installationId = String(req.body?.installationId || '').trim();
+  if (!installationId || !req.auth?.sessionId) {
+    res.status(400).json({ error: 'installationId is required', code: 'INSTALLATION_ID_REQUIRED' });
+    return;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const device = await client.query(
+      `SELECT id FROM devices WHERE id = $1 AND "userId" = $2 AND registration_metadata->>'installationId' = $3`,
+      [deviceId, userId, installationId],
+    );
+    if (!device.rowCount) {
+      await client.query('ROLLBACK');
+      await insertAuditLog(pool, { userId, deviceId: null, action: 'DEVICE_SESSION_BIND_DENIED', metadata: { deviceId: deviceId.slice(0, 64) } }).catch(() => {});
+      res.status(404).json({ error: 'Device not found for this installation', code: 'DEVICE_BINDING_REJECTED' });
+      return;
+    }
+    await client.query('UPDATE auth_sessions SET device_id = $1 WHERE id = $2 AND "userId" = $3 AND revoked_at IS NULL', [deviceId, String(req.auth.sessionId), userId]);
+    await insertAuditLog(client, { userId, deviceId, action: 'DEVICE_SESSION_BOUND', metadata: { sessionId: String(req.auth.sessionId) } });
+    await client.query('COMMIT');
+    res.json({ bound: true, deviceId });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    res.status(500).json({ error: 'Unable to bind session to device' });
+  } finally {
+    client.release();
+  }
+});
+
 router.post(
   '/devices/register-mobile',
   mobileProofUpload.fields([
@@ -946,6 +984,19 @@ router.post(
         action: 'MOBILE_DEVICE_REGISTERED',
         metadata: { platform: registrationMetadata.platform, registrationStatus, hasProof },
       });
+      // Server-side device binding: the authenticated session that just enrolled this device belongs to it.
+      // Inside a savepoint: if migration 20261121 (auth_sessions.device_id) has not been applied yet, registration must
+      // still succeed (the session simply stays unbound) instead of failing the whole transaction.
+      if (req.auth?.sessionId) {
+        await client.query('SAVEPOINT bind_session_device');
+        try {
+          await client.query('UPDATE auth_sessions SET device_id = $1 WHERE id = $2 AND "userId" = $3 AND revoked_at IS NULL', [deviceId, String(req.auth.sessionId), String(userId)]);
+          await client.query('RELEASE SAVEPOINT bind_session_device');
+        } catch (bindError) {
+          await client.query('ROLLBACK TO SAVEPOINT bind_session_device');
+          if (bindError.code !== '42703') throw bindError; // only "column does not exist" is tolerated
+        }
+      }
       await client.query('COMMIT');
       publishUserEvent(userId, 'device.created', {deviceId});
       res.status(201).json({
@@ -1073,7 +1124,7 @@ router.post('/devices/:deviceId/lock', async (req, res) => {
       return;
     }
 
-    const currentDeviceId = getCurrentDeviceId(req);
+    const currentDeviceId = await getCallingDeviceIds(req);
     if (isBlockedSameDeviceCommand({ commandType: 'REMOTE_LOCK', currentDeviceId, targetDeviceId: device.id })) {
       await client.query('ROLLBACK');
       sendSameDeviceBlocked(res);
@@ -1689,7 +1740,7 @@ router.post('/devices/:deviceId/locate', async (req, res) => {
       return;
     }
 
-    const currentDeviceId = getCurrentDeviceId(req);
+    const currentDeviceId = await getCallingDeviceIds(req);
     if (isBlockedSameDeviceCommand({ commandType: 'LOCATE_DEVICE', currentDeviceId, targetDeviceId: device.id })) {
       await client.query('ROLLBACK');
       sendSameDeviceBlocked(res);
@@ -2374,10 +2425,12 @@ router.post('/device-agent/security-event', async (req, res) => {
 });
 
 router.post('/mobile/devices/:deviceId/store-data', async (req, res) => {
-  const currentDeviceId = getCurrentDeviceId(req);
+  // Authorisation (not a restriction): only the device this session is BOUND to may upload its own local data.
+  // A client-declared device id is ignored here.
+  const boundDeviceId = await getBoundDeviceId(req);
   const deviceId = String(req.params.deviceId || '').trim();
 
-  if (!currentDeviceId || currentDeviceId !== deviceId) {
+  if (!boundDeviceId || boundDeviceId !== deviceId) {
     res.status(403).json({
       error: 'INVALID_SOURCE_DEVICE',
       message: 'A mobile device can only upload its own local data here.',
@@ -2486,7 +2539,7 @@ router.post('/devices/:deviceId/commands', async (req, res) => {
       return;
     }
 
-    const currentDeviceId = getCurrentDeviceId(req);
+    const currentDeviceId = await getCallingDeviceIds(req);
     if (isBlockedSameDeviceCommand({ commandType, currentDeviceId, targetDeviceId: device.id })) {
       await client.query('ROLLBACK');
       sendSameDeviceBlocked(res);

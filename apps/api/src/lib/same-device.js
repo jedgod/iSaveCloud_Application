@@ -2,9 +2,13 @@
 /**
  * "A device cannot remotely lock itself or activate lost mode against itself."
  *
- * The calling device identifies itself with `currentDeviceId` (body) or the `x-current-device-id` header. Web/desktop
- * callers legitimately have no current device. This is a safety rule for the owner's own devices, not an
- * authentication boundary: ownership of the target is always verified separately against the database.
+ * Calling-device identity comes from the SERVER: auth_sessions.device_id, written when a session enrolls a device
+ * (POST /devices/register-mobile) or binds to one it owns (POST /devices/:id/bind-session). A client-declared
+ * `currentDeviceId` / `x-current-device-id` is still honoured, but only ever as an EXTRA restriction (union): it can add
+ * a device to the blocked set, never remove one and never authorise anything on its own.
+ *
+ * Remaining limitation: a session that never binds has no server-known device. Binding strength therefore depends on
+ * enrollment; proof-of-possession of a device-held key (platform secure storage) is the next step (docs/v8.3-device-identity-design.md).
  */
 const BLOCKED_SAME_DEVICE_COMMANDS = new Set([
   'LOCK_DEVICE',
@@ -17,6 +21,7 @@ const BLOCKED_SAME_DEVICE_COMMANDS = new Set([
   'REMOTE_WIPE',
 ]);
 
+/** Client-DECLARED device id (restriction-only input). */
 function getCurrentDeviceId(req) {
   const fromBody = String(req?.body?.currentDeviceId || '').trim();
   if (fromBody) return fromBody;
@@ -24,8 +29,38 @@ function getCurrentDeviceId(req) {
   return String(header || '').trim();
 }
 
-function isBlockedSameDeviceCommand({commandType, currentDeviceId, targetDeviceId}) {
-  return Boolean(currentDeviceId) && String(currentDeviceId) === String(targetDeviceId) && BLOCKED_SAME_DEVICE_COMMANDS.has(commandType);
+/** Device id the SERVER bound to this session ('' when the session is unbound or the column does not exist yet). */
+async function getBoundDeviceId(req, db) {
+  const sessionId = req?.auth?.sessionId;
+  const userId = req?.auth?.userId;
+  if (!sessionId || !userId) return '';
+  const pool = db || require('../db').pool;
+  try {
+    const result = await pool.query(
+      `SELECT device_id FROM auth_sessions WHERE id = $1 AND "userId" = $2 AND revoked_at IS NULL`,
+      [String(sessionId), String(userId)],
+    );
+    return String(result.rows[0]?.device_id || '');
+  } catch (error) {
+    if (error.code === '42703') return ''; // migration 20261121 not applied yet: behave as unbound
+    throw error;
+  }
 }
 
-module.exports = {BLOCKED_SAME_DEVICE_COMMANDS, getCurrentDeviceId, isBlockedSameDeviceCommand};
+/** Every device the caller may be: server-bound first, plus any client-declared one. Used for blocking only. */
+async function getCallingDeviceIds(req, db) {
+  const ids = new Set();
+  const bound = await getBoundDeviceId(req, db);
+  if (bound) ids.add(bound);
+  const declared = getCurrentDeviceId(req);
+  if (declared) ids.add(declared);
+  return [...ids];
+}
+
+/** currentDeviceId may be a single id or an array of ids. */
+function isBlockedSameDeviceCommand({commandType, currentDeviceId, targetDeviceId}) {
+  const callers = [].concat(currentDeviceId || []).map(String).filter(Boolean);
+  return callers.includes(String(targetDeviceId)) && BLOCKED_SAME_DEVICE_COMMANDS.has(commandType);
+}
+
+module.exports = {BLOCKED_SAME_DEVICE_COMMANDS, getBoundDeviceId, getCallingDeviceIds, getCurrentDeviceId, isBlockedSameDeviceCommand};

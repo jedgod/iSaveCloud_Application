@@ -131,6 +131,14 @@ async function extractWithOpenAiVision({dataUrl, documentType}) {
 }
 
 router.post('/ocr/extract-id', async (req, res) => {
+  // Identity documents are not sent to a third-party model by default. Enable only after a privacy review and with an
+  // approved processor agreement: OCR_EXTERNAL_ENABLED=true. The intended replacement is an internally hosted OCR.
+  if (String(process.env.OCR_EXTERNAL_ENABLED || '').toLowerCase() !== 'true') {
+    return res.status(503).json({
+      error: 'Automatic ID reading is not available. Please enter the details manually.',
+      code: 'OCR_EXTERNAL_DISABLED',
+    });
+  }
   try {
     const {documentType, fileName, dataUrl} = req.body || {};
     const parsed = parseDataUrl(dataUrl);
