@@ -108,3 +108,9 @@ apps/api/storage/
 !.yarn/releases
 !.yarn/sdks
 !.yarn/versions
+
+# runtime registration uploads (written by tests/app; never source)
+/data_upload_c-tainer/
+
+# production schema fingerprints: review/redact before sharing, never commit
+prod-schema*.json
