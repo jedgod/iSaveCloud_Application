@@ -17,6 +17,7 @@ const {
   validateConfirmedMetadata,
 } = require('../services/ownership-documents');
 
+const {requireRecentAuthentication} = require('../lib/recent-auth');
 const router = Router();
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -241,7 +242,7 @@ router.get('/ownership-documents/:documentId/download-url', async (req, res) => 
   }
 });
 
-router.delete('/ownership-documents/:documentId', async (req, res) => {
+router.delete('/ownership-documents/:documentId', requireRecentAuthentication,  async (req, res) => {
   const client = await pool.connect();
   try {
     await ensureOwnershipDocumentSchema(client);

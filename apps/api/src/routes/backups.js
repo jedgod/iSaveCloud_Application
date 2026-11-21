@@ -3,6 +3,8 @@ const crypto = require('crypto');
 const { pool } = require('../db');
 const { resolveUserId } = require('../lib/request-user');
 
+const {requireAuth} = require('../middleware/auth');
+const {requireRecentAuthentication} = require('../lib/recent-auth');
 const router = Router();
 
 function createId() {
@@ -329,7 +331,7 @@ router.post('/backups', async (req, res) => {
   }
 });
 
-router.post('/backups/restore', async (req, res) => {
+router.post('/backups/restore', requireAuth, requireRecentAuthentication,  async (req, res) => {
   const client = await pool.connect();
   try {
     const userId = getUserId(req);
@@ -529,7 +531,7 @@ router.post('/backups/agent-status', async (req, res) => {
   }
 });
 
-router.delete('/backups/:id', async (req, res) => {
+router.delete('/backups/:id', requireAuth, requireRecentAuthentication,  async (req, res) => {
   const client = await pool.connect();
   try {
     const userId = getUserId(req);

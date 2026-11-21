@@ -30,3 +30,19 @@ Reference package reviewed: `isavecloud-release-hardening/` (illustrative files,
 - Health readiness does not yet check the shared rate limiter or migrations.
 - Account-reconciliation tests for suspended/deleted accounts with concurrent logins were not written.
 - `.env.example` at the repository root currently holds what look like real RevenueCat keys (a working-tree edit, intentionally not committed): remove them and rotate the keys.
+
+
+# Phase H2 (security closure), first increment
+Local only; `a51281d` (Phase H1) was pushed to `origin/security/isavecloud-release-hardening` on request. Nothing from H2 is pushed.
+
+| Item | Change | Evidence |
+|---|---|---|
+| RevenueCat credentials | Real-looking RevenueCat secret/webhook keys had been typed into the tracked root `.env.example`. They were never committed or pushed (history searched). The values were moved to the git-ignored `apps/api/.env.revenuecat.local` and the example restored to placeholders. `scripts/check-no-secrets.cjs` (values never printed) now fails on RevenueCat secret keys, private-key blocks, AWS key ids, long hex secrets, and non-placeholder values in `*.example` files; it runs in CI. **The keys were exposed in a working-tree file shown in an editor and this session; rotate them in RevenueCat.** | scanner clean over all tracked active files; unit test 3/3 |
+| Route-level step-up | `requireAuth` + `requireRecentAuthentication` added to: backup restore and delete; device wipe, secure-freeze, remove, delete-permanently, delete; secure-file delete and share; share-link create and extend; ownership-document delete. Share revoke deliberately stays open (it only reduces exposure). `requireRecentAuthentication` was already fail-closed (no session 401, stale 403, DB error forwarded to the error boundary) | `test/route-step-up.test.js` introspects the real routers (12 routes) and tests the guard: 18/18 |
+| Web client for step-up | `apps/web/components/StepUpGate.tsx` (mounted in the root layout): on `403 STEP_UP_REQUIRED` from `/api/*` it asks for the password, calls `/api/auth/reauthenticate`, retries once. Password is held in component state only. Without it, web users would have been blocked from destructive actions five minutes after sign-in. Mobile already had `useStepUp` | web typecheck passes; **no browser test yet** |
+| Share-code entropy | Share codes 40 to 128 bits, generated passcodes 24 to about 59 bits (`src/lib/share-credentials.js`, used by both routes and the TS service). No public redeem route exists in this API, so attempt throttling is not applicable yet and must be added with that route | `test/share-credentials.test.js` |
+
+Complete API regression after these changes (scratch databases, existing `node_modules`): 19 suites, 312 tests: 311 passed, 1 failed on the first run. The failure was an over-broad assertion in the new share test (it matched an unrelated request-id generator); after narrowing it, the share, step-up and scanner suites pass 24/24. The whole suite was not re-run after that one-line test fix.
+
+## Still open in H2
+MFA downgrade and push-MFA findings; secure-files MIME/audit/quota follow-ups; backups legal-hold delete; police-report attestations; wiring `risk-step-up.js` where the existing checks do not cover a route; multipart and aborted-upload tests; browser tests for the step-up prompt, CSRF and cookies; clean `npm ci` run; GitHub Actions run; Expo web cookie session flow.

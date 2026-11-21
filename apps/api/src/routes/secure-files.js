@@ -18,6 +18,8 @@ const {
   safePreviewInputPath,
 } = require('../lib/secure-file-storage');
 
+const {requireRecentAuthentication} = require('../lib/recent-auth');
+const {newPasscode, newShareCode} = require('../lib/share-credentials');
 const router = express.Router();
 const prisma = new PrismaClient();
 const execFileAsync = promisify(execFile);
@@ -744,7 +746,7 @@ async function serveSecureFilePreview(req, res) {
 
 router.get('/secure-files/:id/preview', serveSecureFilePreview);
 
-router.patch('/secure-files/:id/share', async (req, res) => {
+router.patch('/secure-files/:id/share', requireRecentAuthentication,  async (req, res) => {
   try {
     const {id} = req.params;
     const body = req.body || {};
@@ -762,8 +764,8 @@ router.patch('/secure-files/:id/share', async (req, res) => {
       Date.now() +
         Math.max(1, Number(body.expiresInHours || 48)) * 60 * 60 * 1000,
     );
-    const shareCode = `SHR-${randomBytes(5).toString('hex').toUpperCase()}`;
-    const passcode = randomBytes(3).toString('hex').toUpperCase();
+    const shareCode = newShareCode();
+    const passcode = newPasscode();
     const share = await prisma.secureShare.create({
       data: {
         shareCode,
@@ -849,7 +851,7 @@ router.patch('/secure-files/:id/restore-version', async (req, res) => {
   }
 });
 
-router.delete('/secure-files/:id', async (req, res) => {
+router.delete('/secure-files/:id', requireRecentAuthentication,  async (req, res) => {
   try {
     const {id} = req.params;
     const existing = await prisma.secureFile.findFirst({

@@ -91,6 +91,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - run: node scripts/check-no-secrets.cjs
       - run: npm ci --ignore-scripts
       - run: npm audit --omit=dev --audit-level=high
       - run: npm ls --omit=dev --all > /dev/null

@@ -21,6 +21,7 @@ const {
   registrationStatusForEvidence,
 } = require('../services/ownership-documents');
 
+const {requireRecentAuthentication} = require('../lib/recent-auth');
 const router = Router();
 router.use(requireAuth);
 const mobileProofDirectory = path.resolve(process.cwd(), 'storage', 'device-registration-proofs');
@@ -1387,7 +1388,7 @@ router.post('/devices/:deviceId/play-siren', async (req, res) => {
   }
 });
 
-router.post('/devices/:deviceId/secure-freeze', async (req, res) => {
+router.post('/devices/:deviceId/secure-freeze', requireRecentAuthentication,  async (req, res) => {
   const reason = String(req.body?.reason || '').trim() || 'Secure freeze requested from More menu';
 
   const client = await pool.connect();
@@ -1429,7 +1430,7 @@ router.post('/devices/:deviceId/secure-freeze', async (req, res) => {
   }
 });
 
-router.post('/devices/:deviceId/wipe', async (req, res) => {
+router.post('/devices/:deviceId/wipe', requireRecentAuthentication,  async (req, res) => {
   const verificationCode = String(req.body?.verificationCode || '').trim();
   if (!verificationCode) {
     res.status(400).json({ error: 'verificationCode is required' });
@@ -1561,7 +1562,7 @@ router.get('/devices/:deviceId/export-report', async (req, res) => {
   }
 });
 
-router.delete('/devices/:deviceId/remove', async (req, res) => {
+router.delete('/devices/:deviceId/remove', requireRecentAuthentication,  async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -1591,7 +1592,7 @@ router.delete('/devices/:deviceId/remove', async (req, res) => {
   }
 });
 
-router.delete('/devices/:deviceId/delete-permanently', async (req, res) => {
+router.delete('/devices/:deviceId/delete-permanently', requireRecentAuthentication,  async (req, res) => {
   const verificationCode = String(req.body?.verificationCode || '').trim();
   if (!verificationCode) {
     res.status(400).json({ error: 'verificationCode is required' });
@@ -1630,7 +1631,7 @@ router.delete('/devices/:deviceId/delete-permanently', async (req, res) => {
   }
 });
 
-router.delete('/devices/:deviceId', async (req, res) => {
+router.delete('/devices/:deviceId', requireRecentAuthentication,  async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
