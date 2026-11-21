@@ -12,7 +12,7 @@
     "@types/qrcode": "^1.5.6",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.468.0",
-    "next": "^15.5.20",
+    "next": "^16.4.6",
     "qrcode": "^1.5.4",
     "react": "19.2.3",
     "react-dom": "19.2.3",
@@ -21,7 +21,7 @@
     "sonner": "^2.0.7",
     "styled-jsx": "^5.1.6",
     "tesseract.js": "^7.0.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.0",
@@ -30,12 +30,12 @@
     "autoprefixer": "^10.5.0",
     "eslint": "^8.57.1",
     "eslint-config-next": "^15.0.3",
-    "postcss": "^8.5.15",
+    "postcss": "^8.5.33",
     "tailwindcss": "^4.3.0",
     "typescript": "^5.6.3"
   },
   "scripts": {
-    "dev": "node scripts/predev-port-guard.cjs && node scripts/pre-next-fs-guard.cjs && next dev -p 3800",
+    "dev": "node scripts/predev-port-guard.cjs && node scripts/pre-next-fs-guard.cjs && next dev -p 3810",
     "build": "node scripts/pre-next-fs-guard.cjs && next build",
     "start": "node scripts/pre-next-fs-guard.cjs && next start",
     "typecheck": "tsc --noEmit"

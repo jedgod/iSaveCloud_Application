@@ -302,8 +302,8 @@ async function seedRecoveryDemo() {
     console.log(`User: ${DEMO.userId}`);
     console.log(`Device: ${DEMO.deviceId}`);
     console.log(`Case: ${DEMO.caseId}`);
-    console.log('Open: http://localhost:3800/recovery');
-    console.log(`Open case workspace: http://localhost:3800/recovery/${DEMO.caseId}`);
+    console.log('Open: http://localhost:3810/recovery');
+    console.log(`Open case workspace: http://localhost:3810/recovery/${DEMO.caseId}`);
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;

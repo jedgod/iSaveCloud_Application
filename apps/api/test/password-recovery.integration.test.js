@@ -20,7 +20,7 @@ describe('password recovery security', () => {
   beforeAll(async () => {
     if (!process.env.DATABASE_URL?.includes('test'))
       throw new Error('Dedicated test database is required');
-    process.env.PUBLIC_WEB_URL = 'http://localhost:3800';
+    process.env.PUBLIC_WEB_URL = 'http://localhost:3810';
     process.env.RESEND_API_KEY = 'test-only-never-delivered';
     process.env.PASSWORD_RESET_FROM = 'test@example.invalid';
     process.env.PASSWORD_RESET_OUTBOX_KEY = key.toString('base64');

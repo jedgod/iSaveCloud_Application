@@ -118,7 +118,7 @@ test('environment destinations are configured HTTPS origins without credentials'
   expect(
     environmentOptions({
       NODE_ENV: 'production',
-      OPERATIONS_STAGING_URL: 'http://localhost:3800',
+      OPERATIONS_STAGING_URL: 'http://localhost:3810',
     })[1].url,
   ).toBeNull();
 });

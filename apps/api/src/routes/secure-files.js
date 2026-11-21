@@ -10,6 +10,12 @@ const {promisify} = require('util');
 const {pool} = require('../db');
 const {resolveUserId: resolveRequestUserId} = require('../lib/request-user');
 const {requireAuth} = require('../middleware/auth');
+const {
+  decryptFileContent,
+  encryptFileContent,
+  resolveStoragePath,
+  safePreviewInputPath,
+} = require('../lib/secure-file-storage');
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -27,14 +33,11 @@ function checksumFor(name) {
 }
 
 function storagePath(storageKey) {
-  return path.resolve(
-    storageRoots[0],
-    storageKey.replace(/^secure-files\//, ''),
-  );
+  return resolveStoragePath(storageRoots[0], storageKey);
 }
 
 function storagePathInRoot(storageKey, root) {
-  return path.resolve(root, storageKey.replace(/^secure-files\//, ''));
+  return resolveStoragePath(root, storageKey);
 }
 
 function normalizeBase64(contentBase64) {
@@ -73,7 +76,7 @@ async function writeSecureFile(storageKey, contentBase64) {
   await fs.mkdir(path.dirname(filePath), {recursive: true});
   await fs.writeFile(
     filePath,
-    Buffer.from(normalizeBase64(contentBase64), 'base64'),
+    encryptFileContent(Buffer.from(normalizeBase64(contentBase64), 'base64')),
   );
   return filePath;
 }
@@ -84,13 +87,13 @@ async function readSecureFile(storageKey) {
 
     try {
       await fs.access(filePath, fsConstants.R_OK);
-      return fs.readFile(filePath);
+      return decryptFileContent(await fs.readFile(filePath));
     } catch {
       continue;
     }
   }
 
-  return fs.readFile(storagePath(storageKey));
+  return decryptFileContent(await fs.readFile(storagePath(storageKey)));
 }
 
 function escapeSvgText(value) {
@@ -154,7 +157,7 @@ function resolveWebBaseUrl() {
   return String(
     process.env.PUBLIC_WEB_URL ||
       process.env.WEB_URL ||
-      'http://localhost:3800',
+      'http://localhost:3810',
   ).replace(/\/$/, '');
 }
 
@@ -336,6 +339,9 @@ router.post('/secure-files/upload', async (req, res) => {
     const storageKey = `secure-files/${checksum}`;
     const contentBase64 = body.contentBase64 ? String(body.contentBase64) : '';
     const sizeBytes = Number(body.sizeBytes || 0);
+    if (!contentBase64) {
+      return res.status(400).json({error: 'contentBase64 is required'});
+    }
 
     const storageLimitGb = await loadStorageLimitGb(userId);
     const usedAggregate = await prisma.secureFile.aggregate({
@@ -359,16 +365,7 @@ router.post('/secure-files/upload', async (req, res) => {
       });
     }
 
-    if (contentBase64) {
-      await writeSecureFile(storageKey, contentBase64);
-    } else {
-      const filePath = storagePath(storageKey);
-      await fs.mkdir(path.dirname(filePath), {recursive: true});
-      await fs.writeFile(
-        filePath,
-        Buffer.from(`Preview unavailable for ${fileName}\n`, 'utf8'),
-      );
-    }
+    await writeSecureFile(storageKey, contentBase64);
 
     const file = await prisma.secureFile.create({
       data: {
@@ -380,7 +377,7 @@ router.post('/secure-files/upload', async (req, res) => {
         ownerName: String(body.ownerName || userId),
         sensitivity: String(body.sensitivity || 'PRIVATE'),
         encrypted: true,
-        scanned: true,
+        scanned: false,
         versioned: true,
         checksum,
         storageKey,
@@ -404,9 +401,9 @@ router.post('/secure-files/upload', async (req, res) => {
             {
               userId,
               actorName: 'System',
-              action: 'MALWARE_SCAN_COMPLETED',
-              result: 'SUCCESS',
-              metadata: {engine: 'iSave Secure Scan'},
+              action: 'MALWARE_SCAN_PENDING',
+              result: 'PENDING',
+              metadata: {reason: 'No malware scanning provider is configured.'},
             },
           ],
         },
@@ -416,7 +413,13 @@ router.post('/secure-files/upload', async (req, res) => {
 
     res.status(201).json(file);
   } catch (error) {
-    res.status(500).json({error: error.message || 'Failed to upload file'});
+    if (error?.code === 'SECURE_FILE_CONFIG') {
+      return res.status(503).json({
+        error: 'Secure file storage is unavailable.',
+        code: 'SECURE_FILE_STORAGE_UNAVAILABLE',
+      });
+    }
+    res.status(500).json({error: 'Failed to upload file'});
   }
 });
 
@@ -523,33 +526,10 @@ router.post('/secure-files/requests', async (req, res) => {
 });
 
 router.post('/secure-files/scan', async (req, res) => {
-  try {
-    const userId = resolveUserId(req, req.body || {});
-    const actor = resolveActor(req, req.body || {});
-    const result = await prisma.secureFile.updateMany({
-      where: activeFileWhere(req),
-      data: {scanned: true},
-    });
-    await prisma.fileActivityLog.create({
-      data: {
-        userId,
-        actorName: actor.actorName,
-        action: 'VAULT_SCAN_COMPLETED',
-        result: 'SUCCESS',
-        device: 'Web Dashboard',
-        metadata: {
-          scannedFiles: result.count,
-          engine: 'iSave Secure Scan',
-          actorEmail: actor.actorEmail,
-        },
-      },
-    });
-    return res.json({ok: true, scannedFiles: result.count, threatsFound: 0});
-  } catch (error) {
-    return res
-      .status(500)
-      .json({error: error.message || 'Failed to scan files'});
-  }
+  return res.status(503).json({
+    error: 'Malware scanning is not configured.',
+    code: 'MALWARE_SCAN_UNAVAILABLE',
+  });
 });
 
 router.post('/secure-files/:id/backfill', async (req, res) => {
@@ -701,7 +681,7 @@ async function serveSecureFilePreview(req, res) {
     );
     await fs.mkdir(workDir, {recursive: true});
 
-    const inputPath = path.join(workDir, file.name);
+    const inputPath = safePreviewInputPath(workDir, file.name);
     await fs.writeFile(inputPath, await readSecureFile(file.storageKey));
 
     try {

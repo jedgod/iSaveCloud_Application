@@ -13,11 +13,11 @@ module.exports = {
       kill_timeout: 10000,
       env: {
         NODE_ENV: 'development',
-        PORT: 4000,
+        PORT: 4111,
       },
       env_production: {
         NODE_ENV: 'production',
-        PORT: 4000,
+        PORT: 4111,
       },
     },
     {

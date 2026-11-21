@@ -666,7 +666,7 @@ function getPublicApiBaseUrl(req) {
     return explicit.replace(/\/$/, '');
   }
 
-  const host = req.get('host') || 'localhost:3801';
+  const host = req.get('host') || 'localhost:4111';
   return `${req.protocol}://${host}`;
 }
 

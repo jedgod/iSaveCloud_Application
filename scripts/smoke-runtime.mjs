@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-const API_BASE = process.env.API_BASE || 'http://127.0.0.1:4101';
-const WEB_BASE = process.env.WEB_BASE || 'http://127.0.0.1:3800';
+const API_BASE = process.env.API_BASE || 'http://127.0.0.1:4111';
+const WEB_BASE = process.env.WEB_BASE || 'http://127.0.0.1:3810';
 const password = 'SmokeTest!123456';
 const email = `smoke${Math.floor(Math.random() * 1e9)}@example.com`;
 

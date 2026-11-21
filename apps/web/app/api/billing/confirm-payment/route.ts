@@ -10,7 +10,7 @@ import {guardMutation} from '@/lib/csrf';
 const BACKEND_BASE =
   process.env.INTERNAL_API_BASE_URL ||
   process.env.NEXT_PRIVATE_API_BASE_URL ||
-  'http://localhost:4000/api';
+  'http://localhost:4111/api';
 
 export async function POST(req: Request) {
   const cookieHeader = req.headers.get('cookie') || '';

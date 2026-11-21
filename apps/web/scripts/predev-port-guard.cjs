@@ -1,38 +1,29 @@
-const { execSync } = require('node:child_process');
+const net = require('node:net');
 
-// Set SKIP_PORT_KILL=1 to bypass the port-kill step (e.g. in CI where a
-// separate dev server should not be touched, or when running concurrent
-// processes intentionally).
 if (process.env.SKIP_PORT_KILL === '1') {
-  process.stdout.write('Port guard: SKIP_PORT_KILL=1, skipping port 3800 check.\n');
+  process.stdout.write('Port guard: SKIP_PORT_KILL=1, skipping port check.\n');
   process.exit(0);
 }
 
-function clearPort(port) {
-  const script = [
-    `$connections = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue`,
-    'if ($connections) {',
-    '  $pids = $connections | Select-Object -ExpandProperty OwningProcess -Unique',
-    '  foreach ($procId in $pids) { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }',
-    `  Write-Output ('Stopped listeners on ${port}: ' + ($pids -join ', '))`,
-    '} else {',
-    `  Write-Output 'No listeners on ${port}'`,
-    '}',
-  ].join('; ');
+const port = Number(process.env.WEB_PORT || 3810);
+const probe = net.createServer();
 
-  const output = execSync(
-    `powershell -NoProfile -ExecutionPolicy Bypass -Command "${script}"`,
-    { encoding: 'utf8' },
-  );
-
-  if (output && output.trim()) {
-    process.stdout.write(`${output.trim()}\n`);
+probe.once('error', error => {
+  if (error.code === 'EADDRINUSE') {
+    console.error(
+      `Port ${port} is occupied by another service. Refusing to terminate an unrelated process. ` +
+        'Stop the identified service or update the web port configuration.',
+    );
+    process.exitCode = 1;
+    return;
   }
-}
+  throw error;
+});
 
-try {
-  // Only clear the web port. Do not kill backend API ports.
-  clearPort(3800);
-} catch (error) {
-  process.stdout.write('Port guard warning: unable to verify/clear required ports.\n');
-}
+probe.once('listening', () => {
+  probe.close(() => {
+    process.stdout.write(`Port ${port} is available.\n`);
+  });
+});
+
+probe.listen(port);

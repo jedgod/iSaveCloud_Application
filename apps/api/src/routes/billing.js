@@ -63,12 +63,12 @@ function resolveWebBaseUrl() {
 
   const normalized = String(configured || '').trim().replace(/\/$/, '');
   if (!normalized) {
-    return 'http://localhost:3800';
+    return 'http://localhost:3810';
   }
 
   // Keep local defaults aligned with the workspace web port.
   if (/^https?:\/\/localhost:3000(?:$|\/)/i.test(normalized)) {
-    return normalized.replace('localhost:3000', 'localhost:3800');
+    return normalized.replace('localhost:3000', 'localhost:3810');
   }
 
   return normalized;
@@ -225,7 +225,7 @@ async function createCheckoutForPlan(req, planId, email) {
     returnUrl: `${resolveWebBaseUrl()}/billing`,
     webhookUrl:
       process.env.REVENUECAT_WEBHOOK_URL ||
-      `${process.env.PUBLIC_API_URL || 'http://localhost:4000/api'}/billing/revenuecat/webhook`,
+      `${process.env.PUBLIC_API_URL || 'http://localhost:4111/api'}/billing/revenuecat/webhook`,
   });
 
   await logBillingEvent({

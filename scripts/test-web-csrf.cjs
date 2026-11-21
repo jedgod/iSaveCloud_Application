@@ -80,10 +80,10 @@ test('allowlist: self + configured origins, localhost only outside production, j
     AUTH_ALLOWED_ORIGINS: 'https://a.example.com, not a url ,javascript:alert(1), ftp://files.example.com',
   });
   assert.deepEqual([...prod].sort(), ['https://a.example.com', 'https://app.example.com', 'https://www.example.com']);
-  assert.ok(!prod.has('http://localhost:3800'));
+  assert.ok(!prod.has('http://localhost:3810'));
 
-  const dev = buildMutationAllowedOrigins('http://localhost:3800', {NODE_ENV: 'development'});
-  assert.ok(dev.has('http://localhost:3800') && dev.has('http://127.0.0.1:3800'));
+  const dev = buildMutationAllowedOrigins('http://localhost:3810', {NODE_ENV: 'development'});
+  assert.ok(dev.has('http://localhost:3810') && dev.has('http://127.0.0.1:3810'));
 });
 
 test('guardMutation reads headers and cookies from a Next-style request', () => {

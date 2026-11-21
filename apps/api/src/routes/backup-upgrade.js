@@ -88,7 +88,7 @@ function signedCommand({commandId, deviceId, type, nonce, expiresAt, parameters,
   const payload = {commandId,deviceId,type,nonce,expiresAt:expiresAt.toISOString(),parameters,idempotencyKey};
   const privateKey = commandPem('BACKUP_COMMAND_PRIVATE_KEY_PEM', 'backup-private.pem');
   const publicKey = commandPem('BACKUP_COMMAND_PUBLIC_KEY_PEM', 'backup-public.pem');
-  const issuer = String(process.env.BACKUP_COMMAND_ISSUER || process.env.PUBLIC_API_URL || 'http://localhost:4000').replace(/\/$/, '');
+  const issuer = String(process.env.BACKUP_COMMAND_ISSUER || process.env.PUBLIC_API_URL || 'http://localhost:4111').replace(/\/$/, '');
   const now = Math.floor(Date.now()/1000);
   const header = {alg:'RS256',typ:'JWT',kid:crypto.createHash('sha256').update(publicKey).digest('base64url').slice(0,24)};
   const claims = {...payload,iss:issuer,aud:`device:${deviceId}`,iat:now,exp:Math.floor(expiresAt.getTime()/1000),jti:nonce};
@@ -100,7 +100,7 @@ function signedCommand({commandId, deviceId, type, nonce, expiresAt, parameters,
 router.get('/backup-command-public-key', (_req,res) => {
   try {
     const publicKey=commandPem('BACKUP_COMMAND_PUBLIC_KEY_PEM','backup-public.pem');
-    res.json({algorithm:'RS256',issuer:String(process.env.BACKUP_COMMAND_ISSUER||process.env.PUBLIC_API_URL||'http://localhost:4000').replace(/\/$/,''),publicKey,fingerprint:crypto.createHash('sha256').update(publicKey).digest('base64url')});
+    res.json({algorithm:'RS256',issuer:String(process.env.BACKUP_COMMAND_ISSUER||process.env.PUBLIC_API_URL||'http://localhost:4111').replace(/\/$/,''),publicKey,fingerprint:crypto.createHash('sha256').update(publicKey).digest('base64url')});
   } catch(error) { errorResponse(res,error,'Backup command verification key is unavailable.'); }
 });
 

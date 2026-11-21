@@ -688,7 +688,7 @@ router.post('/auth/register', async (req, res) => {
       [`evt_${crypto.randomUUID()}`, String(user.id), require('../lib/password-recovery').digest(verificationToken), expiresAt]
     );
 
-    const verificationUrl = `${process.env.PUBLIC_WEB_URL || process.env.WEB_URL || 'http://localhost:3800'}/verify-email?token=${verificationToken}`;
+    const verificationUrl = `${process.env.PUBLIC_WEB_URL || process.env.WEB_URL || 'http://localhost:3810'}/verify-email?token=${verificationToken}`;
 
     if (process.env.NODE_ENV === 'production') await passwordRecovery.queueVerification(email, verificationToken);
 
@@ -789,7 +789,7 @@ router.post('/auth/resend-verification', async (req, res) => {
       [`evt_${crypto.randomUUID()}`, String(user.id), require('../lib/password-recovery').digest(verificationToken), expiresAt]
     );
 
-    const verificationUrl = `${process.env.PUBLIC_WEB_URL || process.env.WEB_URL || 'http://localhost:3800'}/verify-email?token=${verificationToken}`;
+    const verificationUrl = `${process.env.PUBLIC_WEB_URL || process.env.WEB_URL || 'http://localhost:3810'}/verify-email?token=${verificationToken}`;
 
     if (process.env.NODE_ENV === 'production') await passwordRecovery.queueVerification(email, verificationToken);
     res.json({ok:true,message:'If that account needs verification, a new link has been issued.', ...(process.env.NODE_ENV !== 'production' ? {verificationUrl} : {})});

@@ -189,8 +189,8 @@ function buildAllowedOrigins(requestOrigin: string): Set<string> {
   const origins = parseAllowedOrigins(process.env.AUTH_ALLOWED_ORIGINS);
 
   origins.add(requestOrigin);
-  origins.add('http://localhost:3800');
-  origins.add('http://127.0.0.1:3800');
+  origins.add('http://localhost:3810');
+  origins.add('http://127.0.0.1:3810');
 
   return origins;
 }

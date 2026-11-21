@@ -27,7 +27,7 @@ export async function postJson<TResponse>(
     response = await doPost(url, payload);
   } catch {
     throw new Error(
-      'Cannot reach authentication service. Ensure the web server is running at http://localhost:3800.',
+      'Cannot reach authentication service. Ensure the web server is running at http://localhost:3810.',
     );
   }
 

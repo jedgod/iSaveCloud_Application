@@ -59,8 +59,8 @@ function buildAllowedOrigins() {
 
   return new Set([
     ...configured,
-    'http://localhost:3800',
-    'http://127.0.0.1:3800',
+    'http://localhost:3810',
+    'http://127.0.0.1:3810',
     'http://localhost:4100',
     'http://127.0.0.1:4100',
   ]);
@@ -306,7 +306,7 @@ async function start() {
   }
 
   const app = buildApp();
-  const port = Number(process.env.PORT) || 4000;
+  const port = Number(process.env.PORT) || 4111;
   app.listen(port, () => console.log(`API listening on port ${port}`));
   const {deliveryConfig, deliverPending} = require('./lib/password-recovery');
   try {

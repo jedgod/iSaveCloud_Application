@@ -9,7 +9,7 @@
     "@isavecloud/shared": "0.1.0",
     "@isavecloud/shared-contracts": "1.0.0",
     "@isavecloud/ui": "0.1.0",
-    "expo": "57.0.31",
+    "expo": "57.0.33",
     "expo-application": "~57.0.3",
     "expo-battery": "~57.0.3",
     "expo-clipboard": "~57.0.2",
@@ -35,7 +35,7 @@
     "react-native-safe-area-context": "~5.7.0",
     "react-native-webview": "13.16.1",
     "react-test-renderer": "19.2.3",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "scripts": {
     "start": "set EXPO_NO_METRO_WORKSPACE_ROOT=1&& expo start --port 8081 --clear",

@@ -85,8 +85,8 @@ export function buildMutationAllowedOrigins(
   for (const value of String(env.AUTH_ALLOWED_ORIGINS || '').split(',')) add(value);
 
   if (env.NODE_ENV !== 'production') {
-    add('http://localhost:3800');
-    add('http://127.0.0.1:3800');
+    add('http://localhost:3810');
+    add('http://127.0.0.1:3810');
   }
   return origins;
 }

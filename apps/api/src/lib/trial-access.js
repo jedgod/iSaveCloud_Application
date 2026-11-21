@@ -42,7 +42,7 @@ function buildPaymentActivationUrl(planId = 'basic') {
     process.env.PUBLIC_WEB_URL ||
       process.env.WEB_URL ||
       process.env.NEXT_PUBLIC_WEB_URL ||
-      'http://localhost:3800',
+      'http://localhost:3810',
   ).replace(/\/$/, '');
 
   return `${webBase}/billing?activatePayment=1&plan=${encodeURIComponent(

@@ -7,6 +7,12 @@ import { tmpdir } from "os";
 import path from "path";
 import { promisify } from "util";
 import { PrismaService } from "../prisma/prisma.service";
+import {
+  decryptFileContent,
+  encryptFileContent,
+  resolveStoragePath,
+  safePreviewInputPath,
+} from "../lib/secure-file-storage";
 
 const execFileAsync = promisify(execFile);
 
@@ -20,13 +26,16 @@ function normalizeBase64(contentBase64: string) {
 }
 
 function storagePath(storageKey: string, root = storageRoots[0]) {
-  return path.resolve(root, storageKey.replace(/^secure-files\//, ""));
+  return resolveStoragePath(root, storageKey);
 }
 
 async function writeSecureFile(storageKey: string, contentBase64: string) {
   const filePath = storagePath(storageKey);
   await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, Buffer.from(normalizeBase64(contentBase64), "base64"));
+  await writeFile(
+    filePath,
+    encryptFileContent(Buffer.from(normalizeBase64(contentBase64), "base64")),
+  );
   return filePath;
 }
 
@@ -35,13 +44,13 @@ async function readSecureFile(storageKey: string) {
     const filePath = storagePath(storageKey, root);
     try {
       await access(filePath, fsConstants.R_OK);
-      return readFile(filePath);
+      return decryptFileContent(await readFile(filePath));
     } catch {
       continue;
     }
   }
 
-  return readFile(storagePath(storageKey));
+  return decryptFileContent(await readFile(storagePath(storageKey)));
 }
 
 @Injectable()
@@ -91,9 +100,10 @@ export class FilesService {
     const storageKey = `secure-files/${checksum}`;
     const contentBase64 = body.contentBase64 ? String(body.contentBase64) : "";
 
-    if (contentBase64) {
-      await writeSecureFile(storageKey, contentBase64);
+    if (!contentBase64) {
+      throw new Error("contentBase64 is required");
     }
+    await writeSecureFile(storageKey, contentBase64);
 
     return this.prisma.secureFile.create({
       data: {
@@ -104,7 +114,7 @@ export class FilesService {
         ownerName: body.ownerName ?? "Jerry Coffie",
         sensitivity: body.sensitivity ?? "PRIVATE",
         encrypted: true,
-        scanned: true,
+        scanned: false,
         versioned: true,
         checksum,
         storageKey,
@@ -125,9 +135,9 @@ export class FilesService {
             },
             {
               actorName: "System",
-              action: "MALWARE_SCAN_COMPLETED",
-              result: "SUCCESS",
-              metadata: { engine: "iSave Secure Scan" },
+              action: "MALWARE_SCAN_PENDING",
+              result: "PENDING",
+              metadata: { reason: "No malware scanning provider is configured." },
             },
           ],
         },
@@ -213,7 +223,7 @@ export class FilesService {
 
     await mkdir(workDir, { recursive: true });
 
-    const inputPath = path.join(workDir, fileName);
+    const inputPath = safePreviewInputPath(workDir, fileName);
     await writeFile(inputPath, await readFile(storagePath));
 
     try {
