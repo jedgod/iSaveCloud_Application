@@ -87,14 +87,8 @@ function createNextConfig(phase: string): NextConfig {
   async rewrites() {
     return [];
   },
-  webpack: config => {
-    config.resolve = config.resolve || {};
-    config.resolve.alias = {
-      ...(config.resolve.alias || {}),
-    };
-
-    return config;
-  },
+  // Next.js 16 builds with Turbopack by default and refuses a `webpack` hook without a `turbopack` config. The previous hook
+  // only spread an empty alias object (a no-op), so it was removed instead of being ported.
 };
 }
 

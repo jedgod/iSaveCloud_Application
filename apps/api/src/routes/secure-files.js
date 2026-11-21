@@ -13,6 +13,7 @@ const {requireAuth} = require('../middleware/auth');
 const {
   decryptFileContent,
   encryptFileContent,
+  maxFileBytes,
   resolveStoragePath,
   safePreviewInputPath,
 } = require('../lib/secure-file-storage');
@@ -338,10 +339,16 @@ router.post('/secure-files/upload', async (req, res) => {
     const checksum = checksumFor(fileName);
     const storageKey = `secure-files/${checksum}`;
     const contentBase64 = body.contentBase64 ? String(body.contentBase64) : '';
-    const sizeBytes = Number(body.sizeBytes || 0);
     if (!contentBase64) {
       return res.status(400).json({error: 'contentBase64 is required'});
     }
+    // Never trust the client-declared size: derive it from the payload that will actually be stored.
+    const normalizedBase64 = normalizeBase64(contentBase64);
+    const decodedBytes = Math.floor((normalizedBase64.length * 3) / 4) - (normalizedBase64.endsWith('==') ? 2 : normalizedBase64.endsWith('=') ? 1 : 0);
+    if (decodedBytes > maxFileBytes()) {
+      return res.status(413).json({error: 'Upload exceeds permitted size', code: 'PAYLOAD_TOO_LARGE'});
+    }
+    const sizeBytes = Math.max(Number(body.sizeBytes || 0), decodedBytes);
 
     const storageLimitGb = await loadStorageLimitGb(userId);
     const usedAggregate = await prisma.secureFile.aggregate({
@@ -413,6 +420,9 @@ router.post('/secure-files/upload', async (req, res) => {
 
     res.status(201).json(file);
   } catch (error) {
+    if (error?.code === 'SECURE_FILE_TOO_LARGE') {
+      return res.status(413).json({error: 'Upload exceeds permitted size', code: 'PAYLOAD_TOO_LARGE'});
+    }
     if (error?.code === 'SECURE_FILE_CONFIG') {
       return res.status(503).json({
         error: 'Secure file storage is unavailable.',

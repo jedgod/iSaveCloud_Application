@@ -5,3 +5,4 @@ export function decryptFileContent(
 ): Buffer;
 export function resolveStoragePath(root: string, storageKey: string): string;
 export function safePreviewInputPath(workDir: string, fileName: string): string;
+export function maxFileBytes(): number;

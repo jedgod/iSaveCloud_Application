@@ -12,6 +12,8 @@ dotenv.config({
   override: false,
 });
 const healthRoutes = require('./routes/health');
+const {errorBoundary, notFound, requestId, sanitizeServerErrors} = require('./middleware/error-boundary');
+const {requireContentLengthWithin} = require('./security/upload-limits');
 const dbRoutes = require('./routes/db');
 const adminRoutes = require('./routes/admin');
 const staffRoutes = require('./routes/staff');
@@ -113,14 +115,6 @@ function createRateLimiter({
   };
 }
 
-function sanitizeErrorMessage(statusCode, message) {
-  if (statusCode >= 500) {
-    return 'Internal server error';
-  }
-  const text = String(message || 'Request failed').trim();
-  return text || 'Request failed';
-}
-
 function buildApp() {
   const app = express();
   const allowedOrigins = buildAllowedOrigins();
@@ -169,6 +163,8 @@ function buildApp() {
 
   app.set('trust proxy', process.env.TRUST_PROXY || false);
   app.use(securityHeaders);
+  app.use(requestId);
+  app.use(sanitizeServerErrors());
   app.use(
     cors({
       origin(origin, callback) {
@@ -189,7 +185,19 @@ function buildApp() {
       ],
     }),
   );
-  app.use(express.json({limit: process.env.JSON_BODY_LIMIT || '10mb'}));
+  // Base64 uploads travel inside JSON (4/3 overhead). Upload routes get their own, explicit ceiling that is consistent with
+  // their decoded-size caps (registration uploads: 15 MB decoded); everything else keeps the general limit. Content-Length is
+  // checked first for a fast 413, and body-parser then counts the bytes actually received (it never trusts the header).
+  const generalJson = express.json({limit: process.env.JSON_BODY_LIMIT || '10mb'});
+  const uploadJsonLimitBytes = Number(process.env.UPLOAD_JSON_BODY_BYTES || 21 * 1024 * 1024);
+  const uploadJson = express.json({limit: uploadJsonLimitBytes});
+  const uploadPath = /\/(registration-uploads|secure-files\/upload|ocr\/extract-id)\/?$/i;
+  app.use((req, res, next) => {
+    if (uploadPath.test(req.path)) {
+      return requireContentLengthWithin(uploadJsonLimitBytes)(req, res, err => (err ? next(err) : uploadJson(req, res, next)));
+    }
+    return generalJson(req, res, next);
+  });
 
   app.use(
     createRateLimiter({
@@ -285,15 +293,8 @@ function buildApp() {
   app.use('/api', parityRoutes);
   app.get('/secure-files/:id/content', serveSecureFileContent);
   app.get('/secure-files/:id/preview', serveSecureFilePreview);
-  app.use((err, _req, res, _next) => {
-    const statusCode = Number(err?.statusCode || err?.status || 500);
-    if (statusCode >= 500) {
-      console.error('Unhandled API error:', err);
-    }
-    res.status(statusCode).json({
-      error: sanitizeErrorMessage(statusCode, err?.message),
-    });
-  });
+  app.use(notFound);
+  app.use(errorBoundary());
 
   return app;
 }

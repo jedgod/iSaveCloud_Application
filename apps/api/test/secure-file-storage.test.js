@@ -58,3 +58,23 @@ describe('secure file storage', () => {
     expect(path.basename(traversal)).toBe('statement.docx');
   });
 });
+
+describe('secure file storage size cap', () => {
+  const originalKey = process.env.FILE_ENCRYPTION_KEY;
+  const originalMax = process.env.SECURE_FILE_MAX_BYTES;
+  afterEach(() => {
+    if (originalKey === undefined) delete process.env.FILE_ENCRYPTION_KEY;
+    else process.env.FILE_ENCRYPTION_KEY = originalKey;
+    if (originalMax === undefined) delete process.env.SECURE_FILE_MAX_BYTES;
+    else process.env.SECURE_FILE_MAX_BYTES = originalMax;
+  });
+
+  test('the storage layer refuses to write more than the configured maximum', () => {
+    process.env.FILE_ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
+    process.env.SECURE_FILE_MAX_BYTES = '10';
+    expect(() => encryptFileContent(Buffer.alloc(10))).not.toThrow();
+    expect(() => encryptFileContent(Buffer.alloc(11))).toThrow(
+      expect.objectContaining({code: 'SECURE_FILE_TOO_LARGE'}),
+    );
+  });
+});

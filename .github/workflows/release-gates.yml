@@ -1,0 +1,99 @@
+name: iSaveCloud release gates
+on:
+  pull_request:
+  push:
+    branches: ['security/**', main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-gates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API tests (disposable PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: isavecloud_ci_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      RUN_DB_TESTS: '1'
+      TEST_DATABASE_URL: postgresql://ci:ci-only-password@127.0.0.1:5432/isavecloud_ci_test
+      DATABASE_URL: postgresql://ci:ci-only-password@127.0.0.1:5432/isavecloud_ci_test
+      MFA_ACTIVE_KEY_VERSION: '1'
+      MFA_CHALLENGE_TTL_SECONDS: '300'
+      MFA_MAX_ATTEMPTS: '5'
+      STEP_UP_MAX_AGE_SECONDS: '300'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Generate throwaway test secrets (never reused outside this job)
+        run: |
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "REFRESH_TOKEN_PEPPER=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "FILE_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+      - run: npx prisma generate --schema apps/api/prisma/schema.prisma
+      - name: API suites (scratch databases)
+        working-directory: apps/api
+        run: npx jest -c jest.scratch.config.js --runInBand --ci
+
+  web-and-mobile:
+    name: Root Jest, typecheck, contracts, Next.js production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      JWT_SECRET: ci-build-only-not-a-secret-ci-build-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test -- --runInBand --ci
+      - run: node --test scripts/test-web-session.cjs scripts/test-web-csrf.cjs
+      - run: npm --workspace @isavecloud/web run typecheck
+      - run: npm --workspace @isavecloud/mobile run typecheck
+      - run: npm run typecheck:contracts
+      - run: npm run web:build
+      - name: Production server smoke test
+        run: |
+          npm --workspace @isavecloud/web run start -- -p 3810 &
+          for i in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:3810/login && break; sleep 2; done
+          curl -fsS -o /dev/null http://127.0.0.1:3810/login
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3810/api/auth/login -H 'Content-Type: application/json' -d '{"email":"nobody@example.com","password":"wrong"}')
+          test "$code" = "401" -o "$code" = "502"
+
+  dependency-audit:
+    name: Production dependency audit (fails on high or critical)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm ls --omit=dev --all > /dev/null
+
+  # Required branch protection: all three jobs green plus a separate security review.
+  # Not covered here: Expo Doctor, native EAS builds, load tests, and the read-only production fingerprint/drift report.

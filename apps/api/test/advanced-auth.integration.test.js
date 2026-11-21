@@ -136,14 +136,14 @@ describe('Advanced authentication integration', () => {
           deviceFingerprintHash: 'device-blocked',
         });
 
-      // Only two prior signals (new device + new country) are seeded above,
-      // so this exercises STEP_UP without MFA/push configured, which fails
-      // open; confirm it still never leaks tokens tied to a BLOCK decision
-      // by asserting the response is one of the two documented shapes.
-      expect([200, 403]).toContain(response.status);
-      if (response.status === 403) {
-        expect(response.body.code).toBe('RISK_BLOCKED');
-      }
+      // Only two prior signals (new device + new country) are seeded above, so this exercises STEP_UP on an account with no
+      // MFA and no trusted push device. That now FAILS CLOSED: the sign-in is refused (never a 200 with tokens) and the
+      // response is one of the two documented denial shapes, with no token material.
+      expect(response.status).toBe(403);
+      expect(['RISK_BLOCKED', 'STEP_UP_UNAVAILABLE']).toContain(response.body.code);
+      expect(response.body.accessToken).toBeUndefined();
+      expect(response.body.refreshToken).toBeUndefined();
+      expect(response.body.token).toBeUndefined();
     });
   });
 

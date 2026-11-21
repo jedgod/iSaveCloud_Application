@@ -14,16 +14,29 @@ function isWebStorageAvailable() {
 	return Platform.OS === 'web' && typeof window !== 'undefined';
 }
 
+// Expo web: tokens (especially the refresh token) are never written to localStorage, sessionStorage or IndexedDB,
+// where any XSS could read them. The session lives in memory only, so a page reload requires signing in again until
+// an HttpOnly-cookie session flow is provided by the backend. Native platforms keep using the OS secure store.
+let webMemorySession: string | null = null;
+
+function purgeLegacyWebStorage() {
+	try {
+		window.localStorage.removeItem(KEY);
+	} catch {}
+}
+
 async function readRaw() {
 	if (isWebStorageAvailable()) {
-		return window.localStorage.getItem(KEY);
+		purgeLegacyWebStorage();
+		return webMemorySession;
 	}
 	return SecureStore.getItemAsync(KEY);
 }
 
 async function writeRaw(value: string) {
 	if (isWebStorageAvailable()) {
-		window.localStorage.setItem(KEY, value);
+		purgeLegacyWebStorage();
+		webMemorySession = value;
 		return;
 	}
 	await SecureStore.setItemAsync(KEY, value, {
@@ -33,7 +46,8 @@ async function writeRaw(value: string) {
 
 async function deleteRaw() {
 	if (isWebStorageAvailable()) {
-		window.localStorage.removeItem(KEY);
+		webMemorySession = null;
+		purgeLegacyWebStorage();
 		return;
 	}
 	await SecureStore.deleteItemAsync(KEY);

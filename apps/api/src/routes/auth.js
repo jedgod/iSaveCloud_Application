@@ -902,19 +902,10 @@ router.post('/auth/login', async (req, res) => {
 
     const user = result.rows[0];
     if (!user.password_hash) {
-      if (process.env.NODE_ENV !== 'production') {
-        // Dev self-heal for legacy rows that were created before password_hash existed.
-        const repairedPasswordHash = await hashPassword(password);
-        await pool.query(
-          'UPDATE users SET password_hash = $1, email_verified = true WHERE id::text = $2',
-          [repairedPasswordHash, String(user.id)]
-        );
-        user.password_hash = repairedPasswordHash;
-        user.email_verified = true;
-      } else {
-        res.status(401).json({error: 'Account password is not set. Please reset your password.'});
-        return;
-      }
+      // Never set a password during login: whoever signs in first would own the account. Legacy rows without a
+      // password must go through the password-reset flow.
+      res.status(401).json({error: 'Account password is not set. Please reset your password.'});
+      return;
     }
 
     const validPassword = await verifyPassword(password, user.password_hash);
@@ -932,19 +923,14 @@ router.post('/auth/login', async (req, res) => {
       return res.status(403).json({error: 'Account access is suspended. Contact support for an access review.'});
     }
     if (!user.email_verified) {
-      if (process.env.NODE_ENV !== 'production') {
-        await pool.query(
-          'UPDATE users SET email_verified = true WHERE id::text = $1',
-          [String(user.id)]
-        );
-        user.email_verified = true;
-      } else {
-        res.status(403).json({error: 'Email verification required'});
-        return;
-      }
+      // Email verification is never granted implicitly at login, in any environment.
+      res.status(403).json({error: 'Email verification required'});
+      return;
     }
 
-    if (!user.plan_id || !user.plan) {
+    // Safe reconciliation: only a row with NO plan information at all gets the free-trial defaults, and only NULL columns are
+    // filled. An existing plan, subscription state, limit, suspension or MFA setting is never changed, and nothing paid is granted.
+    if (!user.plan_id && !user.plan) {
       const now = new Date();
       const trialExpiresAt = addTrialDays(now);
 
@@ -953,17 +939,17 @@ router.post('/auth/login', async (req, res) => {
       let index = 1;
 
       if (usersColumns.has('plan_id')) {
-        updates.push(`plan_id = $${index++}`);
+        updates.push(`plan_id = COALESCE(plan_id, $${index++})`);
         values.push('free');
       }
 
       if (usersColumns.has('plan')) {
-        updates.push(`plan = $${index++}`);
+        updates.push(`plan = COALESCE(plan, $${index++})`);
         values.push('free');
       }
 
       if (usersColumns.has('subscription_status')) {
-        updates.push(`subscription_status = $${index++}`);
+        updates.push(`subscription_status = COALESCE(subscription_status, $${index++})`);
         values.push('trialing');
       }
 
@@ -988,12 +974,12 @@ router.post('/auth/login', async (req, res) => {
       }
 
       if (usersColumns.has('storage_limit_gb')) {
-        updates.push(`storage_limit_gb = $${index++}`);
+        updates.push(`storage_limit_gb = COALESCE(storage_limit_gb, $${index++})`);
         values.push(3);
       }
 
       if (usersColumns.has('max_devices')) {
-        updates.push(`max_devices = $${index++}`);
+        updates.push(`max_devices = COALESCE(max_devices, $${index++})`);
         values.push(1);
       }
 
@@ -1090,12 +1076,15 @@ router.post('/auth/login', async (req, res) => {
       return;
     }
 
-    if (risk.decision === 'STEP_UP') {
-      // Risk flagged this login, but the account has no TOTP and no active
-      // trusted push device to step up with. We cannot demand a factor that
-      // doesn't exist, so this fails open and relies on audit visibility
-      // plus the user's ability to recover their account manually.
-      await mfaStore.writeAuditEvent(pool, user.id, 'RISK_STEP_UP_UNAVAILABLE', 'WARNING', {reasons: risk.reasons});
+    if (risk.decision !== 'ALLOW') {
+      // Fail closed. A risky sign-in needs a second factor; if none is available, or the risk engine returned anything other
+      // than an explicit ALLOW, no session is issued. (Previously this only wrote an audit event and signed the user in.)
+      await mfaStore.writeAuditEvent(pool, user.id, 'RISK_STEP_UP_UNAVAILABLE', 'WARNING', {reasons: risk.reasons, decision: String(risk.decision)});
+      res.status(403).json({
+        code: 'STEP_UP_UNAVAILABLE',
+        error: 'Additional verification is required for this sign-in, but no verification method is set up. Use account recovery or contact support.',
+      });
+      return;
     }
 
     const session = await issueAuthResponse(user, req);

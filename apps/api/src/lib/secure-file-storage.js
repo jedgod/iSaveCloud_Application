@@ -25,7 +25,17 @@ function encryptionKey() {
   return key;
 }
 
+function maxFileBytes() {
+  const configured = Number(process.env.SECURE_FILE_MAX_BYTES || 15 * 1024 * 1024);
+  return Number.isFinite(configured) && configured > 0 ? configured : 15 * 1024 * 1024;
+}
+
 function encryptFileContent(plaintext) {
+  if (plaintext.length > maxFileBytes()) {
+    const error = new Error('Secure file exceeds the maximum size');
+    error.code = 'SECURE_FILE_TOO_LARGE';
+    throw error;
+  }
   const iv = crypto.randomBytes(IV_BYTES);
   const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
   const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
@@ -101,6 +111,7 @@ function safePreviewInputPath(workDir, fileName) {
 }
 
 module.exports = {
+  maxFileBytes,
   decryptFileContent,
   encryptFileContent,
   resolveStoragePath,
