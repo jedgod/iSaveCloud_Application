@@ -78,7 +78,10 @@
     "react-dom": "19.2.3",
     "react-test-renderer": "19.2.3",
     "sharp": "0.35.5",
-    "tmp": "0.2.7"
+    "tmp": "0.2.7",
+    "@istanbuljs/load-nyc-config": {
+      "js-yaml": "^3.15.2"
+    }
   },
   "engines": {
     "node": ">=18"
