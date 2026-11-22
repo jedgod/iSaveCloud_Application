@@ -3895,7 +3895,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       key: 'billing',
       name: 'RevenueCat Billing',
       purpose: 'Subscription and payment events from the app stores',
-      required: ['REVENUECAT_SECRET_KEY', 'REVENUECAT_WEBHOOK_SECRET'],
+      required: ['REVENUECAT_SECRET_KEY', 'REVENUECAT_WEBHOOK_AUTH_TOKEN', 'REVENUECAT_WEBHOOK_HMAC_SECRET'],
     },
     {
       key: 'email',

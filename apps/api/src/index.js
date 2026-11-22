@@ -188,6 +188,13 @@ function buildApp() {
       ],
     }),
   );
+  // Provider webhooks authenticate with their own credential, not a user session. Mounted before the JSON parsers because the
+  // route reads its own raw body (HMAC is computed over the exact bytes received), and before any router that applies requireAuth
+  // at router level (e.g. billing), or the provider gets 401 and users could forge events.
+  const revenueCatWebhook = createRevenueCatWebhookRouter();
+  app.use('/api/v1', revenueCatWebhook);
+  app.use('/api', revenueCatWebhook);
+
   // Base64 uploads travel inside JSON (4/3 overhead). Upload routes get their own, explicit ceiling that is consistent with
   // their decoded-size caps (registration uploads: 15 MB decoded); everything else keeps the general limit. Content-Length is
   // checked first for a fast 413, and body-parser then counts the bytes actually received (it never trusts the header).
@@ -221,12 +228,6 @@ function buildApp() {
       match: req => req.path.includes('/ocr/extract-id'),
     }),
   );
-
-  // Provider webhooks authenticate with their own credential, not a user session. Mount before any
-  // router that applies requireAuth at router level (e.g. billing), or the provider gets 401 and users could forge events.
-  const revenueCatWebhook = createRevenueCatWebhookRouter();
-  app.use('/api/v1', revenueCatWebhook);
-  app.use('/api', revenueCatWebhook);
 
   app.use('/', healthRoutes);
   app.use('/', dbRoutes);

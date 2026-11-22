@@ -878,13 +878,14 @@ describe('integrations', () => {
       ),
     );
     process.env.REVENUECAT_SECRET_KEY = 'rc_secret_value';
-    process.env.REVENUECAT_WEBHOOK_SECRET = 'rc_hook_value';
+    process.env.REVENUECAT_WEBHOOK_AUTH_TOKEN = 'rc_hook_value';
+    process.env.REVENUECAT_WEBHOOK_HMAC_SECRET = 'rc_hmac_value';
     process.env.RESEND_API_KEY = 'resend_value';
     delete process.env.PASSWORD_RESET_FROM;
     delete process.env.OBJECT_STORAGE_BUCKET;
   });
   afterAll(() => {
-    ['REVENUECAT_SECRET_KEY', 'REVENUECAT_WEBHOOK_SECRET', 'RESEND_API_KEY'].forEach(name => delete process.env[name]);
+    ['REVENUECAT_SECRET_KEY', 'REVENUECAT_WEBHOOK_AUTH_TOKEN', 'REVENUECAT_WEBHOOK_HMAC_SECRET', 'RESEND_API_KEY'].forEach(name => delete process.env[name]);
   });
 
   test('is limited to administrators', async () => {
