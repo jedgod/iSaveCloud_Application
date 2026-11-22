@@ -2,6 +2,7 @@
 
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {CheckCircle2, Smartphone} from 'lucide-react';
+import {toast} from 'sonner';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {recoveryApi} from '@/features/recovery/services/recovery.api';
@@ -112,7 +113,7 @@ export default function RecoveryTopSection({
             onClick={() => {
               const reportCaseId =
                 activeCase?.caseId ?? activeCase?.id ?? caseId;
-              downloadPoliceReport(reportCaseId);
+              downloadPoliceReport(reportCaseId).catch(error => toast.error(error instanceof Error ? error.message : 'Police report failed'));
             }}>
             {t('web.recoveryTopSection.generatePoliceReport')}
           </Button>

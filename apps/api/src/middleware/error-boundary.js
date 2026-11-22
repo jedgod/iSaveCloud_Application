@@ -73,6 +73,7 @@ function errorBoundary(logger = console) {
     let code = err instanceof PublicError ? err.code : 'INTERNAL_ERROR';
     if (err?.type === 'entity.too.large' || err?.code === 'LIMIT_FILE_SIZE' || err?.code === 'LIMIT_PART_COUNT') code = 'PAYLOAD_TOO_LARGE';
     if (err?.type === 'entity.parse.failed' || (code === 'INTERNAL_ERROR' && Number(err?.status || err?.statusCode) >= 400 && Number(err?.status || err?.statusCode) < 500 && err?.expose)) code = 'VALIDATION_FAILED';
+    if (err?.name === 'MulterError' && code === 'INTERNAL_ERROR') code = 'VALIDATION_FAILED';
     if (err?.message === 'CORS origin denied') code = 'FORBIDDEN';
     const [status, message] = SAFE[code];
     // Log the real error for operators (never the request body or Authorization header).

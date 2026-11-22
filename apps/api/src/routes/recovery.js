@@ -8,6 +8,7 @@ const { resolveUserId } = require('../lib/request-user');
 const { requireAuth } = require('../middleware/auth');
 const { ensureOnce } = require('../lib/schema-once');
 const { requireRecentAuthentication } = require('../lib/recent-auth');
+const { policeReportGate } = require('../lib/police-report-gate');
 const { checkRecoveryCaseCreationAllowed } = require('../lib/entitlements');
 const { getCurrentDeviceId, isBlockedSameDeviceCommand } = require('../lib/same-device');
 const { recordSecurityEvent } = require('../lib/security-audit');
@@ -3529,7 +3530,7 @@ router.post('/recovery/transfer-backup', requireRecentAuthentication, async (req
   }
 });
 
-router.post('/recovery/cases/:caseId/police-report', async (req, res) => {
+router.post('/recovery/cases/:caseId/police-report', ...policeReportGate, async (req, res) => {
   const userId = getUserId(req);
   const client = await getClient();
   try {
@@ -3548,7 +3549,7 @@ router.post('/recovery/cases/:caseId/police-report', async (req, res) => {
   }
 });
 
-router.get('/recovery/cases/:caseId/police-report.pdf', async (req, res) => {
+router.get('/recovery/cases/:caseId/police-report.pdf', ...policeReportGate, async (req, res) => {
   const userId = getUserId(req);
   const client = await getClient();
   try {
@@ -3581,7 +3582,7 @@ router.get('/recovery/cases/:caseId/police-report.pdf', async (req, res) => {
   }
 });
 
-router.get('/recovery-cases/:caseId/police-report', async (req, res) => {
+router.get('/recovery-cases/:caseId/police-report', ...policeReportGate, async (req, res) => {
   const userId = getUserId(req);
   const client = await getClient();
   try {

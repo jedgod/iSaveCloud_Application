@@ -755,4 +755,202 @@ describeDb('v8.2 recovery and authorization (real PostgreSQL)', () => {
       expect(await count(`SELECT count(*)::int c FROM "FileActivityLog" WHERE "fileId"=$1 AND action='FILE_DELETED'`, [file.body.id])).toBe(1);
     });
   });
+
+  // ------------------------------------------------------------------------------------------------ police report (H2.1)
+  describe('police report: owner-only, verified ownership, explicit attestation, audited', () => {
+    const reportUrl = id => `/api/v1/recovery-cases/${id}/police-report`;
+    const attest = (u, id, body = {accept: true, statementVersion: 'v1'}) => as(u, 'post', `${reportUrl(id)}/attest`).send(body);
+    async function setup(trust = 'verified') {
+      const owner = await createUser();
+      const device = await createDevice(owner.id, {trust});
+      const caseId = await createCase(owner.id, device);
+      return {owner, device, caseId};
+    }
+
+    it('requires authentication and never reveals another user\'s case', async () => {
+      const {caseId} = await setup();
+      const intruder = await createUser();
+      expect((await request(app).get(reportUrl(caseId))).status).toBe(401);
+      expect((await request(app).post(`${reportUrl(caseId)}/attest`).send({accept: true, statementVersion: 'v1'})).status).toBe(401);
+      expect((await as(intruder, 'get', reportUrl(caseId))).status).toBe(404);
+      expect((await attest(intruder, caseId)).status).toBe(404);
+      expect(await auditActions(intruder.id)).not.toContain('POLICE_REPORT_OWNER_ATTESTED');
+    });
+
+    it('every live report endpoint is gated (PDF, JSON report, legacy path)', async () => {
+      const {owner, caseId} = await setup();
+      for (const [method, url] of [['get', reportUrl(caseId)], ['get', `/api/v1/recovery/cases/${caseId}/police-report.pdf`], ['post', `/api/v1/recovery/cases/${caseId}/police-report`]]) {
+        const response = await as(owner, method, url).send({});
+        expect([method, url, response.status, response.body.code]).toEqual([method, url, 409, 'ATTESTATION_REQUIRED']);
+      }
+    });
+
+    it('needs recent step-up', async () => {
+      const {owner, caseId} = await setup();
+      await db.query(`UPDATE auth_sessions SET last_step_up_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, [owner.sid]);
+      expect((await as(owner, 'get', reportUrl(caseId))).status).toBe(403);
+      expect((await attest(owner, caseId)).status).toBe(403);
+    });
+
+    it('is refused while device ownership is not verified', async () => {
+      const {owner, caseId} = await setup('pending');
+      const response = await attest(owner, caseId);
+      expect(response.status).toBe(409);
+      expect(response.body.code).toBe('OWNERSHIP_NOT_VERIFIED');
+      const report = await as(owner, 'get', reportUrl(caseId));
+      expect(report.status).toBe(409);
+      expect(report.body.code).toBe('OWNERSHIP_NOT_VERIFIED');
+    });
+
+    it('requires an explicit, current attestation; a stale one does not count', async () => {
+      const {owner, caseId} = await setup();
+      const missing = await as(owner, 'get', reportUrl(caseId));
+      expect(missing.status).toBe(409);
+      expect(missing.body.code).toBe('ATTESTATION_REQUIRED');
+
+      expect((await attest(owner, caseId, {accept: false, statementVersion: 'v1'})).status).toBe(400);
+      expect((await attest(owner, caseId, {accept: true, statementVersion: 'v0'})).status).toBe(400);
+      expect((await as(owner, 'get', reportUrl(caseId))).status).toBe(409);
+
+      expect((await attest(owner, caseId)).status).toBe(200);
+      await db.query(`UPDATE device_audit_logs SET "createdAt" = NOW() - INTERVAL '2 days' WHERE "userId" = $1 AND action = 'POLICE_REPORT_OWNER_ATTESTED'`, [owner.id]);
+      const stale = await as(owner, 'get', reportUrl(caseId));
+      expect(stale.status).toBe(409);
+      expect(stale.body.code).toBe('ATTESTATION_REQUIRED');
+    });
+
+    it('attested owner receives a PDF, and both the attestation and the generation are audited', async () => {
+      const {owner, device, caseId} = await setup();
+      const ok = await attest(owner, caseId);
+      expect(ok.status).toBe(200);
+      const attestation = (await db.query(`SELECT metadata, "deviceId" FROM device_audit_logs WHERE "userId" = $1 AND action = 'POLICE_REPORT_OWNER_ATTESTED'`, [owner.id])).rows[0];
+      expect(attestation.deviceId).toBe(device);
+      expect(attestation.metadata.statementSha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(attestation.metadata.caseId).toBe(caseId);
+
+      const report = await as(owner, 'get', reportUrl(caseId)).buffer(true).parse((res, cb) => {
+        const chunks = [];
+        res.on('data', c => chunks.push(c));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      });
+      if (report.status !== 200) throw new Error(`police report failed: ${report.status} ${JSON.stringify(report.body && report.body.toString ? report.body.toString().slice(0, 200) : report.body)}`);
+      expect(report.headers['content-type']).toContain('application/pdf');
+      expect(report.headers['cache-control']).toBe('no-store');
+      expect(Buffer.from(report.body).subarray(0, 5).toString()).toBe('%PDF-');
+
+      const accessed = (await db.query(`SELECT metadata FROM device_audit_logs WHERE "userId" = $1 AND action = 'POLICE_REPORT_ACCESSED'`, [owner.id])).rows;
+      expect(accessed.length).toBeGreaterThanOrEqual(1);
+      expect(accessed[0].metadata.caseId).toBe(caseId);
+      expect(accessed[0].metadata.attestedAt).toBeTruthy();
+    });
+  });
+
+  // ------------------------------------------------------------------------------------------------ upload limits (H2.1)
+  describe('upload limits: boundaries, lying Content-Length, aborted transfers, multipart, cleanup', () => {
+    const http = require('http');
+    const PNG_HEADER = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const png = size => Buffer.concat([PNG_HEADER, Buffer.alloc(Math.max(0, size - PNG_HEADER.length), 9)]);
+    let server;
+    let port;
+    const fsx = require('fs');
+    const pathx = require('path');
+    const stored = [];
+
+    beforeAll(async () => {
+      process.env.FILE_ENCRYPTION_KEY = process.env.FILE_ENCRYPTION_KEY || crypto.randomBytes(32).toString('base64');
+      server = http.createServer(app);
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      port = server.address().port;
+    });
+    afterAll(async () => {
+      await new Promise(resolve => server.close(resolve));
+      for (const key of stored) {
+        try { fsx.unlinkSync(pathx.resolve(process.cwd(), 'storage/secure-files', String(key).replace(/^secure-files[\\/]/, ''))); } catch { /* gone */ }
+      }
+    });
+
+    function rawPost(path, token, {declaredLength, chunks, abortAfter = null}) {
+      return new Promise(resolve => {
+        const req = http.request({host: '127.0.0.1', port, path, method: 'POST', headers: {'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(declaredLength != null ? {'Content-Length': String(declaredLength)} : {'Transfer-Encoding': 'chunked'})}}, res => {
+          let body = '';
+          res.on('data', c => { body += c; });
+          res.on('end', () => resolve({status: res.statusCode, body}));
+        });
+        req.on('error', () => resolve({status: 0, body: ''})); // the server closing the connection is an acceptable outcome for an abuse case
+        let sent = 0;
+        for (const chunk of chunks) {
+          sent += chunk.length;
+          req.write(chunk);
+          if (abortAfter != null && sent >= abortAfter) { req.destroy(); return; }
+        }
+        req.end();
+      });
+    }
+
+    it('JSON upload routes: just over the ceiling is a structured 413 without leaking internals; chunked bodies are capped too', async () => {
+      const u = await createUser();
+      const big = Buffer.alloc(22 * 1024 * 1024, 65); // above the 21 MB upload ceiling
+      const declared = await rawPost('/api/v1/registration-uploads', u.token, {declaredLength: big.length, chunks: [big]});
+      expect(declared.status).toBe(413);
+      expect(declared.body).not.toMatch(/stack|node_modules|at Object/);
+      expect(JSON.parse(declared.body).code).toBe('PAYLOAD_TOO_LARGE');
+
+      const chunked = await rawPost('/api/v1/registration-uploads', u.token, {chunks: [Buffer.from('{"dataUrl":"'), big, Buffer.from('"}')]});
+      expect([413, 0]).toContain(chunked.status); // 413, or the server drops the connection while the body is still streaming in
+      // the table is created lazily by the first accepted upload; a refused upload may never create it at all
+      const tableExists = (await db.query(`SELECT to_regclass('registration_uploads') AS t`)).rows[0].t !== null;
+      expect(tableExists ? await count(`SELECT count(*)::int c FROM registration_uploads WHERE "userId"=$1`, [u.id]) : 0).toBe(0);
+    });
+
+    it('a Content-Length that understates the body does not let extra bytes through', async () => {
+      const u = await createUser();
+      const body = Buffer.from(JSON.stringify({name: 'x.png', contentBase64: png(2000).toString('base64'), pad: 'y'.repeat(5000)}));
+      const result = await rawPost('/api/v1/secure-files/upload', u.token, {declaredLength: 100, chunks: [body]});
+      expect([400, 0]).toContain(result.status); // truncated JSON is rejected (or the connection is closed); never stored
+      expect(await count(`SELECT count(*)::int c FROM "SecureFile" WHERE "userId"=$1`, [u.id])).toBe(0);
+    });
+
+    it('an aborted transfer leaves nothing behind and the server keeps serving', async () => {
+      const u = await createUser();
+      const body = Buffer.from(JSON.stringify({name: 'p.png', mimeType: 'image/png', contentBase64: png(500000).toString('base64')}));
+      await rawPost('/api/v1/secure-files/upload', u.token, {declaredLength: body.length, chunks: [body.subarray(0, 1000), body.subarray(1000, 200000)], abortAfter: 1000});
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(await count(`SELECT count(*)::int c FROM "SecureFile" WHERE "userId"=$1`, [u.id])).toBe(0);
+      expect((await request(app).get('/health/live')).status).toBe(200);
+    });
+
+    it('decoded-size boundary: exactly the cap is accepted and one byte more is refused, with nothing stored for the refusal', async () => {
+      const previous = process.env.SECURE_FILE_MAX_BYTES;
+      process.env.SECURE_FILE_MAX_BYTES = '1000';
+      try {
+        const u = await createUser({plan: 'pro'});
+        const exact = await as(u, 'post', '/api/v1/secure-files/upload').send({name: 'a.png', mimeType: 'image/png', contentBase64: png(1000).toString('base64')});
+        expect(exact.status).toBe(201);
+        stored.push(exact.body.storageKey);
+        const over = await as(u, 'post', '/api/v1/secure-files/upload').send({name: 'b.png', mimeType: 'image/png', contentBase64: png(1001).toString('base64')});
+        expect(over.status).toBe(413);
+        expect(over.body.code).toBe('PAYLOAD_TOO_LARGE');
+        expect(await count(`SELECT count(*)::int c FROM "SecureFile" WHERE "userId"=$1`, [u.id])).toBe(1);
+      } finally {
+        if (previous === undefined) delete process.env.SECURE_FILE_MAX_BYTES; else process.env.SECURE_FILE_MAX_BYTES = previous;
+      }
+    });
+
+    it('multipart: an oversize file is a 413 and a second file is a 400, both with safe bodies', async () => {
+      const {MAX_FILE_BYTES} = require('../src/services/ownership-documents');
+      const u = await createUser();
+      const device = await createDevice(u.id);
+      const url = `/api/v1/devices/${device}/ownership-documents`;
+
+      const oversize = await as(u, 'post', url).attach('file', Buffer.alloc(MAX_FILE_BYTES + 1024, 1), {filename: 'big.pdf', contentType: 'application/pdf'});
+      expect(oversize.status).toBe(413);
+      expect(oversize.body.code).toBe('PAYLOAD_TOO_LARGE');
+
+      const two = await as(u, 'post', url)
+        .attach('file', Buffer.from('%PDF-1.4 a'), {filename: 'a.pdf', contentType: 'application/pdf'})
+        .attach('other', Buffer.from('%PDF-1.4 b'), {filename: 'b.pdf', contentType: 'application/pdf'});
+      expect(two.status).toBe(400);
+      expect(JSON.stringify(two.body)).not.toMatch(/Unexpected field|MulterError|LIMIT_/);
+    });
+  });
 });

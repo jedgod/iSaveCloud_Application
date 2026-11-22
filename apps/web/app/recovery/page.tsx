@@ -238,7 +238,7 @@ export default function RecoveryPage() {
 
     try {
       const caseId = activeCase.caseId ?? activeCase.id;
-      openPoliceReport(caseId);
+      await openPoliceReport(caseId);
       toast.success(t('web.recovery.policeReportOpened'));
     } catch (error) {
       toast.error(
