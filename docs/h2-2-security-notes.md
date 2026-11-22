@@ -49,3 +49,25 @@ Chrome (puppeteer-core, not a repo dependency) against the Next 16 production bu
 | Real ClamAV (EICAR) | detected; clean files clean |
 | v8.3 Redis tests (disposable Redis 7 container: shared rate limit, 3 instances, Redis-down behavior) | 20/20 passed (v8.3 worktree, local branch) |
 Not done: clean-install repeat after these commits, Next production build and web typecheck re-run, GitHub Actions (needs an authorized push), capacity/load tests, rollback rehearsal, production schema certification (fingerprint still not provided), real-device mobile tests, independent review. Verdict stays NO-GO.
+
+## 8. Follow-up run: clean install, build, capacity, rollback (commit `93433ac` plus scripts)
+**Clean install** (existing worktree reset to `93433ac`, `node_modules` deleted, `npm ci` from the unchanged lockfile: exit 0, about 117 minutes because the Next build and typecheck ran alongside it). Then: API suite 26 suites / 431 tests passed; root Jest 4 / 32 passed; web session and CSRF node tests, secret scan, web and mobile typechecks all exit 0; Next 16 production build exit 0; `npm audit --omit=dev`: 10 vulnerabilities (9 moderate, 1 high `js-yaml`, build/test tooling), 0 critical, exit 1 as before (the CI audit gate still fails on it). Also re-run in the main checkout: Next build and web typecheck exit 0. One run on one Windows host.
+
+**Capacity** (`scripts/capacity/api-load.cjs`): SYNTHETIC. The real API process (separate from the load generator) against a disposable PostgreSQL on the same machine, 5,000 users and 50,000 audit rows, 15 s per scenario. Numbers measure this laptop, not production, and there is no Redis in this branch's rate limiter.
+| Scenario | Concurrency | req/s | p50 | p95 | p99 | Unexpected statuses |
+|---|---|---|---|---|---|---|
+| GET /health/live | 50 | 792 | 53 ms | 148 ms | 308 ms | 0% |
+| GET /health/ready (DB) | 50 | 598 | 70 ms | 185 ms | 242 ms | 0% |
+| GET /api/auth/sessions (JWT + DB) | 50 | 141 | 321 ms | 573 ms | 694 ms | 0% |
+| DELETE /api/account guard path (risk step-up + audit write) | 50 | 116 | 388 ms | 655 ms | 914 ms | 0% |
+| POST /api/auth/login | 10 | 4 | 2.2 s | 3.6 s | 4.1 s | 0% |
+| POST /api/auth/login, wrong password | 10 | 5 | 1.9 s | 3.1 s | 3.5 s | 0% |
+- Login is the capacity limit: about 4-5 sign-ins per second per API process, with multi-second latency at 10 concurrent sign-ins (password hashing). It will need either more instances, a cheaper-but-safe hashing configuration decision, or hashing off the main event loop. Not changed here.
+- Database outage under load (all 11 server connections terminated mid-run): 7 of 1,173 requests failed during the 8 s window (500 with the generic sanitized body, and 401 from lookups that failed during reconnect), and the last 50 requests were all 200: the pool recovers by itself.
+- A first measurement showed about 120 ms for every write request. Cause found and fixed in the harness: the scratch database lacked the lazily created `operations_settings` table, so the policy middleware paid for a failing lookup on every write. In an environment where that table is missing the same cost applies; the harness now creates it.
+- Not measured: production-scale data volume, multiple API instances, Redis, sustained soak (hours), network latency, memory growth.
+
+**Rollback rehearsal** (`scripts/rollback/h22-rollback-rehearsal.cjs`, 12/12): scratch database built with the previous release (`0caa565`) schema, H2.2 additive schema applied (replay/lockout tables plus audit triggers), then the PREVIOUS release's code run against it: sign-in, authenticated read, password step-up with its audit write, device deletion with the trigger present (FK `SET NULL` still works) all pass; the documented trigger rollback restores the prior behavior, leaves no triggers, and the migration re-applies. Not rehearsed: a production-sized database, a restore from backup, the Expo web client rollback (feature flag `EXPO_PUBLIC_WEB_COOKIE_SESSION=false` exists but was not exercised), rollback of the cookie-session or malware-scan code (both are opt-in/env-controlled; application rollback is a redeploy of the previous release).
+
+**GitHub Actions:** not run. It needs the branch pushed, and push is still not authorized.
+**Production schema certification:** not done. It needs the sanitized read-only production fingerprint, which has not been provided; the verdict stays UNVERIFIED.
