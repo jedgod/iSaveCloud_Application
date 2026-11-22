@@ -1,5 +1,0 @@
- ⨯ ReferenceError: window is not defined
-    at eval (webpack-internal:///(ssr)/./app/recovery/components/RecoveryTopSection.tsx:9:65)
-    at eval (webpack-internal:///(ssr)/./app/recovery/page.tsx:24:89) {
-  digest: '440371017'
-}

@@ -108,3 +108,9 @@ apps/api/storage/
 !.yarn/releases
 !.yarn/sdks
 !.yarn/versions
+
+# Local scratch images and probes
+/tmp_*
+/tmp-*
+/tmp/
+/tmp_feature_check/
