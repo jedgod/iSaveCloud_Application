@@ -278,7 +278,7 @@ describe('Advanced authentication integration', () => {
       const denied = await pushMfa.denyPushChallenge({ challengeId: challenge.id, userId: user.id });
       expect(denied).toBe(true);
 
-      const status = await request(app).get(`/api/auth/push-mfa/challenge/${challenge.id}/status`);
+      const status = await request(app).get(`/api/auth/push-mfa/challenge/${challenge.id}/status`).set('X-Push-Challenge-Token', challenge.challengeToken);
       expect(status.body.status).toBe('DENIED');
       expect(status.body.accessToken).toBeUndefined();
     });
@@ -308,15 +308,72 @@ describe('Advanced authentication integration', () => {
 
       await pushMfa.approvePushChallenge({ challengeId: challenge.id, userId: user.id, pushDeviceId });
 
-      const firstPoll = await request(app).get(`/api/auth/push-mfa/challenge/${challenge.id}/status`);
+      const firstPoll = await request(app).get(`/api/auth/push-mfa/challenge/${challenge.id}/status`).set('X-Push-Challenge-Token', challenge.challengeToken);
       expect(firstPoll.status).toBe(200);
       expect(firstPoll.body.status).toBe('APPROVED');
       expect(firstPoll.body.accessToken).toBeTruthy();
 
-      const secondPoll = await request(app).get(`/api/auth/push-mfa/challenge/${challenge.id}/status`);
+      const secondPoll = await request(app).get(`/api/auth/push-mfa/challenge/${challenge.id}/status`).set('X-Push-Challenge-Token', challenge.challengeToken);
       expect(secondPoll.status).toBe(200);
       expect(secondPoll.body.status).toBe('APPROVED');
       expect(secondPoll.body.accessToken).toBeUndefined();
+    });
+
+    test('status polling needs the requester secret: knowing the challenge id is not enough, and failed guesses consume nothing', async () => {
+      const { pushDeviceId } = await createTrustedDeviceWithPush();
+      const challenge = await pushMfa.createPushChallenge({ userId: user.id });
+      await pushMfa.approvePushChallenge({ challengeId: challenge.id, userId: user.id, pushDeviceId });
+      const url = `/api/auth/push-mfa/challenge/${challenge.id}/status`;
+
+      const noSecret = await request(app).get(url);
+      expect(noSecret.status).toBe(404);
+      expect(noSecret.body).toEqual({ status: 'NOT_FOUND' });
+      const wrongSecret = await request(app).get(url).set('X-Push-Challenge-Token', 'x'.repeat(43));
+      expect(wrongSecret.status).toBe(404);
+      expect(wrongSecret.body.accessToken).toBeUndefined();
+
+      // the legitimate requester still receives the session (nothing was claimed by the failed attempts)
+      const ok = await request(app).get(url).set('X-Push-Challenge-Token', challenge.challengeToken);
+      expect(ok.body.status).toBe('APPROVED');
+      expect(ok.body.accessToken).toBeTruthy();
+    });
+
+    test('only the user\'s own enabled, non-revoked push device can approve', async () => {
+      const own = await createTrustedDeviceWithPush();
+      const revoked = await createTrustedDeviceWithPush();
+      await trustedDeviceStore.revokeTrustedDevice(user.id, revoked.trusted.id);
+      const challenge = await pushMfa.createPushChallenge({ userId: user.id });
+
+      for (const bad of [undefined, null, '', 'not-a-device', crypto.randomUUID(), revoked.pushDeviceId]) {
+        expect(await pushMfa.approvePushChallenge({ challengeId: challenge.id, userId: user.id, pushDeviceId: bad })).toBe(false);
+      }
+      expect((await pushMfa.getChallenge(challenge.id)).status).toBe('PENDING');
+      expect(await pushMfa.approvePushChallenge({ challengeId: challenge.id, userId: user.id, pushDeviceId: own.pushDeviceId })).toBe(true);
+    });
+
+    test('a session cannot approve the challenge it requested itself', async () => {
+      const { pushDeviceId } = await createTrustedDeviceWithPush();
+      const sessionId = crypto.randomUUID();
+      await testDb.query(
+        `INSERT INTO auth_sessions(id,"userId",refresh_token_hash,refresh_token_family_id,expires_at) VALUES($1,$2,'x',$3,$4)`,
+        [sessionId, user.id, crypto.randomUUID(), new Date(Date.now() + 86400000)]
+      );
+      const challenge = await pushMfa.createPushChallenge({ userId: user.id, sessionId });
+
+      expect(await pushMfa.approvePushChallenge({ challengeId: challenge.id, userId: user.id, pushDeviceId, approvingSessionId: sessionId })).toBe(false);
+      expect(await pushMfa.approvePushChallenge({ challengeId: challenge.id, userId: user.id, pushDeviceId, approvingSessionId: crypto.randomUUID() })).toBe(true);
+    });
+
+    test('an approval that is claimed after the challenge expired issues no session', async () => {
+      const { pushDeviceId } = await createTrustedDeviceWithPush();
+      const challenge = await pushMfa.createPushChallenge({ userId: user.id });
+      await pushMfa.approvePushChallenge({ challengeId: challenge.id, userId: user.id, pushDeviceId });
+      await testDb.query(`UPDATE push_mfa_challenges SET expires_at = NOW() - INTERVAL '1 second', created_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, [challenge.id]);
+
+      const poll = await request(app).get(`/api/auth/push-mfa/challenge/${challenge.id}/status`).set('X-Push-Challenge-Token', challenge.challengeToken);
+      expect(poll.body.status).toBe('EXPIRED');
+      expect(poll.body.accessToken).toBeUndefined();
+      expect(await pushMfa.claimApprovedChallengeForSessionIssuance(challenge.id)).toBeNull();
     });
 
     test('a risky login with no TOTP but an active push device offers PUSH_APPROVAL and completes end to end', async () => {
@@ -349,7 +406,7 @@ describe('Advanced authentication integration', () => {
       });
       expect(approve).toBe(true);
 
-      const poll = await request(app).get(`/api/auth/push-mfa/challenge/${loginResponse.body.pushChallengeId}/status`);
+      const poll = await request(app).get(`/api/auth/push-mfa/challenge/${loginResponse.body.pushChallengeId}/status`).set('X-Push-Challenge-Token', loginResponse.body.challengeToken);
       expect(poll.status).toBe(200);
       expect(poll.body.status).toBe('APPROVED');
       expect(poll.body.accessToken).toBeTruthy();

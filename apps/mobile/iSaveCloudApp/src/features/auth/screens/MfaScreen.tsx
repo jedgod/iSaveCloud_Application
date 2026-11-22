@@ -57,7 +57,7 @@ export default function MfaScreen({
 
     async function poll() {
       try {
-        const result = await checkPushMfaApproval(pushChallengeId!);
+        const result = await checkPushMfaApproval(pushChallengeId!, challengeToken);
 
         if (cancelled) return;
 

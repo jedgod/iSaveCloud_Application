@@ -5,6 +5,7 @@ const { resolveUserId } = require('../lib/request-user');
 
 const {requireAuth} = require('../middleware/auth');
 const {requireRecentAuthentication} = require('../lib/recent-auth');
+const {NOT_ON_HOLD_SQL, isOnLegalHold, legalHoldResponse} = require('../lib/legal-hold');
 const router = Router();
 
 function createId() {
@@ -536,15 +537,27 @@ router.delete('/backups/:id', requireAuth, requireRecentAuthentication,  async (
   try {
     const userId = getUserId(req);
 
-    const result = await client.query(
-      'DELETE FROM device_backups WHERE id = $1 AND "userId" = $2 RETURNING *',
-      [req.params.id, userId]
-    );
-
-    if (!result.rows[0]) {
+    await client.query('BEGIN');
+    const existing = await client.query('SELECT id, "deviceId", metadata FROM device_backups WHERE id = $1 AND "userId" = $2 FOR UPDATE', [req.params.id, userId]);
+    if (!existing.rows[0]) {
+      await client.query('ROLLBACK');
       res.status(404).json({ error: 'Backup not found' });
       return;
     }
+    if (isOnLegalHold(existing.rows[0].metadata)) {
+      await client.query('ROLLBACK');
+      await insertAuditLog(client, {userId, deviceId: existing.rows[0].deviceId, action: 'BACKUP_DELETE_REFUSED_LEGAL_HOLD', severity: 'WARNING', metadata: {backupId: req.params.id}});
+      return legalHoldResponse(res);
+    }
+    const result = await client.query(
+      `DELETE FROM device_backups WHERE id = $1 AND "userId" = $2 AND ${NOT_ON_HOLD_SQL} RETURNING *`,
+      [req.params.id, userId]
+    );
+    if (!result.rows[0]) {
+      await client.query('ROLLBACK');
+      return legalHoldResponse(res);
+    }
+    await client.query('COMMIT');
 
     await insertAuditLog(client, {
       userId,
@@ -558,7 +571,8 @@ router.delete('/backups/:id', requireAuth, requireRecentAuthentication,  async (
 
     res.json(mapBackup(result.rows[0]));
   } catch (error) {
-    res.status(500).json({ error: error.message || 'Unable to delete backup' });
+    await client.query('ROLLBACK').catch(() => undefined);
+    res.status(500).json({ error: 'Unable to delete backup' });
   } finally {
     client.release();
   }

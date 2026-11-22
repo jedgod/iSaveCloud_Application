@@ -7,6 +7,7 @@ import {tokenVault} from '../security/tokenVault';
 import {ApiError, publicErrorMessage} from './api-errors';
 
 type RequestOptions<T = unknown> = {
+  extraHeaders?: Record<string, string>;
   body?: unknown;
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   token?: string;
@@ -86,6 +87,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions<T> = {
         'Content-Type': 'application/json',
         ...((stored?.accessToken || options.token) ? {Authorization: `Bearer ${stored?.accessToken || options.token}`} : {}),
         ...(options.idempotencyKey ? {'Idempotency-Key': options.idempotencyKey} : {}),
+        ...(options.extraHeaders ?? {}),
       },
       body: options.body == null ? undefined : JSON.stringify(options.body),
     });

@@ -9,6 +9,7 @@ const {
   claimApprovedChallengeForSessionIssuance,
   getChallenge,
   dispatchPushApprovalNotifications,
+  challengeSecretMatches,
 } = require('../lib/push-mfa');
 const mfaStore = require('../lib/mfa-store');
 const authModule = require('./auth');
@@ -109,6 +110,7 @@ router.post('/auth/push-mfa/challenge/:challengeId/approve', requireAuth, async 
       challengeId: req.params.challengeId,
       userId,
       pushDeviceId: req.body?.pushDeviceId,
+      approvingSessionId: req.auth?.sessionId || null,
     });
 
     if (!approved) {
@@ -146,13 +148,15 @@ router.get('/auth/push-mfa/challenge/:challengeId/status', async (req, res) => {
   try {
     const challenge = await getChallenge(req.params.challengeId);
 
-    if (!challenge) {
+    // The requesting device must present the secret it received when the sign-in started. Knowing the challenge id (which is
+    // sent to the approving device) is not enough; a missing or wrong secret looks exactly like an unknown challenge.
+    if (!challenge || !challengeSecretMatches(challenge, req.get('x-push-challenge-token'))) {
       res.status(404).json({ status: 'NOT_FOUND' });
       return;
     }
 
     const expired = new Date(challenge.expires_at).getTime() <= Date.now();
-    if (expired && challenge.status === 'PENDING') {
+    if (expired && (challenge.status === 'PENDING' || (challenge.status === 'APPROVED' && !challenge.session_issued_at))) {
       res.json({ status: 'EXPIRED' });
       return;
     }

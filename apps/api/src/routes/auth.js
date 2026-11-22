@@ -1054,6 +1054,7 @@ router.post('/auth/login', async (req, res) => {
           requestingIp: req.ip,
           requestingCountry: req.get('x-country-code') || null,
           ttlSeconds,
+          challengeToken, // same secret the requesting device already holds; required to poll the approval status
         });
         await pushMfa.dispatchPushApprovalNotifications(user.id, pushChallenge.id);
         pushChallengeId = pushChallenge.id;

@@ -595,4 +595,164 @@ describeDb('v8.2 recovery and authorization (real PostgreSQL)', () => {
       expect((await verify(customer.id)).status).toBe(429);
     });
   });
+
+  // ------------------------------------------------------------------------------------------------ legal hold (H2.1)
+  describe('backup legal hold', () => {
+    async function heldBackup(user, held = true) {
+      const device = await createDevice(user.id);
+      const backupId = crypto.randomUUID();
+      await db.query(
+        `INSERT INTO device_backups (id,"userId","deviceId","backupType","fileKey","sizeBytes","metadata","updatedAt") VALUES ($1,$2,$3,'FULL',$4,10,$5::jsonb,NOW())`,
+        [backupId, user.id, device, `${user.id}/held.bin`, JSON.stringify(held ? {legalHold: true} : {})],
+      );
+      return backupId;
+    }
+    const exists = id => count(`SELECT count(*)::int c FROM device_backups WHERE id=$1`, [id]);
+
+    it('a backup under legal hold cannot be deleted: 423, row intact, object storage never touched, refusal audited', async () => {
+      const objectStorage = require('../src/services/backup-object-storage');
+      const del = jest.spyOn(objectStorage, 'deleteObject').mockResolvedValue(undefined);
+      const owner = await createUser({plan: 'enterprise'});
+      const backupId = await heldBackup(owner);
+
+      const response = await as(owner, 'delete', `/api/v1/backups/${backupId}`);
+      expect(response.status).toBe(423);
+      expect(response.body.code).toBe('LEGAL_HOLD');
+      expect(await exists(backupId)).toBe(1);
+      expect(del).not.toHaveBeenCalled();
+      expect(await auditActions(owner.id)).toContain('BACKUP_DELETE_REFUSED_LEGAL_HOLD');
+    });
+
+    it('the SQL guard alone also refuses to remove a held row (defense in depth against a forgotten check or a race)', async () => {
+      const {NOT_ON_HOLD_SQL} = require('../src/lib/legal-hold');
+      const owner = await createUser();
+      const held = await heldBackup(owner, true);
+      const free = await heldBackup(owner, false);
+      expect((await db.query(`DELETE FROM device_backups WHERE id=$1 AND ${NOT_ON_HOLD_SQL}`, [held])).rowCount).toBe(0);
+      expect((await db.query(`DELETE FROM device_backups WHERE id=$1 AND ${NOT_ON_HOLD_SQL}`, [free])).rowCount).toBe(1);
+      expect(await exists(held)).toBe(1);
+    });
+
+    it('releasing a hold needs recent step-up; after release the backup can be deleted', async () => {
+      const objectStorage = require('../src/services/backup-object-storage');
+      const del = jest.spyOn(objectStorage, 'deleteObject').mockResolvedValue(undefined);
+      const stale = await createUser({plan: 'enterprise', stepUp: false});
+      const backupId = await heldBackup(stale);
+
+      const refused = await as(stale, 'patch', `/api/v1/backups/${backupId}/legal-hold`).send({enabled: false});
+      expect(refused.status).toBe(403);
+      expect(refused.body.code).toBe('STEP_UP_REQUIRED');
+      expect((await as(stale, 'delete', `/api/v1/backups/${backupId}`)).status).toBe(423);
+
+      await db.query(`UPDATE auth_sessions SET last_step_up_at = NOW() WHERE id = $1`, [stale.sid]); // the user re-authenticated
+      const fresh = stale;
+      const released = await as(fresh, 'patch', `/api/v1/backups/${backupId}/legal-hold`).send({enabled: false});
+      expect(released.status).toBe(200);
+      expect(await auditActions(stale.id)).toContain('BACKUP_LEGAL_HOLD_RELEASED');
+
+      expect((await as(fresh, 'delete', `/api/v1/backups/${backupId}`)).status).toBe(200);
+      expect(await exists(backupId)).toBe(0);
+      expect(del).toHaveBeenCalled();
+    });
+
+    it('applying a hold does not need step-up', async () => {
+      const owner = await createUser({plan: 'enterprise', stepUp: false});
+      const backupId = await heldBackup(owner, false);
+      const response = await as(owner, 'patch', `/api/v1/backups/${backupId}/legal-hold`).send({enabled: true});
+      expect(response.status).toBe(200);
+      expect(await auditActions(owner.id)).toContain('BACKUP_LEGAL_HOLD_SET');
+    });
+  });
+
+  // ------------------------------------------------------------------------------------------------ secure files (H2.1)
+  describe('secure-file upload hardening', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const PNG_BYTES = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 7)]);
+    const created = [];
+    const upload = (u, over = {}) =>
+      as(u, 'post', '/api/v1/secure-files/upload').send({name: 'photo.png', mimeType: 'image/png', contentBase64: PNG_BYTES.toString('base64'), ...over});
+    const diskPath = key => path.resolve(process.cwd(), 'storage/secure-files', String(key).replace(/^secure-files[\\/]/, ''));
+
+    beforeAll(() => {
+      process.env.FILE_ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
+    });
+    afterAll(() => {
+      for (const key of created) {
+        try { fs.unlinkSync(diskPath(key)); } catch { /* already gone */ }
+      }
+    });
+
+    it('stores ciphertext, records the detected type, and audits the upload', async () => {
+      const u = await createUser({plan: 'pro'});
+      const response = await upload(u);
+      expect(response.status).toBe(201);
+      created.push(response.body.storageKey);
+      expect(response.body.mimeType).toBe('image/png');
+      expect(response.body.scanned).toBe(false);
+      const onDisk = fs.readFileSync(diskPath(response.body.storageKey));
+      expect(onDisk.subarray(0, 8).toString('ascii')).toBe('ISCFILE1');
+      expect(onDisk.includes(PNG_BYTES)).toBe(false);
+      const actions = (await db.query(`SELECT action FROM "FileActivityLog" WHERE "fileId"=$1`, [response.body.id])).rows.map(r => r.action);
+      expect(actions).toEqual(expect.arrayContaining(['FILE_UPLOADED', 'ENCRYPTION_COMPLETED', 'MALWARE_SCAN_PENDING']));
+    });
+
+    it('rejects content that is not an allowed type or contradicts its declared type, and stores nothing', async () => {
+      const u = await createUser({plan: 'pro'});
+      const html = Buffer.from('<html><script>alert(document.cookie)</script></html>').toString('base64');
+      const disguised = await upload(u, {name: 'report.pdf', mimeType: 'application/pdf', contentBase64: html});
+      expect(disguised.status).toBe(415);
+      expect(disguised.body.code).toBe('UNSUPPORTED_FILE_TYPE');
+      const mismatch = await upload(u, {mimeType: 'text/html'});
+      expect(mismatch.status).toBe(415);
+      expect(mismatch.body.code).toBe('MIME_MISMATCH');
+      expect(await count(`SELECT count(*)::int c FROM "SecureFile" WHERE "userId"=$1`, [u.id])).toBe(0);
+    });
+
+    it('concurrent uploads cannot together exceed the storage limit', async () => {
+      const u = await createUser({plan: 'pro'});
+      await db.query(`UPDATE users SET storage_limit_gb = 1 WHERE id = $1`, [u.id]);
+      const claimed = 600 * 1024 * 1024; // each upload claims 600 MB of a 1 GB plan
+      const results = await Promise.all([upload(u, {sizeBytes: claimed}), upload(u, {sizeBytes: claimed}), upload(u, {sizeBytes: claimed})]);
+      for (const r of results) if (r.status === 201) created.push(r.body.storageKey);
+      expect(results.filter(r => r.status === 201)).toHaveLength(1);
+      expect(results.filter(r => r.status === 402)).toHaveLength(2);
+      expect(await count(`SELECT count(*)::int c FROM "SecureFile" WHERE "userId"=$1 AND status='ACTIVE'`, [u.id])).toBe(1);
+    });
+
+    it('serves inert types inline and everything else as a nosniff attachment, and audits each read', async () => {
+      const u = await createUser({plan: 'pro'});
+      const png = await upload(u);
+      created.push(png.body.storageKey);
+      const txt = await upload(u, {name: 'notes.txt', mimeType: 'text/plain', contentBase64: Buffer.from('hello world').toString('base64')});
+      expect(txt.status).toBe(201);
+      created.push(txt.body.storageKey);
+
+      const inline = await request(app).get(`/secure-files/${png.body.id}/content`).set(auth(u));
+      expect(inline.status).toBe(200);
+      expect(inline.headers['content-type']).toContain('image/png');
+      expect(inline.headers['content-disposition']).toMatch(/^inline/);
+      expect(inline.headers['x-content-type-options']).toBe('nosniff');
+      expect(inline.headers['content-security-policy']).toContain('sandbox');
+
+      const download = await request(app).get(`/secure-files/${txt.body.id}/content`).set(auth(u));
+      expect(download.headers['content-type']).toContain('application/octet-stream');
+      expect(download.headers['content-disposition']).toMatch(/^attachment/);
+
+      const served = await count(`SELECT count(*)::int c FROM "FileActivityLog" WHERE "userId"=$1 AND action='FILE_CONTENT_SERVED'`, [u.id]);
+      expect(served).toBe(2);
+    });
+
+    it('delete is audited and requires step-up', async () => {
+      const u = await createUser({plan: 'pro'});
+      const file = await upload(u);
+      created.push(file.body.storageKey);
+      await db.query(`UPDATE auth_sessions SET last_step_up_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, [u.sid]);
+      const refused = await as(u, 'delete', `/api/v1/secure-files/${file.body.id}`);
+      expect(refused.status).toBe(403);
+      await db.query(`UPDATE auth_sessions SET last_step_up_at = NOW() WHERE id = $1`, [u.sid]);
+      expect((await as(u, 'delete', `/api/v1/secure-files/${file.body.id}`)).status).toBe(200);
+      expect(await count(`SELECT count(*)::int c FROM "FileActivityLog" WHERE "fileId"=$1 AND action='FILE_DELETED'`, [file.body.id])).toBe(1);
+    });
+  });
 });

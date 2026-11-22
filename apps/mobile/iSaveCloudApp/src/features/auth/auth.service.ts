@@ -177,9 +177,10 @@ export type PushMfaPollResult =
  * approval on another trusted device. The server issues a session on the
  * first poll that observes APPROVED; later polls just confirm the status.
  */
-export async function checkPushMfaApproval(challengeId: string): Promise<PushMfaPollResult> {
+export async function checkPushMfaApproval(challengeId: string, challengeToken: string): Promise<PushMfaPollResult> {
   const result = await apiRequest<Record<string, unknown>>(`/auth/push-mfa/challenge/${challengeId}/status`, {
     retryAfterRefresh: false,
+    extraHeaders: {'X-Push-Challenge-Token': challengeToken},
   });
 
   if (result.status !== 'APPROVED') {

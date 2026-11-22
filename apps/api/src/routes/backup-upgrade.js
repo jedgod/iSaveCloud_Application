@@ -5,6 +5,8 @@ const {Router} = require('express');
 const {pool} = require('../db');
 const {requireAuth, requireFeature} = require('../middleware/auth');
 const quota = require('../services/backup-quota');
+const {requireRecentAuthentication} = require('../lib/recent-auth');
+const {NOT_ON_HOLD_SQL, assertNotOnLegalHold, legalHoldResponse} = require('../lib/legal-hold');
 const objectStorage = require('../services/backup-object-storage');
 
 const router = Router();
@@ -23,11 +25,14 @@ function isEightByteBase64(value) {
 }
 
 function errorResponse(res, error, fallback = 'Backup operation failed.') {
-  const code = error?.code || 'BACKUP_OPERATION_FAILED';
+  const rawCode = String(error?.code || '');
+  const known = /^(BACKUP_|LEGAL_HOLD)/.test(rawCode);
+  const code = known ? rawCode : 'BACKUP_OPERATION_FAILED';
   const status = code === 'BACKUP_QUOTA_EXCEEDED' ? 402 :
     code === 'BACKUP_SUBSCRIPTION_REQUIRED' ? 402 :
     code === 'BACKUP_STORAGE_NOT_CONFIGURED' ? 503 : 400;
-  return res.status(status).json({code, error: error?.message || fallback});
+  // Only our own BACKUP_* errors carry a client-safe message; anything else (database, storage SDK, filesystem) gets the fallback.
+  return res.status(status).json({code, error: known ? (error?.message || fallback) : fallback});
 }
 
 function requireIdempotency(req, res, next) {
@@ -257,7 +262,10 @@ router.get('/backups/policies', async (req, res) => {
   } catch (error) { errorResponse(res, error, 'Unable to load scheduled backup policies.'); }
 });
 
-router.patch('/backups/:backupId/legal-hold', requireFeature('backup:team'), async (req, res) => {
+// Applying a hold only reduces what can be destroyed; RELEASING one needs recent step-up (MFA-level on MFA accounts).
+const releaseNeedsStepUp = (req, res, next) => (req.body?.enabled === true ? next() : requireRecentAuthentication(req, res, next));
+
+router.patch('/backups/:backupId/legal-hold', requireFeature('backup:team'), releaseNeedsStepUp, async (req, res) => {
   try {
     const enabled = req.body?.enabled === true;
     const result = await pool.query(`UPDATE device_backups
@@ -265,6 +273,7 @@ router.patch('/backups/:backupId/legal-hold', requireFeature('backup:team'), asy
       WHERE id=$2 AND "userId"=$3 RETURNING id, metadata`,
       [JSON.stringify({legalHold:enabled,legalHoldUpdatedAt:new Date().toISOString()}), req.params.backupId, req.auth.userId]);
     if (!result.rows[0]) return res.status(404).json({error:'Backup snapshot was not found.'});
+    await pool.query(`INSERT INTO device_audit_logs(id,"userId",action,severity,metadata,"createdAt") VALUES($1,$2,$3,'WARNING',$4::jsonb,NOW())`,[crypto.randomUUID(),req.auth.userId,enabled?'BACKUP_LEGAL_HOLD_SET':'BACKUP_LEGAL_HOLD_RELEASED',JSON.stringify({backupId:req.params.backupId})]);
     res.json({id:result.rows[0].id,legalHold:enabled,metadata:result.rows[0].metadata});
   } catch (error) { errorResponse(res, error, 'Unable to update legal hold.'); }
 });
@@ -445,22 +454,32 @@ router.delete('/backups/:backupId', requireFeature('backup:basic'), async (req,r
   const client=await pool.connect();
   try {
     await quota.ensureBackupStorageSchema();
-    const backup=(await client.query('SELECT * FROM device_backups WHERE id=$1 AND "userId"=$2',[req.params.backupId,req.auth.userId])).rows[0];
-    if(!backup)return res.status(404).json({error:'Backup not found'});
+    // Lock the row first so a legal hold cannot be released or applied between the check and the delete.
+    await client.query('BEGIN');
+    const backup=(await client.query('SELECT * FROM device_backups WHERE id=$1 AND "userId"=$2 FOR UPDATE',[req.params.backupId,req.auth.userId])).rows[0];
+    if(!backup){await client.query('ROLLBACK');return res.status(404).json({error:'Backup not found'});}
+    assertNotOnLegalHold(backup); // throws LegalHoldError BEFORE any object storage is touched
     const files=(await client.query('SELECT object_key FROM backup_files WHERE backup_id=$1 AND user_id=$2',[backup.id,req.auth.userId])).rows;
     if(files.length){
       for(const file of files)await objectStorage.deleteObject(file.object_key);
     }else if(backup.fileKey && !String(backup.fileKey).endsWith('/')){
       await objectStorage.deleteObject(backup.fileKey);
     }
-    await client.query('BEGIN');
     await client.query(`UPDATE storage_reservations SET status='RELEASED',released_at=NOW(),updated_at=NOW() WHERE backup_id=$1 AND user_id=$2 AND status='ACTIVE'`,[backup.id,req.auth.userId]);
     await client.query('DELETE FROM backup_files WHERE backup_id=$1 AND user_id=$2',[backup.id,req.auth.userId]);
-    await client.query('DELETE FROM device_backups WHERE id=$1 AND "userId"=$2',[backup.id,req.auth.userId]);
+    const removed=await client.query(`DELETE FROM device_backups WHERE id=$1 AND "userId"=$2 AND ${NOT_ON_HOLD_SQL}`,[backup.id,req.auth.userId]);
+    if(removed.rowCount!==1){const heldError=new Error('Backup is under legal hold');heldError.code='LEGAL_HOLD';throw heldError;}
     await client.query(`INSERT INTO device_audit_logs(id,"userId","deviceId",action,severity,metadata,"createdAt") VALUES($1,$2,$3,'BACKUP_DELETED','WARNING',$4::jsonb,NOW())`,[crypto.randomUUID(),req.auth.userId,backup.deviceId,JSON.stringify({backupId:backup.id,objectDeletionConfirmed:true,sizeBytes:Number(backup.sizeBytes||0)})]);
     await client.query('COMMIT');
     res.json({id:backup.id,deleted:true,objectDeletionConfirmed:true});
-  }catch(error){await client.query('ROLLBACK');errorResponse(res,error,'Backup was not deleted because object deletion could not be confirmed.');}finally{client.release();}
+  }catch(error){
+    await client.query('ROLLBACK').catch(()=>undefined);
+    if(error?.code==='LEGAL_HOLD'){
+      await pool.query(`INSERT INTO device_audit_logs(id,"userId",action,severity,metadata,"createdAt") VALUES($1,$2,'BACKUP_DELETE_REFUSED_LEGAL_HOLD','WARNING',$3::jsonb,NOW())`,[crypto.randomUUID(),req.auth.userId,JSON.stringify({backupId:req.params.backupId})]).catch(()=>undefined);
+      return legalHoldResponse(res);
+    }
+    errorResponse(res,error,'Backup was not deleted because object deletion could not be confirmed.');
+  }finally{client.release();}
 });
 
 router.post('/recovery/cases/:caseId/emergency-backup', requireFeature('backup:basic'), requireIdempotency, requireStepUp, async (req,res) => {

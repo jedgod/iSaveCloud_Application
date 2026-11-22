@@ -184,6 +184,7 @@ function buildApp() {
         'Content-Type',
         'Authorization',
         'Idempotency-Key',
+        'X-Push-Challenge-Token',
       ],
     }),
   );

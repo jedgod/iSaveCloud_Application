@@ -20,6 +20,7 @@ const {
 
 const {requireRecentAuthentication} = require('../lib/recent-auth');
 const {newPasscode, newShareCode} = require('../lib/share-credentials');
+const {INLINE_SAFE, declaredMimeAgrees, detectFileType, sniffBase64} = require('../lib/file-type-check');
 const router = express.Router();
 const prisma = new PrismaClient();
 const execFileAsync = promisify(execFile);
@@ -352,73 +353,95 @@ router.post('/secure-files/upload', async (req, res) => {
     }
     const sizeBytes = Math.max(Number(body.sizeBytes || 0), decodedBytes);
 
-    const storageLimitGb = await loadStorageLimitGb(userId);
-    const usedAggregate = await prisma.secureFile.aggregate({
-      where: {
-        userId,
-        status: 'ACTIVE',
-      },
-      _sum: {sizeBytes: true},
-    });
-    const usedBytes = Number(usedAggregate?._sum?.sizeBytes || 0);
-    const projectedGb =
-      (usedBytes + Math.max(sizeBytes, 0)) / (1024 * 1024 * 1024);
-
-    if (projectedGb > storageLimitGb) {
-      return res.status(402).json({
-        error: 'Storage limit exceeded',
-        upgradeRequired: true,
-        requiredPlan: 'basic',
-        currentUsageGb: Number((usedBytes / (1024 * 1024 * 1024)).toFixed(4)),
-        limitGb: storageLimitGb,
-      });
+    // The stored type comes from the file's bytes, never from the client-declared MIME type or the extension.
+    const detected = detectFileType(sniffBase64(normalizedBase64), fileName);
+    if (!detected) {
+      return res.status(415).json({error: 'This file type is not allowed.', code: 'UNSUPPORTED_FILE_TYPE'});
+    }
+    if (!declaredMimeAgrees(body.mimeType, detected.mime)) {
+      return res.status(415).json({error: 'The file content does not match its declared type.', code: 'MIME_MISMATCH'});
     }
 
-    await writeSecureFile(storageKey, contentBase64);
+    const storageLimitGb = await loadStorageLimitGb(userId);
+    const limitBytes = storageLimitGb * 1024 * 1024 * 1024;
+    let storedPath = null;
+    let file;
+    try {
+      // The quota check and the insert run in one transaction under a per-user advisory lock, so concurrent uploads cannot
+      // each pass the check and together exceed the limit.
+      file = await prisma.$transaction(async tx => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
+        const usedAggregate = await tx.secureFile.aggregate({where: {userId, status: 'ACTIVE'}, _sum: {sizeBytes: true}});
+        const usedBytes = Number(usedAggregate?._sum?.sizeBytes || 0);
+        if (usedBytes + Math.max(sizeBytes, 0) > limitBytes) {
+          const quotaError = new Error('Storage limit exceeded');
+          quotaError.code = 'QUOTA_EXCEEDED';
+          quotaError.usedBytes = usedBytes;
+          throw quotaError;
+        }
 
-    const file = await prisma.secureFile.create({
-      data: {
-        userId,
-        name: fileName,
-        folder: String(body.folder || 'Evidence'),
-        mimeType: String(body.mimeType || 'application/octet-stream'),
-        sizeBytes,
-        ownerName: String(body.ownerName || userId),
-        sensitivity: String(body.sensitivity || 'PRIVATE'),
-        encrypted: true,
-        scanned: false,
-        versioned: true,
-        checksum,
-        storageKey,
-        activities: {
-          create: [
-            {
-              userId,
-              actorName: String(body.ownerName || 'Jerry Coffie'),
-              action: 'FILE_UPLOADED',
-              result: 'SUCCESS',
-              ipAddress: String(body.ipAddress || '127.0.0.1'),
-              device: String(body.device || 'Web Dashboard'),
+        storedPath = await writeSecureFile(storageKey, contentBase64);
+
+        return tx.secureFile.create({
+          data: {
+            userId,
+            name: fileName,
+            folder: String(body.folder || 'Evidence'),
+            mimeType: detected.mime,
+            sizeBytes,
+            ownerName: String(body.ownerName || userId),
+            sensitivity: String(body.sensitivity || 'PRIVATE'),
+            encrypted: true,
+            scanned: false,
+            versioned: true,
+            checksum,
+            storageKey,
+            activities: {
+              create: [
+                {
+                  userId,
+                  actorName: String(body.ownerName || 'Jerry Coffie'),
+                  action: 'FILE_UPLOADED',
+                  result: 'SUCCESS',
+                  ipAddress: String(req.ip || ''),
+                  device: String(body.device || 'Web Dashboard'),
+                  metadata: {detectedMime: detected.mime, declaredMime: String(body.mimeType || ''), sizeBytes},
+                },
+                {
+                  userId,
+                  actorName: 'System',
+                  action: 'ENCRYPTION_COMPLETED',
+                  result: 'SUCCESS',
+                  metadata: {algorithm: 'AES-256-GCM'},
+                },
+                {
+                  userId,
+                  actorName: 'System',
+                  action: 'MALWARE_SCAN_PENDING',
+                  result: 'PENDING',
+                  metadata: {reason: 'No malware scanning provider is configured.'},
+                },
+              ],
             },
-            {
-              userId,
-              actorName: 'System',
-              action: 'ENCRYPTION_COMPLETED',
-              result: 'SUCCESS',
-              metadata: {algorithm: 'AES-256-GCM'},
-            },
-            {
-              userId,
-              actorName: 'System',
-              action: 'MALWARE_SCAN_PENDING',
-              result: 'PENDING',
-              metadata: {reason: 'No malware scanning provider is configured.'},
-            },
-          ],
-        },
-      },
-      include: {activities: true},
-    });
+          },
+          include: {activities: true},
+        });
+      });
+    } catch (txError) {
+      // an aborted or failed upload must not leave encrypted bytes behind
+      if (storedPath) await fs.unlink(storedPath).catch(() => undefined);
+      if (txError?.code === 'QUOTA_EXCEEDED') {
+        return res.status(402).json({
+          error: 'Storage limit exceeded',
+          code: 'QUOTA_EXCEEDED',
+          upgradeRequired: true,
+          requiredPlan: 'basic',
+          currentUsageGb: Number((txError.usedBytes / (1024 * 1024 * 1024)).toFixed(4)),
+          limitGb: storageLimitGb,
+        });
+      }
+      throw txError;
+    }
 
     res.status(201).json(file);
   } catch (error) {
@@ -625,12 +648,27 @@ async function serveSecureFileContent(req, res) {
     const buffer = await readSecureFile(file.storageKey);
     const contentType = normalizeMime(file.name, file.mimeType);
 
-    res.setHeader('Content-Type', contentType);
-    res.setHeader(
-      'Content-Disposition',
-      `inline; filename="${file.name.replace(/"/g, '')}"`,
-    );
+    // Stored content is untrusted: only a short list of inert types may render inline, everything else downloads, and the
+    // response can never be sniffed into something executable or framed with scripts.
+    const inlineSafe = INLINE_SAFE.has(String(contentType).toLowerCase());
+    const safeName = file.name.replace(/[^\w.\- ]/g, '_');
+    res.setHeader('Content-Type', inlineSafe ? contentType : 'application/octet-stream');
+    res.setHeader('Content-Disposition', `${inlineSafe ? 'inline' : 'attachment'}; filename="${safeName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cache-Control', 'no-store');
+    await prisma.fileActivityLog.create({
+      data: {
+        userId: resolveUserId(req),
+        fileId: file.id,
+        actorName: resolveActor(req, {}).actorName,
+        action: 'FILE_CONTENT_SERVED',
+        result: 'SUCCESS',
+        device: 'API',
+        ipAddress: String(req.ip || ''),
+        metadata: {disposition: inlineSafe ? 'inline' : 'attachment'},
+      },
+    });
     return res.send(buffer);
   } catch (error) {
     const {id} = req.params;
@@ -864,24 +902,27 @@ router.delete('/secure-files/:id', requireRecentAuthentication,  async (req, res
 
     const actor = resolveActor(req, req.body || {});
 
-    await prisma.fileActivityLog.create({
-      data: {
-        userId: resolveUserId(req, req.body || {}),
-        fileId: id,
-        actorName: actor.actorName,
-        action: 'FILE_DELETED',
-        result: 'SUCCESS',
-        device: 'Web Dashboard',
-        metadata: {
-          actorEmail: actor.actorEmail,
+    // the audit entry and the deletion succeed or fail together
+    const [, updated] = await prisma.$transaction([
+      prisma.fileActivityLog.create({
+        data: {
+          userId: resolveUserId(req, req.body || {}),
+          fileId: id,
+          actorName: actor.actorName,
+          action: 'FILE_DELETED',
+          result: 'SUCCESS',
+          device: 'Web Dashboard',
+          ipAddress: String(req.ip || ''),
+          metadata: {
+            actorEmail: actor.actorEmail,
+          },
         },
-      },
-    });
-
-    const updated = await prisma.secureFile.update({
-      where: {id},
-      data: {status: 'DELETED'},
-    });
+      }),
+      prisma.secureFile.update({
+        where: {id},
+        data: {status: 'DELETED'},
+      }),
+    ]);
 
     return res.json(updated);
   } catch (error) {
