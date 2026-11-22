@@ -14,7 +14,9 @@ describe('secret scanner', () => {
     expect(scanText('apps/api/.env.example', 'JWT_SECRET=your_secret_here\nREVENUECAT_SECRET_KEY=your_secret_key\nPORT=4111\nFILE_ENCRYPTION_KEY=\n')).toEqual([]);
   });
   test('flags private key blocks; ordinary code is clean', () => {
-    expect(scanText('x.js', '-----BEGIN PRIVATE KEY-----').map(f => f.rule)).toContain('private-key-block');
+    // assembled at runtime so this file does not itself contain a key marker (the scanner would flag it)
+    const marker = `${'-'.repeat(5)}BEGIN ${'PRIVATE'} KEY${'-'.repeat(5)}`;
+    expect(scanText('x.js', marker).map(f => f.rule)).toContain('private-key-block');
     expect(scanText('x.js', "const key = process.env.REVENUECAT_SECRET_KEY;\n")).toEqual([]);
   });
 });
