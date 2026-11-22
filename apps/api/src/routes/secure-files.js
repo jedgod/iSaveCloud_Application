@@ -1,6 +1,6 @@
 const express = require('express');
 const {PrismaClient} = require('@prisma/client');
-const {createHash, randomBytes} = require('crypto');
+const {createHash, randomBytes, randomUUID} = require('crypto');
 const fs = require('fs/promises');
 const fsConstants = require('fs').constants;
 const {execFile} = require('child_process');
@@ -20,6 +20,7 @@ const {
 
 const {requireRecentAuthentication} = require('../lib/recent-auth');
 const {newPasscode, newShareCode} = require('../lib/share-credentials');
+const {scanForUpload} = require('../lib/malware-scan');
 const {INLINE_SAFE, declaredMimeAgrees, detectFileType, sniffBase64} = require('../lib/file-type-check');
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -334,6 +335,14 @@ router.get('/secure-files/summary', async (req, res) => {
   }
 });
 
+async function recordUploadRefusal(userId, scan, req, details) {
+  try {
+    await prisma.$executeRaw`INSERT INTO device_audit_logs (id, "userId", "deviceId", action, severity, metadata) VALUES (${randomUUID()}, ${String(userId)}, NULL, ${scan.code === 'MALWARE_DETECTED' ? 'UPLOAD_BLOCKED_MALWARE' : 'UPLOAD_REFUSED_SCAN_UNAVAILABLE'}, ${scan.code === 'MALWARE_DETECTED' ? 'CRITICAL' : 'WARNING'}, ${JSON.stringify({signature: scan.signature, reason: scan.reason, mime: details.detectedMime, sizeBytes: details.sizeBytes, ip: String(req.ip || '')})}::jsonb)`;
+  } catch {
+    // Audit is best-effort here; the refusal itself must not depend on it.
+  }
+}
+
 router.post('/secure-files/upload', async (req, res) => {
   try {
     const body = req.body || {};
@@ -360,6 +369,13 @@ router.post('/secure-files/upload', async (req, res) => {
     }
     if (!declaredMimeAgrees(body.mimeType, detected.mime)) {
       return res.status(415).json({error: 'The file content does not match its declared type.', code: 'MIME_MISMATCH'});
+    }
+
+    // Malware scan before anything is stored. Infected -> 422 and nothing is stored; scanner unavailable -> 503 (fail closed).
+    const scan = await scanForUpload(Buffer.from(normalizedBase64, 'base64'));
+    if (scan.action === 'block') {
+      await recordUploadRefusal(userId, scan, req, {fileName, detectedMime: detected.mime, sizeBytes});
+      return res.status(scan.status).json({error: scan.error, code: scan.code});
     }
 
     const storageLimitGb = await loadStorageLimitGb(userId);
@@ -392,7 +408,7 @@ router.post('/secure-files/upload', async (req, res) => {
             ownerName: String(body.ownerName || userId),
             sensitivity: String(body.sensitivity || 'PRIVATE'),
             encrypted: true,
-            scanned: false,
+            scanned: scan.scanned,
             versioned: true,
             checksum,
             storageKey,
@@ -417,9 +433,9 @@ router.post('/secure-files/upload', async (req, res) => {
                 {
                   userId,
                   actorName: 'System',
-                  action: 'MALWARE_SCAN_PENDING',
-                  result: 'PENDING',
-                  metadata: {reason: 'No malware scanning provider is configured.'},
+                  action: scan.scanned ? 'MALWARE_SCAN_COMPLETED' : 'MALWARE_SCAN_PENDING',
+                  result: scan.scanned ? 'CLEAN' : 'PENDING',
+                  metadata: scan.scanned ? {engine: 'clamav'} : {reason: 'No malware scanning provider is configured.'},
                 },
               ],
             },

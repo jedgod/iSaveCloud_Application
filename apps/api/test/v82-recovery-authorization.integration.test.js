@@ -683,6 +683,64 @@ describeDb('v8.2 recovery and authorization (real PostgreSQL)', () => {
       }
     });
 
+    describe('malware scanning (fake clamd)', () => {
+      const {startFakeClamd, EICAR} = require('./helpers/fake-clamd');
+      let clamd;
+      const files = async userId => (await db.query(`SELECT id, scanned FROM "SecureFile" WHERE "userId"=$1`, [userId])).rows;
+      const storedObjects = () => { try { return fs.readdirSync(path.resolve(process.cwd(), 'storage/secure-files')).length; } catch { return 0; } };
+      beforeAll(async () => {
+        clamd = await startFakeClamd('normal');
+        process.env.MALWARE_SCAN_MODE = 'clamd';
+        process.env.CLAMAV_HOST = '127.0.0.1';
+        process.env.CLAMAV_PORT = String(clamd.port);
+      });
+      afterAll(async () => {
+        delete process.env.MALWARE_SCAN_MODE;
+        delete process.env.CLAMAV_PORT;
+        await clamd.close();
+      });
+
+      it('a clean upload is stored with scanned=true and a completed-scan activity', async () => {
+        const u = await createUser({plan: 'pro'});
+        const response = await upload(u);
+        expect(response.status).toBe(201);
+        created.push(response.body.storageKey);
+        expect((await files(u.id))[0].scanned).toBe(true);
+        const activity = await db.query(`SELECT action, result FROM "FileActivityLog" WHERE "userId"=$1 AND action LIKE 'MALWARE_SCAN%'`, [u.id]);
+        expect(activity.rows).toEqual([{action: 'MALWARE_SCAN_COMPLETED', result: 'CLEAN'}]);
+      });
+
+      it('an infected upload (EICAR inside an allowed type) is refused 422, nothing is stored, and it is audited', async () => {
+        const u = await createUser({plan: 'pro'});
+        const before = storedObjects();
+        const response = await upload(u, {contentBase64: Buffer.concat([PNG_BYTES, Buffer.from(EICAR)]).toString('base64')});
+        expect(response.status).toBe(422);
+        expect(response.body.code).toBe('MALWARE_DETECTED');
+        expect(JSON.stringify(response.body)).not.toMatch(/Eicar|signature/i);
+        expect(await files(u.id)).toHaveLength(0);
+        expect(storedObjects()).toBe(before);
+        expect(await auditActions(u.id)).toContain('UPLOAD_BLOCKED_MALWARE');
+      });
+
+      it('fails closed when the scanner is down: 503, nothing stored', async () => {
+        const u = await createUser({plan: 'pro'});
+        const saved = process.env.CLAMAV_PORT;
+        const dead = await startFakeClamd('normal');
+        const port = dead.port;
+        await dead.close();
+        process.env.CLAMAV_PORT = String(port);
+        try {
+          const response = await upload(u);
+          expect(response.status).toBe(503);
+          expect(response.body.code).toBe('SCAN_UNAVAILABLE');
+          expect(await files(u.id)).toHaveLength(0);
+          expect(await auditActions(u.id)).toContain('UPLOAD_REFUSED_SCAN_UNAVAILABLE');
+        } finally {
+          process.env.CLAMAV_PORT = saved;
+        }
+      });
+    });
+
     it('stores ciphertext, records the detected type, and audits the upload', async () => {
       const u = await createUser({plan: 'pro'});
       const response = await upload(u);
