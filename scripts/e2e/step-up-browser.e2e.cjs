@@ -181,7 +181,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('evil origin cannot read the victim cookies', !/isavecloud_/.test(evilCookies));
     await evil.close();
 
-    // ---------------------------------------------------------------- scenario 2: MFA account (cookie set directly; the web login page has no MFA step)
+    // ---------------------------------------------------------------- scenario 2: MFA account (cookie set directly; sign-in through the UI is scenario 3)
     const mfaUser = await makeUser({mfa: true});
     const sid = crypto.randomUUID();
     await db.query(
@@ -246,6 +246,55 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await page2.evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].find(b => /cancel/i.test(b.textContent)).click());
     await pending2;
     check('MFA account untouched', await alive(mfaUser.id));
+
+    // ---------------------------------------------------------------- scenario 3: MFA account signs in through the web login page
+    const mfaLogin = await makeUser({mfa: true});
+    // a fresh browser context: nothing from the earlier scenarios (cookies) may leak into this one
+    const ctx3 = await (browser.createBrowserContext || browser.createIncognitoBrowserContext).call(browser);
+    const page3 = await ctx3.newPage();
+    const loginCalls = [];
+    page3.on('request', r => { const u = new URL(r.url()); if (u.origin === WEB && u.pathname.startsWith('/api/auth/')) loginCalls.push(`${r.method()} ${u.pathname}`); });
+    await page3.goto(`${WEB}/login`, {waitUntil: 'networkidle2'});
+    await page3.waitForSelector('input[type="email"]', {timeout: 30000});
+    await page3.type('input[type="email"]', mfaLogin.email);
+    await page3.type('input[type="password"]', PASSWORD);
+    await page3.click('button[type="submit"]');
+    await page3.waitForSelector('input[name="mfa-code"]', {timeout: 30000}).catch(() => null);
+    check('MFA login: after the password the page asks for a code instead of signing in', (await page3.$('input[name="mfa-code"]')) !== null);
+    check('MFA login: the password field is gone from the page', (await page3.$('input[type="password"]')) === null);
+    const before = (await (await page3.createCDPSession()).send('Network.getAllCookies')).cookies.filter(c => /^isavecloud_(accessToken|refreshToken|sessionId)$/.test(c.name));
+    check('MFA login: no session cookie exists before the code is verified', before.length === 0, before.map(c => c.name).join(','));
+    check('MFA login: still on /login', new URL(page3.url()).pathname.startsWith('/login'));
+
+    await page3.type('input[name="mfa-code"]', '000000');
+    await page3.click('form[aria-label="Two-step verification"] button[type="submit"]');
+    await page3.waitForFunction(() => /invalid|incorrect|expired|code/i.test(document.querySelector('[role="status"]')?.textContent || ''), {timeout: 20000}).catch(() => null);
+    const wrongStatus = await page3.evaluate(() => document.querySelector('[role="status"]')?.textContent || '');
+    check('MFA login: a wrong code is refused with a message and no session', /invalid|incorrect|expired/i.test(wrongStatus) && new URL(page3.url()).pathname.startsWith('/login'), wrongStatus);
+
+    await page3.type('input[name="mfa-code"]', await totpAt(mfaLogin.secret));
+    await Promise.all([page3.waitForFunction(() => !location.pathname.startsWith('/login'), {timeout: 30000}).catch(() => null), page3.click('form[aria-label="Two-step verification"] button[type="submit"]')]);
+    await sleep(1500);
+    check('MFA login: the correct code signs in (left /login)', !new URL(page3.url()).pathname.startsWith('/login'), page3.url());
+    const after = (await (await page3.createCDPSession()).send('Network.getAllCookies')).cookies.filter(c => /^isavecloud_(accessToken|refreshToken|sessionId)$/.test(c.name));
+    check('MFA login: session cookies are HttpOnly + SameSite=Lax', after.length >= 2 && after.every(c => c.httpOnly && c.sameSite === 'Lax'), after.map(c => `${c.name}:${c.httpOnly}/${c.sameSite}`).join(' '));
+    check('MFA login: page JavaScript cannot read the session cookies', !/isavecloud_/.test(await page3.evaluate(() => document.cookie)));
+    check('MFA login: no token or challenge in local/session storage', await page3.evaluate(() => !/eyJ|refresh|challenge/i.test(JSON.stringify({...localStorage}) + JSON.stringify({...sessionStorage}))));
+    check('MFA login: a session row with MFA verified was created', (await db.query(`SELECT count(*)::int c FROM auth_sessions WHERE "userId"=$1 AND mfa_verified_at IS NOT NULL`, [mfaLogin.id])).rows[0].c >= 1);
+
+    // a used code cannot sign in a second browser (replay)
+    const ctx4 = await (browser.createBrowserContext || browser.createIncognitoBrowserContext).call(browser);
+    const page4 = await ctx4.newPage();
+    await page4.goto(`${WEB}/login`, {waitUntil: 'networkidle2'});
+    await page4.waitForSelector('input[type="email"]', {timeout: 30000});
+    await page4.type('input[type="email"]', mfaLogin.email);
+    await page4.type('input[type="password"]', PASSWORD);
+    await page4.click('button[type="submit"]');
+    await page4.waitForSelector('input[name="mfa-code"]', {timeout: 30000});
+    await page4.type('input[name="mfa-code"]', await totpAt(mfaLogin.secret)); // same 30 s window as the code just used
+    await page4.click('form[aria-label="Two-step verification"] button[type="submit"]');
+    await sleep(3000);
+    check('MFA login: replaying an already-used code does not sign in', new URL(page4.url()).pathname.startsWith('/login'), page4.url());
   } catch (error) {
     console.log('FAIL  harness error:', error && error.stack ? error.stack.split('\n').slice(0, 4).join(' | ') : String(error));
     results.push(false);
