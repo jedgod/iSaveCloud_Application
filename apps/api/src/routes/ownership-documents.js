@@ -18,6 +18,7 @@ const {
 } = require('../services/ownership-documents');
 
 const {requireRecentAuthentication} = require('../lib/recent-auth');
+const {allowUpload} = require('../lib/upload-scan-guard');
 const router = Router();
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -30,6 +31,7 @@ router.use(requireAuth);
 router.post('/ownership-documents/extract', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({error: 'Document file is required.'});
+    if (!(await allowUpload({buffer: req.file.buffer, userId: req.auth.userId, req, res, pool, route: 'ownership-documents/extract', mime: req.file.mimetype}))) return;
     const inspected = await inspectOwnershipFile(req.file.buffer, req.file.mimetype);
     const extracted = await extractOwnershipMetadata(req.file.buffer, inspected.mimeType);
     res.json({
@@ -46,6 +48,7 @@ router.post('/devices/:deviceId/ownership-documents', upload.single('file'), asy
   const client = await pool.connect();
   try {
     if (!req.file) return res.status(400).json({error: 'Document file is required.'});
+    if (!(await allowUpload({buffer: req.file.buffer, userId: req.auth.userId, req, res, pool, route: 'ownership-documents', mime: req.file.mimetype}))) return;
     const document = parseDocument(req.body);
     const userId = String(req.auth.userId);
     await ensureOwnershipDocumentSchema(client);

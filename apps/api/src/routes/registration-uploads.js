@@ -5,6 +5,7 @@ const path = require('path');
 const {pool} = require('../db');
 const {resolveUserId} = require('../lib/request-user');
 const {requireAuth} = require('../middleware/auth');
+const {allowUpload} = require('../lib/upload-scan-guard');
 const {ensureOnce} = require('../lib/schema-once');
 
 const router = Router();
@@ -132,6 +133,7 @@ router.post('/registration-uploads', async (req, res) => {
     if (!MIME_EXTENSIONS[parsed.mimeType] || !signatureCheck || !signatureCheck(parsed.bytes)) {
       return res.status(415).json({error: 'Unsupported or mismatched file type.'});
     }
+    if (!(await allowUpload({buffer: parsed.bytes, userId, req, res, pool, route: 'registration-uploads', mime: parsed.mimeType}))) return;
     const existing = await pool.query('SELECT COUNT(*)::int AS count FROM registration_uploads WHERE "userId" = $1', [String(userId)]);
     if (Number(existing.rows[0]?.count || 0) >= MAX_UPLOADS_PER_USER) {
       return res.status(429).json({error: 'Upload limit reached for this account.'});

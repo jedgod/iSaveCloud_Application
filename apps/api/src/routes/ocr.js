@@ -1,5 +1,7 @@
 const express = require('express');
 const {requireAuth} = require('../middleware/auth');
+const {pool} = require('../db');
+const {allowUpload} = require('../lib/upload-scan-guard');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -144,6 +146,7 @@ router.post('/ocr/extract-id', async (req, res) => {
       return res.status(413).json({error: 'Image is too large for OCR extraction.'});
     }
 
+    if (!(await allowUpload({buffer: Buffer.from(parsed.base64, 'base64'), userId: req.auth && req.auth.userId, req, res, pool, route: 'ocr/extract-id', mime: parsed.mimeType}))) return;
     const extracted = await extractWithOpenAiVision({
       dataUrl: `data:${parsed.mimeType};base64,${parsed.base64}`,
       documentType,
