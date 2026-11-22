@@ -8,6 +8,7 @@ const dotenv = require('dotenv');
 dotenv.config({path: path.resolve(__dirname, '../.env.test'), override: true});
 
 process.env.NODE_ENV = 'test';
+process.env.LOG_FORMAT = 'off'; // keep the structured request log out of test output (it has its own unit test)
 
 // src/index.js unconditionally reloads apps/api/.env with override:true
 // whenever NODE_ENV !== 'production' (a deliberate dev convenience so the

@@ -477,42 +477,81 @@ STANDING CONSTRAINTS THAT STILL APPLY
   port check is still running on this machine and needs stopping by you.
 
 =================================================================================
-15B. REMEDIATION STATUS (2026-11-22, local commit, not pushed)
+15B. REMEDIATION STATUS (updated 2026-11-22, local commits, NOT pushed after 10d85f4)
 =================================================================================
-FIXED in this pass
-  B2   apps/api/src/index.ts (stale open-CORS entry point) removed; nothing
-       imported it.
-  S12  stored upload blobs untracked (apps/api/storage); .gitignore already
-       listed the folder.
-  W5/G2 tracked dev logs and tmp_* scratch images removed from the index;
-       .gitignore extended (/tmp_*, /tmp-*, /tmp/, /tmp_feature_check/).
-  G3   .github/pull_request_template.md added (risk, evidence, safety, rollback).
-  P1   docs/operations-runbooks.md added: incident response, secret/key rotation,
-       backup/restore rehearsal, migration procedure, MFA lockout support
-       (DRAFT: needs owner review, never exercised).
-  B1/O4/S10 report text corrected where my first assessment was wrong.
+FIXED (code, tests, evidence)
+  B2   apps/api/src/index.ts (stale open-CORS entry point) removed.
+  S12  stored upload blobs untracked; dev logs and tmp_* files untracked; .gitignore extended.
+  G3   PR template added.  P1: docs/operations-runbooks.md (draft).
+  S2/W1 Next web MFA sign-in: code step on the login page (authenticator or recovery
+       code), new BFF route /api/auth/mfa/verify sets the HttpOnly cookies, password
+       dropped from page state. Real-browser test 37/37 (11 new MFA sign-in checks:
+       no cookie before the code, wrong code refused, correct code signs in, cookies
+       HttpOnly/Lax, nothing in storage, MFA-verified session row, replayed code
+       refused). 6 unit tests. LIMIT: push-approval (PUSH_APPROVAL) is not offered on
+       the web page; only authenticator and recovery codes.
+  S5   Malware scanning now on registration uploads, ownership documents (extract
+       and store) and OCR (before any external provider). Shared guard
+       upload-scan-guard.js: infected 422, scanner failure 503 fail closed, audited.
+       6 new route tests with a fake clamd. All upload routes with user files are
+       now covered; previously stored files remain scanned=false.
+  S4   js-yaml: scoped override ^3.15.2 for @istanbuljs/load-nyc-config; lockfile
+       diff is 26 lines; npm audit --omit=dev --audit-level=high now exits 0 (9
+       moderate remain); npm ci --dry-run accepts the lockfile. A full clean npm ci
+       was NOT repeated for this change (the earlier one took ~2 h).
+  S1/R1 (partly) The rotated RevenueCat key had been pasted into .env.example; it
+       was moved (value never displayed) to the git-ignored apps/api/.env.revenuecat
+       .local and .env.example restored; secret scan clean. Rotation/revocation at
+       RevenueCat itself, the webhook URL fix and the self-test remain owner actions.
+  S3 (prep) scripts/rollback/audit-immutability-rehearsal.cjs: guarded (refuses
+       unless REHEARSAL_CONFIRM=restored-copy and the db name contains copy,
+       rehearsal, scratch or test); verified 10/10 on a scratch database (apply
+       164 ms, tamper refused, FK SET NULL works, rollback 4 ms, re-apply). The
+       migration is NOT applied anywhere.
+  M1 (partly) Real device (Samsung SM-A037U, Android 13) read-only adb checks:
+       installed build is DEBUGGABLE, allowBackup=true, requests SYSTEM_ALERT_WINDOW.
+       Fixed in source: allowBackup=false, overlay permission removed from the main
+       manifest (needs a rebuild; not rebuilt or reinstalled). docs/device-test-plan.md
+       holds the results and the functional checklist.
+  C1 (prep) docs/counsel-review-brief.md (engineering facts for counsel).
+  Monitoring/staging/pipeline: structured JSON request logging implemented and
+       tested (5 tests); staging compose, deploy pipeline and alert rules written as
+       EXAMPLES, validated as YAML, activated nowhere (docs/monitoring-staging-
+       deployment.md).
+  G1 (partly) docs/repo-cleanup-manifest.md: inventory with evidence; archive branch
+       archive/legacy-packs-2026-11-22 created; the one pack whose every file exists
+       elsewhere (iSaveCloud_next_pack_v2-n3) removed. FINDING: isavecloud-downloadable-
+       packs-professional is a live runtime dependency (billing.js serves PDFs from it);
+       the other 27 packs have no runtime references but are NOT byte-duplicates of
+       the live tree, so they were not deleted.
+  B1/O4/S10 report text corrected earlier where the first assessment was wrong.
 
-NOT FIXED, and why
-  S1/R1/R2  RevenueCat rotation and webhook URL: owner action at RevenueCat.
-  D1        production fingerprint: only the owner can extract it.
-  O1/S4     GitHub Actions run and js-yaml: the push happened; the run result is
-            not yet read. A lockfile change for js-yaml needs a multi-hour
-            reinstall and re-verification; do it as its own change.
-  C1-C5     legal and compliance: counsel, not code.
-  M1/A1/Q1  real-device tests: no device or emulator available to me.
-  S2/W1     Next web MFA sign-in: product decision plus UI work; not started.
-  S3        audit-immutability: needs rehearsal on a production copy and
-            approval; deliberately not applied.
-  S5        malware scanning for the other three upload routes: separate change.
-  D2/B3/B4  migration consolidation and JS/TS duplicates: large refactors that
-            need an owner decision on which code is authoritative.
-  G1/O6     the ~25 stale duplicate pack directories and the second lockfile
-            (pnpm-lock.yaml): deleting them is a large, hard-to-review change
-            and I could not prove nothing depends on them. Say the word and I
-            will remove them in a dedicated commit.
-  S10       users-sign-in-acct.txt left in place (your credentials file).
-  O5/O2     monitoring, staging and deploy pipeline: need infrastructure
-            decisions.
+STILL OPEN (needs you, a person, or a decision)
+  S1/R1/R2  RevenueCat: rotate/revoke at RevenueCat, fix webhook URL, run self-test,
+            delete apps/api/.env.revenuecat.local when finished.
+  D1        production fingerprint (UNVERIFIED).
+  C1-C5     counsel review itself; policies and notices.
+  M1/A1/Q1  functional real-device tests (biometrics, push-MFA, wipe/freeze, lost
+            mode, release build), iOS, Expo web in a browser. The checklist exists.
+  S3        applying the audit migration: rehearse on a real restored copy, approve,
+            maintenance window.
+  O1        GitHub Actions run of the pushed branch (10d85f4) not yet read; later
+            commits are not pushed.
+  G1        remaining 27 packs, root .txt packs, pnpm-lock.yaml, the NestJS-style TS
+            tree: owner review of the manifest, then a dedicated removal commit.
+  D2/B3/B4  migration consolidation (root migrations/ into db/migrations with a
+            ledger) and lazy-table retirement: needs the real deployment runner.
+  S10       users-sign-in-acct.txt: secure and rotate the passwords it lists first.
+  O2/O5     choose log platform, create staging and production environments.
+  Clean-install validation of the final state (npm ci in a fresh worktree) was not
+  repeated after these changes.
+  TEST STATUS OF THE FINAL STATE: root Jest 5 suites / 38 tests pass. API suite
+  (28 suites, 442 tests): two full runs were NOT clean: run 1 had 1 failure, run 2
+  had 2, each a 30 s test timeout (different tests each time: GET /api/devices in
+  password-recovery, police-report PDF in v82) while the host sat at 100% CPU with
+  ~2 GB free memory. Those two files re-run alone: 63/63 pass. I did not find a
+  code cause, but I cannot claim a clean full-suite run on this host; the
+  GitHub Actions run (fresh runner) is the better judge.
 
 =================================================================================
 16. LIMITS OF THIS ASSESSMENT

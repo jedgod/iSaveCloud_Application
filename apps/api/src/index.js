@@ -13,6 +13,7 @@ dotenv.config({
 });
 const healthRoutes = require('./routes/health');
 const {errorBoundary, notFound, requestId, sanitizeServerErrors} = require('./middleware/error-boundary');
+const {structuredLog} = require('./middleware/structured-log');
 const {requireContentLengthWithin} = require('./security/upload-limits');
 const dbRoutes = require('./routes/db');
 const adminRoutes = require('./routes/admin');
@@ -167,6 +168,7 @@ function buildApp() {
   app.set('trust proxy', process.env.TRUST_PROXY || false);
   app.use(securityHeaders);
   app.use(requestId);
+  app.use(structuredLog());
   app.use(sanitizeServerErrors());
   app.use(
     cors({
