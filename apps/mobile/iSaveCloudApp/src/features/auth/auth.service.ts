@@ -2,6 +2,8 @@ import {z} from 'zod';
 import {buildRegistrationPayload} from '@isavecloud/shared';
 import {tokenVault} from '../../security/tokenVault';
 import {apiRequest} from '../../services/api';
+import {cookieLogoutRequest, csrf, isCookieSessionMode} from '../../security/webSessionMode';
+import {Platform} from 'react-native';
 import type {AuthSession} from './types';
 import type {CreateAccountFormValues} from './validation/auth.schemas';
 
@@ -207,7 +209,11 @@ export async function reauthenticate(token: string, password: string, mfaCode?: 
 export async function logout(): Promise<void> {
   const session = await tokenVault.load();
   try {
-    if (session)
+    if (isCookieSessionMode(Platform.OS, typeof window !== 'undefined')) {
+      // Browser: the refresh token is an HttpOnly cookie. The server revokes the session and clears the cookie; CSRF token required.
+      const request = cookieLogoutRequest();
+      await apiRequest(request.path, {method: 'POST', body: {}, extraHeaders: request.headers, retryAfterRefresh: false});
+    } else if (session)
       await apiRequest('/auth/logout', {
         method: 'POST',
         token: session.accessToken,
@@ -217,6 +223,7 @@ export async function logout(): Promise<void> {
   } catch {
     // Best-effort server revocation; local session is cleared regardless.
   } finally {
+    csrf.clear();
     await tokenVault.clear();
   }
 }

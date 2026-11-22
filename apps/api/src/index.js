@@ -51,6 +51,7 @@ deviceRoutes.stack.unshift(...productionReadinessRoutes.stack);
 const {serveSecureFileContent, serveSecureFilePreview} = secureFilesRoutes;
 const {createRevenueCatWebhookRouter} = require('./routes/revenuecat-webhook');
 const {initializeDatabase} = require('./db');
+const {createCookieSessionMiddleware} = require('./middleware/cookie-session');
 const {enforceActiveTrialForWrites} = require('./lib/trial-access');
 
 function buildAllowedOrigins() {
@@ -185,6 +186,8 @@ function buildApp() {
         'Authorization',
         'Idempotency-Key',
         'X-Push-Challenge-Token',
+        'X-Session-Mode',
+        'X-CSRF-Token',
       ],
     }),
   );
@@ -228,6 +231,9 @@ function buildApp() {
       match: req => req.path.includes('/ocr/extract-id'),
     }),
   );
+
+  // Opt-in HttpOnly-cookie sessions for browser clients (Expo web): refresh token only in the cookie, CSRF-protected logout.
+  app.use(['/api/auth', '/api/v1/auth'], createCookieSessionMiddleware({allowedOrigins}));
 
   app.use('/', healthRoutes);
   app.use('/', dbRoutes);

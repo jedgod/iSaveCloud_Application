@@ -12,6 +12,7 @@ import type {OnboardingStatus} from './features/onboarding/onboarding.types';
 import {onPushMfaApprovalTapped} from './notifications/notificationHandlers';
 import {startOfflineSyncMonitor} from './offline/networkMonitor';
 import {verifyMobileRuntime} from './services/runtime.service';
+import {restoreCookieSession} from './services/api';
 import {BiometricUnavailableError, requireBiometric} from './security/biometric';
 import {sessionGuard} from './security/sessionGuard';
 import {tokenVault} from './security/tokenVault';
@@ -70,6 +71,7 @@ function AppContent(): React.JSX.Element {
 	useEffect(() => {
 		tokenVault
 			.load()
+			.then(stored => stored ?? restoreCookieSession()) // browser reload: recover the session from the HttpOnly cookie
 			.then(setSession)
 			.finally(() => setRestoring(false));
 	}, []);

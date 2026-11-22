@@ -15,8 +15,8 @@ function isWebStorageAvailable() {
 }
 
 // Expo web: tokens (especially the refresh token) are never written to localStorage, sessionStorage or IndexedDB,
-// where any XSS could read them. The session lives in memory only, so a page reload requires signing in again until
-// an HttpOnly-cookie session flow is provided by the backend. Native platforms keep using the OS secure store.
+// where any XSS could read them. The session lives in memory only, so a page reload recovers the session from the
+// API's HttpOnly refresh cookie (see webSessionMode.ts / apps/api/src/middleware/cookie-session.js), never from page storage. Native platforms keep using the OS secure store.
 let webMemorySession: string | null = null;
 
 function purgeLegacyWebStorage() {
