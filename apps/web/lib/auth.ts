@@ -1,4 +1,7 @@
 ﻿import {postJson} from './api';
+import {MfaRequiredError, readMfaChallenge} from './mfa-login';
+
+export {MfaRequiredError} from './mfa-login';
 
 export type AuthUser = {
   id: number | string;
@@ -73,6 +76,24 @@ export async function loginWithPreference(
   const payload = await postJson<LoginResponse>('/api/auth/login', {
     email,
     password,
+    rememberMe,
+  });
+  const challenge = readMfaChallenge(payload);
+  if (challenge) {
+    // The account has a second factor: no session exists yet. The caller shows the code step.
+    throw new MfaRequiredError(challenge);
+  }
+  return normalizeSession(payload);
+}
+
+export async function completeMfaLogin(
+  challengeToken: string,
+  code: string,
+  rememberMe: boolean,
+): Promise<AuthSession> {
+  const payload = await postJson<LoginResponse>('/api/auth/mfa/verify', {
+    challengeToken,
+    code,
     rememberMe,
   });
   return normalizeSession(payload);
