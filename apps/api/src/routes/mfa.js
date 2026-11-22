@@ -5,6 +5,7 @@ const mfaStore = require('../lib/mfa-store');
 const { encryptSecret, decryptSecret, shouldRotateKey } = require('../lib/mfa-crypto');
 const totp = require('../lib/totp');
 const mfaVerify = require('../lib/mfa-verify');
+const totpGuard = require('../lib/totp-guard');
 const { markStepUp, requireRecentAuthentication } = require('../lib/recent-auth');
 const authModule = require('./auth');
 
@@ -157,6 +158,7 @@ router.post('/auth/mfa/verify', async (req, res) => {
         keyVersion: challenge.encryption_key_version || 1,
       });
       verified = await totp.verifyToken(code, secret);
+      if (verified && !(await totpGuard.consumeCode(challenge.user_id, code))) verified = false; // a code is single use
     } else if (isRecoveryCodeFormat) {
       usedRecoveryCode = await mfaStore.useRecoveryCodeAtomically(client, challenge.user_id, code);
       verified = usedRecoveryCode;
@@ -271,15 +273,13 @@ router.post('/auth/mfa/recovery-codes/regenerate', requireAuth, requireRecentAut
       return;
     }
 
-    const secret = decryptSecret({
-      ciphertext: settings.totp_secret_ciphertext,
-      iv: settings.totp_secret_iv,
-      tag: settings.totp_secret_tag,
-      keyVersion: settings.encryption_key_version || 1,
-    });
-
-    const valid = await totp.verifyToken(code, secret);
-    if (!valid) {
+    const regen = await mfaVerify.verifyUserTotpDetailed(userId, code);
+    if (!regen.ok) {
+      if (regen.reason === 'locked') {
+        res.set('Retry-After', String(regen.retryAfterSeconds));
+        res.status(429).json({ code: 'STEP_UP_LOCKED', error: 'Too many incorrect codes. Try again later.' });
+        return;
+      }
       res.status(401).json({ error: 'Confirm your current authenticator code to regenerate recovery codes' });
       return;
     }
@@ -297,8 +297,14 @@ router.post('/auth/mfa/disable', requireAuth, requireRecentAuthentication, async
   try {
     const userId = getUserId(req);
     // Disabling MFA is the downgrade attack: require the current authenticator code on top of the MFA-level step-up.
-    if (!(await mfaVerify.verifyUserTotp(userId, req.body?.code))) {
-      await mfaStore.writeAuditEvent(pool, userId, 'MFA_DISABLE_REFUSED', 'WARNING', {reason: 'code_missing_or_invalid'});
+    const disableCheck = await mfaVerify.verifyUserTotpDetailed(userId, req.body?.code);
+    if (!disableCheck.ok) {
+      if (disableCheck.reason === 'locked') {
+        res.set('Retry-After', String(disableCheck.retryAfterSeconds));
+        res.status(429).json({ code: 'STEP_UP_LOCKED', error: 'Too many incorrect codes. Try again later.' });
+        return;
+      }
+      await mfaStore.writeAuditEvent(pool, userId, 'MFA_DISABLE_REFUSED', 'WARNING', {reason: disableCheck.reason === 'replay' ? 'code_reused' : 'code_missing_or_invalid'});
       res.status(401).json({ error: 'Confirm your current authenticator code to disable MFA' });
       return;
     }

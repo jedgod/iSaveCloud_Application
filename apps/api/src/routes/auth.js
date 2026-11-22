@@ -1145,9 +1145,15 @@ router.post('/auth/reauthenticate', requireAuth, async (req, res) => {
         res.status(403).json({code: 'MFA_REQUIRED', error: 'Enter your authenticator code to continue.'});
         return;
       }
-      if (!(await mfaVerify.verifyUserTotp(req.auth.userId, mfaCode))) {
-        await mfaStore.writeAuditEvent(pool, req.auth.userId, 'SESSION_STEP_UP_FAILED', 'WARNING', {reason: 'mfa_code'});
-        res.status(401).json({error: 'Incorrect authenticator code'});
+      const totpResult = await mfaVerify.verifyUserTotpDetailed(req.auth.userId, mfaCode);
+      if (!totpResult.ok) {
+        if (totpResult.reason === 'locked') {
+          res.set('Retry-After', String(totpResult.retryAfterSeconds));
+          res.status(429).json({code: 'STEP_UP_LOCKED', error: 'Too many incorrect codes. Try again later.', retryAfterSeconds: totpResult.retryAfterSeconds});
+          return;
+        }
+        await mfaStore.writeAuditEvent(pool, req.auth.userId, 'SESSION_STEP_UP_FAILED', 'WARNING', {reason: totpResult.reason === 'replay' ? 'mfa_code_reused' : 'mfa_code'});
+        res.status(401).json({error: totpResult.reason === 'replay' ? 'That code was already used. Wait for the next code.' : 'Incorrect authenticator code'});
         return;
       }
       await markStepUp(pool, {sessionId: req.auth.sessionId, method: 'MFA'});
