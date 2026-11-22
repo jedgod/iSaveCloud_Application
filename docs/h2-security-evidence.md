@@ -12,7 +12,7 @@ Branch `security/isavecloud-release-hardening`. Phase H1 (`a51281d`) was pushed 
 | Next.js 16 production build | pass (compiled in 62 s) |
 | Secret scan over tracked active files | clean (after the scanner's own test fixture was fixed) |
 | `npm audit --omit=dev` | 9 moderate, **1 high** (`js-yaml`, Jest-coverage and Expo build tooling only; not API/web runtime), 0 critical |
-| Clean-install run (`npm ci` in a fresh worktree, then the suites) | **started in `C:\Users\cj_wo\isavecloud-h2-clean-install` (detached worktree at `64b3593`); not finished when this was written, so reproducibility is NOT yet established** (see open blocker 2) |
+| Clean-install run | see the clean-install section below (reproduced and green) |
 | GitHub Actions `release-gates.yml` | **not run** (nothing from H2 is pushed) |
 
 The API number comes from one uninterrupted run of the whole suite after the last functional change (`64b3593`). Two later commits only changed a test fixture string (the scanner test) and added this document; the secret-scan test was re-run (3/3) and the scanner re-run (clean), the full API suite was not repeated for that fixture-only edit.
@@ -36,7 +36,7 @@ The API number comes from one uninterrupted run of the whole suite after the las
 
 ## Open blockers (NO-GO until each is closed or accepted by the owner)
 1. **RevenueCat key rotation and webhook verification** (owner action).
-2. **Clean-install reproducibility** (in progress) and **GitHub Actions run** of the release workflow (needs a push, which was not authorized).
+2. **GitHub Actions run** of the release workflow (needs a push, which was not authorized). Clean-install reproducibility is now demonstrated (below).
 3. **Independent verification** of this work; the same person wrote the code and the tests.
 4. **Immutable audit evidence** is not met: attestations and legal-hold events go to the existing `device_audit_logs` table, which is append-only by convention, not by the database. A trigger or write-once store needs a migration, which was not authorized.
 5. **Production schema drift** (fingerprint still not provided), Redis certification, capacity and RTO/RPO: unchanged from the v8.3 evidence.
@@ -46,3 +46,29 @@ The API number comes from one uninterrupted run of the whole suite after the las
 
 ## Commits (all local after `a51281d`)
 `f0b16f3` (H2: step-up on routes, scanner, share credentials) · `baf10b6` (MFA) · `5a963b0` (legal hold, push-MFA, secure files) · `64b3593` (police report, uploads, step-up fetch) · scanner test fixture fix.
+
+
+## Clean-install regression (fresh detached git worktree, commit `be25968`)
+`npm ci --no-audit --no-fund` from the committed lockfile: exit 0, 1,712 packages, about 62 minutes, worktree unmodified by the install; `prisma generate` ok. Then, in that tree (with a copy of the git-ignored `apps/api/.env.test`):
+
+| Check | Result |
+|---|---|
+| Complete API suite, scratch-database config | **22 suites, 377 tests, 377 passed, 0 failed, 0 skipped** |
+| Root Jest | 3 suites, 23 tests passed |
+| Web session and CSRF node tests | 9/9 |
+| Web typecheck, mobile typecheck | pass, pass |
+| Secret scan | clean |
+| Next.js 16 production build | pass (compiled in 83 s) |
+| `npm audit --omit=dev` | 9 moderate, 1 high (`js-yaml`, build/test tooling), 0 critical (unchanged) |
+
+This is a single run of the whole suite on a clean install after the last code change. Windows host, one run: it does not show the suite is free of flakiness, and the Redis-dependent tests of the v8.3 branch are not part of this branch.
+
+## H2.2 first increment: RevenueCat webhook (commit `be25968`)
+Full detail and the owner's rotation steps are in `docs/revenuecat-webhook-runbook.md`.
+- **Finding:** the live handler verified only the `Authorization` header. Enabling HMAC signing in the RevenueCat dashboard had no effect on the backend, and the Next.js proxy would drop the signature header if the webhook were routed through the web host.
+- **Fix:** HMAC-SHA256 verification over the raw body (`t=<timestamp>,v1=<hex>`, constant time, 5 minute window, rotation overlap) that is required in production and fails closed (503) when required but unconfigured; sandbox/production isolation (the other environment is acknowledged and ignored); the readiness check now names the variables the server actually reads.
+- **Evidence:** `revenuecat-webhook-hmac.test.js` plus the existing billing and operations suites (135 passed in total); an end-to-end run of the real app in production mode against `scripts/revenuecat-webhook-selftest.cjs`: valid request accepted; missing Authorization, missing signature, wrong secret, stale timestamp and altered body all 401; wrong-environment event acknowledged and ignored; production without a signing secret answers 503.
+- **Not done / owner actions:** rotate the exposed credentials in RevenueCat and set the new values in the server's secret store; change the Webhook URL from the site root to the real receiver on the API host (`/api/billing/revenuecat/webhook`, after confirming the proxy mapping); run the self-test against the deployed endpoint; confirm a real signed delivery from RevenueCat verifies (the format follows RevenueCat's documentation but was not checked against a live delivery).
+
+## Not started from the H2.2 list
+TOTP replay protection and per-user step-up lockout; the Expo web HttpOnly-cookie flow; malware scanning and device tests; a real-browser test of the step-up dialog; the additive audit-immutability migration (to be prepared, not applied); GitHub Actions run (needs an authorized push); Redis, capacity, rollback and production-schema certification.
