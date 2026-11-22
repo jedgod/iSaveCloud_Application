@@ -94,7 +94,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions<T> = {
     const data: unknown = response.status === 204 ? undefined : await response.json().catch(() => undefined);
     if (!response.ok) {
       if (__DEV__) console.warn(`[api] ${options.method || 'GET'} ${normalizedPath} returned ${response.status}`, data);
-      throw new ApiError(publicErrorMessage(response.status), response.status);
+      const code = data && typeof data === 'object' && typeof (data as {code?: unknown}).code === 'string' ? (data as {code: string}).code : undefined;
+      throw new ApiError(publicErrorMessage(response.status), response.status, code);
     }
     return options.schema ? options.schema.parse(data) : data as T;
   } catch (error) {

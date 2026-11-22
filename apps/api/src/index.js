@@ -126,6 +126,8 @@ function buildApp() {
     '/api/auth/reset-password',
     '/api/auth/resend-verification',
     '/api/auth/verify-email',
+    '/api/v1/auth/reauthenticate',
+    '/api/v1/auth/mfa/disable',
     '/api/v1/auth/forgot-password',
     '/api/v1/auth/reset-password',
     '/api/v1/auth/resend-verification',

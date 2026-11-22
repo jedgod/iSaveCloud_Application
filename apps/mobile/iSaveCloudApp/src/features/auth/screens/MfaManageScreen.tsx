@@ -65,9 +65,14 @@ export default function MfaManageScreen({token, onBack, onDisabled}: Props): Rea
   }
 
   async function handleDisable() {
+    // Disabling MFA needs the current authenticator code (server-enforced); reuse the code field above.
+    if (code.length !== 6) {
+      Alert.alert(t('m.mfaManageScreen.unableToDisable'), 'Enter the 6-digit code from your authenticator app first.');
+      return;
+    }
     setDisabling(true);
     try {
-      await runWithStepUp(() => disableMfa(token));
+      await runWithStepUp(() => disableMfa(token, code));
       onDisabled();
     } catch (error) {
       Alert.alert(t('m.mfaManageScreen.unableToDisable'), error instanceof Error ? error.message : t('m.createAccountScreen.pleaseTryAgain'));

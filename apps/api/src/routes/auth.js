@@ -5,6 +5,7 @@ const { requireAuth, signAccessToken } = require('../middleware/auth');
 const { TRIAL_DAYS, addTrialDays, getTrialStatus } = require('../lib/trial-access');
 const mfaStore = require('../lib/mfa-store');
 const {markStepUp} = require('../lib/recent-auth');
+const mfaVerify = require('../lib/mfa-verify');
 const riskEngine = require('../lib/risk-engine');
 const pushMfa = require('../lib/push-mfa');
 
@@ -1135,6 +1136,24 @@ router.post('/auth/reauthenticate', requireAuth, async (req, res) => {
     }
 
     await ensureSessionSchema();
+    const mfaRequired = await mfaVerify.mfaEnabledFor(req.auth.userId);
+    if (mfaRequired) {
+      // Password alone must never satisfy step-up on an MFA account.
+      const mfaCode = String(req.body?.mfaCode || '');
+      if (!mfaCode) {
+        res.status(403).json({code: 'MFA_REQUIRED', error: 'Enter your authenticator code to continue.'});
+        return;
+      }
+      if (!(await mfaVerify.verifyUserTotp(req.auth.userId, mfaCode))) {
+        await mfaStore.writeAuditEvent(pool, req.auth.userId, 'SESSION_STEP_UP_FAILED', 'WARNING', {reason: 'mfa_code'});
+        res.status(401).json({error: 'Incorrect authenticator code'});
+        return;
+      }
+      await markStepUp(pool, {sessionId: req.auth.sessionId, method: 'MFA'});
+      await mfaStore.writeAuditEvent(pool, req.auth.userId, 'SESSION_STEP_UP_CONFIRMED', 'INFO', {method: 'PASSWORD_AND_TOTP'});
+      res.json({ok: true, method: 'MFA'});
+      return;
+    }
     await markStepUp(pool, {sessionId: req.auth.sessionId, method: 'PASSWORD'});
     await mfaStore.writeAuditEvent(pool, req.auth.userId, 'SESSION_STEP_UP_CONFIRMED');
 

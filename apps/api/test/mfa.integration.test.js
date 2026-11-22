@@ -267,60 +267,95 @@ describe('MFA integration', () => {
   }
 
   async function expireStepUp(sessionId) {
-    await testDb.query(`UPDATE auth_sessions SET last_step_up_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, [sessionId]);
+    await testDb.query(`UPDATE auth_sessions SET last_step_up_at = NOW() - INTERVAL '1 hour', mfa_verified_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, [sessionId]);
   }
 
-  describe('session step-up', () => {
-    test('reauthenticate refreshes step-up for the current session', async () => {
+  const PASSWORD = 'Correct-Horse-Battery-Staple-1!';
+  async function reauthWithMfa(session) {
+    return request(app)
+      .post('/api/auth/reauthenticate')
+      .set('Authorization', `Bearer ${session.accessToken}`)
+      .send({ password: PASSWORD, mfaCode: await totp.generateToken(secret) });
+  }
+
+  describe('session step-up (MFA accounts need the authenticator, not just the password)', () => {
+    test('password alone cannot refresh step-up on an MFA account', async () => {
       const session = await loginAndVerify();
       await expireStepUp(session.sessionId);
-
-      const before = await testDb.query(`SELECT last_step_up_at FROM auth_sessions WHERE id = $1`, [session.sessionId]);
+      const before = await testDb.query(`SELECT last_step_up_at, mfa_verified_at FROM auth_sessions WHERE id = $1`, [session.sessionId]);
 
       const response = await request(app)
         .post('/api/auth/reauthenticate')
         .set('Authorization', `Bearer ${session.accessToken}`)
-        .send({ password: 'Correct-Horse-Battery-Staple-1!' });
+        .send({ password: PASSWORD });
+      expect(response.status).toBe(403);
+      expect(response.body.code).toBe('MFA_REQUIRED');
 
+      const after = await testDb.query(`SELECT last_step_up_at, mfa_verified_at FROM auth_sessions WHERE id = $1`, [session.sessionId]);
+      expect(after.rows[0]).toEqual(before.rows[0]); // nothing was refreshed
+    });
+
+    test('password plus a wrong authenticator code is refused and refreshes nothing', async () => {
+      const session = await loginAndVerify();
+      await expireStepUp(session.sessionId);
+      const response = await request(app)
+        .post('/api/auth/reauthenticate')
+        .set('Authorization', `Bearer ${session.accessToken}`)
+        .send({ password: PASSWORD, mfaCode: '000000' });
+      expect(response.status).toBe(401);
+      const blocked = await request(app).post('/api/auth/mfa/recovery-codes/regenerate').set('Authorization', `Bearer ${session.accessToken}`).send({ code: await totp.generateToken(secret) });
+      expect(blocked.status).toBe(403);
+      expect(blocked.body.code).toBe('MFA_STEP_UP_REQUIRED');
+    });
+
+    test('password plus a correct authenticator code refreshes the MFA step-up', async () => {
+      const session = await loginAndVerify();
+      await expireStepUp(session.sessionId);
+      const before = await testDb.query(`SELECT mfa_verified_at FROM auth_sessions WHERE id = $1`, [session.sessionId]);
+
+      const response = await reauthWithMfa(session);
       expect(response.status).toBe(200);
+      expect(response.body.method).toBe('MFA');
 
-      const after = await testDb.query(`SELECT last_step_up_at FROM auth_sessions WHERE id = $1`, [session.sessionId]);
-      expect(new Date(after.rows[0].last_step_up_at).getTime()).toBeGreaterThan(new Date(before.rows[0].last_step_up_at).getTime());
+      const after = await testDb.query(`SELECT mfa_verified_at FROM auth_sessions WHERE id = $1`, [session.sessionId]);
+      expect(new Date(after.rows[0].mfa_verified_at).getTime()).toBeGreaterThan(new Date(before.rows[0].mfa_verified_at).getTime());
     });
 
     test('reauthenticate rejects an incorrect password', async () => {
       const session = await loginAndVerify();
-
       const response = await request(app)
         .post('/api/auth/reauthenticate')
         .set('Authorization', `Bearer ${session.accessToken}`)
-        .send({ password: 'definitely-wrong' });
-
+        .send({ password: 'definitely-wrong', mfaCode: await totp.generateToken(secret) });
       expect(response.status).toBe(401);
     });
 
-    test('disable is rejected without recent step-up and succeeds after reauthenticate', async () => {
+    test('MFA downgrade: a stale MFA step-up blocks disable, a password-only reauth does not unlock it, and disable also needs the current code', async () => {
       const session = await loginAndVerify();
       await expireStepUp(session.sessionId);
 
       const blocked = await request(app).post('/api/auth/mfa/disable').set('Authorization', `Bearer ${session.accessToken}`).send({});
       expect(blocked.status).toBe(403);
-      expect(blocked.body.code).toBe('STEP_UP_REQUIRED');
+      expect(blocked.body.code).toBe('MFA_STEP_UP_REQUIRED');
 
-      const reauth = await request(app)
-        .post('/api/auth/reauthenticate')
-        .set('Authorization', `Bearer ${session.accessToken}`)
-        .send({ password: 'Correct-Horse-Battery-Staple-1!' });
-      expect(reauth.status).toBe(200);
+      const passwordOnly = await request(app).post('/api/auth/reauthenticate').set('Authorization', `Bearer ${session.accessToken}`).send({ password: PASSWORD });
+      expect(passwordOnly.status).toBe(403);
+      const stillBlocked = await request(app).post('/api/auth/mfa/disable').set('Authorization', `Bearer ${session.accessToken}`).send({ code: await totp.generateToken(secret) });
+      expect(stillBlocked.status).toBe(403);
 
-      const allowed = await request(app).post('/api/auth/mfa/disable').set('Authorization', `Bearer ${session.accessToken}`).send({});
+      expect((await reauthWithMfa(session)).status).toBe(200);
+      const noCode = await request(app).post('/api/auth/mfa/disable').set('Authorization', `Bearer ${session.accessToken}`).send({});
+      expect(noCode.status).toBe(401);
+      const stillEnabled = await testDb.query(`SELECT enabled FROM user_mfa_settings WHERE user_id = $1`, [user.id]);
+      expect(stillEnabled.rows[0].enabled).toBe(true);
+
+      const allowed = await request(app).post('/api/auth/mfa/disable').set('Authorization', `Bearer ${session.accessToken}`).send({ code: await totp.generateToken(secret) });
       expect(allowed.status).toBe(200);
-
       const settings = await testDb.query(`SELECT enabled FROM user_mfa_settings WHERE user_id = $1`, [user.id]);
       expect(settings.rows[0].enabled).toBe(false);
     });
 
-    test('recovery-codes/regenerate is rejected without recent step-up and succeeds after reauthenticate', async () => {
+    test('recovery-codes/regenerate is rejected without recent MFA step-up and succeeds after reauthenticate with the authenticator', async () => {
       const session = await loginAndVerify();
       await expireStepUp(session.sessionId);
       const code = await totp.generateToken(secret);
@@ -330,13 +365,9 @@ describe('MFA integration', () => {
         .set('Authorization', `Bearer ${session.accessToken}`)
         .send({ code });
       expect(blocked.status).toBe(403);
-      expect(blocked.body.code).toBe('STEP_UP_REQUIRED');
+      expect(blocked.body.code).toBe('MFA_STEP_UP_REQUIRED');
 
-      const reauth = await request(app)
-        .post('/api/auth/reauthenticate')
-        .set('Authorization', `Bearer ${session.accessToken}`)
-        .send({ password: 'Correct-Horse-Battery-Staple-1!' });
-      expect(reauth.status).toBe(200);
+      expect((await reauthWithMfa(session)).status).toBe(200);
 
       const allowed = await request(app)
         .post('/api/auth/mfa/recovery-codes/regenerate')
@@ -344,6 +375,15 @@ describe('MFA integration', () => {
         .send({ code });
       expect(allowed.status).toBe(200);
       expect(allowed.body.recoveryCodes).toHaveLength(10);
+    });
+
+    test('an account without MFA still steps up with the password alone', async () => {
+      await testDb.query(`UPDATE user_mfa_settings SET enabled = FALSE WHERE user_id = $1`, [user.id]);
+      const login = await request(app).post('/api/auth/login').send({ email: user.email, password: PASSWORD });
+      expect(login.status).toBe(200);
+      await expireStepUp(login.body.sessionId);
+      const response = await request(app).post('/api/auth/reauthenticate').set('Authorization', `Bearer ${login.body.accessToken}`).send({ password: PASSWORD });
+      expect(response.status).toBe(200);
     });
   });
 });

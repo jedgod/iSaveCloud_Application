@@ -199,8 +199,8 @@ export async function checkPushMfaApproval(challengeId: string): Promise<PushMfa
  * rejects a sensitive action (disabling MFA, regenerating recovery codes)
  * with 403 STEP_UP_REQUIRED, then retry the original action.
  */
-export async function reauthenticate(token: string, password: string): Promise<void> {
-  await apiRequest('/auth/reauthenticate', {body: {password}, method: 'POST', token});
+export async function reauthenticate(token: string, password: string, mfaCode?: string): Promise<void> {
+  await apiRequest('/auth/reauthenticate', {body: mfaCode ? {password, mfaCode} : {password}, method: 'POST', token});
 }
 
 export async function logout(): Promise<void> {

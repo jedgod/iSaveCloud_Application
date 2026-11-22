@@ -28,6 +28,10 @@ async function markStepUp(client, { sessionId, method }) {
   );
 }
 
+// Step-up policy is decided by the server from the account's real state, never by the client:
+//  - account WITHOUT MFA: a recent password/passkey confirmation is enough (last_step_up_at)
+//  - account WITH MFA enabled: a recent MFA (authenticator) or passkey verification is required (mfa_verified_at); a recent
+//    password alone is NOT sufficient, so a stolen session plus the password cannot perform sensitive actions or disable MFA.
 async function requireRecentAuthentication(req, res, next) {
   if (!req.auth?.sessionId) {
     res.status(401).json({ code: 'SESSION_REQUIRED', message: 'An active session is required.' });
@@ -36,11 +40,28 @@ async function requireRecentAuthentication(req, res, next) {
 
   try {
     const result = await pool.query(
-      `SELECT last_step_up_at FROM auth_sessions WHERE id = $1 AND "userId" = $2 AND revoked_at IS NULL`,
+      `SELECT s.last_step_up_at, s.mfa_verified_at, COALESCE(m.enabled, FALSE) AS mfa_enabled
+         FROM auth_sessions s
+         LEFT JOIN user_mfa_settings m ON m.user_id::text = s."userId"::text
+        WHERE s.id = $1 AND s."userId" = $2 AND s.revoked_at IS NULL`,
       [req.auth.sessionId, req.auth.userId]
     );
+    const row = result.rows[0];
 
-    if (!isRecent(result.rows[0]?.last_step_up_at)) {
+    if (row?.mfa_enabled === true || row?.mfa_enabled === 't') {
+      if (!isRecent(row.mfa_verified_at)) {
+        res.status(403).json({
+          code: 'MFA_STEP_UP_REQUIRED',
+          message: 'Recent multi-factor verification is required.',
+          maxAgeSeconds: STEP_UP_MAX_AGE_SECONDS,
+        });
+        return;
+      }
+      next();
+      return;
+    }
+
+    if (!isRecent(row?.last_step_up_at)) {
       res.status(403).json({
         code: 'STEP_UP_REQUIRED',
         message: 'Recent authentication is required.',

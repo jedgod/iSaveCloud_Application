@@ -32,6 +32,6 @@ export async function regenerateRecoveryCodes(token: string, code: string): Prom
 }
 
 /** Requires the same recent step-up as regenerateRecoveryCodes. */
-export async function disableMfa(token: string): Promise<void> {
-  await apiRequest('/auth/mfa/disable', {method: 'POST', token});
+export async function disableMfa(token: string, code: string): Promise<void> {
+  await apiRequest('/auth/mfa/disable', {method: 'POST', token, body: {code}});
 }

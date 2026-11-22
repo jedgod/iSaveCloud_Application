@@ -78,6 +78,18 @@ describe('requireRecentAuthentication fails closed', () => {
     pool.query.mockResolvedValue({rows: [{last_step_up_at: new Date()}]});
     expect(await call(auth)).toEqual({next: true, error: undefined});
   });
+  test('MFA account: a recent password step-up is NOT enough, a recent MFA verification is', async () => {
+    const recent = new Date();
+    const stale = new Date(Date.now() - 3600_000);
+    pool.query.mockResolvedValue({rows: [{last_step_up_at: recent, mfa_verified_at: stale, mfa_enabled: true}]});
+    const refused = await call(auth);
+    expect(refused.status).toBe(403);
+    expect(refused.body.code).toBe('MFA_STEP_UP_REQUIRED');
+    pool.query.mockResolvedValue({rows: [{last_step_up_at: recent, mfa_verified_at: null, mfa_enabled: true}]});
+    expect((await call(auth)).status).toBe(403);
+    pool.query.mockResolvedValue({rows: [{last_step_up_at: stale, mfa_verified_at: recent, mfa_enabled: true}]});
+    expect(await call(auth)).toEqual({next: true, error: undefined});
+  });
   test('a database failure does not allow the action', async () => {
     pool.query.mockRejectedValue(new Error('db down'));
     const result = await call(auth);

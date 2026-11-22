@@ -4,6 +4,7 @@ const { requireAuth } = require('../middleware/auth');
 const mfaStore = require('../lib/mfa-store');
 const { encryptSecret, decryptSecret, shouldRotateKey } = require('../lib/mfa-crypto');
 const totp = require('../lib/totp');
+const mfaVerify = require('../lib/mfa-verify');
 const { markStepUp, requireRecentAuthentication } = require('../lib/recent-auth');
 const authModule = require('./auth');
 
@@ -295,6 +296,12 @@ router.post('/auth/mfa/recovery-codes/regenerate', requireAuth, requireRecentAut
 router.post('/auth/mfa/disable', requireAuth, requireRecentAuthentication, async (req, res) => {
   try {
     const userId = getUserId(req);
+    // Disabling MFA is the downgrade attack: require the current authenticator code on top of the MFA-level step-up.
+    if (!(await mfaVerify.verifyUserTotp(userId, req.body?.code))) {
+      await mfaStore.writeAuditEvent(pool, userId, 'MFA_DISABLE_REFUSED', 'WARNING', {reason: 'code_missing_or_invalid'});
+      res.status(401).json({ error: 'Confirm your current authenticator code to disable MFA' });
+      return;
+    }
     await pool.query(
       `UPDATE user_mfa_settings SET enabled = FALSE, totp_secret_ciphertext = NULL, totp_secret_iv = NULL, totp_secret_tag = NULL, updated_at = NOW() WHERE user_id = $1`,
       [userId]
