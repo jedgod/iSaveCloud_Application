@@ -8,12 +8,12 @@ function createRiskStepUp({ assess, verifyStepUp, audit, maxAgeMs = 5 * 60_000 }
         const userId = req.auth?.userId;
         const sessionId = req.auth?.sessionId;
         if (!userId || !sessionId) throw new PublicError('UNAUTHENTICATED');
-        const decision = await assess({ userId, sessionId, action, ip: req.ip });
+        const decision = await assess({ userId, sessionId, action, ip: req.ip, userAgent: String(req.headers?.['user-agent'] || '') });
         // Missing, malformed, timed-out, or unknown decisions must not allow execution.
         if (!decision || !['allow','step_up','deny'].includes(decision.verdict)) throw new PublicError('SERVICE_UNAVAILABLE');
         if (decision.verdict === 'deny') throw new PublicError('FORBIDDEN');
         if (decision.verdict === 'step_up') {
-          const proof = await verifyStepUp({ userId, sessionId, action, maxAgeMs, req });
+          const proof = await verifyStepUp({ userId, sessionId, action, maxAgeMs: Number(decision.maxAgeMs) > 0 ? Number(decision.maxAgeMs) : maxAgeMs, req });
           if (proof !== true) throw new PublicError('STEP_UP_REQUIRED');
         }
         await audit({ userId, sessionId, action, verdict: decision.verdict, result: 'authorized' });

@@ -77,7 +77,8 @@ function errorBoundary(logger = console) {
     if (err?.message === 'CORS origin denied') code = 'FORBIDDEN';
     const [status, message] = SAFE[code];
     // Log the real error for operators (never the request body or Authorization header).
-    logger.error?.(`HTTP request failed (request ${requestIdValue}, ${code}): ${err && err.stack ? err.stack : String(err)}`);
+    // Expected client-facing refusals (step-up required, forbidden, ...) are not operator errors; only log 5xx.
+    if (status >= 500) logger.error?.(`HTTP request failed (request ${requestIdValue}, ${code}): ${err && err.stack ? err.stack : String(err)}`);
     res.status(status).set('Cache-Control', 'no-store').json({error: message, code, requestId: requestIdValue});
   };
 }

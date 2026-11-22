@@ -2,13 +2,13 @@ const { pool } = require('../db');
 
 const STEP_UP_MAX_AGE_SECONDS = Number(process.env.STEP_UP_MAX_AGE_SECONDS || 300);
 
-function isRecent(value) {
+function isRecent(value, maxAgeSeconds = STEP_UP_MAX_AGE_SECONDS) {
   if (!value) return false;
 
   const timestamp = new Date(value).getTime();
   if (Number.isNaN(timestamp)) return false;
 
-  return Date.now() - timestamp <= STEP_UP_MAX_AGE_SECONDS * 1000;
+  return Date.now() - timestamp <= maxAgeSeconds * 1000;
 }
 
 async function markStepUp(client, { sessionId, method }) {
@@ -76,4 +76,24 @@ async function requireRecentAuthentication(req, res, next) {
   }
 }
 
-module.exports = { markStepUp, requireRecentAuthentication, isRecent, STEP_UP_MAX_AGE_SECONDS };
+// Same policy as requireRecentAuthentication, for callers that decide themselves (risk step-up). Fails closed: false on any problem.
+async function hasRecentStepUp(userId, sessionId, maxAgeSeconds = STEP_UP_MAX_AGE_SECONDS) {
+  try {
+    if (!userId || !sessionId) return false;
+    const result = await pool.query(
+      `SELECT s.last_step_up_at, s.mfa_verified_at, COALESCE(m.enabled, FALSE) AS mfa_enabled
+         FROM auth_sessions s
+         LEFT JOIN user_mfa_settings m ON m.user_id::text = s."userId"::text
+        WHERE s.id = $1 AND s."userId" = $2 AND s.revoked_at IS NULL`,
+      [sessionId, userId]
+    );
+    const row = result.rows[0];
+    if (!row) return false;
+    const mfa = row.mfa_enabled === true || row.mfa_enabled === 't';
+    return isRecent(mfa ? row.mfa_verified_at : row.last_step_up_at, maxAgeSeconds);
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { markStepUp, requireRecentAuthentication, hasRecentStepUp, isRecent, STEP_UP_MAX_AGE_SECONDS };

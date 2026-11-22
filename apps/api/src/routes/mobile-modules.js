@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {pool} = require('../db');
 const {requireAuth} = require('../middleware/auth');
+const {requireSensitiveAction} = require('../security/session-risk');
 
 const router = Router();
 
@@ -1309,7 +1310,7 @@ router.patch('/account/profile', requireAuth, async (req, res, next) => {
   }
 });
 
-router.get('/account/export', requireAuth, async (req, res, next) => {
+router.get('/account/export', requireAuth, requireSensitiveAction('account.export'), async (req, res, next) => {
   try {
     const userId = getUserId(req);
     await ensureMobileTables();
@@ -1383,7 +1384,7 @@ router.get('/account/export', requireAuth, async (req, res, next) => {
   }
 });
 
-router.delete('/account/sessions', requireAuth, async (req, res, next) => {
+router.delete('/account/sessions', requireAuth, requireSensitiveAction('account.sessions.revoke-others'), async (req, res, next) => {
   try {
     const userId = getUserId(req);
     await ensureMobileTables();
@@ -1405,7 +1406,7 @@ router.delete('/account/sessions', requireAuth, async (req, res, next) => {
   }
 });
 
-router.delete('/account', requireAuth, async (req, res, next) => {
+router.delete('/account', requireAuth, requireSensitiveAction('account.delete'), async (req, res, next) => {
   const client = await pool.connect();
   try {
     const userId = getUserId(req);

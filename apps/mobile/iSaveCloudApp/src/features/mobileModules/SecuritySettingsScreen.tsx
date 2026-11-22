@@ -108,7 +108,7 @@ export default function SecuritySettingsScreen({
   }
 
   function confirmAccountDeletion() {
-    Alert.alert(t('m.securitySettingsScreen.scheduleAccountDeletion'),t('m.securitySettingsScreen.yourSessionsWillBeRevoked'),[{text:t('web.advanced.cancel'),style:'cancel'},{text:t('m.securitySettingsScreen.scheduleDeletion'),style:'destructive',onPress:()=>void privacyAccountService.requestDeletion(token,'Requested from mobile privacy settings').then(result=>setMessage(`Account deletion scheduled for ${new Date(result.scheduledDeletionAt).toLocaleDateString()}.`)).catch(error=>setMessage(error instanceof Error?error.message:t('m.securitySettingsScreen.unableToScheduleAccountDeletion')))}]);
+    Alert.alert(t('m.securitySettingsScreen.scheduleAccountDeletion'),t('m.securitySettingsScreen.yourSessionsWillBeRevoked'),[{text:t('web.advanced.cancel'),style:'cancel'},{text:t('m.securitySettingsScreen.scheduleDeletion'),style:'destructive',onPress:()=>void runWithStepUp(()=>privacyAccountService.requestDeletion(token,'Requested from mobile privacy settings')).then(result=>setMessage(`Account deletion scheduled for ${new Date(result.scheduledDeletionAt).toLocaleDateString()}.`)).catch(error=>setMessage(error instanceof Error?error.message:t('m.securitySettingsScreen.unableToScheduleAccountDeletion')))}]);
   }
 
   return (
