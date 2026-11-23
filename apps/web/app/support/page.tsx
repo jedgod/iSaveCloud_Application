@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -74,6 +75,7 @@ type StatusPayload = {
   checkedAt: string;
   services: ServiceStatus[];
 };
+type LiveState = 'ok' | 'refreshing' | 'error';
 type AttachmentPayload = {
   name: string;
   type: string;
@@ -162,19 +164,64 @@ export default function SupportPage() {
   const recentRef = useRef<HTMLElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [syncError, setSyncError] = useState(false);
+  const [statusFailed, setStatusFailed] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [latencyMs, setLatencyMs] = useState<number | null>(null);
+  const [flagged, setFlagged] = useState<Map<string, 'new' | 'updated'>>(new Map());
+  const snapshot = useRef<Map<string, string> | null>(null);
+
+  // `silent` = background refresh: no spinner state, no error toast every time. A request that is new, or whose status or
+  // last-updated time changed since the previous load, is flagged for 30 seconds so a reply from the team is noticed.
+  const load = useCallback(async (silent = false) => {
+    if (silent) setRefreshing(true);
+    else setLoading(true);
+    const started = performance.now();
     const [home, status, requests] = await Promise.allSettled([
       liveRequest<SupportHome>('/mobile/support'),
       liveRequest<StatusPayload>('/mobile/support/status'),
       liveRequest<{tickets: Ticket[]}>('/mobile/support/tickets'),
     ]);
+    setLatencyMs(Math.round(performance.now() - started));
     if (home.status === 'fulfilled') setSupport(home.value);
-    else toast.error(t('web.support.supportContactInformationIsUnavailable'));
-    if (status.status === 'fulfilled') setSystem(status.value);
-    if (requests.status === 'fulfilled') setTickets(requests.value.tickets);
-    else toast.error(t('web.support.unableToLoadSupportRequests'));
+    else if (!silent) toast.error(t('web.support.supportContactInformationIsUnavailable'));
+    if (status.status === 'fulfilled') {
+      setSystem(status.value);
+      setStatusFailed(false);
+    } else {
+      setStatusFailed(true);
+    }
+    if (requests.status === 'fulfilled') {
+      const next = requests.value.tickets;
+      if (snapshot.current) {
+        const marks = new Map<string, 'new' | 'updated'>();
+        for (const ticket of next) {
+          const before = snapshot.current.get(ticket.id);
+          if (before === undefined) marks.set(ticket.id, 'new');
+          else if (before !== `${ticket.status}|${ticket.updatedAt}`) marks.set(ticket.id, 'updated');
+        }
+        if (marks.size) {
+          setFlagged(previous => new Map([...previous, ...marks]));
+          window.setTimeout(
+            () =>
+              setFlagged(previous => {
+                const copy = new Map(previous);
+                marks.forEach((_, id) => copy.delete(id));
+                return copy;
+              }),
+            30000,
+          );
+        }
+      }
+      snapshot.current = new Map(next.map(ticket => [ticket.id, `${ticket.status}|${ticket.updatedAt}`]));
+      setTickets(next);
+    } else if (!silent) toast.error(t('web.support.unableToLoadSupportRequests'));
+    const anyOk = [home, status, requests].some(result => result.status === 'fulfilled');
+    setSyncError(!anyOk);
+    if (anyOk) setUpdatedAt(Date.now());
     setLoading(false);
+    setRefreshing(false);
   }, []);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -190,8 +237,16 @@ export default function SupportPage() {
       }, 250);
     }
     void load();
-    const timer = window.setInterval(() => void load(), 60000);
-    return () => window.clearInterval(timer);
+    // Re-check every 30 seconds while the tab is visible, and as soon as it becomes visible again.
+    const tick = () => {
+      if (!document.hidden) void load(true);
+    };
+    const timer = window.setInterval(tick, 30000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
   }, [load]);
 
   function addFiles(input: FileList | File[]) {
@@ -254,6 +309,7 @@ export default function SupportPage() {
           }),
         },
       );
+      snapshot.current?.set(result.ticket.id, `${result.ticket.status}|${result.ticket.updatedAt}`);
       setTickets(current => [result.ticket, ...current]);
       setSubject('');
       setPriority('normal');
@@ -312,50 +368,43 @@ export default function SupportPage() {
   }
 
   const operational =
+    !statusFailed &&
     Boolean(system?.ok) &&
     Boolean(system?.services.every(item => item.status === 'operational'));
+  const liveState: LiveState = syncError ? 'error' : refreshing ? 'refreshing' : 'ok';
   return (
     <AppShell
       backgroundClassName="bg-[#030b16] text-white"
-      contentClassName="mx-auto max-w-[1680px] space-y-5 p-4 lg:p-6">
-      <header className="relative overflow-hidden">
-        <div className="pointer-events-none absolute inset-x-1/2 top-0 h-40 w-[900px] -translate-x-1/2 opacity-25 [background:repeating-radial-gradient(ellipse_at_center,transparent_0_22px,#145ea8_23px_24px,transparent_25px_47px)]" />
-        <div className="relative flex flex-col justify-between gap-5 lg:flex-row">
-          <div>
+      contentClassName="mx-auto flex max-w-[1680px] flex-col gap-5 p-4 lg:p-6 xl:h-screen xl:max-w-none xl:gap-2.5 xl:overflow-hidden xl:px-6 xl:py-3">
+      <header className="relative overflow-hidden xl:shrink-0">
+        <div className="pointer-events-none absolute inset-x-1/2 top-0 h-40 w-[900px] -translate-x-1/2 opacity-25 [background:repeating-radial-gradient(ellipse_at_center,transparent_0_22px,#145ea8_23px_24px,transparent_25px_47px)] xl:hidden" />
+        <div className="relative flex flex-col justify-between gap-5 lg:flex-row xl:items-center xl:gap-3">
+          <div className="xl:flex xl:items-center xl:gap-3">
             <Link
               href="/dashboard"
               className="inline-flex text-slate-500 hover:text-white">
               <ArrowLeft size={19} />
             </Link>
-            <h1 className="mt-3 text-4xl font-black">{t('web.support.supportCenter')}</h1>
-            <p className="mt-2 text-base text-slate-300">
-              {t('web.support.weReHereToHelp')}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-start gap-3">
-            <div
-              className={`${panel} flex min-w-64 items-center gap-3 px-4 py-3`}>
-              <ShieldCheck size={32} className="text-emerald-400" />
-              <div className="flex-1">
-                <p className="text-[10px] text-slate-400">{t('web.settings.securityScore')}</p>
-                <p className="text-sm font-bold">
-                  96 <span className="font-normal text-slate-500">/ 100</span>{' '}
-                  <em className="ml-2 not-italic text-emerald-400">
-                    {t('web.dashboard.excellent')}
-                  </em>
-                </p>
-                <div className="mt-2 h-1 rounded bg-slate-700">
-                  <div className="h-full w-[96%] bg-emerald-400" />
-                </div>
-              </div>
+            <div>
+              <h1 className="mt-3 text-4xl font-black xl:mt-0 xl:text-xl">{t('web.support.supportCenter')}</h1>
+              <p className="mt-2 text-base text-slate-300 xl:mt-0 xl:hidden xl:text-xs 2xl:block">
+                {t('web.support.weReHereToHelp')}
+              </p>
             </div>
+          </div>
+          <div className="flex flex-wrap items-start gap-3 xl:items-center xl:gap-2">
+            <LivePill
+              state={liveState}
+              updatedAt={updatedAt}
+              onRefresh={() => void load(true)}
+            />
             <button
               onClick={() =>
                 document
                   .getElementById('system-status')
                   ?.scrollIntoView({behavior: 'smooth'})
               }
-              className={`${panel} flex h-12 items-center gap-2 px-5 text-sm font-semibold`}>
+              className={`${panel} flex h-12 items-center gap-2 px-5 text-sm font-semibold xl:h-9 xl:px-3 xl:text-xs`}>
               <span
                 className={`h-2 w-2 rounded-full ${
                   operational ? 'bg-emerald-400' : 'bg-amber-400'
@@ -363,12 +412,12 @@ export default function SupportPage() {
               />{' '}
               {t('web.support.systemStatus')}
             </button>
-            <Bell className="mt-3" size={20} />
+            <Bell className="mt-3 xl:mt-0" size={20} />
           </div>
         </div>
       </header>
 
-      <section className="grid gap-4 md:grid-cols-3">
+      <section className="grid gap-4 md:grid-cols-3 xl:shrink-0 xl:gap-2.5">
         <Contact
           icon={<Headphones />}
           title={t('web.support.liveSupport')}
@@ -403,16 +452,16 @@ export default function SupportPage() {
         />
       </section>
 
-      <div className="grid gap-5 xl:grid-cols-[1.7fr_.87fr]">
+      <div className="grid gap-5 xl:min-h-0 xl:flex-1 xl:grid-cols-[1.05fr_1fr_.8fr] xl:gap-2.5 2xl:grid-cols-[1.1fr_1fr_.75fr]">
         <form
           ref={formRef}
           onSubmit={event => void submit(event)}
-          className={`${panel} overflow-hidden`}>
-          <div className="p-6">
-            <div className="flex items-start justify-between gap-4">
+          className={`${panel} flex flex-col overflow-hidden xl:min-h-0`}>
+          <div className="p-6 xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:p-3">
+            <div className="flex items-start justify-between gap-4 xl:shrink-0">
               <div>
-                <h2 className="text-lg font-black">{t('web.support.createASupportRequest')}</h2>
-                <p className="mt-1 text-sm text-slate-400">
+                <h2 className="text-lg font-black xl:text-base">{t('web.support.createASupportRequest')}</h2>
+                <p className="mt-1 text-sm text-slate-400 xl:mt-0 xl:text-xs">
                   {t('web.support.ourTeamWillRespondAs')}
                 </p>
               </div>
@@ -421,11 +470,11 @@ export default function SupportPage() {
                 onClick={() =>
                   recentRef.current?.scrollIntoView({behavior: 'smooth'})
                 }
-                className="flex items-center gap-2 rounded-lg border border-[#294260] px-4 py-2 text-xs">
+                className="flex items-center gap-2 rounded-lg border border-[#294260] px-4 py-2 text-xs xl:hidden">
                 <List size={15} /> {t('web.support.viewMyRequests')}
               </button>
             </div>
-            <div className="mt-6 grid gap-4 md:grid-cols-[1fr_260px]">
+            <div className="mt-6 grid gap-4 md:grid-cols-[1fr_260px] xl:mt-1 xl:shrink-0 xl:grid-cols-[1fr_140px] xl:gap-2">
               <Field label={t('web.support.subject')}>
                 <select
                   value={subject}
@@ -449,20 +498,20 @@ export default function SupportPage() {
                 </select>
               </Field>
             </div>
-            <Field label={t('web.support.details')}>
+            <Field label={t('web.support.details')} className="xl:flex xl:min-h-0 xl:flex-1 xl:flex-col">
               <textarea
                 id="support-details"
                 value={message}
                 onChange={event => setMessage(event.target.value)}
                 rows={5}
                 placeholder={t('web.support.describeYourIssueInDetail')}
-                className={`${inputClass} min-h-32 resize-y py-3`}
+                className={`${inputClass} min-h-32 resize-y py-3 xl:min-h-16 xl:flex-1 xl:resize-none xl:py-2`}
               />
-              <small className="mt-2 block text-xs text-slate-500">
+              <small className="mt-2 block text-xs text-slate-500 xl:hidden 2xl:block">
                 {t('web.support.provideAsMuchInformationAs')}
               </small>
             </Field>
-            <div className="mt-5 grid items-center gap-5 md:grid-cols-[1fr_280px]">
+            <div className="mt-5 grid items-center gap-5 md:grid-cols-[1fr_280px] xl:mt-2 xl:shrink-0 xl:grid-cols-[1fr_130px] xl:gap-2 2xl:grid-cols-[1fr_170px]">
               <div
                 onDragEnter={event => {
                   event.preventDefault();
@@ -476,24 +525,24 @@ export default function SupportPage() {
                   addFiles(event.dataTransfer.files);
                 }}
                 onClick={() => fileInput.current?.click()}
-                className={`cursor-pointer rounded-lg border border-dashed p-4 ${
+                className={`cursor-pointer rounded-lg border border-dashed p-4 xl:p-2 ${
                   dragging
                     ? 'border-blue-400 bg-blue-500/10'
                     : 'border-[#294260] bg-[#071321]'
                 }`}>
-                <div className="flex items-center gap-3">
-                  <Upload size={20} className="text-blue-300" />
-                  <div>
-                    <p className="text-xs font-semibold">
+                <div className="flex items-center gap-3 xl:gap-2">
+                  <Upload size={20} className="shrink-0 text-blue-300" />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold">
                       {t('web.support.dragDropFilesOrClick')}
                     </p>
-                    <p className="mt-1 text-[10px] text-slate-500">
+                    <p className="mt-1 text-[10px] text-slate-500 xl:mt-0">
                       {t('web.support.max5Files5Mb')}
                     </p>
                   </div>
                 </div>
                 {files.length ? (
-                  <div className="mt-3 flex flex-wrap gap-2">
+                  <div className="mt-3 flex flex-wrap gap-2 xl:mt-1.5 xl:gap-1">
                     {files.map((file, index) => (
                       <button
                         type="button"
@@ -523,7 +572,7 @@ export default function SupportPage() {
               </div>
               <button
                 disabled={submitting}
-                className="flex h-12 items-center justify-center gap-2 rounded-lg bg-blue-600 text-sm font-bold shadow-lg shadow-blue-600/20 disabled:opacity-50">
+                className="flex h-12 items-center justify-center gap-2 rounded-lg bg-blue-600 text-sm font-bold shadow-lg shadow-blue-600/20 disabled:opacity-50 xl:h-10 xl:whitespace-nowrap xl:px-1 xl:text-xs">
                 {submitting ? (
                   <Loader2 className="animate-spin" size={17} />
                 ) : (
@@ -533,18 +582,116 @@ export default function SupportPage() {
               </button>
             </div>
           </div>
-          <div className="border-t border-[#17304f] px-6 py-4 text-xs text-slate-500">
+          <div className="border-t border-[#17304f] px-6 py-4 text-xs text-slate-500 xl:shrink-0 xl:px-3 xl:py-1.5 xl:text-[11px]">
             <Lock size={14} className="mr-2 inline" />
             {t('web.support.allRequestsAreHandledSecurely')}
           </div>
         </form>
 
-        <aside className="space-y-5">
-          <section className={`${panel} p-5`}>
-            <h2 className="flex items-center gap-3 font-black">
-              <BookOpen className="text-blue-300" /> {t('web.support.helpResources')}
+        <section ref={recentRef} className={`${panel} flex flex-col overflow-hidden xl:min-h-0`}>
+          <div className="flex items-center gap-3 px-6 py-5 xl:shrink-0 xl:px-3 xl:py-2">
+            <Lock className="text-blue-300 xl:h-4 xl:w-4" />
+            <div className="min-w-0 flex-1">
+              <h2 className="font-black xl:text-sm">{t('web.support.recentRequests')}</h2>
+              <p className="text-xs text-slate-500 xl:hidden 2xl:block xl:text-[11px]">
+                {t('web.support.trackTheStatusOfYour')}
+              </p>
+            </div>
+            <button onClick={() => void load(true)} className="text-xs text-blue-400">
+              {t('web.advanced.refresh')}
+            </button>
+          </div>
+          <div className="overflow-x-auto xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
+            <table className="w-full min-w-200 text-left text-xs xl:min-w-0">
+              <thead className="sticky top-0 z-10 bg-[#102039] text-slate-400">
+                <tr>
+                  <th className="px-6 py-3 xl:hidden xl:px-2 xl:py-1.5 2xl:table-cell">{t('web.support.id')}</th>
+                  <th className="px-3 py-3 xl:px-3 xl:py-1.5">{t('web.support.subject')}</th>
+                  <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.advanced.status')}</th>
+                  <th className="px-3 py-3 xl:hidden xl:px-2 xl:py-1.5 2xl:table-cell">{t('web.support.priority')}</th>
+                  <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.caseOverview.lastUpdated')}</th>
+                  <th className="px-6 py-3 text-right xl:px-2 xl:py-1.5">{t('web.advanced.actions')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tickets.slice(0, 20).map(ticket => (
+                  <tr
+                    key={ticket.id}
+                    className={`border-t border-[#17304f] hover:bg-blue-500/5 ${flagged.has(ticket.id) ? 'bg-violet-500/10' : ''}`}>
+                    <td className="px-6 py-4 xl:hidden xl:px-2 xl:py-1.5 2xl:table-cell">{ticketNumber(ticket)}</td>
+                    <td className="px-3 py-4 font-medium xl:whitespace-nowrap xl:px-3 xl:py-1.5">
+                      <span
+                        title={ticket.priority}
+                        className={`mr-2 hidden h-2 w-2 shrink-0 rounded-full xl:inline-block 2xl:hidden ${
+                          ticket.priority === 'urgent'
+                            ? 'bg-rose-400'
+                            : ticket.priority === 'high'
+                            ? 'bg-amber-400'
+                            : 'bg-emerald-400'
+                        }`}
+                      />
+                      <span className="inline-block max-w-40 truncate align-middle xl:max-w-20 2xl:max-w-56">{ticket.subject}</span>
+                      {ticket.attachmentCount ? (
+                        <Paperclip
+                          size={12}
+                          className="ml-2 inline text-blue-400"
+                        />
+                      ) : null}
+                      {flagged.has(ticket.id) ? (
+                        <span className="ml-2 rounded bg-violet-600 px-1.5 py-0.5 text-[9px] font-bold">
+                          {tx(flagged.get(ticket.id) === 'new' ? 'NEW' : 'UPDATED')}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="px-3 py-4 xl:px-2 xl:py-1.5">
+                      <Status value={ticket.status} />
+                    </td>
+                    <td className="px-3 py-4 xl:hidden xl:px-2 xl:py-1.5 2xl:table-cell">
+                      <span
+                        className={`mr-2 inline-block h-2 w-2 rounded-full ${
+                          ticket.priority === 'urgent'
+                            ? 'bg-rose-400'
+                            : ticket.priority === 'high'
+                            ? 'bg-amber-400'
+                            : 'bg-emerald-400'
+                        }`}
+                      />
+                      <span className="capitalize">{ticket.priority}</span>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-4 text-slate-400 xl:px-2 xl:py-1.5 xl:text-[11px]">
+                      <span className="xl:hidden 2xl:inline">{dateTime(ticket.updatedAt)}</span>
+                      <span className="hidden xl:inline 2xl:hidden">{shortDate(ticket.updatedAt)}</span>
+                    </td>
+                    <td className="px-6 py-4 text-right xl:px-2 xl:py-1.5">
+                      <button
+                        onClick={() => void openTicket(ticket)}
+                        className="rounded-lg border border-[#294260] p-2 xl:p-1.5">
+                        <Eye size={15} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {!tickets.length ? (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-6 py-12 text-center text-slate-500 xl:py-6">
+                      {t('web.support.noSupportRequestsYetSubmit')}
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <aside className="flex min-h-0 flex-col gap-5 xl:gap-2.5 xl:overflow-y-auto">
+          <RequestInsights tickets={tickets} />
+          <section className={`${panel} p-5 xl:shrink-0 xl:p-3`}>
+            <h2 className="flex items-center gap-3 font-black xl:text-sm">
+              <BookOpen className="text-blue-300 xl:h-4 xl:w-4" /> {t('web.support.helpResources')}
             </h2>
-            <div className="mt-3">
+            <div className="mt-3 xl:mt-1">
               <Resource
                 icon={<BookOpen />}
                 title={t('web.support.userGuide')}
@@ -582,128 +729,62 @@ export default function SupportPage() {
               />
             </div>
           </section>
-          <section id="system-status" className={`${panel} p-5`}>
+          <section id="system-status" className={`${panel} p-5 xl:shrink-0 xl:p-3`}>
             <div className="flex items-center">
               <div className="flex-1">
-                <h2 className="font-black">{t('web.support.systemStatus')}</h2>
+                <h2 className="font-black xl:text-sm">{t('web.support.systemStatus')}</h2>
                 <p
-                  className={`mt-1 text-xs ${
-                    operational ? 'text-emerald-400' : 'text-amber-400'
+                  className={`mt-1 text-xs xl:mt-0 ${
+                    statusFailed
+                      ? 'text-red-400'
+                      : operational
+                      ? 'text-emerald-400'
+                      : 'text-amber-400'
                   }`}>
-                  {operational
+                  {statusFailed
+                    ? tx('Cannot reach the server')
+                    : operational
                     ? t('web.support.allSystemsOperational')
                     : t('web.support.statusCheckInProgress')}
                 </p>
               </div>
               <button
-                onClick={() => void load()}
+                onClick={() => void load(true)}
                 className="text-xs text-blue-400">
-                {loading ? (
+                {loading || refreshing ? (
                   <RefreshCw className="animate-spin" size={15} />
                 ) : (
                   t('web.advanced.refresh')
                 )}
               </button>
             </div>
-            <div className="mt-4 grid grid-cols-2 gap-4">
+            <div className="mt-4 grid grid-cols-2 gap-4 xl:mt-1.5 xl:gap-x-3 xl:gap-y-1">
               {(system?.services || fallbackServices).map(service => (
                 <div key={service.id} className="flex gap-2">
-                  <span className="grid h-6 w-6 place-items-center rounded-full bg-emerald-500/10 text-emerald-400">
-                    <Check size={14} />
+                  <span
+                    className={`grid h-6 w-6 shrink-0 place-items-center rounded-full xl:h-5 xl:w-5 ${
+                      statusFailed
+                        ? 'bg-red-500/10 text-red-400'
+                        : 'bg-emerald-500/10 text-emerald-400'
+                    }`}>
+                    {statusFailed ? <X size={13} /> : <Check size={14} />}
                   </span>
-                  <span>
-                    <b className="block text-[10px]">{service.name}</b>
-                    <small className="text-[10px] capitalize text-emerald-400">
-                      {service.status}
+                  <span className="min-w-0">
+                    <b className="block truncate text-[10px]">{service.name}</b>
+                    <small
+                      className={`text-[10px] capitalize [@media(max-height:820px)]:xl:hidden ${
+                        statusFailed ? 'text-red-400' : 'text-emerald-400'
+                      }`}>
+                      {statusFailed ? tx('unreachable') : service.status}
                     </small>
                   </span>
                 </div>
               ))}
             </div>
+            <StatusMeta checkedAt={system?.checkedAt} latencyMs={latencyMs} />
           </section>
         </aside>
       </div>
-
-      <section ref={recentRef} className={`${panel} overflow-hidden`}>
-        <div className="flex items-center gap-3 px-6 py-5">
-          <Lock className="text-blue-300" />
-          <div className="flex-1">
-            <h2 className="font-black">{t('web.support.recentRequests')}</h2>
-            <p className="text-xs text-slate-500">
-              {t('web.support.trackTheStatusOfYour')}
-            </p>
-          </div>
-          <button onClick={() => void load()} className="text-xs text-blue-400">
-            {t('web.activity.viewAll')}
-          </button>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-200 text-left text-xs">
-            <thead className="bg-[#102039] text-slate-400">
-              <tr>
-                <th className="px-6 py-3">{t('web.support.id')}</th>
-                <th className="px-3 py-3">{t('web.support.subject')}</th>
-                <th className="px-3 py-3">{t('web.advanced.status')}</th>
-                <th className="px-3 py-3">{t('web.support.priority')}</th>
-                <th className="px-3 py-3">{t('web.caseOverview.lastUpdated')}</th>
-                <th className="px-6 py-3 text-right">{t('web.advanced.actions')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {tickets.slice(0, 8).map(ticket => (
-                <tr
-                  key={ticket.id}
-                  className="border-t border-[#17304f] hover:bg-blue-500/5">
-                  <td className="px-6 py-4">{ticketNumber(ticket)}</td>
-                  <td className="px-3 py-4 font-medium">
-                    {ticket.subject}
-                    {ticket.attachmentCount ? (
-                      <Paperclip
-                        size={12}
-                        className="ml-2 inline text-blue-400"
-                      />
-                    ) : null}
-                  </td>
-                  <td className="px-3 py-4">
-                    <Status value={ticket.status} />
-                  </td>
-                  <td className="px-3 py-4">
-                    <span
-                      className={`mr-2 inline-block h-2 w-2 rounded-full ${
-                        ticket.priority === 'urgent'
-                          ? 'bg-rose-400'
-                          : ticket.priority === 'high'
-                          ? 'bg-amber-400'
-                          : 'bg-emerald-400'
-                      }`}
-                    />
-                    <span className="capitalize">{ticket.priority}</span>
-                  </td>
-                  <td className="px-3 py-4 text-slate-400">
-                    {dateTime(ticket.updatedAt)}
-                  </td>
-                  <td className="px-6 py-4 text-right">
-                    <button
-                      onClick={() => void openTicket(ticket)}
-                      className="rounded-lg border border-[#294260] p-2">
-                      <Eye size={15} />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {!tickets.length ? (
-                <tr>
-                  <td
-                    colSpan={6}
-                    className="px-6 py-12 text-center text-slate-500">
-                    {t('web.support.noSupportRequestsYetSubmit')}
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
-      </section>
 
       {selected ? (
         <Modal title={ticketNumber(selected)} close={() => setSelected(null)}>
@@ -787,7 +868,7 @@ export default function SupportPage() {
 }
 
 const inputClass =
-  'mt-2 min-h-11 w-full rounded-lg border border-[#294260] bg-[#050e1a] px-3 text-sm text-white outline-none focus:border-blue-500';
+  'mt-2 min-h-11 w-full rounded-lg border border-[#294260] bg-[#050e1a] px-3 text-sm text-white outline-none focus:border-blue-500 xl:mt-1 xl:min-h-9 xl:text-xs';
 const fallbackServices = [
   {id: 'authentication', name: 'Authentication Service', status: 'checking'},
   {id: 'backup', name: 'Backup Service', status: 'checking'},
@@ -820,32 +901,32 @@ function Contact({
   const content = (
     <>
       <span
-        className={`grid h-16 w-16 place-items-center rounded-xl ${colors[tone]}`}>
+        className={`grid h-16 w-16 shrink-0 place-items-center rounded-xl xl:h-10 xl:w-10 ${colors[tone]}`}>
         {icon}
       </span>
-      <span className="flex-1">
-        <b className="block">{tx(title)}</b>
-        <small className="mt-1 block text-sm text-slate-400">{tx(text)}</small>
+      <span className="min-w-0 flex-1">
+        <b className="block xl:text-sm">{tx(title)}</b>
+        <small className="mt-1 block truncate text-sm text-slate-400 xl:mt-0 xl:text-xs">{tx(text)}</small>
         <em
-          className={`mt-2 block text-xs not-italic ${
+          className={`mt-2 block truncate text-xs not-italic xl:mt-0 ${
             tone === 'purple' ? 'text-purple-400' : 'text-emerald-400'
           }`}>
           {value}
         </em>
       </span>
-      <ChevronRight className="text-slate-500" />
+      <ChevronRight className="shrink-0 text-slate-500" />
     </>
   );
   return href ? (
     <a
       href={href}
-      className={`${panel} flex items-center gap-4 p-5 hover:border-blue-500/40`}>
+      className={`${panel} flex items-center gap-4 p-5 hover:border-blue-500/40 xl:gap-3 xl:px-3 xl:py-2`}>
       {content}
     </a>
   ) : (
     <button
       onClick={click}
-      className={`${panel} flex items-center gap-4 p-5 text-left hover:border-blue-500/40`}>
+      className={`${panel} flex items-center gap-4 p-5 text-left hover:border-blue-500/40 xl:gap-3 xl:px-3 xl:py-2`}>
       {content}
     </button>
   );
@@ -874,14 +955,14 @@ function Resource({
   return (
     <button
       onClick={click}
-      className="flex w-full items-center gap-3 rounded-lg p-2 text-left hover:bg-white/5">
+      className="flex w-full items-center gap-3 rounded-lg p-2 text-left hover:bg-white/5 xl:p-1">
       <span
-        className={`grid h-10 w-10 place-items-center rounded-lg ${colors[tone]}`}>
+        className={`grid h-10 w-10 shrink-0 place-items-center rounded-lg xl:h-8 xl:w-8 ${colors[tone]}`}>
         {icon}
       </span>
       <span className="min-w-0 flex-1">
         <b className="block text-xs">{tx(title)}</b>
-        <small className="block truncate text-[10px] text-slate-500">
+        <small className="block truncate text-[10px] text-slate-500 [@media(max-height:820px)]:xl:hidden">
           {desc}
         </small>
       </span>
@@ -889,10 +970,10 @@ function Resource({
     </button>
   );
 }
-function Field({label, children}: {label: string; children: ReactNode}) {
+function Field({label, children, className = ''}: {label: string; children: ReactNode; className?: string}) {
   const {tx} = useI18n();
   return (
-    <label className="mt-5 block text-xs font-semibold">
+    <label className={`mt-5 block text-xs font-semibold xl:mt-2 ${className}`}>
       {tx(label)}
       {children}
     </label>
@@ -909,7 +990,7 @@ function Status({value}: {value: string}) {
       : 'bg-amber-500/10 text-amber-400';
   return (
     <span
-      className={`rounded-full px-3 py-1 text-[10px] font-semibold ${tone}`}>
+      className={`whitespace-nowrap rounded-full px-3 py-1 text-[10px] font-semibold xl:px-2 xl:py-0.5 ${tone}`}>
       {tx(text)}
     </span>
   );
@@ -974,6 +1055,12 @@ function dateTime(value: string) {
         minute: '2-digit',
       });
 }
+function shortDate(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? '—'
+    : date.toLocaleDateString(undefined, {month: 'short', day: 'numeric'});
+}
 function formatBytes(value: number) {
   if (!value) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB'];
@@ -1003,4 +1090,162 @@ function readError(error: any, fallback: string) {
   } catch {
     return raw || fallback;
   }
+}
+
+// Re-renders the component on an interval so relative times stay current.
+function useNow(intervalMs: number) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), intervalMs);
+    return () => window.clearInterval(id);
+  }, [intervalMs]);
+  return now;
+}
+function ago(seconds: number) {
+  if (seconds < 5) return 'just now';
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+/**
+ * Honest refresh indicator. Support tickets are NOT pushed by the server (there is no ticket event on the stream), so this does not say LIVE:
+ * it says the page re-checks every 30 seconds and when the tab becomes visible, and shows when it last succeeded.
+ */
+function LivePill({
+  state,
+  updatedAt,
+  onRefresh,
+}: {
+  state: LiveState;
+  updatedAt: number | null;
+  onRefresh: () => void;
+}) {
+  const {tx} = useI18n();
+  const now = useNow(1000);
+  const seconds = updatedAt ? Math.max(0, Math.round((now - updatedAt) / 1000)) : null;
+  const style = {
+    ok: {dot: 'bg-green-400', text: 'text-green-300', border: 'border-green-500/30', label: 'AUTO-REFRESH 30s'},
+    refreshing: {dot: 'bg-blue-400', text: 'text-blue-300', border: 'border-blue-500/30', label: 'REFRESHING'},
+    error: {dot: 'bg-red-400', text: 'text-red-300', border: 'border-red-500/30', label: 'OFFLINE'},
+  }[state];
+  return (
+    <div
+      className={`flex h-12 items-center gap-2 rounded-lg border ${style.border} bg-[#071321] px-3 text-xs xl:h-9`}
+      title={tx('Support requests are checked every 30 seconds and when you return to this tab.')}>
+      <span className="relative flex h-2.5 w-2.5">
+        {state !== 'error' ? (
+          <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 ${style.dot}`} />
+        ) : null}
+        <span className={`relative inline-flex h-2.5 w-2.5 rounded-full ${style.dot}`} />
+      </span>
+      <b className={`tracking-wide ${style.text}`}>{style.label}</b>
+      <span className="hidden text-slate-400 2xl:inline">
+        {seconds === null ? tx('loading…') : `${tx('Updated')} ${ago(seconds)}`}
+      </span>
+      <button
+        onClick={onRefresh}
+        aria-label={tx('Refresh now')}
+        title={tx('Refresh now')}
+        className="rounded p-0.5 text-slate-300 hover:bg-white/10">
+        <RefreshCw className={`h-3.5 w-3.5 ${state === 'refreshing' ? 'animate-spin' : ''}`} />
+      </button>
+    </div>
+  );
+}
+
+function StatusMeta({checkedAt, latencyMs}: {checkedAt?: string; latencyMs: number | null}) {
+  const {tx} = useI18n();
+  const now = useNow(1000);
+  const checked = checkedAt ? new Date(checkedAt).getTime() : NaN;
+  const seconds = Number.isNaN(checked) ? null : Math.max(0, Math.round((now - checked) / 1000));
+  return (
+    <p className="mt-3 text-[10px] leading-snug text-slate-500 xl:mt-1.5">
+      {seconds === null ? tx('Not checked yet') : `${tx('Checked')} ${ago(seconds)}`}
+      {latencyMs === null ? '' : ` · ${latencyMs} ms`} · {tx('Reflects the API and database; individual services are not probed separately.')}
+    </p>
+  );
+}
+
+function Sparkline({series, color}: {series: number[]; color: string}) {
+  const max = Math.max(1, ...series), width = 200, height = 40, step = width / (series.length - 1);
+  const points = series.map((value, index) => `${(index * step).toFixed(1)},${(height - 4 - (value / max) * (height - 8)).toFixed(1)}`).join(' ');
+  return (
+    <svg className="h-8 w-full xl:h-7" viewBox="0 0 200 40" preserveAspectRatio="none" role="img" aria-label={`Requests created per day: ${series.join(', ')}`}>
+      <polygon fill={color} opacity=".14" points={`0,${height} ${points} ${width},${height}`} />
+      <polyline fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke" points={points} />
+    </svg>
+  );
+}
+
+/** Charts computed from the account's real support requests. */
+function RequestInsights({tickets}: {tickets: Ticket[]}) {
+  const {tx} = useI18n();
+  const now = useNow(1000);
+  const stats = useMemo(() => {
+    const status = {open: 0, resolved: 0, closed: 0};
+    const priority: Record<string, number> = {low: 0, normal: 0, high: 0, urgent: 0};
+    for (const ticket of tickets) {
+      const value = String(ticket.status || 'open').toLowerCase();
+      if (value === 'resolved') status.resolved += 1;
+      else if (value === 'closed') status.closed += 1;
+      else status.open += 1;
+      const level = String(ticket.priority || 'normal').toLowerCase();
+      priority[level] = (priority[level] || 0) + 1;
+    }
+    const dayMs = 86400000, end = new Date().setHours(23, 59, 59, 999), start = end - 14 * dayMs;
+    const series = Array<number>(14).fill(0);
+    let latest = 0;
+    for (const ticket of tickets) {
+      const created = new Date(ticket.createdAt).getTime();
+      if (!Number.isNaN(created) && created > start && created <= end) series[Math.min(13, Math.floor((created - start) / dayMs))] += 1;
+      const updated = new Date(ticket.updatedAt).getTime();
+      if (!Number.isNaN(updated)) latest = Math.max(latest, updated);
+    }
+    return {status, priority, series, latest};
+  }, [tickets]);
+  const total = tickets.length;
+  const slices: Array<[string, number, string]> = [
+    ['Open / in progress', stats.status.open, '#3b82f6'],
+    ['Resolved', stats.status.resolved, '#22c55e'],
+    ['Closed', stats.status.closed, '#64748b'],
+  ];
+  let cursor = 0;
+  const stops = total ? slices.map(([, count, color]) => { const start = cursor; cursor += (count / total) * 100; return `${color} ${start}% ${cursor}%`; }).join(',') : '#193650 0 100%';
+  const levels: Array<[string, string]> = [['low', '#22c55e'], ['normal', '#38bdf8'], ['high', '#f59e0b'], ['urgent', '#ef4444']];
+  return (
+    <section className="rounded-xl border border-[#17304f] bg-gradient-to-br from-[#0b1a2d] to-[#071321] p-5 shadow-[0_12px_34px_rgba(0,0,0,.22)] xl:shrink-0 xl:p-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-black xl:text-sm">{tx('Request insights')}</h2>
+        <span className="text-[10px] text-slate-500">
+          {stats.latest ? `${tx('Last activity')} ${ago(Math.max(0, Math.round((now - stats.latest) / 1000)))}` : ''}
+        </span>
+      </div>
+      <div className="mt-3 flex items-center gap-3 xl:mt-1.5">
+        <div className="grid h-20 w-20 shrink-0 place-items-center rounded-full p-2 xl:h-14 xl:w-14 xl:p-1.5" style={{background: `conic-gradient(${stops})`}}>
+          <div className="grid h-full w-full place-items-center rounded-full bg-[#071321] text-center"><b className="text-lg xl:text-sm">{total}</b></div>
+        </div>
+        <ul className="min-w-0 flex-1 space-y-0.5 text-[11px]">
+          {slices.map(([label, count, color]) => (
+            <li key={label} className="flex items-center gap-1.5"><i className="h-2 w-2 shrink-0 rounded-full" style={{background: color}} /><span className="truncate text-slate-300">{tx(label)}</span><b className="ml-auto">{count}</b></li>
+          ))}
+        </ul>
+      </div>
+      <div className="mt-3 xl:mt-1.5">
+        <Sparkline series={stats.series} color="#3b82f6" />
+        <p className="text-[10px] text-slate-500">{tx('Requests created, last 14 days')}</p>
+      </div>
+      <div className="mt-2 xl:mt-1">
+        <div className="flex h-1.5 overflow-hidden rounded bg-[#193650]" role="img" aria-label="Requests by priority">
+          {levels.map(([level, color]) => (stats.priority[level] ? <span key={level} className="h-full transition-all duration-500" style={{width: `${(stats.priority[level] / Math.max(1, total)) * 100}%`, background: color}} /> : null))}
+        </div>
+        <p className="mt-1 flex flex-wrap gap-x-2 text-[10px] text-slate-500">
+          {levels.map(([level, color]) => <span key={level} className="flex items-center gap-1"><i className="h-1.5 w-1.5 rounded-full" style={{background: color}} />{tx(level)} {stats.priority[level] || 0}</span>)}
+        </p>
+      </div>
+    </section>
+  );
 }
