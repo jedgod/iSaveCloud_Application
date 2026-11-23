@@ -301,6 +301,11 @@ describeDb('device registration hardening (real PostgreSQL)', () => {
       expect((await db.query('SELECT count(*)::int c FROM devices WHERE "userId" = $1', [u.id])).rows[0].c).toBe(0);
     });
 
+    it.each(['manual', 'mobile_auto', 'desktop_auto', 'usb_detected'])('accepts the registration source the web wizard sends: %s', async source => {
+      const u = await createUser();
+      expect((await typed(u, {registrationSource: source})).status).toBe(201);
+    });
+
     it('accepts an https URL and an app path', async () => {
       const u = await createUser();
       const res = await typed(u, {deviceImageUrl: '/devices/generic-phone.svg', customImageUrl: 'https://cdn.example.com/a.png'});

@@ -1,6 +1,7 @@
 'use strict';
 // Bounds for device registration input. Values the user types or the app reports must have a size, a range and, for URLs, an allowed shape.
-const REGISTRATION_SOURCES = new Set(['manual', 'ios_auto_manual', 'mobile_auto_manual', 'mobile_auto']);
+// Includes every source the web registration wizard can send (manual, this phone, this computer, USB desktop agent).
+const REGISTRATION_SOURCES = new Set(['manual', 'ios_auto_manual', 'mobile_auto_manual', 'mobile_auto', 'desktop_auto', 'usb_detected']);
 
 const MAX_LENGTH = {
   name: 120, deviceName: 120, model: 120, brand: 120, modelNumber: 120, manufacturer: 120, osFamily: 40, osVersion: 40,
