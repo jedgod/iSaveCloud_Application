@@ -20,11 +20,8 @@ import {
   Plus,
   Search,
   Settings,
-  Shield,
   ShieldCheck,
   Smartphone,
-  Trash2,
-  Volume2,
   X,
 } from 'lucide-react';
 import {AppShell} from '@/components/app-shell';
@@ -74,7 +71,7 @@ type DashboardDevice = {
 const panel =
   'rounded-xl border border-[#17304f] bg-gradient-to-br from-[#0b1a2d] to-[#071321] shadow-[0_12px_34px_rgba(0,0,0,.22)]';
 const selectClass =
-  'h-10 rounded-lg border border-[#294260] bg-[#071321] px-3 text-xs text-white outline-none xl:h-9';
+  'h-10 rounded-lg border border-[#294260] bg-[#071321] px-3 text-xs text-white outline-none xl:h-9 xl:w-[104px] xl:px-2 2xl:w-auto';
 
 export default function MyDevicesPage() {
   const {t} = useI18n();
@@ -83,6 +80,7 @@ export default function MyDevicesPage() {
   const [busy, setBusy] = useState('');
   const [registerOpen, setRegisterOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{id: string; n: number} | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [wipeOpen, setWipeOpen] = useState(false);
   const [wipeCode, setWipeCode] = useState('');
@@ -455,10 +453,10 @@ export default function MyDevicesPage() {
         />
       </section>
 
-      <div className="grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-3 2xl:grid-cols-[minmax(0,1fr)_400px]">
+      <div className="grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] xl:gap-2.5 2xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         <div className="flex min-h-0 min-w-0 flex-col gap-3 xl:gap-2.5">
           <section className={`${panel} flex flex-col gap-2 p-3 lg:flex-row xl:shrink-0 xl:p-2`}>
-            <label className="flex min-w-0 flex-1 items-center gap-3 rounded-lg border border-[#294260] bg-[#050e1a] px-3">
+            <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-[#294260] bg-[#050e1a] px-3 xl:min-w-[110px]">
               <Search size={17} className="text-slate-500" />
               <input
                 value={query}
@@ -487,10 +485,10 @@ export default function MyDevicesPage() {
             />
             <button
               onClick={() => setMoreFilters(value => !value)}
-              className={`flex h-10 items-center justify-center gap-2 rounded-lg border border-[#294260] px-4 text-xs xl:h-9 ${
+              className={`flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-[#294260] px-4 text-xs xl:h-9 xl:px-2.5 ${
                 moreFilters ? 'bg-blue-600' : 'bg-[#071321]'
               }`}>
-              <Filter size={15} /> {t('web.devices.moreFilters')} <ChevronDown size={13} />
+              <Filter size={15} /> <span className="xl:hidden 2xl:inline">{t('web.devices.moreFilters')}</span> <ChevronDown size={13} />
             </button>
           </section>
           {moreFilters && (
@@ -542,8 +540,7 @@ export default function MyDevicesPage() {
                     <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.advanced.status')}</th>
                     <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.dashboard.protection')}</th>
                     <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.advanced.lastSeen')}</th>
-                    <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.backendControls.backup')}</th>
-                    <th className="px-3 py-3 xl:hidden xl:px-2 xl:py-1.5 2xl:table-cell">{t('web.devices.location')}</th>
+                    <th className="px-3 py-3 xl:hidden xl:px-2 xl:py-1.5 2xl:table-cell">{t('web.backendControls.backup')}</th>
                     <th className="px-5 py-3 text-right xl:px-3 xl:py-1.5">{t('web.advanced.actions')}</th>
                   </tr>
                 </thead>
@@ -556,6 +553,10 @@ export default function MyDevicesPage() {
                       select={() => setSelectedId(device.id)}
                       lock={() => void action('lock', device)}
                       info={() => void openInfo(device)}
+                      locate={() => {
+                        setSelectedId(device.id);
+                        setFocusRequest({id: device.id, n: Date.now()});
+                      }}
                       busy={busy}
                     />
                   ))}
@@ -607,73 +608,12 @@ export default function MyDevicesPage() {
           </section>
         </div>
 
-        <aside className="flex min-h-0 flex-col gap-3 xl:gap-2.5">
-          <div className="xl:min-h-0 xl:flex-1">
-            <LastKnownLocationsPanel />
-          </div>
-          <section className={`${panel} p-4 xl:shrink-0 xl:p-3`}>
-            <h2 className="font-bold">{t('web.dashboard.quickActions')}</h2>
-            <p className="mt-1 truncate text-[10px] text-slate-400">
-              {selected
-                ? `Selected: ${selected.name}`
-                : t('web.devices.selectADeviceToManage')}
-            </p>
-            <div className="mt-4 grid grid-cols-3 gap-2 xl:mt-2 xl:gap-1.5">
-              <Quick
-                icon={<Lock />}
-                label={t('web.advanced.lockDevice2')}
-                disabled={
-                  !selected || selected.status === 'LOCKED' || Boolean(busy)
-                }
-                onClick={() => void action('lock')}
-              />
-              <Quick
-                icon={<Trash2 />}
-                label={t('web.protection.wipeDevice')}
-                danger
-                disabled={!selected || Boolean(busy)}
-                onClick={() => setWipeOpen(true)}
-              />
-              <Quick
-                icon={<Lock />}
-                label={selected?.lostMode ? t('web.devices.disableLost') : t('web.deviceListPanel.lostMode')}
-                amber
-                disabled={!selected || Boolean(busy)}
-                onClick={() => void action('lost')}
-              />
-              <Quick
-                icon={<Volume2 />}
-                label={t('web.caseOverview.playSound')}
-                purple
-                disabled={!selected || Boolean(busy)}
-                onClick={() => void action('sound')}
-              />
-              <Quick
-                icon={<Cloud />}
-                label={t('web.protection.backupNow')}
-                cyan
-                disabled={!selected || Boolean(busy)}
-                onClick={() => void action('backup')}
-              />
-              <Quick
-                icon={<CircleHelp />}
-                label={t('web.devices.deviceInfo')}
-                disabled={!selected}
-                onClick={() => selected && void openInfo(selected)}
-              />
-            </div>
-            <button
-              disabled={!selected || Boolean(busy)}
-              onClick={() => void action('scan')}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-[#294260] bg-[#091727] py-3 text-xs font-semibold hover:bg-[#10243d] disabled:opacity-35 xl:mt-1.5 xl:py-1.5">
-              {busy === 'scan' ? (
-                <Loader2 className="animate-spin" size={16} />
-              ) : (
-                <Shield size={16} className="text-blue-400" />
-              )}{' '}
-              {t('web.devices.scanForThreats')}
-            </button>
-          </section>
+        <aside className="min-h-0 xl:h-full">
+          <LastKnownLocationsPanel
+            selectedDeviceId={selectedId}
+            onSelectDevice={setSelectedId}
+            focusRequest={focusRequest}
+          />
         </aside>
       </div>
 
@@ -839,6 +779,7 @@ function DeviceRow({
   select,
   lock,
   info,
+  locate,
   busy,
 }: {
   device: DashboardDevice;
@@ -846,6 +787,7 @@ function DeviceRow({
   select: () => void;
   lock: () => void;
   info: () => void;
+  locate: () => void;
   busy: string;
 }) {
   const {t} = useI18n();
@@ -895,7 +837,7 @@ function DeviceRow({
         </span>
       </td>
       <td className="px-3 py-3 xl:px-2 xl:py-1.5">{relative(device.lastSeenAt)}</td>
-      <td className="px-3 py-3 xl:px-2 xl:py-1.5">
+      <td className="px-3 py-3 xl:hidden xl:px-2 xl:py-1.5 2xl:table-cell">
         <p>
           {device.lastBackupAt
             ? relative(device.lastBackupAt)
@@ -905,14 +847,17 @@ function DeviceRow({
           {formatBytes(device.backupSizeBytes)}
         </p>
       </td>
-      <td className="px-3 py-3 xl:hidden xl:px-2 xl:py-1.5 2xl:table-cell">
-        <p className="max-w-44 truncate">{device.location}</p>
-        <p className="mt-1 text-[10px] text-slate-500">
-          {device.battery === undefined ? '' : `${device.battery}% battery`}
-        </p>
-      </td>
       <td className="px-5 py-3 xl:px-3 xl:py-1.5">
         <div className="flex justify-end gap-1">
+          <button
+            title={t('web.devices.location')}
+            onClick={event => {
+              event.stopPropagation();
+              locate();
+            }}
+            className="rounded p-2 text-cyan-300 hover:bg-white/10 xl:p-1.5">
+            <MapPin size={15} />
+          </button>
           <button
             title={t('web.advanced.lockDevice')}
             disabled={device.status === 'LOCKED' || Boolean(busy)}
@@ -935,44 +880,6 @@ function DeviceRow({
         </div>
       </td>
     </tr>
-  );
-}
-function Quick({
-  icon,
-  label,
-  onClick,
-  disabled,
-  danger,
-  amber,
-  purple,
-  cyan,
-}: {
-  icon: ReactNode;
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-  danger?: boolean;
-  amber?: boolean;
-  purple?: boolean;
-  cyan?: boolean;
-}) {
-  const tone = danger
-    ? 'text-rose-400'
-    : amber
-    ? 'text-amber-400'
-    : purple
-    ? 'text-fuchsia-400'
-    : cyan
-    ? 'text-cyan-400'
-    : 'text-blue-300';
-  return (
-    <button
-      disabled={disabled}
-      onClick={onClick}
-      className="flex min-h-18 flex-col items-center justify-center gap-2 rounded-lg border border-[#294260] bg-[#091727] p-2 text-[10px] font-semibold hover:bg-[#10243d] disabled:opacity-35 xl:min-h-12 xl:gap-1 xl:p-1">
-      <span className={tone}>{icon}</span>
-      {label}
-    </button>
   );
 }
 function Modal({

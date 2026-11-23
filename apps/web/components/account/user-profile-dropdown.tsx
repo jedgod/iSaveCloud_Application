@@ -2,11 +2,11 @@
 
 import Link from 'next/link';
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
+import {createPortal} from 'react-dom';
 import {
   Bell,
   Check,
   ChevronDown,
-  ChevronRight,
   CreditCard,
   Languages,
   Loader2,
@@ -63,7 +63,7 @@ type AccountPreferences = {
   language: 'en-US' | 'en-GB' | 'fr-FR' | 'es-ES' | 'de-DE' | 'pt-BR';
 };
 
-type MenuColor = 'blue' | 'purple' | 'cyan';
+type MenuColor = 'blue' | 'purple' | 'cyan' | 'red';
 
 export function UserProfileDropdown() {
   const current = getCurrentUser();
@@ -80,9 +80,6 @@ export function UserProfileDropdown() {
   const [loading, setLoading] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [switchingAccount, setSwitchingAccount] = useState(false);
-  const [expanded, setExpanded] = useState<'appearance' | 'language' | null>(
-    null,
-  );
   const [appearance, setAppearance] = useState('system');
   const {t, languageTag: language, setLocale} = useI18n();
   const menuBodyRef = useRef<HTMLDivElement>(null);
@@ -225,6 +222,18 @@ export function UserProfileDropdown() {
         : user.security.score > 0
           ? 'Needs Review'
           : 'Needs Setup';
+  const securityDot =
+    user.security.score >= 90
+      ? 'bg-emerald-400'
+      : user.security.score >= 70
+        ? 'bg-sky-400'
+        : user.security.score > 0
+          ? 'bg-amber-400'
+          : 'bg-slate-500';
+  const storagePercent = user.storage.totalBytes
+    ? Math.min(100, Math.round((user.storage.usedBytes / user.storage.totalBytes) * 100))
+    : 0;
+  const closeMenu = () => setOpen(false);
 
   return (
     <>
@@ -232,245 +241,224 @@ export function UserProfileDropdown() {
         type="button"
         onClick={() => setOpen(value => !value)}
         aria-expanded={open}
-        className="flex w-full items-center gap-3 rounded-xl px-1 py-2 text-left hover:bg-white/10">
+        aria-haspopup="dialog"
+        className="flex w-full items-center gap-2.5 rounded-xl px-1 py-1.5 text-left hover:bg-white/10">
         <Avatar user={user} small />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-xs font-semibold">{user.fullName}</p>
-          <p className="truncate text-[10px] text-slate-400">{user.email}</p>
+          <p className="truncate text-xs font-semibold leading-tight">{user.fullName}</p>
+          <p className="truncate text-[10px] leading-tight text-slate-400">{user.email}</p>
         </div>
         <ChevronDown
-          size={15}
-          className={`transition ${open ? 'rotate-180' : ''}`}
+          size={14}
+          className={`shrink-0 transition ${open ? 'rotate-180' : ''}`}
         />
       </button>
 
-      {open ? (
-        <div
-          className="fixed inset-0 z-40 bg-black/20 sm:bg-transparent"
-          onMouseDown={event =>
-            event.target === event.currentTarget && setOpen(false)
-          }>
-          <section
-            role="dialog"
-            aria-label={t('web.userProfileDropdown.accountMenu')}
-            className="fixed bottom-3 left-3 z-50 flex max-h-[78vh] w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-[#29445f] bg-[radial-gradient(circle_at_35%_0%,#10233b_0,#07182a_42%,#04111f_100%)] text-white shadow-[0_24px_70px_rgba(0,0,0,.58)] sm:bottom-4 sm:left-[120px] sm:w-[420px]">
-            <header className="shrink-0 border-b border-white/10 p-4 pb-4">
-              <div className="flex items-start gap-4 pr-16">
-                <Avatar user={user} />
-                <div className="min-w-0 flex-1 pt-0.5">
-                  <h2 className="truncate text-xl font-bold leading-6">
-                    {user.fullName}
-                  </h2>
-                  <p className="mt-1 truncate text-sm text-slate-300">
-                    {user.email}
-                  </p>
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                    <span
-                      className={`inline-flex items-center gap-1 ${
-                        user.verified ? 'text-emerald-400' : 'text-amber-300'
-                      }`}>
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                      {user.verified
-                        ? t('web.advanced.verified')
-                        : loading
-                          ? t('web.userProfileDropdown.checking')
-                          : t('web.userProfileDropdown.emailNotVerified')}
-                    </span>
-                    <span
-                      className={`rounded-md border px-2 py-0.5 font-semibold ${planBadgeClass(
-                        user.planName,
-                      )}`}>
-                      {planLabel(user.planName)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="absolute right-3 top-3 flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => void refresh()}
-                  aria-label={t('web.userProfileDropdown.refreshAccountSummary')}
-                  className="rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white">
-                  <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOpen(false)}
-                  aria-label={t('web.userProfileDropdown.closeAccountMenu')}
-                  className="rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white">
-                  <X size={17} />
-                </button>
-              </div>
-
-              <div className="mt-3 grid grid-cols-3 divide-x divide-white/10 overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]">
-                <SummaryMetric label={t('web.files.security')} value={securityStatus} />
-                <SummaryMetric
-                  label={t('web.backup.storage')}
-                  value={`${formatBytes(user.storage.usedBytes)} / ${formatBytes(
-                    user.storage.totalBytes,
-                  )}`}
-                />
-                <SummaryMetric
-                  label={t('web.userProfileDropdown.devices')}
-                  value={`${user.protectedDevices} Registered`}
-                />
-              </div>
-            </header>
-
+      {/* Rendered at the top level of the page (a portal): inside the sidebar it sat below any sticky or z-indexed page content. */}
+      {open
+        ? createPortal(
             <div
-              ref={menuBodyRef}
-              className="min-h-0 flex-1 overflow-y-auto px-3 py-2 [scrollbar-color:#29445f_transparent] [scrollbar-width:thin]">
-              <MenuSection label={t('web.activity.account')}>
-                <MenuLink
-                  icon={<UserRound />}
-                  color="blue"
-                  title={t('web.userProfileDropdown.myProfile')}
-                  href="/settings?tab=account&editProfile=1"
-                  close={() => setOpen(false)}
-                />
-                <MenuLink
-                  icon={<Settings />}
-                  color="blue"
-                  title={t('web.userProfileDropdown.accountSettings')}
-                  href="/settings?tab=account"
-                  close={() => setOpen(false)}
-                />
-                <MenuLink
-                  icon={<Shield />}
-                  color="blue"
-                  title={t('web.userProfileDropdown.securityPrivacy')}
-                  badge={user.security.score < 70 ? '!' : undefined}
-                  href="/settings?tab=security"
-                  close={() => setOpen(false)}
-                />
-                <MenuLink
-                  icon={<CreditCard />}
-                  color="blue"
-                  title={t('web.userProfileDropdown.billingSubscription')}
-                  href="/billing"
-                  close={() => setOpen(false)}
-                />
-              </MenuSection>
+              className="fixed inset-0 z-[99] bg-black/20 sm:bg-transparent"
+              onMouseDown={event =>
+                event.target === event.currentTarget && setOpen(false)
+              }>
+              <section
+                role="dialog"
+                aria-label={t('web.userProfileDropdown.accountMenu')}
+                className="fixed bottom-3 left-3 z-[100] flex max-h-[calc(100vh-24px)] w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-[#29445f] bg-[radial-gradient(circle_at_35%_0%,#10233b_0,#07182a_42%,#04111f_100%)] text-white shadow-[0_20px_60px_rgba(0,0,0,.6)] sm:w-[328px] md:left-[252px]">
+                <header className="relative shrink-0 p-3 pb-2">
+                  <div className="flex items-center gap-2.5 pr-14">
+                    <Avatar user={user} />
+                    <div className="min-w-0 flex-1">
+                      <h2 className="truncate text-sm font-bold leading-tight">
+                        {user.fullName}
+                      </h2>
+                      <p className="truncate text-[11px] leading-tight text-slate-400">
+                        {user.email}
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                        <span
+                          className={`rounded border px-1.5 py-px font-semibold ${planBadgeClass(
+                            user.planName,
+                          )}`}>
+                          {planLabel(user.planName)}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-0.5 ${
+                            user.verified ? 'text-emerald-400' : 'text-amber-300'
+                          }`}>
+                          <ShieldCheck className="h-3 w-3" />
+                          {user.verified
+                            ? t('web.advanced.verified')
+                            : loading
+                              ? t('web.userProfileDropdown.checking')
+                              : t('web.userProfileDropdown.emailNotVerified')}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="absolute right-1.5 top-1.5 flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => void refresh()}
+                      aria-label={t('web.userProfileDropdown.refreshAccountSummary')}
+                      title={t('web.userProfileDropdown.refreshAccountSummary')}
+                      className="rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-white">
+                      <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={closeMenu}
+                      aria-label={t('web.userProfileDropdown.closeAccountMenu')}
+                      title={t('web.userProfileDropdown.closeAccountMenu')}
+                      className="rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-white">
+                      <X size={15} />
+                    </button>
+                  </div>
+                </header>
 
-              <MenuSection label={t('web.userProfileDropdown.preferences')}>
-                <MenuLink
-                  icon={<Bell />}
-                  color="purple"
-                  title={t('web.userProfileDropdown.notifications')}
-                  href="/settings?tab=notifications"
-                  close={() => setOpen(false)}
-                />
-                <MenuButton
-                  icon={<Moon />}
-                  color="purple"
-                  title={t('web.userProfileDropdown.appearance')}
-                  desc={`Current: ${title(appearance)}`}
-                  click={() =>
-                    setExpanded(value =>
-                      value === 'appearance' ? null : 'appearance',
-                    )
-                  }
-                />
-                {expanded === 'appearance' ? (
-                  <ChoiceRow>
-                    {['light', 'dark', 'system'].map(mode => (
+                <div className="grid shrink-0 grid-cols-[1.25fr_1.45fr_.7fr] gap-1.5 px-3">
+                  <Stat label={t('web.files.security')}>
+                    <span className="flex items-center gap-1.5">
+                      <i className={`h-2 w-2 shrink-0 rounded-full ${securityDot}`} />
+                      <span className="truncate">{securityStatus}</span>
+                    </span>
+                  </Stat>
+                  <Stat label={t('web.backup.storage')}>
+                    <span className="block truncate">
+                      {formatBytes(user.storage.usedBytes)} / {formatBytes(user.storage.totalBytes)}
+                    </span>
+                    <span className="mt-1 block h-1 overflow-hidden rounded-full bg-white/10">
+                      <span
+                        className={`block h-full rounded-full ${storagePercent >= 90 ? 'bg-amber-400' : 'bg-blue-400'}`}
+                        style={{width: `${Math.max(storagePercent, user.storage.usedBytes ? 2 : 0)}%`}}
+                      />
+                    </span>
+                  </Stat>
+                  <Stat label={t('web.userProfileDropdown.devices')}>
+                    <span className="block truncate">{user.protectedDevices}</span>
+                  </Stat>
+                </div>
+
+                <div
+                  ref={menuBodyRef}
+                  className="grid shrink-0 grid-cols-4 gap-1.5 px-3 pt-2">
+                  <Tile
+                    icon={<UserRound />}
+                    color="blue"
+                    label={t('web.userProfileDropdown.myProfile')}
+                    href="/settings?tab=account&editProfile=1"
+                    onClick={closeMenu}
+                  />
+                  <Tile
+                    icon={<Settings />}
+                    color="blue"
+                    label={t('web.userProfileDropdown.accountSettings')}
+                    href="/settings?tab=account"
+                    onClick={closeMenu}
+                  />
+                  <Tile
+                    icon={<Shield />}
+                    color="blue"
+                    label={t('web.userProfileDropdown.securityPrivacy')}
+                    badge={user.security.score < 70}
+                    href="/settings?tab=security"
+                    onClick={closeMenu}
+                  />
+                  <Tile
+                    icon={<CreditCard />}
+                    color="blue"
+                    label={t('web.userProfileDropdown.billingSubscription')}
+                    href="/billing"
+                    onClick={closeMenu}
+                  />
+                  <Tile
+                    icon={<Bell />}
+                    color="purple"
+                    label={t('web.userProfileDropdown.notifications')}
+                    href="/settings?tab=notifications"
+                    onClick={closeMenu}
+                  />
+                  <Tile
+                    icon={<Monitor />}
+                    color="cyan"
+                    label={t('web.settings.activeSessions')}
+                    href="/settings?tab=security#active-sessions"
+                    onClick={closeMenu}
+                  />
+                  <Tile
+                    icon={switchingAccount ? <Loader2 className="animate-spin" /> : <UsersRound />}
+                    color="purple"
+                    label={switchingAccount ? t('web.userProfileDropdown.switchingAccount') : t('web.userProfileDropdown.switchAccount')}
+                    disabled={switchingAccount || signingOut}
+                    onClick={() => void switchAccount()}
+                  />
+                  <Tile
+                    icon={signingOut ? <Loader2 className="animate-spin" /> : <LogOut />}
+                    color="red"
+                    label={signingOut ? t('web.userProfileDropdown.signingOut') : t('web.userProfileDropdown.signOut')}
+                    disabled={signingOut || switchingAccount}
+                    onClick={() => void signOut()}
+                  />
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2 px-3 pb-3 pt-2">
+                  <div
+                    role="group"
+                    aria-label={t('web.userProfileDropdown.appearance')}
+                    className="flex shrink-0 overflow-hidden rounded-lg border border-white/10">
+                    {(['light', 'dark', 'system'] as const).map(mode => (
                       <button
                         type="button"
                         key={mode}
+                        aria-pressed={appearance === mode}
+                        title={`${t('web.userProfileDropdown.appearance')}: ${title(mode)}`}
                         onClick={() => void applyAppearance(mode)}
-                        className={`rounded-lg border px-2 py-1.5 text-xs ${
+                        className={`grid h-8 w-8 place-items-center transition-colors ${
                           appearance === mode
-                            ? 'border-purple-400 bg-purple-500/15 text-purple-200'
-                            : 'border-white/10 text-slate-300 hover:bg-white/5'
+                            ? 'bg-purple-500/25 text-purple-200'
+                            : 'text-slate-400 hover:bg-white/5 hover:text-white'
                         }`}>
                         {mode === 'light' ? (
-                          <Sun className="mr-1 inline h-3.5 w-3.5" />
+                          <Sun className="h-3.5 w-3.5" />
                         ) : mode === 'dark' ? (
-                          <Moon className="mr-1 inline h-3.5 w-3.5" />
+                          <Moon className="h-3.5 w-3.5" />
                         ) : (
-                          <Monitor className="mr-1 inline h-3.5 w-3.5" />
+                          <Monitor className="h-3.5 w-3.5" />
                         )}
-                        {title(mode)}
                       </button>
                     ))}
-                  </ChoiceRow>
-                ) : null}
-                <MenuButton
-                  icon={<Languages />}
-                  color="purple"
-                  title={t('language.title')}
-                  desc={t('language.description')}
-                  click={() =>
-                    setExpanded(value =>
-                      value === 'language' ? null : 'language',
-                    )
-                  }
-                />
-                {expanded === 'language' ? (
-                  <ChoiceRow>
+                  </div>
+                  <label
+                    title={t('language.title')}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-2">
+                    <Languages className="h-3.5 w-3.5 shrink-0 text-purple-300" />
                     <select
+                      aria-label={t('language.title')}
                       value={language}
                       onChange={event => void applyLanguage(event.target.value)}
-                      className="h-9 w-full rounded-lg border border-white/10 bg-[#071321] px-2 text-xs text-white">
-                      <option value="en-US">{t('web.userProfileDropdown.englishUnitedStates')}</option>
-                      <option value="en-GB">{t('web.userProfileDropdown.englishUnitedKingdom')}</option>
-                      <option value="fr-FR">{t('web.userProfileDropdown.franAisFrance')}</option>
-                      <option value="es-ES">{t('web.userProfileDropdown.espaOlEspaA')}</option>
-                      <option value="de-DE">{t('web.userProfileDropdown.deutschDeutschland')}</option>
-                      <option value="pt-BR">{t('web.userProfileDropdown.portuguSBrasil')}</option>
+                      className="h-8 min-w-0 flex-1 bg-transparent text-[11px] text-white outline-none">
+                      <option className="bg-[#071321]" value="en-US">{t('web.userProfileDropdown.englishUnitedStates')}</option>
+                      <option className="bg-[#071321]" value="en-GB">{t('web.userProfileDropdown.englishUnitedKingdom')}</option>
+                      <option className="bg-[#071321]" value="fr-FR">{t('web.userProfileDropdown.franAisFrance')}</option>
+                      <option className="bg-[#071321]" value="es-ES">{t('web.userProfileDropdown.espaOlEspaA')}</option>
+                      <option className="bg-[#071321]" value="de-DE">{t('web.userProfileDropdown.deutschDeutschland')}</option>
+                      <option className="bg-[#071321]" value="pt-BR">{t('web.userProfileDropdown.portuguSBrasil')}</option>
                     </select>
-                  </ChoiceRow>
-                ) : null}
-              </MenuSection>
-
-              <MenuSection label={t('web.userProfileDropdown.session')}>
-                <MenuLink
-                  icon={<Monitor />}
-                  color="cyan"
-                  title={t('web.settings.activeSessions')}
-                  href="/settings?tab=security#active-sessions"
-                  close={() => setOpen(false)}
-                />
-                <MenuButton
-                  icon={
-                    switchingAccount ? (
-                      <Loader2 className="animate-spin" />
-                    ) : (
-                      <UsersRound />
-                    )
-                  }
-                  color="purple"
-                  title={switchingAccount ? t('web.userProfileDropdown.switchingAccount') : t('web.userProfileDropdown.switchAccount')}
-                  click={() => void switchAccount()}
-                />
-              </MenuSection>
-            </div>
-
-            <div className="shrink-0 border-t border-white/10 p-2">
-              <button
-                type="button"
-                disabled={signingOut}
-                onClick={() => void signOut()}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-semibold text-red-400 hover:bg-red-500/10 disabled:opacity-60">
-                {signingOut ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <LogOut className="h-4 w-4" />
-                )}
-                {signingOut ? t('web.userProfileDropdown.signingOut') : t('web.userProfileDropdown.signOut')}
-              </button>
-            </div>
-          </section>
-        </div>
-      ) : null}
+                  </label>
+                </div>
+              </section>
+            </div>,
+            document.body,
+          )
+        : null}
     </>
   );
 }
 
 function Avatar({user, small}: {user: ProfileSummary; small?: boolean}) {
   const {t} = useI18n();
-  const size = small ? 'h-10 w-10 text-sm' : 'h-14 w-14 text-lg';
+  const size = small ? 'h-8 w-8 text-xs' : 'h-10 w-10 text-sm';
   return (
     <div className="relative shrink-0">
       {user.avatarUrl ? (
@@ -486,123 +474,79 @@ function Avatar({user, small}: {user: ProfileSummary; small?: boolean}) {
         </div>
       )}
       {!small && user.verified ? (
-        <span className="absolute -bottom-0.5 -right-0.5 grid h-5 w-5 place-items-center rounded-full border-2 border-[#07182b] bg-emerald-400 text-[#052116]">
-          <Check size={11} />
+        <span className="absolute -bottom-0.5 -right-0.5 grid h-4 w-4 place-items-center rounded-full border-2 border-[#07182b] bg-emerald-400 text-[#052116]">
+          <Check size={9} />
         </span>
       ) : null}
     </div>
   );
 }
 
-function SummaryMetric({label, value}: {label: string; value: string}) {
+function Stat({label, children}: {label: string; children: ReactNode}) {
   return (
-    <div className="min-w-0 px-2 py-2.5 text-center">
-      <p className="text-[11px] text-slate-400">{label}</p>
-      <p className="mt-0.5 truncate text-sm font-bold text-white" title={value}>
-        {value}
-      </p>
+    <div className="min-w-0 rounded-lg bg-white/[0.04] px-2 py-1.5">
+      <p className="text-[10px] leading-tight text-slate-400">{label}</p>
+      <div className="mt-0.5 text-[11px] font-bold leading-tight text-white">{children}</div>
     </div>
   );
 }
 
-function MenuSection({label, children}: {label: string; children: ReactNode}) {
-  return (
-    <div className="border-b border-white/[0.07] py-2 last:border-b-0">
-      <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">
-        {label}
-      </p>
-      <div>{children}</div>
-    </div>
-  );
-}
+const tileColors: Record<MenuColor, string> = {
+  blue: 'bg-blue-500/10 text-blue-400',
+  purple: 'bg-purple-500/10 text-purple-300',
+  cyan: 'bg-cyan-500/10 text-cyan-400',
+  red: 'bg-red-500/10 text-red-400',
+};
 
-function ChoiceRow({children}: {children: ReactNode}) {
-  return (
-    <div className="mx-2 mb-1 grid grid-cols-3 gap-1.5 rounded-lg bg-black/15 p-2">
-      {children}
-    </div>
-  );
-}
-
-function MenuLink({
-  href,
-  close,
-  ...props
-}: {
-  href: string;
-  close: () => void;
-  icon: ReactNode;
-  color: MenuColor;
-  title: string;
-  desc?: string;
-  badge?: string;
-}) {
-  return (
-    <Link href={href} onClick={close} className="block">
-      <MenuRow {...props} />
-    </Link>
-  );
-}
-
-function MenuButton({
-  click,
-  ...props
-}: {
-  click: () => void;
-  icon: ReactNode;
-  color: MenuColor;
-  title: string;
-  desc?: string;
-  badge?: string;
-}) {
-  return (
-    <button type="button" onClick={click} className="w-full text-left">
-      <MenuRow {...props} />
-    </button>
-  );
-}
-
-function MenuRow({
+/** One compact action: an icon over a short label. Works as a link or as a button. */
+function Tile({
   icon,
   color,
-  title,
-  desc,
+  label,
   badge,
+  href,
+  onClick,
+  disabled,
 }: {
   icon: ReactNode;
   color: MenuColor;
-  title: string;
-  desc?: string;
-  badge?: string;
+  label: string;
+  badge?: boolean;
+  href?: string;
+  onClick?: () => void;
+  disabled?: boolean;
 }) {
-  const colors: Record<MenuColor, string> = {
-    blue: 'bg-blue-500/10 text-blue-400',
-    purple: 'bg-purple-500/10 text-purple-300',
-    cyan: 'bg-cyan-500/10 text-cyan-400',
-  };
-  return (
-    <div className="group flex min-h-12 items-center gap-3 rounded-lg px-3 py-2 transition-colors duration-150 hover:bg-white/[0.07]">
+  const danger = color === 'red';
+  const className = `group relative flex min-h-[58px] flex-col items-center justify-center gap-1 rounded-lg border border-white/[0.06] bg-white/[0.03] px-1 py-1.5 text-center transition-colors duration-150 disabled:opacity-60 ${
+    danger
+      ? 'hover:border-red-400/30 hover:bg-red-500/10'
+      : 'hover:border-white/20 hover:bg-white/[0.08]'
+  }`;
+  const body = (
+    <>
       <span
-        className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg [&>svg]:h-4 [&>svg]:w-4 ${colors[color]}`}>
+        className={`grid h-7 w-7 place-items-center rounded-md transition-transform duration-150 group-hover:scale-110 [&>svg]:h-4 [&>svg]:w-4 ${tileColors[color]}`}>
         {icon}
       </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-semibold text-white">
-          {title}
-        </span>
-        {desc ? (
-          <span className="hidden truncate text-xs text-slate-400 sm:block">
-            {desc}
-          </span>
-        ) : null}
+      <span
+        className={`line-clamp-2 text-[10px] font-semibold leading-tight ${
+          danger ? 'text-red-300' : 'text-slate-200'
+        }`}>
+        {label}
       </span>
       {badge ? (
-        <span className="min-w-5 rounded-full bg-amber-400/15 px-1.5 py-0.5 text-center text-[10px] font-bold text-amber-300">
-          {badge}
-        </span>
+        <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-400 shadow-[0_0_0_2px_#07182a]" />
       ) : null}
-      <ChevronRight className="h-4 w-4 shrink-0 text-slate-500 transition-all duration-200 group-hover:translate-x-1 group-hover:text-white" />
-    </div>
+    </>
+  );
+  return href ? (
+    <Link href={href} onClick={onClick} title={label} className={className}>
+      {body}
+    </Link>
+  ) : (
+    <button type="button" onClick={onClick} disabled={disabled} title={label} className={className}>
+      {body}
+    </button>
   );
 }
 

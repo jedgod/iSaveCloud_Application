@@ -14,6 +14,7 @@ function mapCommand(row) {
     completedAt: row.completedAt ? row.completedAt.toISOString() : undefined,
     failedAt: row.failedAt ? row.failedAt.toISOString() : undefined,
     failureReason: row.failureReason || undefined,
+    result: row.result || undefined,
   };
 }
 
