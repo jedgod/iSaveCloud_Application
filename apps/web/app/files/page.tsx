@@ -410,21 +410,21 @@ export default function SecureFilesPage() {
   return (
     <AppShell
       backgroundClassName="bg-[#020b17] text-white"
-      contentClassName="w-full space-y-4 p-4 md:p-6">
-      <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex items-center gap-4">
-          <div className="grid h-12 w-12 place-items-center rounded-xl bg-blue-600/15 text-blue-400 shadow-[0_0_22px_rgba(37,99,235,.2)]">
+      contentClassName="flex w-full flex-col gap-4 p-4 md:p-6 xl:h-screen xl:gap-2.5 xl:overflow-hidden xl:px-6 xl:py-3">
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between xl:shrink-0 xl:gap-3">
+        <div className="flex items-center gap-4 xl:gap-3">
+          <div className="grid h-12 w-12 place-items-center rounded-xl bg-blue-600/15 text-blue-400 shadow-[0_0_22px_rgba(37,99,235,.2)] xl:h-9 xl:w-9">
             <FileLock2 size={28} />
           </div>
           <div>
-            <h1 className="text-2xl font-black">{t('nav.files')}</h1>
-            <p className="mt-1 max-w-xl text-xs text-slate-300">
+            <h1 className="text-2xl font-black xl:text-xl">{t('nav.files')}</h1>
+            <p className="mt-1 max-w-xl text-xs text-slate-300 xl:mt-0 xl:hidden 2xl:block">
               {t('web.files.storeEncryptedFilesOwnershipDocuments')}
             </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <div className="hidden min-w-64 rounded-xl border border-[#17304f] bg-[#071321] px-4 py-2.5 sm:block">
+          <div className="hidden min-w-64 rounded-xl border border-[#17304f] bg-[#071321] px-4 py-2.5 sm:block xl:min-w-52 xl:px-3 xl:py-1.5">
             <div className="flex items-center gap-3">
               <ShieldCheck className="text-emerald-400" />
               <div className="flex-1">
@@ -433,7 +433,7 @@ export default function SecureFilesPage() {
                   <b>{summary.securityScore} / 100</b> &nbsp;{' '}
                   {summary.securityScore >= 90 ? t('web.dashboard.excellent') : t('web.advanced.protected')}
                 </p>
-                <div className="mt-2 h-1 overflow-hidden rounded bg-slate-800">
+                <div className="mt-2 h-1 overflow-hidden rounded bg-slate-800 xl:mt-1">
                   <div
                     className="h-full bg-emerald-400"
                     style={{width: `${summary.securityScore}%`}}
@@ -444,20 +444,20 @@ export default function SecureFilesPage() {
           </div>
           <button
             onClick={() => setModal('activity')}
-            className="flex h-10 items-center gap-2 rounded-lg border border-[#294260] bg-[#0a192c] px-4 text-sm font-semibold hover:bg-[#10243d]">
+            className="flex h-10 items-center gap-2 rounded-lg border border-[#294260] bg-[#0a192c] px-4 text-sm font-semibold hover:bg-[#10243d] xl:h-8 xl:px-3 xl:text-xs">
             <Activity size={16} /> {t('web.files.activityLog')}
           </button>
           <button
             onClick={() => setModal('upload')}
-            className="flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-bold hover:bg-blue-500">
+            className="flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-bold hover:bg-blue-500 xl:h-8 xl:px-3 xl:text-xs">
             <Plus size={18} /> {t('web.files.uploadFiles')} <ChevronDown size={15} />
           </button>
         </div>
       </header>
 
-      <div className="grid items-start gap-4 min-[1400px]:grid-cols-[minmax(0,1fr)_375px]">
-        <div className="min-w-0 space-y-4">
-          <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <div className="grid items-start gap-4 min-[1400px]:grid-cols-[minmax(0,1fr)_375px] xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-stretch xl:gap-2.5 2xl:grid-cols-[minmax(0,1fr)_375px]">
+        <div className="flex min-h-0 min-w-0 flex-col gap-4 xl:gap-2.5">
+          <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:shrink-0 xl:grid-cols-5 xl:gap-2.5">
             <Stat
               icon={<FolderKey />}
               label={t('web.files.totalFiles')}
@@ -506,14 +506,14 @@ export default function SecureFilesPage() {
             />
           </section>
 
-          <section className={`${panel} flex flex-col gap-2 p-3 lg:flex-row`}>
-            <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-[#294260] bg-[#050e1a] px-3">
+          <section className={`${panel} flex flex-col gap-2 p-3 lg:flex-row xl:shrink-0 xl:p-2`}>
+            <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-[#294260] bg-[#050e1a] px-3 xl:min-w-40">
               <Search size={17} className="text-slate-500" />
               <input
                 value={query}
                 onChange={event => setQuery(event.target.value)}
                 placeholder={t('web.files.searchFilesByNameType')}
-                className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none"
+                className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none xl:h-9"
               />
             </label>
             <FilterSelect
@@ -541,13 +541,13 @@ export default function SecureFilesPage() {
                 setFileType('ALL');
                 setStatus('ALL');
               }}
-              className="flex h-10 items-center justify-center gap-2 rounded-lg border border-[#294260] bg-[#081625] px-4 text-sm">
-              <Filter size={15} /> {t('web.activity.filters')}
+              className="flex h-10 items-center justify-center gap-2 rounded-lg border border-[#294260] bg-[#081625] px-4 text-sm xl:h-9 xl:px-2.5">
+              <Filter size={15} /> <span className="xl:hidden 2xl:inline">{t('web.activity.filters')}</span>
             </button>
           </section>
 
-          <section className={`${panel} overflow-hidden`}>
-            <div className="flex items-center justify-between px-5 py-4">
+          <section className={`${panel} flex flex-col overflow-hidden xl:min-h-0 xl:flex-1`}>
+            <div className="flex items-center justify-between px-5 py-4 xl:shrink-0 xl:py-2">
               <h2 className="font-bold">{t('web.files.files')}{filtered.length})</h2>
               <div className="flex gap-2">
                 <button
@@ -567,17 +567,17 @@ export default function SecureFilesPage() {
               </div>
             </div>
             {view === 'list' ? (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-220 text-left text-xs">
-                  <thead className="border-y border-[#17304f] bg-[#071422] text-slate-400">
+              <div className="overflow-x-auto xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
+                <table className="w-full min-w-220 text-left text-xs xl:min-w-0">
+                  <thead className="sticky top-0 z-10 border-y border-[#17304f] bg-[#071422] text-slate-400">
                     <tr>
-                      <th className="px-5 py-3">{t('web.files.name')}</th>
-                      <th className="px-3 py-3">{t('web.activity.category')}</th>
-                      <th className="px-3 py-3">{t('web.advanced.type')}</th>
-                      <th className="px-3 py-3">{t('web.backendControls.size')}</th>
-                      <th className="px-3 py-3">{t('web.files.modified')}</th>
-                      <th className="px-3 py-3">{t('web.files.security')}</th>
-                      <th className="px-5 py-3 text-right">{t('web.advanced.actions')}</th>
+                      <th className="px-5 py-3 xl:px-3 xl:py-1.5">{t('web.files.name')}</th>
+                      <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.activity.category')}</th>
+                      <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.advanced.type')}</th>
+                      <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.backendControls.size')}</th>
+                      <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.files.modified')}</th>
+                      <th className="px-3 py-3 xl:hidden xl:px-2 xl:py-1.5 2xl:table-cell">{t('web.files.security')}</th>
+                      <th className="px-5 py-3 text-right xl:px-3 xl:py-1.5">{t('web.advanced.actions')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#142840]">
@@ -604,7 +604,7 @@ export default function SecureFilesPage() {
                 </table>
               </div>
             ) : (
-              <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3 xl:min-h-0 xl:flex-1 xl:content-start xl:gap-2 xl:overflow-y-auto xl:p-3">
                 {visible.map(file => (
                   <button
                     key={file.id}
@@ -632,7 +632,7 @@ export default function SecureFilesPage() {
               </div>
             )}
             {!loading && visible.length === 0 && (
-              <div className="py-16 text-center">
+              <div className="py-16 text-center xl:py-8">
                 <FileLock2 className="mx-auto text-slate-600" size={38} />
                 <p className="mt-3 font-semibold">{t('web.files.noSecureFilesFound')}</p>
                 <p className="mt-1 text-xs text-slate-500">
@@ -640,7 +640,7 @@ export default function SecureFilesPage() {
                 </p>
               </div>
             )}
-            <div className="flex flex-col items-center justify-between gap-3 border-t border-[#17304f] px-5 py-4 text-xs text-slate-300 sm:flex-row">
+            <div className="flex flex-col items-center justify-between gap-3 border-t border-[#17304f] px-5 py-4 text-xs text-slate-300 sm:flex-row xl:shrink-0 xl:py-2">
               <p>
                 {t('web.activity.showing')} {filtered.length ? (page - 1) * limit + 1 : 0} to{' '}
                 {Math.min(page * limit, filtered.length)} of {filtered.length}{' '}
@@ -692,11 +692,11 @@ export default function SecureFilesPage() {
           </section>
         </div>
 
-        <aside className="space-y-3">
+        <aside className="flex min-h-0 flex-col gap-3 xl:gap-2.5">
           <StoragePanel summary={summary} usagePercent={usagePercent} />
-          <section className={`${panel} p-4`}>
+          <section className={`${panel} p-4 xl:shrink-0 xl:p-3`}>
             <h2 className="font-bold">{t('web.dashboard.quickActions')}</h2>
-            <div className="mt-3 grid grid-cols-3 gap-2">
+            <div className="mt-3 grid grid-cols-3 gap-2 xl:mt-1.5 xl:gap-1.5">
               <Quick
                 icon={<CloudUpload />}
                 label={t('web.files.uploadFiles')}
@@ -953,26 +953,26 @@ function Stat({
   noteTone?: string;
 }) {
   return (
-    <article className={`${panel} p-4`}>
-      <div className="flex items-center gap-3">
+    <article className={`${panel} p-4 xl:px-3 xl:py-2`}>
+      <div className="flex items-center gap-3 xl:gap-2.5">
         <div
-          className={`grid h-11 w-11 place-items-center rounded-xl border ${tone}`}>
+          className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl border xl:h-8 xl:w-8 ${tone}`}>
           {icon}
         </div>
         <div className="min-w-0">
           <p className="text-xs font-semibold text-slate-200">{label}</p>
-          <p className="mt-1 truncate text-xl font-black">{value}</p>
+          <p className="mt-1 truncate text-xl font-black xl:mt-0 xl:leading-tight">{value}</p>
         </div>
       </div>
       {progress !== undefined && (
-        <div className="mt-3 h-1.5 overflow-hidden rounded bg-[#14253d]">
+        <div className="mt-3 h-1.5 overflow-hidden rounded bg-[#14253d] xl:mt-1.5 xl:h-1">
           <div
             className="h-full rounded bg-violet-500"
             style={{width: `${progress}%`}}
           />
         </div>
       )}
-      <p className={`mt-2 text-[10px] ${noteTone || 'text-slate-400'}`}>
+      <p className={`mt-2 truncate text-[10px] xl:mt-1 ${noteTone || 'text-slate-400'}`}>
         {note}
       </p>
     </article>
@@ -993,7 +993,7 @@ function FilterSelect({
     <select
       value={value}
       onChange={event => setValue(event.target.value)}
-      className="h-10 rounded-lg border border-[#294260] bg-[#081625] px-3 text-sm">
+      className="h-10 rounded-lg border border-[#294260] bg-[#081625] px-3 text-sm xl:h-9 xl:max-w-28 xl:px-2 xl:text-xs 2xl:max-w-none 2xl:px-3 2xl:text-sm">
       <option value="ALL">{label}</option>
       {options.map(option => (
         <option key={option} value={option}>
@@ -1029,7 +1029,7 @@ function FileRow({
       className={`cursor-pointer hover:bg-blue-500/5 ${
         active ? 'bg-blue-500/[.06]' : ''
       }`}>
-      <td className="px-5 py-3">
+      <td className="px-5 py-3 xl:px-3 xl:py-1.5">
         <button
           onClick={event => {
             event.stopPropagation();
@@ -1037,17 +1037,17 @@ function FileRow({
           }}
           className="flex items-center gap-3 text-left">
           <FileGlyph file={file} />
-          <div>
-            <p className="max-w-56 truncate font-semibold text-white">
+          <div className="min-w-0">
+            <p className="max-w-56 truncate font-semibold text-white xl:max-w-44 2xl:max-w-56">
               {file.name}
             </p>
-            <p className="mt-1 text-[10px] text-slate-500">
+            <p className="mt-1 max-w-56 truncate text-[10px] text-slate-500 xl:mt-0 xl:max-w-44 2xl:max-w-56">
               {fileDescription(file)}
             </p>
           </div>
         </button>
       </td>
-      <td className="px-3 py-3">
+      <td className="px-3 py-3 xl:px-2 xl:py-1.5">
         <span
           className={`rounded border px-2 py-1 text-[10px] ${categoryTone(
             file.folder,
@@ -1055,11 +1055,11 @@ function FileRow({
           {displayCategory(file.folder)}
         </span>
       </td>
-      <td className="px-3 py-3 text-slate-300">{displayFileType(file)}</td>
-      <td className="px-3 py-3 text-slate-300">
+      <td className="px-3 py-3 text-slate-300 xl:px-2 xl:py-1.5">{displayFileType(file)}</td>
+      <td className="whitespace-nowrap px-3 py-3 text-slate-300 xl:px-2 xl:py-1.5">
         {formatBytes(file.sizeBytes)}
       </td>
-      <td className="px-3 py-3">
+      <td className="whitespace-nowrap px-3 py-3 xl:px-2 xl:py-1.5">
         <p>
           {new Date(file.updatedAt).toLocaleDateString('en-US', {
             month: 'short',
@@ -1067,19 +1067,19 @@ function FileRow({
             year: 'numeric',
           })}
         </p>
-        <p className="mt-1 text-[10px] text-slate-500">
+        <p className="mt-1 text-[10px] text-slate-500 xl:mt-0">
           {new Date(file.updatedAt).toLocaleTimeString([], {
             hour: '2-digit',
             minute: '2-digit',
           })}
         </p>
       </td>
-      <td className="px-3 py-3">
+      <td className="px-3 py-3 xl:hidden xl:px-2 xl:py-1.5 2xl:table-cell">
         <span className="inline-flex items-center gap-1 text-emerald-400">
           <LockKeyhole size={13} /> {t('web.files.encrypted')}
         </span>
       </td>
-      <td className="px-5 py-3">
+      <td className="px-5 py-3 xl:px-3 xl:py-1.5">
         <div className="flex justify-end gap-1">
           <button
             title={t('web.files.shareSecurely2')}
@@ -1087,7 +1087,7 @@ function FileRow({
               event.stopPropagation();
               share();
             }}
-            className="rounded p-2 hover:bg-white/10">
+            className="rounded p-2 hover:bg-white/10 xl:p-1.5">
             <Share2 size={15} />
           </button>
           <button
@@ -1097,7 +1097,7 @@ function FileRow({
               event.stopPropagation();
               download();
             }}
-            className="rounded p-2 hover:bg-white/10">
+            className="rounded p-2 hover:bg-white/10 xl:p-1.5">
             {busy === `download-${file.id}` ? (
               <Loader2 size={15} className="animate-spin" />
             ) : (
@@ -1110,7 +1110,7 @@ function FileRow({
               event.stopPropagation();
               more();
             }}
-            className="rounded p-2 hover:bg-white/10">
+            className="rounded p-2 hover:bg-white/10 xl:p-1.5">
             <MoreVertical size={15} />
           </button>
         </div>
@@ -1146,7 +1146,7 @@ function FileGlyph({file, large}: {file: SecureFile; large?: boolean}) {
   return (
     <div
       className={`grid shrink-0 place-items-center rounded-lg border ${tone} ${
-        large ? 'h-12 w-12' : 'h-9 w-9'
+        large ? 'h-12 w-12' : 'h-9 w-9 xl:h-7 xl:w-7'
       }`}>
       <Icon size={large ? 23 : 17} />
     </div>
@@ -1170,31 +1170,31 @@ function StoragePanel({
     return `${colors[index]} ${start}% ${cursor}%`;
   });
   return (
-    <section className={`${panel} p-4`}>
+    <section className={`${panel} p-4 xl:shrink-0 xl:p-3`}>
       <div className="flex justify-between">
         <h2 className="font-bold">{t('web.backup.storageOverview')}</h2>
         <Link href="/billing" className="text-xs text-blue-400">
           {t('web.files.viewDetails')}
         </Link>
       </div>
-      <div className="mt-5 flex items-center gap-5">
+      <div className="mt-5 flex items-center gap-5 xl:mt-2 xl:gap-4">
         <div
-          className="grid h-36 w-36 shrink-0 place-items-center rounded-full"
+          className="grid h-36 w-36 shrink-0 place-items-center rounded-full xl:h-24 xl:w-24"
           style={{
             background: summary.storageUsedBytes
               ? `conic-gradient(${stops.join(',')})`
               : '#172a45',
           }}>
-          <div className="grid h-24 w-24 place-items-center rounded-full bg-[#091727] text-center">
+          <div className="grid h-24 w-24 place-items-center rounded-full bg-[#091727] text-center xl:h-16 xl:w-16">
             <div>
-              <p className="text-xl font-black">
+              <p className="text-xl font-black xl:text-sm">
                 {formatBytes(summary.storageUsedBytes)}
               </p>
               <p className="text-[10px] text-slate-400">{t('web.backup.used')}</p>
             </div>
           </div>
         </div>
-        <div className="min-w-0 flex-1 space-y-3">
+        <div className="min-w-0 flex-1 space-y-3 xl:space-y-1">
           {categories.map((name, index) => (
             <div
               key={name}
@@ -1215,7 +1215,7 @@ function StoragePanel({
           ))}
         </div>
       </div>
-      <div className="mt-5 flex justify-between text-xs">
+      <div className="mt-5 flex justify-between text-xs xl:mt-2">
         <span>{t('web.files.totalStorage')} {formatBytes(summary.storageLimitBytes)}</span>
         <b className="text-blue-400">{usagePercent}{t('web.files.used')}</b>
       </div>
@@ -1239,7 +1239,7 @@ function Quick({
     <button
       disabled={disabled}
       onClick={onClick}
-      className="flex min-h-18 flex-col items-center justify-center gap-2 rounded-lg border border-[#213a58] bg-[#091727] p-2 text-[10px] font-semibold hover:bg-[#10243d] disabled:opacity-35">
+      className="flex min-h-18 flex-col items-center justify-center gap-2 rounded-lg border border-[#213a58] bg-[#091727] p-2 text-[10px] font-semibold hover:bg-[#10243d] disabled:opacity-35 xl:min-h-12 xl:gap-1 xl:p-1">
       <span className={amber ? 'text-amber-400' : 'text-blue-300'}>{icon}</span>
       {label}
     </button>
@@ -1248,16 +1248,16 @@ function Quick({
 function Compliance() {
   const {t} = useI18n();
   return (
-    <section className={`${panel} overflow-hidden`}>
-      <h2 className="p-4 font-bold">{t('web.files.securityCompliance')}</h2>
-      <div className="divide-y divide-[#17304f]">
+    <section className={`${panel} flex flex-col overflow-hidden xl:min-h-0 xl:flex-1`}>
+      <h2 className="p-4 font-bold xl:shrink-0 xl:px-3 xl:py-2">{t('web.files.securityCompliance')}</h2>
+      <div className="divide-y divide-[#17304f] xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
         {[
           ['End-to-End Encryption', 'AES-256-GCM'],
           [t('web.files.virusMalwareScan'), 'Real-time protection'],
           ['Version History', '30 day retention'],
           ['Audit Logging', t('web.files.allAccessRecorded')],
         ].map(([name, note], index) => (
-          <div key={name} className="flex items-center gap-3 px-4 py-3">
+          <div key={name} className="flex items-center gap-3 px-4 py-3 xl:px-3 xl:py-1.5">
             <div className="text-emerald-400">
               {index === 3 ? <FileText size={17} /> : <ShieldCheck size={17} />}
             </div>
@@ -1271,7 +1271,7 @@ function Compliance() {
           </div>
         ))}
       </div>
-      <p className="flex items-center gap-2 border-t border-[#17304f] px-4 py-3 text-[10px] text-slate-400">
+      <p className="flex items-center gap-2 border-t border-[#17304f] px-4 py-3 text-[10px] text-slate-400 xl:shrink-0 xl:px-3 xl:py-1.5">
         <Shield size={13} className="text-emerald-400" /> {t('web.files.allFilesAreEncryptedBefore')}
       </p>
     </section>
