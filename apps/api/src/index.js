@@ -49,6 +49,7 @@ const {createR6} = require('./r6/router.cjs');
 const {createR7, createStepUpResolver} = require('./r7/router.cjs');
 const r7Trust = require('./r7/trust.cjs');
 const r7Checkpoints = require('./r7/checkpoints.cjs');
+const {loadKmsKey} = require('./r7/kms.cjs');
 const {r6ConfigProblems} = require('./r6/config.cjs');
 const {createOwnershipDisputeStaffRouter} = require('./routes/ownership-disputes-staff');
 const {requireStaff: staffRequireStaff} = require('./routes/staff');
@@ -130,7 +131,7 @@ function createRateLimiter({
   };
 }
 
-function buildApp() {
+function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   const app = express();
   const allowedOrigins = buildAllowedOrigins();
   const authPaths = new Set([
@@ -293,7 +294,7 @@ function buildApp() {
     rateLimit: createRateLimiter({windowMs: 60_000, max: Math.max(10, Number(process.env.R7_RATE_LIMIT_MAX || 120)), keyFn: req => String(req.ip || 'unknown')}),
     requireStaff: r7RequireAdmin, getCurrentDeviceId: r7CurrentDevice,
     // Optional: signs periodic checkpoints of the audit chain (R7_CHECKPOINT_PRIVATE_KEY_PEM / _FILE). Without a key those endpoints answer 503.
-    checkpointKey: r7Checkpoints.loadSigningKey(),
+    checkpointKey: checkpointKey,
   });
   app.use('/api/v1/r7', r7);
   app.use('/api/r7', r7);
@@ -367,8 +368,11 @@ async function start() {
     console.warn(`Database initialization skipped: ${error.message || error}`);
   }
 
-  const app = buildApp();
+  // KMS key (preferred) or software key signs audit checkpoints; none configured => the checkpoint endpoints answer 503.
+  const checkpointKey = (await loadKmsKey()) || r7Checkpoints.loadSigningKey();
+  const app = buildApp({checkpointKey});
   app.locals.r6.startMaintenance();
+  if (process.env.R7_CHECKPOINT_INTERVAL_MINUTES) r7Checkpoints.startCheckpointSchedule(require('./db').pool, checkpointKey, {intervalMinutes: Number(process.env.R7_CHECKPOINT_INTERVAL_MINUTES)});
   const r6Problems = r6ConfigProblems();
   for (const problem of r6Problems) console.warn(`[r6] configuration: ${problem}`);
   if (r6Problems.length && process.env.R6_STRICT_BOOT === 'true') throw new Error('R6 configuration is incomplete (R6_STRICT_BOOT=true)');

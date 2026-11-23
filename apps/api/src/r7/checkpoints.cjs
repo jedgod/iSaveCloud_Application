@@ -4,8 +4,8 @@
  * "this many entries, ending in this head" with a signature, so rewriting history (even with a fresh, internally consistent chain)
  * is detected by anyone holding the PUBLIC key and an exported checkpoint.
  *
- * Honest limits: the signing key here is a software key supplied by configuration (R7_CHECKPOINT_PRIVATE_KEY_PEM / _FILE), not a
- * KMS/HSM key. Someone with BOTH database write access and that key could forge checkpoints. For the guarantee to mean anything,
+ * Signing key: a software key (R7_CHECKPOINT_PRIVATE_KEY_PEM / _FILE) or, preferably, an AWS KMS key (kms.cjs, R7_CHECKPOINT_KMS_KEY_ID).
+ * Honest limits: a software key is not a KMS/HSM key. Someone with BOTH database write access and that key could forge checkpoints. For the guarantee to mean anything,
  * keep the key outside the database host and export checkpoints (and the public key) to storage the API cannot rewrite.
  */
 const crypto = require('node:crypto');
@@ -24,7 +24,8 @@ function loadSigningKey(env = process.env) {
   return { privateKey, publicKey, fingerprint: crypto.createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex') };
 }
 
-const sign = (key, text) => crypto.sign(key.privateKey.asymmetricKeyType === 'ed25519' ? null : 'sha256', Buffer.from(text), key.privateKey).toString('base64url');
+const sign = async (key, text) => (key.signAsync ? key.signAsync(text) : signLocal(key, text));
+const signLocal = (key, text) => crypto.sign(key.privateKey.asymmetricKeyType === 'ed25519' ? null : 'sha256', Buffer.from(text), key.privateKey).toString('base64url');
 const check = (publicKey, text, signature) => {
   try { return crypto.verify(publicKey.asymmetricKeyType === 'ed25519' ? null : 'sha256', Buffer.from(text), publicKey, Buffer.from(signature, 'base64url')); } catch { return false; }
 };
@@ -41,7 +42,7 @@ async function createCheckpoint(pool, key) {
     const head = chain.head || '0'.repeat(64);
     const r = await c.query(
       'INSERT INTO r7.audit_checkpoints(chain_count, head_hash, key_fingerprint, signature) VALUES($1,$2,$3,$4) ON CONFLICT (chain_count, head_hash) DO NOTHING RETURNING id, taken_at',
-      [chain.count, head, key.fingerprint, sign(key, text)]);
+      [chain.count, head, key.fingerprint, await sign(key, text)]);
     return { created: r.rowCount === 1, count: chain.count, head, checkpointId: r.rows[0]?.id ?? null };
   });
 }
@@ -72,4 +73,13 @@ async function exportCheckpoints(pool, key) {
   return { publicKeyPem: key.publicKey.export({ type: 'spki', format: 'pem' }), keyFingerprint: key.fingerprint, checkpoints: rows };
 }
 
-module.exports = { loadSigningKey, createCheckpoint, verifyCheckpoints, exportCheckpoints, message };
+/** Creates a checkpoint on a timer; failures are logged, never thrown, and a missing key means no timer. Returns a stop function. */
+function startCheckpointSchedule(pool, key, { intervalMinutes = 15, log = console } = {}) {
+  if (!key || !(intervalMinutes > 0)) return () => {};
+  const run = () => createCheckpoint(pool, key).catch((e) => log.warn(`[r7] scheduled checkpoint failed: ${e.code || e.message}`));
+  const timer = setInterval(run, intervalMinutes * 60_000);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
+
+module.exports = { startCheckpointSchedule, loadSigningKey, createCheckpoint, verifyCheckpoints, exportCheckpoints, message };

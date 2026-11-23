@@ -88,12 +88,13 @@ describeDb('v8.6 R6 completion (real PostgreSQL)', () => {
   describe('shared rate limiting', () => {
     it('limits enrollment challenges per user across requests, using counters in the database', async () => {
       const u = await createUser(); const deviceId = await createDevice(u.id);
-      // Counters use fixed one-minute windows, so a burst can straddle a boundary: allow up to two windows' worth before the first 429.
-      const codes = [];
-      for (let i = 0; i < 45 && codes[codes.length - 1] !== 429; i += 1) codes.push((await as(u, 'post', `${R6}/attestation/challenge`).send({deviceId})).status);
-      expect(codes[codes.length - 1]).toBe(429);
-      expect(codes.length).toBeGreaterThanOrEqual(21);
-      expect(codes.slice(0, 20).every((c) => c === 200)).toBe(true);
+      // Fixed one-minute windows: send one concurrent burst (fast even on a loaded machine) so it lands in one window,
+      // and retry the burst once if a boundary split it.
+      const burst = async () => (await Promise.all(Array.from({length: 30}, () => as(u, 'post', `${R6}/attestation/challenge`).send({deviceId})))).map((r) => r.status);
+      let codes = await burst();
+      if (!codes.includes(429)) codes = codes.concat(await burst());
+      expect(codes.filter((c) => c === 429).length).toBeGreaterThan(0);
+      expect(codes.filter((c) => c === 200).length).toBeGreaterThanOrEqual(20);
       expect((await db.query(`SELECT count(*)::int c FROM r6_rate_limits`)).rows[0].c).toBeGreaterThan(0);
       const other = await createUser(); const otherDevice = await createDevice(other.id);
       expect((await as(other, 'post', `${R6}/attestation/challenge`).send({deviceId: otherDevice})).status).toBe(200); // another user is unaffected

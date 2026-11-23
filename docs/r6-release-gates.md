@@ -15,7 +15,15 @@ Legend: **code** = implemented and tested on a disposable database with syntheti
 | Rehearse SQL on a disposable database; compare with the existing migration | **code** — all R6/R7 migrations apply and are exercised on a scratch database; **owner** to approve any production run |
 | `gradlew assembleDebug` and real-device Lost Mode / command-pull tests | **open** — Kotlin compiles stand-alone; the full build needs the Android 36 platform; nothing has run on a phone |
 | Compile iOS in Xcode; real iPhone enrollment, assertions, reinstall, unsupported-device tests | **open** — Swift module + bridge + JS written; no Xcode here, never compiled or run |
-| Staff ownership-dispute workflow | **code** (API: list, review, resolve, conflict-of-interest, audit, command freeze); **open**: staff web UI |
-| Signed immutable audit checkpoints | **code** (software signing key, append-only table, consistent-rewrite detection); **open**: KMS/HSM key, scheduled checkpoints, off-box export |
-| Clean CI, capacity tests, rollback rehearsal, independent review | **open** |
+| Staff ownership-dispute workflow | **code** (API: list, review, resolve, conflict-of-interest, audit, command freeze); web page `/staff/device-disputes` (list by status, start review, resolve/reject with written reason; never transfers ownership). The page was type-checked, not exercised in a browser or against a staff login |
+| Signed immutable audit checkpoints | **code** (software signing key, append-only table, consistent-rewrite detection); AWS KMS signer (`r7/kms.cjs`, `R7_CHECKPOINT_KMS_KEY_ID`; optional `@aws-sdk/client-kms`, not installed, tested with a fake client only) and a timer (`R7_CHECKPOINT_INTERVAL_MINUTES`); **open**: real KMS key/IAM, off-box immutable export, missed-checkpoint alerting |
+| CI | `release-gates.yml` gains `android-build` (gradle assembleDebug) and `ios-sample-build` (XcodeGen sample, macOS) jobs; **never run on GitHub** |
+| Local build scripts | `scripts/android-build.ps1`, `scripts/ios-build.sh` |
+| Capacity tests, rollback rehearsal, independent review, physical-device tests | **open** |
 | Separate approval before production migration, push to production, merge, deployment, restart | **owner** |
+
+## Android Gradle attempt (this machine, 2026-11-23)
+`gradlew assembleDebug` now gets through dependency resolution, codegen and manifest merging (android-36 is installed). It does **not** finish here:
+1. `:expo-constants:createExpoConfig` failed because the root `expo-notifications` plugin cannot resolve `expo` (hoisting). Setting `NODE_PATH` to the app's `node_modules` gets past it; the workspace layout should be fixed properly.
+2. `:expo-modules-core:buildCMakeDebug` then warned that object paths exceed Windows' 250-character limit under this deep OneDrive path, and the Gradle daemon disappeared.
+No APK was produced, and the Kotlin device-control sources were not compiled by Gradle. Build from a short path (for example `C:\w\isave`) or on the CI job `android-build`, which has never run.

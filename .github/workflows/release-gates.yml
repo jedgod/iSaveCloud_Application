@@ -96,5 +96,34 @@ jobs:
       - run: npm audit --omit=dev --audit-level=high
       - run: npm ls --omit=dev --all > /dev/null
 
-  # Required branch protection: all three jobs green plus a separate security review.
+  android-build:
+    name: Android debug build (compiles the Kotlin device-control modules)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+      - run: npm ci
+      - name: Gradle assembleDebug (no signing keys, no secrets)
+        working-directory: apps/mobile/iSaveCloudApp/android
+        run: chmod +x gradlew && ./gradlew --no-daemon assembleDebug
+      # Still manual: scan / command pull / Lost Mode on physical phones.
+
+  ios-sample-build:
+    name: iOS App Attest sample host (simulator, unsigned)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: bash scripts/ios-build.sh
+      # Compiles only the sample host. App Attest needs a real device, so enrollment is not exercised here.
+
+  # Required branch protection: all jobs green plus a separate security review.
   # Not covered here: Expo Doctor, native EAS builds, load tests, and the read-only production fingerprint/drift report.

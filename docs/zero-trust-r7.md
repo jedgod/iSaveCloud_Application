@@ -47,12 +47,12 @@ production needs a reviewed schema fingerprint, a rehearsal and explicit approva
 written reason of 3 to 1000 characters). Staff or admin role only; accounts are masked; a staff member who is the claimant or the owner of the
 disputed device is refused (`CONFLICT_OF_INTEREST`). Every transition writes `device_audit_logs` and, when the R7 schema exists, the hash-chained
 audit. While a dispute is OPEN or in REVIEW the gateway refuses remote commands on the device (`OWNERSHIP_DISPUTED`); resolving lifts that.
-Recording an outcome does **not** move a device between accounts: that remains a separate manual process. There is no staff web UI.
+Recording an outcome does **not** move a device between accounts: that remains a separate manual process. The staff page is `/staff/device-disputes`.
 
 **Signed audit checkpoints.** `POST /r7/audit/checkpoint` (admin) verifies the whole hash chain and signs `(entry count, head hash)` with the key
 in `R7_CHECKPOINT_PRIVATE_KEY_PEM`/`_FILE` (Ed25519 or ECDSA); a chain that does not verify is never signed. `GET /r7/audit/checkpoints/verify`
 re-checks every signature and that the entry at each signed position still carries the signed head, so a **consistent** rewrite of history
 (which the hash chain alone cannot see) is detected. `GET /r7/audit/checkpoints/export` returns the public key and the signed checkpoints for
 storage the API cannot rewrite. The checkpoint table is append-only by trigger (`20261125_r7_audit_checkpoints.sql`, additive, not applied anywhere).
-**Limit:** the key is a software key from configuration, not a KMS/HSM key; someone with both database write access and that key could forge
-checkpoints. Keep the key off the database host and ship exports off-box. Checkpoints are taken on request; there is no scheduler yet.
+**Key options:** an AWS KMS ECC P-256 key (`R7_CHECKPOINT_KMS_KEY_ID` + `R7_CHECKPOINT_KMS_REGION`; install `@aws-sdk/client-kms` first; the private key never leaves KMS), or a software key. KMS is preferred when both are set. `R7_CHECKPOINT_INTERVAL_MINUTES` (e.g. 15) starts a timer that logs failures instead of throwing. KMS was tested with a fake client only, never real AWS.
+**Limit with a software key:** someone with both database write access and that key could forge checkpoints. Keep keys off the database host and ship exports off-box; there is no missed-checkpoint alerting.
