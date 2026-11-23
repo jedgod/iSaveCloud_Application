@@ -44,6 +44,46 @@ textarea {
   font: inherit;
 }
 
+/* isavecloud-select-options: native <select> pop-ups on the dark workspaces. Without this the list is dark-on-dark, and the
+   hovered / selected row is unreadable. Light-background selects keep the browser default. */
+select[class*='bg-slate-9'],
+select[class*='bg-slate-8'],
+select[class*='bg-[#'],
+select[class*='bg-black'],
+select[class*='bg-gray-9'],
+select[class*='bg-zinc-9'],
+select[class*='bg-neutral-9'] {
+  color-scheme: dark;
+}
+
+select[class*='bg-slate-9'] option,
+select[class*='bg-slate-8'] option,
+select[class*='bg-[#'] option,
+select[class*='bg-black'] option,
+select[class*='bg-gray-9'] option,
+select[class*='bg-zinc-9'] option,
+select[class*='bg-neutral-9'] option,
+select[class*='bg-slate-9'] optgroup,
+select[class*='bg-[#'] optgroup {
+  background-color: #0b1b30;
+  color: #f1f5f9;
+}
+
+select[class*='bg-slate-9'] option:hover,
+select[class*='bg-slate-8'] option:hover,
+select[class*='bg-[#'] option:hover,
+select[class*='bg-black'] option:hover,
+select[class*='bg-gray-9'] option:hover,
+select[class*='bg-slate-9'] option:checked,
+select[class*='bg-slate-8'] option:checked,
+select[class*='bg-[#'] option:checked,
+select[class*='bg-black'] option:checked,
+select[class*='bg-gray-9'] option:checked {
+  background-color: #2563eb;
+  background-image: linear-gradient(#2563eb, #2563eb);
+  color: #ffffff;
+}
+
 /* Keep map layers below app overlays and dialogs. */
 .leaflet-container,
 .leaflet-pane,
