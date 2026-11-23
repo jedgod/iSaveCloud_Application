@@ -2227,6 +2227,168 @@ router.post('/devices/:deviceId/security-scan', (req, res) =>
   })
 );
 
+// ---- Device agent command queue -------------------------------------------------------------------------------------------
+// The enrolled phone (signed in as the device owner) pulls the commands queued for it, runs them, and reports progress back.
+// Commands it can run: a threat/integrity scan, and Lost Mode start/stop. Reports are only accepted from the command's owner,
+// only for the command types below, and only along the forward-only status machine (terminal states are immutable).
+const AGENT_PULL_COMMANDS = ['SECURITY_SCAN', 'LOST_MODE_ACTIVATE', 'LOST_MODE_STOP'];
+const AGENT_PULL_MAX_AGE_MINUTES = 60;
+const SCAN_STATUS_TRANSITIONS = {
+  QUEUED: new Set(['SENT', 'ACKNOWLEDGED', 'RUNNING', 'COMPLETED', 'FAILED']),
+  SENT: new Set(['ACKNOWLEDGED', 'RUNNING', 'COMPLETED', 'FAILED']),
+  ACKNOWLEDGED: new Set(['RUNNING', 'COMPLETED', 'FAILED']),
+  RUNNING: new Set(['COMPLETED', 'FAILED']),
+};
+const SCAN_SEVERITIES = new Set(['INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL']);
+
+// A scan result is device-supplied, so it is rebuilt from known fields with bounded sizes; threatsFound is derived here,
+// never trusted from the device, and INFO items are informational checks rather than threats.
+function normalizeScanEvidence(input) {
+  const source = input && typeof input === 'object' ? input : {};
+  const text = (value, max) => String(value == null ? '' : value).slice(0, max);
+  const findings = (Array.isArray(source.findings) ? source.findings : []).slice(0, 50).map((item) => {
+    const severity = String(item?.severity || 'INFO').toUpperCase();
+    return {
+      id: text(item?.id, 64),
+      severity: SCAN_SEVERITIES.has(severity) ? severity : 'INFO',
+      title: text(item?.title, 160),
+      detail: text(item?.detail, 400),
+    };
+  });
+  const checks = (Array.isArray(source.checks) ? source.checks : []).slice(0, 50).map((item) => ({
+    id: text(item?.id, 64),
+    title: text(item?.title, 160),
+    passed: item?.passed === true,
+  }));
+  return {
+    engine: text(source.engine || 'device-integrity-scan', 64),
+    scanMode: text(source.scanMode, 16),
+    scannedAt: text(source.scannedAt, 40),
+    platform: text(source.platform, 16),
+    checks,
+    findings,
+    packagesReviewed: Number.isFinite(Number(source.packagesReviewed)) ? Math.max(0, Math.trunc(Number(source.packagesReviewed))) : 0,
+    threatsFound: findings.filter((item) => item.severity !== 'INFO').length,
+  };
+}
+
+router.get('/device-agent/pending-commands', async (req, res) => {
+  const deviceId = String(req.query?.deviceId || '').trim();
+  if (!deviceId) {
+    res.status(400).json({ error: 'deviceId is required' });
+    return;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const userId = getUserId(req);
+    const device = await loadDevice(client, deviceId, userId);
+    if (!device) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+    // Commands that were never picked up within the window are expired instead of being run late.
+    await client.query(
+      `UPDATE device_commands
+          SET status = 'EXPIRED', "failedAt" = NOW(), "failureReason" = 'Not picked up by the device in time'
+        WHERE "deviceId" = $1 AND "userId" = $2 AND command = ANY($3::text[]) AND status IN ('QUEUED', 'SENT')
+          AND COALESCE("expiresAt", "issuedAt" + ($4 || ' minutes')::interval) <= NOW()`,
+      [device.id, userId, AGENT_PULL_COMMANDS, String(AGENT_PULL_MAX_AGE_MINUTES)]
+    );
+    const pending = await client.query(
+      `UPDATE device_commands
+          SET status = 'SENT', "sentAt" = COALESCE("sentAt", NOW())
+        WHERE id IN (
+          SELECT id FROM device_commands
+           WHERE "deviceId" = $1 AND "userId" = $2 AND command = ANY($3::text[]) AND status IN ('QUEUED', 'SENT')
+           ORDER BY "issuedAt" ASC LIMIT 10)
+        RETURNING *`,
+      [device.id, userId, AGENT_PULL_COMMANDS]
+    );
+    await client.query('COMMIT');
+    // UPDATE ... RETURNING does not guarantee row order; the device must run commands oldest first.
+    const ordered = pending.rows.slice().sort((x, y) => new Date(x.issuedAt) - new Date(y.issuedAt));
+    res.json({ commands: ordered.map(mapCommand) });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    res.status(500).json({ error: error.message || 'Unable to load pending device commands' });
+  } finally {
+    client.release();
+  }
+});
+
+router.post('/device-agent/security-scan-status', async (req, res) => {
+  const commandId = String(req.body?.commandId || '').trim();
+  const status = String(req.body?.status || '').trim().toUpperCase();
+  if (!commandId) {
+    res.status(400).json({ error: 'commandId is required' });
+    return;
+  }
+  if (!['ACKNOWLEDGED', 'RUNNING', 'COMPLETED', 'FAILED'].includes(status)) {
+    res.status(400).json({ error: 'status must be ACKNOWLEDGED, RUNNING, COMPLETED, or FAILED' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const userId = getUserId(req);
+    const existing = await client.query(
+      `SELECT * FROM device_commands WHERE id = $1 AND "userId" = $2 AND command = 'SECURITY_SCAN' FOR UPDATE`,
+      [commandId, userId]
+    );
+    if (existing.rowCount === 0) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Command not found' });
+      return;
+    }
+    const current = String(existing.rows[0].status || '').toUpperCase();
+    if (current === status) {
+      await client.query('ROLLBACK');
+      res.json(mapCommand(existing.rows[0]));
+      return;
+    }
+    if (!SCAN_STATUS_TRANSITIONS[current] || !SCAN_STATUS_TRANSITIONS[current].has(status)) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: 'Invalid command status transition', code: 'INVALID_COMMAND_TRANSITION', from: current, to: status });
+      return;
+    }
+
+    const failureReason = status === 'FAILED' ? String(req.body?.failureReason || 'Scan failed on the device').slice(0, 300) : null;
+    const result = status === 'COMPLETED' ? { success: true, evidence: normalizeScanEvidence(req.body?.result?.evidence) } : null;
+    const updated = await client.query(
+      `UPDATE device_commands
+          SET status = $1,
+              result = COALESCE($2::jsonb, result),
+              "failureReason" = $3,
+              "acknowledgedAt" = CASE WHEN $1 IN ('ACKNOWLEDGED', 'RUNNING') AND "acknowledgedAt" IS NULL THEN NOW() ELSE "acknowledgedAt" END,
+              "completedAt" = CASE WHEN $1 = 'COMPLETED' THEN NOW() ELSE "completedAt" END,
+              "failedAt" = CASE WHEN $1 = 'FAILED' THEN NOW() ELSE "failedAt" END
+        WHERE id = $4
+        RETURNING *`,
+      [status, result ? JSON.stringify(result) : null, failureReason, commandId]
+    );
+    if (status === 'COMPLETED' || status === 'FAILED') {
+      await insertAuditLog(client, {
+        userId,
+        deviceId: updated.rows[0].deviceId,
+        commandId,
+        action: status === 'COMPLETED' ? 'DEVICE_SECURITY_SCAN_COMPLETED' : 'DEVICE_SECURITY_SCAN_FAILED',
+        severity: status === 'FAILED' || (result && result.evidence.threatsFound > 0) ? 'WARNING' : 'INFO',
+        metadata: { threatsFound: result ? result.evidence.threatsFound : null, failureReason },
+      });
+    }
+    await client.query('COMMIT');
+    res.json(mapCommand(updated.rows[0]));
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    res.status(500).json({ error: error.message || 'Unable to update security scan status' });
+  } finally {
+    client.release();
+  }
+});
+
 router.post('/devices/:deviceId/update-os', (req, res) =>
   queueProtectionCommand(req, res, {
     command: 'UPDATE_OS',

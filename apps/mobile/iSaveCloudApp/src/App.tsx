@@ -12,6 +12,7 @@ import type {OnboardingStatus} from './features/onboarding/onboarding.types';
 import {onPushMfaApprovalTapped} from './notifications/notificationHandlers';
 import {startOfflineSyncMonitor} from './offline/networkMonitor';
 import {verifyMobileRuntime} from './services/runtime.service';
+import {startDeviceCommandAgent} from './services/deviceCommandAgent';
 import {restoreCookieSession} from './services/api';
 import {BiometricUnavailableError, requireBiometric} from './security/biometric';
 import {sessionGuard} from './security/sessionGuard';
@@ -116,6 +117,14 @@ function AppContent(): React.JSX.Element {
 		return () => {
 			stop();
 		};
+	}, [session?.accessToken]);
+
+	// Pull and run the commands queued for this phone (scan, lost mode on/off) while the user is signed in.
+	useEffect(() => {
+		if (!session?.accessToken) {
+			return;
+		}
+		return startDeviceCommandAgent();
 	}, [session?.accessToken]);
 
 	async function authenticated(next: AuthSession) {
