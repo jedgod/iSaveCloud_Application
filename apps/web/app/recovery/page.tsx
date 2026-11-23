@@ -623,6 +623,7 @@ export default function RecoveryPage() {
 
         <RecoveryTopSection
           activeCase={activeCase}
+          locations={tabLocations}
           onViewCaseDetails={() => {
             if (!activeCase?.id) {
               toast.error(t('web.recovery.noActiveRecoveryCase'));

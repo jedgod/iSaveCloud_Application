@@ -9,16 +9,46 @@ import {recoveryApi} from '@/features/recovery/services/recovery.api';
 import {downloadPoliceReport} from '@/lib/police-report-api';
 import {useI18n} from '@/components/i18n-provider';
 
-const workflow = [
-  {title: 'Case reported', status: 'Completed', state: 'done'},
-  {title: 'Lost mode enabled', status: 'Completed', state: 'done'},
-  {title: 'Tracking active', status: 'In progress', state: 'active'},
-  {title: 'Evidence package', status: 'Pending', state: 'pending'},
-  {title: 'Recovery confirmation', status: 'Pending', state: 'pending'},
-] as const;
+type WorkflowStep = {title: string; status: string; state: 'done' | 'active' | 'pending'};
+
+// Every step comes from the case itself (status, evidence, location reports); nothing here is a fixed label.
+function buildWorkflow(activeCase: any, locationCount: number, lastLocationAt?: string): WorkflowStep[] {
+  if (!activeCase) {
+    return ['Case reported', 'Lost mode enabled', 'Tracking active', 'Evidence package', 'Recovery confirmation'].map(title => ({title, status: 'No active case', state: 'pending' as const}));
+  }
+  const status = String(activeCase.status || '').toUpperCase();
+  const evidence: any[] = Array.isArray(activeCase.evidence) ? activeCase.evidence : [];
+  const has = (type: string) => evidence.some(item => item.type === type);
+  const closed = status === 'RECOVERED' || status === 'CLOSED';
+  const lostActive = status === 'LOST_MODE_ACTIVE' || status === 'LOCKED';
+  const lostEver = lostActive || has('LOST_MODE_ACTIVATED');
+  const short = (value?: string) => (value ? new Date(value).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}) : '');
+  const steps: WorkflowStep[] = [
+    {title: 'Case reported', status: short(activeCase.openedAt) || 'Completed', state: 'done'},
+    {title: 'Lost mode enabled', status: lostActive ? 'Active' : lostEver ? 'Stopped' : 'Not enabled', state: lostActive ? 'done' : lostEver ? 'done' : 'pending'},
+    {
+      title: 'Tracking active',
+      status: locationCount ? `${locationCount} report${locationCount === 1 ? '' : 's'}${lastLocationAt ? ` · ${short(lastLocationAt)}` : ''}` : lostActive ? 'Waiting for device' : 'No location reports',
+      state: closed ? (locationCount ? 'done' : 'pending') : lostActive ? 'active' : locationCount ? 'done' : 'pending',
+    },
+    {
+      title: 'Evidence package',
+      status: activeCase.policeReportReady ? 'Police report ready' : evidence.length ? `${evidence.length} item${evidence.length === 1 ? '' : 's'} collected` : 'Nothing collected',
+      state: activeCase.policeReportReady ? 'done' : evidence.length > 1 ? 'active' : 'pending',
+    },
+    {title: 'Recovery confirmation', status: closed ? (status === 'RECOVERED' ? 'Recovered' : 'Closed') : 'Awaiting you', state: closed ? 'done' : 'pending'},
+  ];
+  // The first unfinished step is the one in progress.
+  if (!steps.some(step => step.state === 'active')) {
+    const next = steps.find(step => step.state === 'pending');
+    if (next && !closed) next.state = 'active';
+  }
+  return steps;
+}
 
 type RecoveryTopSectionProps = {
   activeCase?: any;
+  locations?: any[];
   onViewCaseDetails?: () => void;
   onRefreshLocation?: () => void;
   onWorkflowAction?: (
@@ -28,7 +58,7 @@ type RecoveryTopSectionProps = {
 
 function formatDate(value?: string) {
   if (!value) {
-    return 'May 20, 2024 10:24 AM';
+    return '—';
   }
 
   return new Date(value).toLocaleString();
@@ -36,17 +66,18 @@ function formatDate(value?: string) {
 
 export default function RecoveryTopSection({
   activeCase,
+  locations = [],
   onViewCaseDetails,
   onRefreshLocation,
   onWorkflowAction,
 }: RecoveryTopSectionProps) {
   const {t} = useI18n();
-  const deviceName = activeCase?.device?.name ?? 'iPhone 14 Pro Max';
+  const deviceName = activeCase?.device?.name ?? 'No active recovery case';
   const imei =
     activeCase?.device?.imei ??
     activeCase?.device?.serialNumber ??
-    '358604012345678';
-  const caseId = activeCase?.id ?? 'RC-2024-0001';
+    '—';
+  const caseId = activeCase?.id ?? '—';
   const reportedAt = formatDate(activeCase?.openedAt ?? activeCase?.createdAt);
   const lastSeenAt = formatDate(
     activeCase?.lastSeenAt ?? activeCase?.updatedAt,
@@ -63,7 +94,6 @@ export default function RecoveryTopSection({
         <div className="mb-4 flex items-center justify-between xl:mb-2">
           <h2 className="text-xl font-bold xl:text-base">{t('web.recoveryTopSection.activeRecoveryCase')}</h2>
           <span className="flex items-center gap-2">
-            {!activeCase ? <SampleBadge /> : null}
             <Badge className="bg-red-950 px-3 py-1 text-red-300 xl:py-0.5">
               {typeLabel}
             </Badge>
@@ -128,7 +158,13 @@ export default function RecoveryTopSection({
         onViewCaseDetails={onViewCaseDetails}
         onRefreshLocation={onRefreshLocation}
       />
-      <RecoveryWorkflow onAction={onWorkflowAction} />
+      <RecoveryWorkflow
+        onAction={onWorkflowAction}
+        steps={buildWorkflow(activeCase, locations.length, locations[0]?.recordedAt || locations[0]?.createdAt || locations[0]?.capturedAt)}
+        status={String(activeCase?.status || '').toUpperCase()}
+        hasCase={Boolean(activeCase)}
+        lostModeActive={['LOST_MODE_ACTIVE', 'LOCKED'].includes(String(activeCase?.status || '').toUpperCase())}
+      />
     </section>
   );
 }
@@ -156,16 +192,15 @@ function LastKnownLocation({
   const fallbackLng = -122.4014;
 
   const fallbackPoint = useMemo(() => {
-    const lat = Number(
-      activeCase?.lastLocation?.lat ?? activeCase?.location?.lat ?? fallbackLat,
-    );
-    const lng = Number(
-      activeCase?.lastLocation?.lng ?? activeCase?.location?.lng ?? fallbackLng,
-    );
+    const known = activeCase?.lastLocation ?? activeCase?.location ?? (typeof activeCase?.lastKnownLocation === 'object' ? activeCase.lastKnownLocation : null);
+    const lat = Number(known?.lat ?? known?.latitude);
+    const lng = Number(known?.lng ?? known?.longitude);
+    const real = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
 
     return {
-      lat: Number.isFinite(lat) ? lat : fallbackLat,
-      lng: Number.isFinite(lng) ? lng : fallbackLng,
+      placeholder: !real,
+      lat: real ? lat : fallbackLat,
+      lng: real ? lng : fallbackLng,
       accuracy:
         Number(
           activeCase?.lastLocation?.accuracyMeters ??
@@ -241,7 +276,7 @@ function LastKnownLocation({
     const map = L.map(mapElementRef.current, {
       zoomControl: true,
       attributionControl: false,
-    }).setView([fallbackPoint.lat, fallbackPoint.lng], 14);
+    }).setView([fallbackPoint.lat, fallbackPoint.lng], fallbackPoint.placeholder ? 2 : 14);
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '',
@@ -383,6 +418,7 @@ function LastKnownLocation({
     layer.clearLayers();
 
     const points = (locationPoints.length ? locationPoints : [fallbackPoint])
+      .filter((point: any) => !point.placeholder)
       .slice()
       .reverse();
     const latLngs = points.map(
@@ -431,25 +467,31 @@ function LastKnownLocation({
   const trackedAt = formatDate(
     activeCase?.lastSeenAt ?? activeCase?.updatedAt ?? activeCase?.openedAt,
   );
-  const address =
-    activeCase?.lastLocation?.address ??
-    activeCase?.location?.address ??
-    '123 Main St, San Francisco, CA 94105, USA';
-  const accuracy =
-    activeCase?.lastLocation?.accuracyMeters ??
-    activeCase?.location?.accuracyMeters ??
-    8;
+  const noFix = Boolean(streamPoint.placeholder);
+  const address = noFix
+    ? 'No location reported yet'
+    : (streamPoint.address ??
+      activeCase?.lastLocation?.address ??
+      activeCase?.location?.address ??
+      `${Number(streamPoint.lat).toFixed(4)}, ${Number(streamPoint.lng).toFixed(4)}`);
+  const accuracy = activeCase?.lastLocation?.accuracyMeters ?? activeCase?.location?.accuracyMeters;
+  const trackingLive = !noFix && ['LOST_MODE_ACTIVE', 'LOCKED'].includes(String(activeCase?.status || '').toUpperCase());
 
   return (
     <div className="col-span-12 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl xl:col-span-5 xl:flex xl:min-h-0 xl:flex-col xl:overflow-hidden xl:rounded-xl xl:p-3">
       <div className="mb-4 flex items-center justify-between xl:mb-2 xl:shrink-0">
         <h2 className="text-lg font-bold xl:text-base">{t('web.recoveryTopSection.lastKnownLocation')}</h2>
         <div className="flex items-center gap-2">
-          {!activeCase ? <SampleBadge /> : null}
-          <Badge className="bg-emerald-950 px-2.5 py-0.5 text-xs text-emerald-300">
-            <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
-            {t('web.recoveryTopSection.liveTracking')}
-          </Badge>
+          {trackingLive ? (
+            <Badge className="bg-emerald-950 px-2.5 py-0.5 text-xs text-emerald-300">
+              <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
+              {t('web.recoveryTopSection.liveTracking')}
+            </Badge>
+          ) : (
+            <Badge className="bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
+              {noFix ? tx('No location yet') : tx('Last known')}
+            </Badge>
+          )}
           <Button
             variant="outline"
             className="h-8 border-slate-700 bg-transparent px-3 text-xs text-white hover:bg-slate-800 xl:h-7"
@@ -467,18 +509,18 @@ function LastKnownLocation({
         <p>
           {t('web.recoveryTopSection.lat')}{' '}
           <span className="font-semibold text-cyan-300">
-            {Number(streamPoint.lat).toFixed(5)}
+            {noFix ? '—' : Number(streamPoint.lat).toFixed(5)}
           </span>
         </p>
         <p>
           {t('web.recoveryTopSection.lng')}{' '}
           <span className="font-semibold text-cyan-300">
-            {Number(streamPoint.lng).toFixed(5)}
+            {noFix ? '—' : Number(streamPoint.lng).toFixed(5)}
           </span>
         </p>
         <p>
           {t('web.recoveryTopSection.speed')}{' '}
-          <span className="font-semibold text-cyan-300">{speedKph} km/h</span>
+          <span className="font-semibold text-cyan-300">{noFix ? '—' : `${speedKph} km/h`}</span>
         </p>
         <p>
           {t('web.recoveryTopSection.heading')}{' '}
@@ -487,13 +529,13 @@ function LastKnownLocation({
         <p>
           {t('web.recoveryTopSection.source')}{' '}
           <span className="font-semibold text-cyan-300">
-            {streamPoint.source ?? 'device-heartbeat'}
+            {noFix ? '—' : (streamPoint.source ?? 'device-heartbeat')}
           </span>
         </p>
         <p>
           {t('web.recoveryTopSection.flowUpdated')}{' '}
           <span className="font-semibold text-cyan-300">
-            {formatDate(lastUpdateAt)}
+            {noFix ? '—' : formatDate(lastUpdateAt)}
           </span>
         </p>
       </div>
@@ -501,11 +543,11 @@ function LastKnownLocation({
       <div className="mt-5 flex items-end justify-between gap-4 xl:mt-1.5 xl:shrink-0 xl:items-center xl:gap-3">
         <div className="min-w-0">
           <p className="text-[15px] font-semibold text-white xl:text-xs">
-            {formatDate(streamPoint.createdAt ?? trackedAt)}
+            {noFix ? '—' : formatDate(streamPoint.createdAt ?? trackedAt)}
           </p>
           <p className="mt-2 truncate text-[13px] text-slate-300 xl:mt-0 xl:text-[11px]">{address}</p>
           <p className="mt-2 text-xs text-slate-400 xl:mt-0 xl:text-[11px]">
-            {t('web.recoveryTopSection.accuracy')} {Number(streamPoint.accuracy ?? accuracy)}m
+            {t('web.recoveryTopSection.accuracy')} {noFix || !Number.isFinite(Number(streamPoint.accuracy ?? accuracy)) ? '—' : `${Number(streamPoint.accuracy ?? accuracy)}m`}
           </p>
         </div>
 
@@ -522,7 +564,15 @@ function LastKnownLocation({
 
 function RecoveryWorkflow({
   onAction,
+  steps,
+  status,
+  hasCase,
+  lostModeActive,
 }: {
+  steps: WorkflowStep[];
+  status: string;
+  hasCase: boolean;
+  lostModeActive: boolean;
   onAction?: (
     action: 'markRecovered' | 'stopLostMode' | 'refreshWorkflow',
   ) => void;
@@ -543,7 +593,7 @@ function RecoveryWorkflow({
       <div className="relative space-y-5 xl:min-h-0 xl:flex-1 xl:space-y-0 xl:flex xl:flex-col xl:justify-between xl:overflow-hidden">
         <div className="absolute left-2.75 top-6 h-[calc(100%-42px)] w-px bg-slate-700" />
 
-        {workflow.map(step => (
+        {steps.map(step => (
           <div key={step.title} className="relative flex gap-5 xl:gap-3">
             <div
               className={[
@@ -581,27 +631,19 @@ function RecoveryWorkflow({
 
       <div className="mt-6 grid gap-2 xl:mt-2 xl:shrink-0 xl:grid-cols-2 xl:gap-1.5">
         <Button
-          className="h-10 bg-emerald-500 text-slate-950 hover:bg-emerald-400 xl:h-8 xl:whitespace-nowrap xl:px-1 xl:text-[11px]"
+          disabled={!hasCase || status === 'RECOVERED' || status === 'CLOSED'}
+          className="h-10 bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:opacity-40 xl:h-8 xl:whitespace-nowrap xl:px-1 xl:text-[11px]"
           onClick={() => onAction?.('markRecovered')}>
           {t('web.recoveryTopSection.markRecovered')}
         </Button>
         <Button
           variant="outline"
-          className="h-10 border-red-800 bg-red-950/30 text-red-200 hover:bg-red-950/50 xl:h-8 xl:whitespace-nowrap xl:px-1 xl:text-[11px]"
+          disabled={!lostModeActive}
+          className="h-10 border-red-800 bg-red-950/30 text-red-200 hover:bg-red-950/50 disabled:opacity-40 xl:h-8 xl:whitespace-nowrap xl:px-1 xl:text-[11px]"
           onClick={() => onAction?.('stopLostMode')}>
           {t('web.caseOverview.stopLostMode')}
         </Button>
       </div>
     </div>
-  );
-}
-
-// The case, device and location shown when the account has no recovery case are placeholders; say so.
-function SampleBadge(): React.JSX.Element {
-  const {tx} = useI18n();
-  return (
-    <span className="rounded bg-amber-950/60 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-      {tx('Sample data')}
-    </span>
   );
 }

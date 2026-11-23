@@ -452,6 +452,22 @@ describeDb('v8.2 recovery and authorization (real PostgreSQL)', () => {
       expect(await auditActions(u.id)).toContain('LOST_MODE_STOPPED');
     });
 
+    it('marking a case recovered ends an active Lost Mode (queues the unlock) and cannot be repeated', async () => {
+      const u = await createUser();
+      const device = await createDevice(u.id);
+      const caseId = await createCase(u.id, device);
+      expect((await as(u, 'post', `/api/v1/recovery/cases/${caseId}/lost-mode`).send({})).status).toBe(200);
+
+      const recovered = await as(u, 'patch', `/api/v1/recovery/cases/${caseId}/recovered`);
+      expect(recovered.status).toBe(200);
+      expect(recovered.body.status).toBe('RECOVERED');
+      expect(await count(`SELECT count(*)::int c FROM lost_mode_sessions WHERE "recoveryCaseId"=$1 AND status='STOPPED'`, [caseId])).toBe(1);
+      expect(await count(`SELECT count(*)::int c FROM device_commands WHERE "deviceId"=$1 AND command='LOST_MODE_STOP'`, [device])).toBe(1);
+
+      expect((await as(u, 'patch', `/api/v1/recovery/cases/${caseId}/recovered`)).status).toBe(409);
+      expect(await count(`SELECT count(*)::int c FROM device_commands WHERE "deviceId"=$1 AND command='LOST_MODE_STOP'`, [device])).toBe(1);
+    });
+
     it('secure commands: a repeated or concurrent Idempotency-Key yields one command; a key cannot be reused across devices', async () => {
       const u = await createUser();
       const a = await createDevice(u.id);

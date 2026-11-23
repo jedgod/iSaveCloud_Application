@@ -3400,9 +3400,31 @@ router.patch('/recovery/cases/:caseId/recovered', async (req, res) => {
     }
 
     const recoveryCase = result.rows[0];
+    if (['RECOVERED', 'CLOSED'].includes(String(recoveryCase.status).toUpperCase())) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: `This case is already ${String(recoveryCase.status).toLowerCase()}.` });
+      return;
+    }
+
+    // A recovered device must not stay locked: end an active Lost Mode session and queue the unlock for the device agent.
+    let stopCommandId = null;
+    const lostSession = await client.query(
+      `UPDATE lost_mode_sessions SET status = 'STOPPED', stopped_at = NOW(), stop_reason = $2
+       WHERE recovery_case_id = $1 AND status = 'ACTIVE' RETURNING *`,
+      [recoveryCase.id, 'Device marked as recovered'],
+    );
+    if (lostSession.rowCount > 0) {
+      stopCommandId = createId();
+      await client.query(
+        `INSERT INTO device_commands (id, user_id, device_id, command, status, reason, payload, expires_at)
+         VALUES ($1, $2, $3, 'LOST_MODE_STOP', 'QUEUED', $4, $5::jsonb, NOW() + INTERVAL '15 minutes')`,
+        [stopCommandId, userId, recoveryCase.device_id, 'Device marked as recovered', JSON.stringify({ sessionId: lostSession.rows[0].id, recoveryCaseId: recoveryCase.id })],
+      );
+    }
+
     await client.query(
       'INSERT INTO recovery_evidence (id, recovery_case_id, device_id, type, title, description, metadata) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)',
-      [createId(), recoveryCase.id, recoveryCase.device_id, 'DEVICE_RECOVERED', 'Device marked as recovered', 'User marked the device as recovered.', '{}']
+      [createId(), recoveryCase.id, recoveryCase.device_id, 'DEVICE_RECOVERED', 'Device marked as recovered', 'User marked the device as recovered.', JSON.stringify({ lostModeStopCommandId: stopCommandId })]
     );
 
     const updatedCase = await client.query(
@@ -3414,7 +3436,7 @@ router.patch('/recovery/cases/:caseId/recovered', async (req, res) => {
 
     await recordSecurityEvent(
       client,
-      { userId, deviceId: recoveryCase.device_id, action: 'RECOVERY_CASE_RECOVERED', severity: 'INFO', metadata: { recoveryCaseId: recoveryCase.id } },
+      { userId, deviceId: recoveryCase.device_id, action: 'RECOVERY_CASE_RECOVERED', severity: 'INFO', commandId: stopCommandId, metadata: { recoveryCaseId: recoveryCase.id, lostModeStopped: Boolean(stopCommandId) } },
       { strict: true },
     );
     await client.query('COMMIT');
