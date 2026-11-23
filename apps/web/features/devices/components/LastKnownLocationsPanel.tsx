@@ -14,13 +14,13 @@ export function LastKnownLocationsPanel() {
   const rows = locations;
 
   return (
-    <div className="overflow-hidden rounded-3xl border border-slate-800 bg-linear-to-b from-[#0a1730] via-[#071426] to-[#06111d] shadow-[0_24px_80px_rgba(0,0,0,0.35)]">
-      <div className="flex items-center justify-between border-b border-slate-800/80 px-5 py-4">
+    <div className="flex flex-col overflow-hidden rounded-3xl border border-slate-800 bg-linear-to-b from-[#0a1730] via-[#071426] to-[#06111d] shadow-[0_24px_80px_rgba(0,0,0,0.35)] xl:h-full xl:min-h-0 xl:rounded-xl">
+      <div className="flex shrink-0 items-center justify-between border-b border-slate-800/80 px-5 py-4 xl:px-4 xl:py-2">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wide text-cyan-300">
             {t('web.advanced.lastKnownLocations')}
           </p>
-          <p className="mt-1 text-sm text-slate-400">
+          <p className="mt-1 text-sm text-slate-400 xl:mt-0 xl:text-xs">
             {t('web.lastKnownLocationsPanel.liveTrackingFromRegisteredDevices')}
           </p>
         </div>
@@ -38,11 +38,11 @@ export function LastKnownLocationsPanel() {
         </button>
       </div>
 
-      <div className="p-4">
+      <div className="p-4 xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:gap-2 xl:p-3">
         <MapPreview locations={rows} />
 
         {open && (
-          <div className="mt-3 overflow-hidden rounded-2xl border border-slate-700 bg-[#071224]">
+          <div className="mt-3 flex flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#071224] xl:mt-0 xl:max-h-[55%] xl:min-h-0 xl:shrink-0 xl:rounded-xl">
             <div className="border-b border-slate-800 px-5 py-3">
               <p className="text-xs font-bold uppercase tracking-wide text-cyan-300">
                 {t('web.lastKnownLocationsPanel.deviceLocationList')}
@@ -51,7 +51,7 @@ export function LastKnownLocationsPanel() {
                 {t('web.lastKnownLocationsPanel.allLastKnownLocations')}
               </h3>
             </div>
-            <div className="overflow-auto">
+            <div className="overflow-auto xl:min-h-0">
               {loading ? (
                 <div className="p-5 text-sm text-slate-300">
                   {t('web.lastKnownLocationsPanel.loadingLocations')}
@@ -128,6 +128,7 @@ function MapPreview({locations}: {locations: LastKnownLocation[]}) {
 
   useEffect(() => {
     let cancelled = false;
+    let observer: ResizeObserver | null = null;
 
     const init = async () => {
       if (!mapElRef.current || mapRef.current) {
@@ -181,19 +182,24 @@ function MapPreview({locations}: {locations: LastKnownLocation[]}) {
       }
 
       mapRef.current = map;
+      if (typeof ResizeObserver !== 'undefined' && mapElRef.current) {
+        observer = new ResizeObserver(() => map.invalidateSize());
+        observer.observe(mapElRef.current);
+      }
     };
 
     void init();
 
     return () => {
       cancelled = true;
+      observer?.disconnect();
       mapRef.current?.remove();
       mapRef.current = null;
     };
   }, [locations]);
 
   return (
-    <div className="relative h-64 overflow-hidden rounded-2xl border border-slate-700">
+    <div className="relative h-64 overflow-hidden rounded-2xl border border-slate-700 xl:h-auto xl:min-h-[110px] xl:flex-1 xl:rounded-xl">
       <div ref={mapElRef} className="h-full w-full" />
       <div className="pointer-events-none absolute left-3 top-3 rounded-lg border border-cyan-400/40 bg-slate-950/80 px-2.5 py-1 text-[11px] text-cyan-300 backdrop-blur-sm">
         {t('web.lastKnownLocationsPanel.liveTracking')}

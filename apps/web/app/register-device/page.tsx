@@ -5,7 +5,10 @@ import Link from 'next/link';
 import {useRouter} from 'next/navigation';
 import QRCode from 'qrcode';
 import {
+  Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Cloud,
   Copy,
   Eye,
@@ -22,6 +25,7 @@ import {
 } from 'lucide-react';
 import {AppShell} from '../../components/app-shell';
 import {liveRequest} from '@/lib/live-api-client';
+import {getCurrentUser} from '@/lib/current-user';
 import {useI18n} from '@/components/i18n-provider';
 
 const steps = ['Identify', 'Verify', 'Secure', 'Confirm'];
@@ -259,9 +263,7 @@ function composePhoneNumber(countryName: string, localNumber: string): string {
 }
 
 const logoPath = '/iSaveCloud-logo_translucent.png';
-const CERTIFICATE_DEVICE_ID = 'ISC-R9S-FR2V4-9H';
 const CERTIFICATE_ISSUED_AT = '2026-06-01T00:00:00Z';
-const CERTIFICATE_SECRET_CODE = '9H7K-22QD-8P4X';
 
 type DeviceCertificate = {
   uniqueDeviceId: string;
@@ -348,18 +350,18 @@ const REGISTRATION_METHODS: Array<{
 const DEFAULT_DEVICE_INFO: DeviceInfo = {
   registrationSource: 'manual',
   deviceType: 'phone',
-  deviceName: "Mom's iPhone 14",
-  brand: 'Apple',
-  model: 'iPhone 14',
-  brandModel: 'Apple iPhone 14',
-  modelNumber: 'A2649',
-  osFamily: 'iOS',
-  osVersion: 'iOS 17.5.1',
-  imei: '359123456789012',
-  esn: '8901234567890123456',
-  serial: 'F17D3X6Q0G',
-  storageCapacity: '128 GB',
-  color: 'Blue',
+  deviceName: '',
+  brand: '',
+  model: '',
+  brandModel: '',
+  modelNumber: '',
+  osFamily: '',
+  osVersion: '',
+  imei: '',
+  esn: '',
+  serial: '',
+  storageCapacity: '',
+  color: '',
   deviceImageUrl: '/devices/generic-phone.svg',
   customImageUrl: '',
 };
@@ -485,99 +487,150 @@ function generateCode(prefix: string, len: number): string {
   return out.replace(/-$/, '');
 }
 
-function StepHeader(): React.JSX.Element {
-  const {t} = useI18n();
+const STEP_SUBTITLES = ['Your device', 'The owner', 'Protection', 'Review'];
+const inputClass = 'mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100';
+const selectClass = inputClass;
+const ghostButton = 'inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50';
+const blueButton = 'inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100';
+
+function secureCode(prefix: string, groups: number[]): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(groups.reduce((sum, size) => sum + size, 0));
+  crypto.getRandomValues(bytes);
+  let index = 0;
   return (
-    <header className="border-b bg-white px-5 py-5 md:px-8">
-      <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
+    prefix +
+    groups
+      .map(size => Array.from({length: size}, () => chars[bytes[index++] % chars.length]).join(''))
+      .join('-')
+  );
+}
+
+function StepHeader({
+  step,
+  maxStep,
+  onStep,
+}: {
+  step: number;
+  maxStep: number;
+  onStep: (index: number) => void;
+}): React.JSX.Element {
+  const {t, tx} = useI18n();
+  return (
+    <header className="shrink-0 border-b bg-white px-5 py-3 md:px-8 xl:px-6 xl:py-2.5">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+          <h1 className="text-xl font-semibold tracking-tight text-slate-900 xl:text-lg">
             {t('web.registerDevice.newDeviceRegistration')}
           </h1>
-          <p className="text-sm text-slate-500">
+          <p className="text-xs text-slate-500">
             {t('web.registerDevice.registerYourDeviceInA')}
           </p>
         </div>
-        <div className="flex items-center gap-6 md:gap-10">
-          {steps.map((step, index) => (
-            <div key={step} className="text-center">
-              <div
-                className={`mx-auto grid h-8 w-8 place-items-center rounded-full border text-xs font-semibold ${
-                  index === 3
-                    ? 'border-blue-600 bg-blue-600 text-white'
-                    : 'border-slate-300 bg-white text-slate-500'
-                }`}>
-                {index + 1}
-              </div>
-              <p
-                className={`mt-1 text-xs ${
-                  index === 3 ? 'text-blue-700' : 'text-slate-500'
-                }`}>
-                {step}
-              </p>
-            </div>
-          ))}
-        </div>
+        <ol className="flex flex-wrap items-center gap-2" aria-label="Registration steps">
+          {steps.map((name, index) => {
+            const done = index < step;
+            const active = index === step;
+            const reachable = index <= maxStep;
+            return (
+              <li key={name} className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!reachable}
+                  onClick={() => onStep(index)}
+                  aria-current={active ? 'step' : undefined}
+                  className={`flex items-center gap-2 rounded-full border px-3 py-1 text-left text-xs font-semibold transition disabled:cursor-not-allowed ${
+                    active
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : done
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                        : 'border-slate-300 bg-white text-slate-500'
+                  }`}>
+                  <span
+                    className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] ${
+                      active ? 'bg-white/25' : done ? 'bg-emerald-100' : 'bg-slate-100'
+                    }`}>
+                    {done ? <Check className="h-3 w-3" /> : index + 1}
+                  </span>
+                  <span>
+                    {tx(name)}
+                    <span className="hidden text-[10px] font-normal opacity-80 2xl:block">
+                      {tx(STEP_SUBTITLES[index])}
+                    </span>
+                  </span>
+                </button>
+                {index < steps.length - 1 ? (
+                  <span className={`h-px w-4 xl:w-6 ${done ? 'bg-emerald-300' : 'bg-slate-300'}`} />
+                ) : null}
+              </li>
+            );
+          })}
+        </ol>
       </div>
     </header>
   );
 }
 
-function SectionTitle({
-  n,
-  title,
-  subtitle,
-}: {
-  n: number;
-  title: string;
-  subtitle?: string;
-}): React.JSX.Element {
-  const {tx} = useI18n();
-  return (
-    <div className="mb-4 flex items-center gap-2">
-      <span className="grid h-7 w-7 place-items-center rounded-full bg-blue-600 text-sm font-semibold text-white">
-        {n}
-      </span>
-      <h2 className="text-[17px] font-semibold text-blue-800">{tx(title)}</h2>
-      {subtitle ? (
-        <span className="text-sm text-slate-500">{tx(subtitle)}</span>
-      ) : null}
-    </div>
-  );
-}
-
-function Card({children}: {children: React.ReactNode}): React.JSX.Element {
-  return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:p-5">
-      {children}
-    </section>
-  );
+function SubTitle({children}: {children: React.ReactNode}): React.JSX.Element {
+  return <h3 className="mb-2 text-sm font-semibold text-blue-800">{children}</h3>;
 }
 
 function TextField({
   label,
   value,
   onChange,
+  placeholder,
 }: {
   label: string;
   value: string;
   onChange?: (value: string) => void;
+  placeholder?: string;
 }): React.JSX.Element {
   const {tx} = useI18n();
   return (
-    <div>
-      <p className="text-xs text-slate-500">{tx(label)}</p>
+    <div className="min-w-0">
+      <p className="truncate text-[11px] text-slate-500">{tx(label)}</p>
       <input
         value={value}
         readOnly={!onChange}
+        placeholder={placeholder ? tx(placeholder) : undefined}
         onChange={event => onChange?.(event.target.value)}
         aria-label={tx(label)}
         title={tx(label)}
-        className={`mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm ${
-          onChange ? 'bg-white' : 'bg-slate-50'
-        }`}
+        className={`${inputClass} ${onChange ? '' : 'bg-slate-50'}`}
       />
     </div>
+  );
+}
+
+function ChecklistRow({
+  done,
+  label,
+  detail,
+  onClick,
+}: {
+  done: boolean;
+  label: string;
+  detail?: string;
+  onClick?: () => void;
+}): React.JSX.Element {
+  const {tx} = useI18n();
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-slate-50">
+      <span
+        className={`grid h-5 w-5 shrink-0 place-items-center rounded-full ${
+          done ? 'bg-emerald-100 text-emerald-700' : 'border border-slate-300 text-transparent'
+        }`}>
+        <Check className="h-3 w-3" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <b className="block font-semibold text-slate-800">{tx(label)}</b>
+        {detail ? <span className="block truncate text-slate-500">{detail}</span> : null}
+      </span>
+    </button>
   );
 }
 
@@ -1020,16 +1073,18 @@ async function createEnhancedOcrImage(file: File): Promise<File | null> {
 export default function RegisterDevicePage(): React.JSX.Element {
   const {t, tx} = useI18n();
   const router = useRouter();
-  const [deviceId] = useState(CERTIFICATE_DEVICE_ID);
-  const [secretCode] = useState(CERTIFICATE_SECRET_CODE);
+  const [deviceId, setDeviceId] = useState('');
+  const [secretCode, setSecretCode] = useState('');
+  const [step, setStep] = useState(0);
+  const [maxStep, setMaxStep] = useState(0);
   const [primaryId, setPrimaryId] = useState('Government ID Card');
   const [secondaryId, setSecondaryId] = useState('School ID');
   const [personalInfo, setPersonalInfo] = useState({
-    fullName: 'Jane Marie Dela Cruz',
-    email: 'jane.delacruz@email.com',
-    phone: '+63 912 345 6789',
-    country: 'Philippines',
-    address: '123 Mango Street, Barangay 10, Cebu City, Philippines',
+    fullName: '',
+    email: '',
+    phone: '',
+    country: '',
+    address: '',
   });
   const [security, setSecurity] = useState({
     tracking: true,
@@ -1169,35 +1224,86 @@ export default function RegisterDevicePage(): React.JSX.Element {
     });
   }, [selectedIds]);
 
+  // A fresh registration code and secret for every visit (they used to be the same constants for every user). Generated after mount so the
+  // server-rendered and first client render agree. The owner's name and email are pre-filled from the signed-in account.
+  useEffect(() => {
+    setDeviceId(secureCode('ISC-', [3, 5, 2]));
+    setSecretCode(secureCode('', [4, 4, 4]));
+    const user = getCurrentUser();
+    setPersonalInfo(previous => ({
+      ...previous,
+      fullName: previous.fullName || user.fullName || '',
+      email: previous.email || user.email || '',
+    }));
+  }, []);
+
+  // What is still missing for one step. Used to gate "Continue", to build the checklist, and for the final check.
+  function stepIssues(index: number): string[] {
+    const out: string[] = [];
+    if (index === 0) {
+      if (!deviceInfo.deviceName.trim() || !deviceInfo.deviceType) {
+        out.push(t('web.registerDevice.deviceNameAndTypeAre'));
+      }
+      if (!deviceInfo.brandModel && (!deviceInfo.brand || !deviceInfo.model)) {
+        out.push(t('web.registerDevice.brandAndModelAreRequired'));
+      }
+      if (deviceInfo.imei.trim() && !/^\d{15}$/.test(deviceInfo.imei.trim())) {
+        out.push('IMEI must contain exactly 15 digits.');
+      }
+    }
+    if (index === 1) {
+      if (!profilePhoto) {
+        out.push(t('web.registerDevice.uploadAProfilePhoto'));
+      }
+      if (!personalInfo.country) {
+        out.push(t('web.registerDevice.countryIsRequired'));
+      }
+      if (!twoIdsValid) {
+        out.push(t('web.registerDevice.chooseTwoDifferentIdentificationTypes'));
+      }
+      if (!selectedIdUploadsComplete) {
+        out.push(t('web.registerDevice.uploadBothSelectedIdentificationDocuments'));
+      }
+    }
+    if (index === 2 && !allSecurityEnabled) {
+      out.push(t('web.registerDevice.enableRealTimeTrackingRemote'));
+    }
+    return out;
+  }
+
   function validateRegistration() {
-    const nextErrors: string[] = [];
+    const perStep = [0, 1, 2].map(stepIssues);
+    const all = perStep.flat();
+    setErrors(all);
+    if (all.length) {
+      setStep(perStep.findIndex(list => list.length > 0));
+    }
+    return all.length === 0;
+  }
 
-    if (!profilePhoto) {
-      nextErrors.push(t('web.registerDevice.uploadAProfilePhoto'));
+  function goNext() {
+    const issues = stepIssues(step);
+    setMessage('');
+    if (issues.length) {
+      setErrors(issues);
+      return;
     }
-    if (!twoIdsValid) {
-      nextErrors.push(t('web.registerDevice.chooseTwoDifferentIdentificationTypes'));
-    }
-    if (!selectedIdUploadsComplete) {
-      nextErrors.push(t('web.registerDevice.uploadBothSelectedIdentificationDocuments'));
-    }
-    if (!personalInfo.country) {
-      nextErrors.push(t('web.registerDevice.countryIsRequired'));
-    }
-    if (!deviceInfo.deviceName || !deviceInfo.deviceType) {
-      nextErrors.push(t('web.registerDevice.deviceNameAndTypeAre'));
-    }
-    if (!deviceInfo.brandModel && (!deviceInfo.brand || !deviceInfo.model)) {
-      nextErrors.push(t('web.registerDevice.brandAndModelAreRequired'));
-    }
-    if (!allSecurityEnabled) {
-      nextErrors.push(
-        t('web.registerDevice.enableRealTimeTrackingRemote'),
-      );
-    }
+    setErrors([]);
+    const next = Math.min(steps.length - 1, step + 1);
+    setStep(next);
+    setMaxStep(current => Math.max(current, next));
+  }
 
-    setErrors(nextErrors);
-    return nextErrors.length === 0;
+  function goBack() {
+    setErrors([]);
+    setStep(current => Math.max(0, current - 1));
+  }
+
+  function goToStep(index: number) {
+    if (index <= maxStep) {
+      setErrors([]);
+      setStep(index);
+    }
   }
 
   function createUploadPreview(file: File): UploadPreview {
@@ -1773,7 +1879,8 @@ export default function RegisterDevicePage(): React.JSX.Element {
           storageCapacity: deviceInfo.storageCapacity,
           color: deviceInfo.color,
           deviceImageUrl: deviceInfo.deviceImageUrl,
-          customImageUrl: deviceInfo.customImageUrl,
+          // blob: URLs only exist in this browser tab; the image itself was already uploaded separately.
+          customImageUrl: deviceInfo.customImageUrl.startsWith('blob:') ? '' : deviceInfo.customImageUrl,
           trustStatus: 'verified',
         }),
       });
@@ -1796,19 +1903,6 @@ export default function RegisterDevicePage(): React.JSX.Element {
         body: JSON.stringify({
           deviceRegistrationCode: deviceId,
           deviceId: created.id,
-        }),
-      }).catch(() => null);
-
-      await liveRequest('/devices/locations', {
-        method: 'POST',
-        body: JSON.stringify({
-          deviceId: created.id,
-          lat: 10.3157,
-          lng: 123.8854,
-          address: '123 Mango Street, Barangay 10, Cebu City, Philippines',
-          city: 'Cebu City',
-          country: personalInfo.country,
-          source: 'REGISTRATION',
         }),
       }).catch(() => null);
 
@@ -1836,777 +1930,754 @@ export default function RegisterDevicePage(): React.JSX.Element {
     }
   }
 
+  const stepTitles = [
+    t('web.caseOverview.deviceInformation'),
+    'Owner & Identification',
+    t('web.registerDevice.securitySetup'),
+    'Review & Confirm',
+  ];
+  const stepComplete = [0, 1, 2].map(index => stepIssues(index).length === 0);
+  const securityOnCount = [security.tracking, security.lockWipe, security.encryption].filter(Boolean).length;
+  const uploadedIdCount = selectedIds.filter(idType => idUploads[idType]).length;
+  const deviceSummaryName =
+    deviceInfo.deviceName.trim() || deviceInfo.brandModel || composeBrandModel(deviceInfo.brand, deviceInfo.model);
+  const deviceSummaryModel =
+    deviceInfo.brandModel || composeBrandModel(deviceInfo.brand, deviceInfo.model);
+
   return (
     <AppShell
       backgroundClassName="bg-slate-100 text-slate-900"
-      contentClassName="px-0 pb-0">
-      <StepHeader />
+      contentClassName="flex flex-col px-0 pb-0 xl:h-screen xl:overflow-hidden">
+      <StepHeader step={step} maxStep={maxStep} onStep={goToStep} />
 
-      <main className="grid grid-cols-1 gap-5 p-5 xl:grid-cols-12">
-        <div className="space-y-5 xl:col-span-7">
-          <Card>
-            <SectionTitle n={1} title={t('web.registerDevice.coreIdentification')} />
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="rounded-lg border border-slate-200 p-4">
-                <p className="text-xs text-slate-500">{t('web.registerDevice.uniqueDeviceId')}</p>
-                <div className="mt-2 flex items-center gap-2 text-2xl font-semibold text-emerald-600">
-                  <span className="font-mono text-xl md:text-2xl">
-                    {deviceId}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void copyDeviceCode(deviceId, 'Device ID')}
-                    aria-label={t('web.registerDevice.copyDeviceId')}
-                    title={t('web.registerDevice.copyDeviceId')}
-                    className="rounded-md p-1 text-blue-600 hover:bg-blue-50">
-                    <Copy className="h-4 w-4" />
-                  </button>
-                </div>
-                <p className="mt-5 text-xs text-slate-500">
-                  {t('web.registerDevice.secretCode')}
-                </p>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <p className="min-w-40 rounded-lg bg-slate-50 px-3 py-2 font-mono text-lg font-semibold text-emerald-600">
-                    {secretVisible ? secretCode : '************'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={revealSecretCode}
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-2.5 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">
-                    {secretVisible ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
-                    )}
-                    {secretVisible
-                      ? `${secretSecondsRemaining}s`
-                      : t('web.registerDevice.showSecret')}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!secretVisible}
-                    onClick={() => void copyDeviceCode(secretCode, 'Secret code')}
-                    className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
-                    {t('web.registerDevice.copy')}
-                  </button>
-                </div>
-                <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3 text-xs">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-slate-500">{t('web.registerDevice.registeredDevices')}</span>
-                    <span className="font-semibold text-slate-900">
-                      {certificatePayload.registeredDevices}
-                    </span>
-                  </div>
-                  <div className="mt-2 flex items-center justify-between gap-3">
-                    <span className="text-slate-500">{t('web.registerDevice.certificateFormat')}</span>
-                    <span className="font-semibold text-blue-700">
-                      {certificatePayload.certificateType}
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <div className="grid place-items-center rounded-lg border border-slate-200 p-4">
-                <div className="grid h-40 w-40 place-items-center rounded-lg border border-slate-300 bg-white p-2 shadow-sm">
-                  <img
-                    src={qrDataUrl}
-                    alt={`QR code for ${deviceId}`}
-                    className="h-full w-full object-contain"
-                  />
-                </div>
-                <p className="mt-2 text-center text-xs text-slate-500">
-                  {t('web.registerDevice.scanToViewDeviceRegistration')}
-                </p>
-                <div className="mt-3 w-full rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-                  <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
-                    <img
-                      src={logoPath}
-                      alt={t('web.register.isavecloud')}
-                      className="h-9 w-9 object-contain"
-                    />
-                    <div>
-                      <p className="font-semibold text-slate-900">{t('web.register.isavecloud')}</p>
-                      <p className="text-[11px] font-semibold text-blue-700">
-                        {t('web.registerDevice.deviceRegistrationCertificate')}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="mt-3 grid gap-1.5 text-[11px] text-slate-700">
-                    <div className="flex justify-between gap-3">
-                      <span>{t('web.registerDevice.uniqueDeviceId2')}</span>
-                      <span className="font-mono font-semibold">
-                        {certificatePayload.deviceRegistrationId}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span>{t('web.registerDevice.secretCode2')}</span>
-                      <span className="font-mono font-semibold">
-                        {certificatePayload.secretCodeMasked}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span>{t('web.registerDevice.registeredDevices2')}</span>
-                      <span className="font-semibold">
-                        {certificatePayload.registeredDevices}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span>{t('web.registerDevice.certificateFormat2')}</span>
-                      <span className="font-semibold">
-                        {certificatePayload.certificateType}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span>{t('web.registerDevice.securityStandard')}</span>
-                      <span className="font-semibold">
-                        {certificatePayload.securityStandard}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span>{t('web.registerDevice.verificationStatus')}</span>
-                      <span className="font-semibold text-emerald-700">
-                        {certificatePayload.ownerVerification}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                <p className="mt-1 font-mono text-[11px] text-slate-400">
-                  {certificatePayload.securityStandard} | {certificatePayload.deviceRegistrationId}
-                </p>
-              </div>
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 p-4 xl:grid-cols-12 xl:px-6 xl:py-3">
+        <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm xl:col-span-12 2xl:col-span-8">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-5 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-blue-600 text-sm font-semibold text-white">
+                {step + 1}
+              </span>
+              <h2 className="truncate text-[17px] font-semibold text-blue-800">{tx(stepTitles[step])}</h2>
+              {step === 1 ? (
+                <span className="hidden truncate text-sm text-slate-500 2xl:inline">
+                  {t('web.registerDevice.2IdentificationsValidated')}
+                </span>
+              ) : null}
             </div>
-          </Card>
-
-          <Card>
-            <SectionTitle n={2} title={t('web.registerDevice.personalInformation')} />
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-[120px_1fr]">
-              <div>
-                <div className="grid h-28 w-28 place-items-center overflow-hidden rounded-lg bg-slate-100">
-                  {profilePhoto ? (
-                    <img
-                      src={profilePhoto.url}
-                      alt={t('web.registerDevice.uploadedProfile')}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <span className="px-2 text-center text-xs text-slate-500">
-                      {t('web.registerDevice.uploadPhoto')}
-                    </span>
-                  )}
-                </div>
-                <label className="mt-3 inline-flex cursor-pointer items-center justify-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100">
-                  {t('web.registerDevice.uploadPhoto')}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="sr-only"
-                    onChange={event =>
-                      void handlePhotoUpload(event.target.files?.[0])
-                    }
-                  />
-                </label>
-                {profilePhoto ? (
-                  <p className="mt-2 max-w-28 truncate text-xs text-slate-500">
-                    {profilePhoto.name}
-                  </p>
-                ) : null}
-              </div>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <TextField
-                  label={t('web.registerDevice.fullName')}
-                  value={personalInfo.fullName}
-                  onChange={value => updatePersonalInfo('fullName', value)}
-                />
-                <TextField
-                  label={t('web.registerDevice.email')}
-                  value={personalInfo.email}
-                  onChange={value => updatePersonalInfo('email', value)}
-                />
-                <div>
-                  <p className="text-xs text-slate-500">{t('web.registerDevice.phone')}</p>
-                  <div className="mt-1 flex w-full overflow-hidden rounded-lg border border-slate-200 bg-white">
-                    <span className="grid min-w-16 place-items-center border-r border-slate-200 bg-slate-100 px-3 text-sm font-semibold text-slate-700">
-                      {getDialingCodeForCountry(personalInfo.country)}
-                    </span>
-                    <input
-                      value={getLocalPhoneNumber(personalInfo.phone)}
-                      onChange={event =>
-                        handleLocalPhoneChange(event.target.value)
-                      }
-                      aria-label={t('web.createAccount.phoneNumber')}
-                      title={t('web.createAccount.phoneNumber')}
-                      placeholder={t('web.createAccount.phoneNumber')}
-                      className="min-w-0 flex-1 px-3 py-2 text-sm outline-none"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-500">{t('web.register.country')}</p>
-                  <select
-                    value={personalInfo.country}
-                    onChange={event => handleCountryChange(event.target.value)}
-                    aria-label={t('web.register.country')}
-                    title={t('web.register.country')}
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
-                    {countries.map(entry => {
-                      const countryName = getCountryName(entry);
-                      return (
-                        <option key={entry} value={countryName}>
-                          {countryName}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
-                <div className="md:col-span-2">
-                  <TextField
-                    label={t('web.locationTimeline.address')}
-                    value={personalInfo.address}
-                    onChange={value => updatePersonalInfo('address', value)}
-                  />
-                </div>
-              </div>
-            </div>
-          </Card>
-
-          <Card>
-            <SectionTitle
-              n={3}
-              title={t('web.registerDevice.idDetermination')}
-              subtitle={t('web.registerDevice.2IdentificationsValidated')}
-            />
-            <div className="rounded-lg border border-blue-200 bg-blue-50 p-4">
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <div>
-                  <p className="text-xs text-slate-500">{t('web.registerDevice.primaryIdType')}</p>
-                  <select
-                    value={primaryId}
-                    onChange={event => setPrimaryId(event.target.value)}
-                    aria-label={t('web.registerDevice.primaryIdType')}
-                    title={t('web.registerDevice.primaryIdType')}
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
-                    {idTypes.map(value => (
-                      <option key={value} value={value}>
-                        {value}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-500">{t('web.registerDevice.secondaryIdType')}</p>
-                  <select
-                    value={secondaryId}
-                    onChange={event => setSecondaryId(event.target.value)}
-                    aria-label={t('web.registerDevice.secondaryIdType')}
-                    title={t('web.registerDevice.secondaryIdType')}
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
-                    {idTypes.map(value => (
-                      <option key={value} value={value}>
-                        {value}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <p
-                className={`mt-3 text-sm ${
-                  twoIdsValid ? 'text-emerald-700' : 'text-red-600'
-                }`}>
-                {twoIdsValid
-                  ? t('web.registerDevice.twoUniqueIdentificationsSelectedAnd')
-                  : t('web.registerDevice.pleaseChooseTwoDifferentId')}
-              </p>
-            </div>
-
-            <div className="mt-4 space-y-4">
-              {selectedIds.map((value, index) => (
-                <div
-                  key={`${value}-${index}`}
-                  className="grid grid-cols-1 gap-4 border-b border-slate-200 pb-4 last:border-b-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-semibold">{value}</p>
-                    <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs text-emerald-700">
-                      {t('web.registerDevice.validated')}
-                    </span>
-                    {idUploads[value] ? (
-                      <span className="max-w-[220px] truncate rounded bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">
-                        {idUploads[value].name}
-                      </span>
-                    ) : (
-                      <span className="rounded bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
-                        {t('web.registerDevice.uploadRequired')}
-                      </span>
-                    )}
-                  </div>
-                  <div
-                    className={`grid grid-cols-1 gap-3 ${
-                      /birth/i.test(value) ? 'md:grid-cols-4' : 'md:grid-cols-3'
-                    }`}>
-                    <TextField
-                      label={getIdNumberLabel(value)}
-                      value={idDetails[value]?.licenseNumber ?? ''}
-                      onChange={nextValue =>
-                        updateIdDetail(value, 'licenseNumber', nextValue)
-                      }
-                    />
-                    <TextField
-                      label={t('web.registerDevice.yearIssued')}
-                      value={
-                        idDetails[value]?.yearIssued ||
-                        getDefaultIdDetails(value).yearIssued
-                      }
-                      onChange={nextValue =>
-                        updateIdDetail(value, 'yearIssued', nextValue)
-                      }
-                    />
-                    <TextField
-                      label={t('web.registerDevice.expiryDate')}
-                      value={
-                        idDetails[value]?.expiryDate ||
-                        getDefaultIdDetails(value).expiryDate
-                      }
-                      onChange={nextValue =>
-                        updateIdDetail(value, 'expiryDate', nextValue)
-                      }
-                    />
-                    {/birth/i.test(value) ? (
-                      <TextField
-                        label={t('web.registerDevice.dateOfBirth')}
-                        value={idDetails[value]?.dateOfBirth ?? ''}
-                        onChange={nextValue =>
-                          updateIdDetail(value, 'dateOfBirth', nextValue)
-                        }
-                      />
-                    ) : null}
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100">
-                      {t('web.registerDevice.upload')} {value}
-                      <input
-                        type="file"
-                        accept="image/*,application/pdf"
-                        className="sr-only"
-                        onChange={event =>
-                          void handleIdUpload(value, event.target.files?.[0])
-                        }
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      disabled={!idUploads[value]}
-                      onClick={() => setPreviewFile(idUploads[value])}
-                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-50">
-                      {t('web.registerDevice.previewId')}
-                    </button>
-                  </div>
-                  {scanStatus[value] ? (
-                    <p className="rounded-lg border border-emerald-100 bg-emerald-50 p-2 text-xs font-semibold text-emerald-700">
-                      {scanStatus[value]}
-                    </p>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          </Card>
-
-          <Card>
-            <div className="mb-4 flex items-center justify-between">
-              <SectionTitle n={4} title={t('web.caseOverview.deviceInformation')} />
-              <button
-                type="button"
-                onClick={() => void lookupDevice()}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-600">
+            {step === 0 ? (
+              <button type="button" onClick={() => void lookupDevice()} className={ghostButton}>
                 <Search className="h-3.5 w-3.5" />
                 {t('web.registerDevice.lookup')}
               </button>
-            </div>
-            <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {REGISTRATION_METHODS.map(method => {
-                const active = deviceInfo.registrationSource === method.value;
-                const MethodIcon =
-                  method.value === 'desktop_auto'
-                    ? Monitor
-                    : method.value === 'usb_detected'
-                      ? Usb
-                      : Smartphone;
-                return (
-                  <button
-                    key={method.value}
-                    type="button"
-                    onClick={() => void chooseRegistrationMethod(method.value)}
-                    className={`rounded-xl border p-3 text-left transition ${
-                      active
-                        ? 'border-blue-500 bg-blue-50 text-blue-900'
-                        : 'border-slate-200 bg-white text-slate-700 hover:border-blue-200'
-                    }`}>
-                    <span className="flex items-center gap-2 text-sm font-semibold">
-                      <MethodIcon className="h-4 w-4" />
-                      {tx(method.label)}
-                    </span>
-                    <span className="mt-1 block text-xs text-slate-500">
-                      {tx(method.description)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-[150px_1fr]">
-              <div>
-                <div className="grid h-36 w-36 place-items-center overflow-hidden rounded-lg bg-slate-100">
-                  {deviceInfo.customImageUrl || deviceInfo.deviceImageUrl ? (
-                    <img
-                      src={deviceInfo.customImageUrl || deviceInfo.deviceImageUrl}
-                      alt={deviceInfo.deviceName || t('web.dashboard.device')}
-                      className="h-full w-full object-contain"
-                    />
-                  ) : (
-                    <Smartphone className="h-20 w-20 text-slate-600" />
-                  )}
-                </div>
-                <label className="mt-3 inline-flex cursor-pointer items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100">
-                  <ImageUp className="h-4 w-4" />
-                  {t('web.registerDevice.uploadImage')}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="sr-only"
-                    onChange={event =>
-                      void handleDeviceImageUpload(event.target.files?.[0])
-                    }
-                  />
-                </label>
-              </div>
+            ) : null}
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 xl:py-3">
+            {step === 0 ? (
               <div className="space-y-3">
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  <TextField
-                    label={t('web.caseOverview.deviceName')}
-                    value={deviceInfo.deviceName}
-                    onChange={value => updateDeviceInfo('deviceName', value)}
-                  />
+                <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+                  {REGISTRATION_METHODS.map(method => {
+                    const active = deviceInfo.registrationSource === method.value;
+                    const MethodIcon =
+                      method.value === 'desktop_auto'
+                        ? Monitor
+                        : method.value === 'usb_detected'
+                          ? Usb
+                          : Smartphone;
+                    return (
+                      <button
+                        key={method.value}
+                        type="button"
+                        onClick={() => void chooseRegistrationMethod(method.value)}
+                        className={`rounded-xl border p-2.5 text-left transition ${
+                          active
+                            ? 'border-blue-500 bg-blue-50 text-blue-900'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-blue-200'
+                        }`}>
+                        <span className="flex items-center gap-2 text-sm font-semibold">
+                          <MethodIcon className="h-4 w-4 shrink-0" />
+                          {tx(method.label)}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] leading-tight text-slate-500">
+                          {tx(method.description)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-[112px_1fr]">
                   <div>
-                    <p className="text-xs text-slate-500">{t('web.registerDevice.deviceType')}</p>
-                    <select
-                      value={deviceInfo.deviceType}
-                      onChange={event =>
-                        updateDeviceInfo('deviceType', event.target.value)
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
-                      <option value="phone">{t('web.registerDevice.phone')}</option>
-                      <option value="tablet">{t('web.registerDevice.tablet')}</option>
-                      <option value="laptop">{t('web.registerDevice.laptop')}</option>
-                      <option value="desktop">{t('web.registerDevice.desktop')}</option>
-                      <option value="computer">{t('web.registerDevice.computer')}</option>
-                    </select>
-                  </div>
-                  <TextField
-                    label={t('web.registerDevice.brand')}
-                    value={deviceInfo.brand}
-                    onChange={value => updateDeviceInfo('brand', value)}
-                  />
-                  <TextField
-                    label={t('web.caseOverview.model')}
-                    value={deviceInfo.model}
-                    onChange={value => updateDeviceInfo('model', value)}
-                  />
-                  <TextField
-                    label={t('web.registerDevice.modelNumber')}
-                    value={deviceInfo.modelNumber}
-                    onChange={value => updateDeviceInfo('modelNumber', value)}
-                  />
-                  <TextField
-                    label={t('web.registerDevice.osFamily')}
-                    value={deviceInfo.osFamily}
-                    onChange={value => updateDeviceInfo('osFamily', value)}
-                  />
-                  <TextField
-                    label={t('web.registerDevice.osTypeVersion')}
-                    value={deviceInfo.osVersion}
-                    onChange={value => updateDeviceInfo('osVersion', value)}
-                  />
-                  <TextField
-                    label={t('web.createAccount.imei')}
-                    value={deviceInfo.imei}
-                    onChange={value => updateDeviceInfo('imei', value)}
-                  />
-                  <TextField
-                    label={t('web.registerDevice.esnMeid')}
-                    value={deviceInfo.esn}
-                    onChange={value => updateDeviceInfo('esn', value)}
-                  />
-                  <TextField
-                    label={t('web.registerDevice.serial')}
-                    value={deviceInfo.serial}
-                    onChange={value => updateDeviceInfo('serial', value)}
-                  />
-                  <TextField
-                    label={t('web.registerDevice.storageCapacity')}
-                    value={deviceInfo.storageCapacity}
-                    onChange={value => updateDeviceInfo('storageCapacity', value)}
-                  />
-                  <TextField
-                    label={t('web.registerDevice.color')}
-                    value={deviceInfo.color}
-                    onChange={value => updateDeviceInfo('color', value)}
-                  />
-                </div>
-                <div className="rounded-lg border border-blue-100 bg-blue-50 p-3 text-xs font-semibold text-blue-800">
-                  {deviceLookupStatus}
-                </div>
-              </div>
-            </div>
-          </Card>
-        </div>
-
-        <div className="space-y-5 xl:col-span-5">
-          <Card>
-            <SectionTitle n={5} title={t('web.registerDevice.purchaseWarranty')} />
-            <div className="rounded-lg border border-slate-200 p-4">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="font-semibold">{t('web.registerDevice.receiptUploaded')}</p>
-                  <p className="text-xs text-slate-500">invoice_05242024.jpg</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setMessage(
-                      'Receipt invoice_05242024.jpg validated for this registration demo.',
-                    )
-                  }
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">
-                  {t('web.advanced.view')}
-                </button>
-              </div>
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
-              <p className="text-slate-500">{t('web.registerDevice.storeName')}</p>
-              <p>{t('web.registerDevice.digimapStoreSmCebu')}</p>
-              <p className="text-slate-500">{t('web.registerDevice.datePurchased')}</p>
-              <p>{t('web.registerDevice.may242024')}</p>
-              <p className="text-slate-500">{t('web.registerDevice.warrantyExpiry')}</p>
-              <p>
-                {t('web.registerDevice.may232026')}{' '}
-                <span className="ml-1 rounded bg-emerald-100 px-2 py-0.5 text-xs text-emerald-700">
-                  {t('web.registerDevice.1YearWarranty')}
-                </span>
-              </p>
-            </div>
-          </Card>
-
-          <Card>
-            <SectionTitle n={6} title={t('web.registerDevice.securitySetup')} />
-            <div className="space-y-3">
-              {[
-                {
-                  key: 'tracking',
-                  icon: MapPin,
-                  title: t('web.registerDevice.enableRealTimeTracking'),
-                  desc: t('web.registerDevice.allowIsaveToAccessYour'),
-                },
-                {
-                  key: 'lockWipe',
-                  icon: Lock,
-                  title: t('web.registerDevice.enableRemoteLockWipe'),
-                  desc: t('web.registerDevice.remotelyLockOrWipeYour'),
-                },
-                {
-                  key: 'encryption',
-                  icon: Shield,
-                  title: t('web.registerDevice.encryptionSetup'),
-                  desc: t('web.registerDevice.enableEndToEndEncryption'),
-                },
-              ].map(item => (
-                <div
-                  key={item.key}
-                  className="flex items-center justify-between rounded-lg border border-slate-200 p-3">
-                  <div className="flex items-center gap-3">
-                    <div className="grid h-10 w-10 place-items-center rounded-full bg-blue-50">
-                      <item.icon className="h-5 w-5 text-blue-600" />
+                    <div className="grid h-28 w-28 place-items-center overflow-hidden rounded-lg bg-slate-100">
+                      {deviceInfo.customImageUrl || deviceInfo.deviceImageUrl ? (
+                        <img
+                          src={deviceInfo.customImageUrl || deviceInfo.deviceImageUrl}
+                          alt={deviceInfo.deviceName || t('web.dashboard.device')}
+                          className="h-full w-full object-contain"
+                        />
+                      ) : (
+                        <Smartphone className="h-14 w-14 text-slate-600" />
+                      )}
                     </div>
-                    <div>
-                      <p className="text-sm font-semibold">{tx(item.title)}</p>
-                      <p className="text-xs text-slate-500">{item.desc}</p>
-                    </div>
+                    <label className={`mt-2 w-28 ${blueButton}`}>
+                      <ImageUp className="h-4 w-4" />
+                      {t('web.registerDevice.uploadImage')}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        onChange={event => void handleDeviceImageUpload(event.target.files?.[0])}
+                      />
+                    </label>
                   </div>
-                  <button
-                    type="button"
-                    aria-label={`Toggle ${item.title}`}
-                    title={`Toggle ${item.title}`}
-                    onClick={() =>
-                      setSecurity(current => ({
-                        ...current,
-                        [item.key]: !current[item.key as keyof typeof current],
-                      }))
-                    }
-                    className={`relative h-7 w-12 rounded-full transition ${
-                      security[item.key as keyof typeof security]
-                        ? 'bg-blue-600'
-                        : 'bg-slate-300'
-                    }`}>
-                    <span
-                      className={`absolute top-1 h-5 w-5 rounded-full bg-white transition ${
-                        security[item.key as keyof typeof security]
-                          ? 'right-1'
-                          : 'left-1'
-                      }`}
+                  <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-4">
+                    <TextField
+                      label={t('web.caseOverview.deviceName')}
+                      value={deviceInfo.deviceName}
+                      placeholder="e.g. My iPhone 14"
+                      onChange={value => updateDeviceInfo('deviceName', value)}
                     />
-                  </button>
-                </div>
-              ))}
-              <div className="flex items-center justify-between rounded-lg border border-slate-200 p-3">
-                <div className="flex items-center gap-3">
-                  <div className="grid h-10 w-10 place-items-center rounded-full bg-blue-50">
-                    <Cloud className="h-5 w-5 text-blue-600" />
+                    <div className="min-w-0">
+                      <p className="truncate text-[11px] text-slate-500">{t('web.registerDevice.deviceType')}</p>
+                      <select
+                        value={deviceInfo.deviceType}
+                        onChange={event => updateDeviceInfo('deviceType', event.target.value)}
+                        aria-label={t('web.registerDevice.deviceType')}
+                        className={selectClass}>
+                        <option value="phone">{t('web.registerDevice.phone')}</option>
+                        <option value="tablet">{t('web.registerDevice.tablet')}</option>
+                        <option value="laptop">{t('web.registerDevice.laptop')}</option>
+                        <option value="desktop">{t('web.registerDevice.desktop')}</option>
+                        <option value="computer">{t('web.registerDevice.computer')}</option>
+                      </select>
+                    </div>
+                    <TextField
+                      label={t('web.registerDevice.brand')}
+                      value={deviceInfo.brand}
+                      placeholder="e.g. Apple"
+                      onChange={value => updateDeviceInfo('brand', value)}
+                    />
+                    <TextField
+                      label={t('web.caseOverview.model')}
+                      value={deviceInfo.model}
+                      placeholder="e.g. iPhone 14"
+                      onChange={value => updateDeviceInfo('model', value)}
+                    />
+                    <TextField
+                      label={t('web.registerDevice.modelNumber')}
+                      value={deviceInfo.modelNumber}
+                      onChange={value => updateDeviceInfo('modelNumber', value)}
+                    />
+                    <TextField
+                      label={t('web.registerDevice.osFamily')}
+                      value={deviceInfo.osFamily}
+                      onChange={value => updateDeviceInfo('osFamily', value)}
+                    />
+                    <TextField
+                      label={t('web.registerDevice.osTypeVersion')}
+                      value={deviceInfo.osVersion}
+                      onChange={value => updateDeviceInfo('osVersion', value)}
+                    />
+                    <TextField
+                      label={t('web.registerDevice.storageCapacity')}
+                      value={deviceInfo.storageCapacity}
+                      placeholder="e.g. 128 GB"
+                      onChange={value => updateDeviceInfo('storageCapacity', value)}
+                    />
+                    <TextField
+                      label={t('web.createAccount.imei')}
+                      value={deviceInfo.imei}
+                      placeholder="15 digits"
+                      onChange={value => updateDeviceInfo('imei', value)}
+                    />
+                    <TextField
+                      label={t('web.registerDevice.esnMeid')}
+                      value={deviceInfo.esn}
+                      placeholder="Optional"
+                      onChange={value => updateDeviceInfo('esn', value)}
+                    />
+                    <TextField
+                      label={t('web.registerDevice.serial')}
+                      value={deviceInfo.serial}
+                      placeholder="Optional"
+                      onChange={value => updateDeviceInfo('serial', value)}
+                    />
+                    <TextField
+                      label={t('web.registerDevice.color')}
+                      value={deviceInfo.color}
+                      onChange={value => updateDeviceInfo('color', value)}
+                    />
                   </div>
+                </div>
+
+                <p className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800">
+                  {deviceLookupStatus}
+                </p>
+              </div>
+            ) : null}
+
+            {step === 1 ? (
+              <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+                <div className="space-y-4">
                   <div>
-                    <p className="text-sm font-semibold">{t('web.registerDevice.cloudBackup')}</p>
+                    <SubTitle>{t('web.registerDevice.personalInformation')}</SubTitle>
+                    <div className="flex gap-3">
+                      <div className="shrink-0">
+                        <div className="grid h-20 w-20 place-items-center overflow-hidden rounded-lg bg-slate-100">
+                          {profilePhoto ? (
+                            <img
+                              src={profilePhoto.url}
+                              alt={t('web.registerDevice.uploadedProfile')}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <span className="px-2 text-center text-[11px] text-slate-500">
+                              {t('web.registerDevice.uploadPhoto')}
+                            </span>
+                          )}
+                        </div>
+                        <label className={`mt-2 w-20 ${blueButton}`}>
+                          {profilePhoto ? tx('Change') : t('web.registerDevice.uploadPhoto')}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="sr-only"
+                            onChange={event => void handlePhotoUpload(event.target.files?.[0])}
+                          />
+                        </label>
+                      </div>
+                      <div className="grid min-w-0 flex-1 grid-cols-2 gap-2.5">
+                        <TextField
+                          label={t('web.registerDevice.fullName')}
+                          value={personalInfo.fullName}
+                          onChange={value => updatePersonalInfo('fullName', value)}
+                        />
+                        <TextField
+                          label={t('web.registerDevice.email')}
+                          value={personalInfo.email}
+                          onChange={value => updatePersonalInfo('email', value)}
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-[11px] text-slate-500">{t('web.registerDevice.phone')}</p>
+                          <div className="mt-0.5 flex w-full overflow-hidden rounded-lg border border-slate-200 bg-white">
+                            <span className="grid min-w-12 place-items-center border-r border-slate-200 bg-slate-100 px-2 text-sm font-semibold text-slate-700">
+                              {getDialingCodeForCountry(personalInfo.country)}
+                            </span>
+                            <input
+                              value={getLocalPhoneNumber(personalInfo.phone)}
+                              onChange={event => handleLocalPhoneChange(event.target.value)}
+                              aria-label={t('web.createAccount.phoneNumber')}
+                              title={t('web.createAccount.phoneNumber')}
+                              placeholder={t('web.createAccount.phoneNumber')}
+                              className="min-w-0 flex-1 px-3 py-1.5 text-sm outline-none"
+                            />
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-[11px] text-slate-500">{t('web.register.country')}</p>
+                          <select
+                            value={personalInfo.country}
+                            onChange={event => handleCountryChange(event.target.value)}
+                            aria-label={t('web.register.country')}
+                            title={t('web.register.country')}
+                            className={selectClass}>
+                            <option value="">{tx('Select country')}</option>
+                            {countries.map(entry => {
+                              const countryName = getCountryName(entry);
+                              return (
+                                <option key={entry} value={countryName}>
+                                  {countryName}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+                        <div className="col-span-2">
+                          <TextField
+                            label={t('web.locationTimeline.address')}
+                            value={personalInfo.address}
+                            onChange={value => updatePersonalInfo('address', value)}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200 p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <SubTitle>{t('web.registerDevice.purchaseWarranty')}</SubTitle>
+                      <span className="mb-2 rounded bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                        {tx('Sample data')}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                      <p className="text-slate-500">{t('web.registerDevice.receiptUploaded')}</p>
+                      <p>invoice_05242024.jpg</p>
+                      <p className="text-slate-500">{t('web.registerDevice.storeName')}</p>
+                      <p>{t('web.registerDevice.digimapStoreSmCebu')}</p>
+                      <p className="text-slate-500">{t('web.registerDevice.datePurchased')}</p>
+                      <p>{t('web.registerDevice.may242024')}</p>
+                      <p className="text-slate-500">{t('web.registerDevice.warrantyExpiry')}</p>
+                      <p>
+                        {t('web.registerDevice.may232026')}{' '}
+                        <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-700">
+                          {t('web.registerDevice.1YearWarranty')}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <SubTitle>{t('web.registerDevice.idDetermination')}</SubTitle>
+                  <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="min-w-0">
+                        <p className="truncate text-[11px] text-slate-500">{t('web.registerDevice.primaryIdType')}</p>
+                        <select
+                          value={primaryId}
+                          onChange={event => setPrimaryId(event.target.value)}
+                          aria-label={t('web.registerDevice.primaryIdType')}
+                          title={t('web.registerDevice.primaryIdType')}
+                          className={selectClass}>
+                          {idTypes.map(value => (
+                            <option key={value} value={value}>
+                              {value}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-[11px] text-slate-500">{t('web.registerDevice.secondaryIdType')}</p>
+                        <select
+                          value={secondaryId}
+                          onChange={event => setSecondaryId(event.target.value)}
+                          aria-label={t('web.registerDevice.secondaryIdType')}
+                          title={t('web.registerDevice.secondaryIdType')}
+                          className={selectClass}>
+                          {idTypes.map(value => (
+                            <option key={value} value={value}>
+                              {value}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <p className={`mt-2 text-xs ${twoIdsValid ? 'text-emerald-700' : 'text-red-600'}`}>
+                      {twoIdsValid
+                        ? t('web.registerDevice.twoUniqueIdentificationsSelectedAnd')
+                        : t('web.registerDevice.pleaseChooseTwoDifferentId')}
+                    </p>
+                  </div>
+
+                  <div className="mt-3 space-y-3">
+                    {selectedIds.map((value, index) => (
+                      <div key={`${value}-${index}`} className="rounded-lg border border-slate-200 p-3">
+                        <div className="mb-2 flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-semibold">{value}</p>
+                          {idUploads[value] ? (
+                            <span className="max-w-[180px] truncate rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                              {idUploads[value].name}
+                            </span>
+                          ) : (
+                            <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+                              {t('web.registerDevice.uploadRequired')}
+                            </span>
+                          )}
+                          <span className="ml-auto flex gap-2">
+                            <label className={blueButton}>
+                              {t('web.registerDevice.upload')}
+                              <input
+                                type="file"
+                                accept="image/*,application/pdf"
+                                className="sr-only"
+                                aria-label={`${t('web.registerDevice.upload')} ${value}`}
+                                onChange={event => void handleIdUpload(value, event.target.files?.[0])}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              disabled={!idUploads[value]}
+                              onClick={() => setPreviewFile(idUploads[value])}
+                              className={ghostButton}>
+                              {t('web.registerDevice.previewId')}
+                            </button>
+                          </span>
+                        </div>
+                        <div
+                          className={`grid grid-cols-2 gap-2.5 ${
+                            /birth/i.test(value) ? 'md:grid-cols-4' : 'md:grid-cols-3'
+                          }`}>
+                          <TextField
+                            label={getIdNumberLabel(value)}
+                            value={idDetails[value]?.licenseNumber ?? ''}
+                            onChange={nextValue => updateIdDetail(value, 'licenseNumber', nextValue)}
+                          />
+                          <TextField
+                            label={t('web.registerDevice.yearIssued')}
+                            value={idDetails[value]?.yearIssued || getDefaultIdDetails(value).yearIssued}
+                            onChange={nextValue => updateIdDetail(value, 'yearIssued', nextValue)}
+                          />
+                          <TextField
+                            label={t('web.registerDevice.expiryDate')}
+                            value={idDetails[value]?.expiryDate || getDefaultIdDetails(value).expiryDate}
+                            onChange={nextValue => updateIdDetail(value, 'expiryDate', nextValue)}
+                          />
+                          {/birth/i.test(value) ? (
+                            <TextField
+                              label={t('web.registerDevice.dateOfBirth')}
+                              value={idDetails[value]?.dateOfBirth ?? ''}
+                              onChange={nextValue => updateIdDetail(value, 'dateOfBirth', nextValue)}
+                            />
+                          ) : null}
+                        </div>
+                        {scanStatus[value] ? (
+                          <p className="mt-2 rounded-lg border border-emerald-100 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700">
+                            {scanStatus[value]}
+                          </p>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {step === 2 ? (
+              <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+                <div>
+                  <SubTitle>{t('web.registerDevice.securitySetup')}</SubTitle>
+                  <div className="space-y-2.5">
+                    {[
+                      {
+                        key: 'tracking',
+                        icon: MapPin,
+                        title: t('web.registerDevice.enableRealTimeTracking'),
+                        desc: t('web.registerDevice.allowIsaveToAccessYour'),
+                      },
+                      {
+                        key: 'lockWipe',
+                        icon: Lock,
+                        title: t('web.registerDevice.enableRemoteLockWipe'),
+                        desc: t('web.registerDevice.remotelyLockOrWipeYour'),
+                      },
+                      {
+                        key: 'encryption',
+                        icon: Shield,
+                        title: t('web.registerDevice.encryptionSetup'),
+                        desc: t('web.registerDevice.enableEndToEndEncryption'),
+                      },
+                    ].map(item => (
+                      <div
+                        key={item.key}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-2.5">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-blue-50">
+                            <item.icon className="h-4 w-4 text-blue-600" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold">{tx(item.title)}</p>
+                            <p className="text-xs text-slate-500">{item.desc}</p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={security[item.key as keyof typeof security]}
+                          aria-label={`Toggle ${item.title}`}
+                          title={`Toggle ${item.title}`}
+                          onClick={() =>
+                            setSecurity(current => ({
+                              ...current,
+                              [item.key]: !current[item.key as keyof typeof current],
+                            }))
+                          }
+                          className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+                            security[item.key as keyof typeof security] ? 'bg-blue-600' : 'bg-slate-300'
+                          }`}>
+                          <span
+                            className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${
+                              security[item.key as keyof typeof security] ? 'right-0.5' : 'left-0.5'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    ))}
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-2.5">
+                      <div className="flex items-center gap-3">
+                        <div className="grid h-9 w-9 place-items-center rounded-full bg-blue-50">
+                          <Cloud className="h-4 w-4 text-blue-600" />
+                        </div>
+                        <div>
+                          <p className="text-sm font-semibold">{t('web.registerDevice.cloudBackup')}</p>
+                          <p className="text-xs text-slate-500">{t('web.registerDevice.cloudStorageAllocation')}</p>
+                        </div>
+                      </div>
+                      <span className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold">
+                        {t('web.registerDevice.25Gb')}
+                      </span>
+                    </div>
                     <p className="text-xs text-slate-500">
-                      {t('web.registerDevice.cloudStorageAllocation')}
+                      {tx('All three protections are required to register this device.')}
                     </p>
                   </div>
                 </div>
-                <span className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">
-                  {t('web.registerDevice.25Gb')}
-                </span>
-              </div>
-            </div>
-          </Card>
 
-          <Card>
-            <SectionTitle n={7} title={t('web.registerDevice.confirmationFamily')} />
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
-              <p className="font-semibold text-emerald-700">
-                <CheckCircle2 className="mr-1 inline h-5 w-5" />
-                {t('web.registerDevice.yourDeviceIsReadyTo')}
-              </p>
-              <div className="mt-3 grid grid-cols-[1fr_96px] gap-3">
                 <div>
-                  <p className="text-xs text-slate-500">{t('web.registerDevice.deviceId')}</p>
-                  <p className="font-mono text-xl font-semibold text-emerald-700">
-                    {certificatePayload.deviceRegistrationId}
-                  </p>
-                  <p className="mt-2 text-xs text-slate-500">{t('web.registerDevice.secretCode')}</p>
-                  <p className="font-mono font-semibold text-emerald-700">
-                    {certificatePayload.secretCodeMasked}
-                  </p>
-                  <p className="mt-2 text-xs text-slate-500">
-                    {t('web.registerDevice.status')}{' '}
-                    <span className="font-semibold text-emerald-700">
-                      {certificatePayload.deviceStatus}
+                  <div className="flex items-center justify-between">
+                    <SubTitle>{t('web.registerDevice.initialDeviceHealthScan')}</SubTitle>
+                    <span className="mb-2 rounded bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                      {tx('Sample data')}
                     </span>
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    {t('web.registerDevice.verification')}{' '}
-                    <span className="font-semibold text-emerald-700">
-                      {certificatePayload.ownerVerification}
-                    </span>
-                  </p>
-                </div>
-                <div className="grid place-items-center rounded-lg bg-white p-1">
-                  <img
-                    src={qrDataUrl}
-                    alt={`QR code for ${deviceId}`}
-                    className="h-20 w-20 object-contain"
-                  />
+                  </div>
+                  <div className="space-y-2 text-sm">
+                    {[
+                      ['OS Version', 'iOS 17.5.1'],
+                      [t('web.registerDevice.rootJailbreakDetection'), t('web.registerDevice.noJailbreakDetected')],
+                      ['Encryption Status', t('web.registerDevice.deviceIsEncrypted')],
+                      ['Security Patch', 'Up to date'],
+                    ].map(item => (
+                      <div
+                        key={item[0]}
+                        className="grid grid-cols-[1fr_auto] items-center rounded-lg border border-slate-200 p-2.5">
+                        <p>{item[0]}</p>
+                        <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs text-emerald-700">
+                          {t('web.registerDevice.passed')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
-            <div className="mt-4 flex items-center gap-2">
-              <span className="text-sm text-slate-700">
-                {t('web.registerDevice.addToFamilyGroup')}
-              </span>
-              {[1, 2, 3, 4].map(value => (
-                <span
-                  key={value}
-                  className="grid h-8 w-8 place-items-center rounded-full bg-slate-200 text-xs text-slate-700">
-                  {t('web.registerDevice.u')}{value}
-                </span>
+            ) : null}
+
+            {step === 3 ? (
+              <div className="space-y-3">
+                {registeredDevice ? (
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
+                    <p className="font-semibold text-emerald-700">
+                      <CheckCircle2 className="mr-1 inline h-5 w-5" />
+                      {t('web.registerDevice.backendConfirmationComplete')}
+                    </p>
+                    <p className="mt-1 text-slate-600">
+                      {t('web.registerDevice.serverDeviceId')} {registeredDevice.id}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">
+                    <CheckCircle2 className="mr-1 inline h-5 w-5" />
+                    {t('web.registerDevice.yourDeviceIsReadyTo')}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+                  <div>
+                    <SubTitle>{tx('Review your details')}</SubTitle>
+                    <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-xs">
+                      {[
+                        {
+                          label: 'Device',
+                          value: `${deviceSummaryName || '-'}${deviceSummaryModel ? ` · ${deviceSummaryModel}` : ''}`,
+                          at: 0,
+                        },
+                        {
+                          label: 'Owner',
+                          value: `${personalInfo.fullName || '-'}${personalInfo.country ? ` · ${personalInfo.country}` : ''}`,
+                          at: 1,
+                        },
+                        {
+                          label: 'Identification',
+                          value: `${primaryId} + ${secondaryId} (${uploadedIdCount}/2 uploaded)`,
+                          at: 1,
+                        },
+                        {
+                          label: 'Protection',
+                          value: `${securityOnCount} of 3 enabled`,
+                          at: 2,
+                        },
+                      ].map(row => (
+                        <div key={row.label} className="flex items-center gap-3 px-3 py-2">
+                          <span className="w-24 shrink-0 text-slate-500">{tx(row.label)}</span>
+                          <span className="min-w-0 flex-1 truncate font-semibold text-slate-800">{row.value}</span>
+                          {!registeredDevice ? (
+                            <button
+                              type="button"
+                              onClick={() => goToStep(row.at)}
+                              className="text-[11px] font-semibold text-blue-600 hover:underline">
+                              {tx('Edit')}
+                            </button>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-3 flex items-center gap-2">
+                      <span className="text-sm text-slate-700">{t('web.registerDevice.addToFamilyGroup')}</span>
+                      <button
+                        type="button"
+                        onClick={() => setMessage(t('web.registerDevice.familyInviteWorkflowIsActive'))}
+                        className={ghostButton}>
+                        <Plus className="h-3.5 w-3.5" /> {t('web.registerDevice.addMember')}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <SubTitle>{t('web.registerDevice.deviceRegistrationCertificate')}</SubTitle>
+                    <div className="grid grid-cols-[1fr_112px] gap-3 rounded-lg border border-slate-200 p-3">
+                      <div className="min-w-0 text-xs">
+                        <p className="text-slate-500">{t('web.registerDevice.uniqueDeviceId')}</p>
+                        <div className="flex items-center gap-1 font-mono text-base font-semibold text-emerald-600">
+                          <span className="truncate">{deviceId}</span>
+                          <button
+                            type="button"
+                            onClick={() => void copyDeviceCode(deviceId, 'Device ID')}
+                            aria-label={t('web.registerDevice.copyDeviceId')}
+                            title={t('web.registerDevice.copyDeviceId')}
+                            className="rounded-md p-1 text-blue-600 hover:bg-blue-50">
+                            <Copy className="h-4 w-4" />
+                          </button>
+                        </div>
+                        <p className="mt-2 text-slate-500">{t('web.registerDevice.secretCode')}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="min-w-28 rounded-lg bg-slate-50 px-2 py-1 font-mono text-sm font-semibold text-emerald-600">
+                            {secretVisible ? secretCode : '************'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={revealSecretCode}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50">
+                            {secretVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                            {secretVisible ? `${secretSecondsRemaining}s` : t('web.registerDevice.showSecret')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!secretVisible}
+                            onClick={() => void copyDeviceCode(secretCode, 'Secret code')}
+                            className={ghostButton}>
+                            {t('web.registerDevice.copy')}
+                          </button>
+                        </div>
+                        <p className="mt-2 text-[11px] text-slate-500">
+                          {certificatePayload.securityStandard} · {certificatePayload.certificateType}
+                        </p>
+                      </div>
+                      <div className="grid place-items-center rounded-lg border border-slate-200 bg-white p-1">
+                        {qrDataUrl ? (
+                          <img src={qrDataUrl} alt={`QR code for ${deviceId}`} className="h-24 w-24 object-contain" />
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {errors.length || message ? (
+            <div className="max-h-20 shrink-0 space-y-1 overflow-y-auto border-t border-slate-200 px-5 py-2 text-xs">
+              {errors.map(error => (
+                <p key={error} className="font-semibold text-red-700" role="alert">
+                  {error}
+                </p>
               ))}
+              {message ? <p className="text-blue-700">{tx(message)}</p> : null}
+            </div>
+          ) : null}
+
+          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-5 py-2.5">
+            <button type="button" onClick={goBack} disabled={step === 0 || submitting} className={ghostButton}>
+              <ChevronLeft className="h-4 w-4" />
+              {tx('Back')}
+            </button>
+            <span className="text-xs text-slate-500">
+              {tx('Step')} {step + 1} {tx('of')} {steps.length}
+            </span>
+            {step < steps.length - 1 ? (
               <button
                 type="button"
-                onClick={() =>
-                  setMessage(
-                    t('web.registerDevice.familyInviteWorkflowIsActive'),
-                  )
-                }
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold">
-                <Plus className="h-3.5 w-3.5" /> {t('web.registerDevice.addMember')}
+                onClick={goNext}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500">
+                {tx('Continue')}
+                <ChevronRight className="h-4 w-4" />
               </button>
-            </div>
-            <button
-              type="button"
-              disabled={!twoIdsValid || submitting}
-              onClick={() => void registerDevice()}
-              className="mt-4 w-full rounded-lg bg-blue-600 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-300">
-              <Shield className="mr-1 inline h-4 w-4" />{' '}
-              {submitting ? t('web.registerDevice.registeringWithApi') : t('nav.registerDevice')}
-            </button>
-            {errors.length ? (
-              <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-                {errors.map(error => (
-                  <p key={error}>{error}</p>
-                ))}
-              </div>
-            ) : null}
-            {registeredDevice ? (
-              <div className="mt-3 rounded-lg border border-emerald-200 bg-white p-3 text-sm">
-                <p className="font-semibold text-emerald-700">
-                  {t('web.registerDevice.backendConfirmationComplete')}
-                </p>
-                <p className="mt-1 text-slate-600">
-                  {t('web.registerDevice.serverDeviceId')} {registeredDevice.id}
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Link
-                    href="/devices"
-                    className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white">
-                    {t('web.registerDevice.openMyDevices')}
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => router.push('/dashboard')}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700">
-                    {t('web.registerDevice.returnToDashboard')}
-                  </button>
-                </div>
-              </div>
-            ) : null}
-            {message ? (
-              <p className="mt-3 rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm text-blue-700">
-                {tx(message)}
-              </p>
-            ) : null}
-          </Card>
+            ) : registeredDevice ? (
+              <span className="flex gap-2">
+                <button type="button" onClick={() => router.push('/dashboard')} className={ghostButton}>
+                  {t('web.registerDevice.returnToDashboard')}
+                </button>
+                <Link
+                  href="/devices"
+                  className="inline-flex items-center rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500">
+                  {t('web.registerDevice.openMyDevices')}
+                </Link>
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={!twoIdsValid || submitting}
+                onClick={() => void registerDevice()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-slate-300">
+                <Shield className="h-4 w-4" />
+                {submitting ? t('web.registerDevice.registeringWithApi') : t('nav.registerDevice')}
+              </button>
+            )}
+          </div>
+        </section>
 
-          <Card>
-            <SectionTitle n={8} title={t('web.registerDevice.initialDeviceHealthScan')} />
-            <div className="space-y-2 text-sm">
-              {[
-                ['OS Version', 'iOS 17.5.1'],
-                [t('web.registerDevice.rootJailbreakDetection'), t('web.registerDevice.noJailbreakDetected')],
-                ['Encryption Status', t('web.registerDevice.deviceIsEncrypted')],
-                ['Security Patch', 'Up to date'],
-              ].map(item => (
-                <div
-                  key={item[0]}
-                  className="grid grid-cols-[1fr_auto] items-center rounded-lg border border-slate-200 p-2.5">
-                  <p>{item[0]}</p>
-                  <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs text-emerald-700">
-                    {t('web.registerDevice.passed')}
-                  </span>
-                </div>
-              ))}
+        <aside className="flex min-h-0 flex-col gap-3 xl:hidden 2xl:col-span-4 2xl:flex 2xl:overflow-y-auto">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm xl:p-3">
+            <h2 className="mb-1 text-sm font-semibold text-blue-800">{tx('Registration checklist')}</h2>
+            <ChecklistRow
+              done={stepComplete[0]}
+              label="Device details"
+              detail={deviceSummaryName ? `${deviceSummaryName}${deviceSummaryModel ? ` · ${deviceSummaryModel}` : ''}` : 'Not entered yet'}
+              onClick={() => goToStep(0)}
+            />
+            <ChecklistRow
+              done={Boolean(profilePhoto) && Boolean(personalInfo.country)}
+              label="Owner profile"
+              detail={profilePhoto ? personalInfo.fullName || 'Photo added' : 'Photo and country needed'}
+              onClick={() => goToStep(1)}
+            />
+            <ChecklistRow
+              done={twoIdsValid && selectedIdUploadsComplete}
+              label="Identification"
+              detail={`${uploadedIdCount} of 2 documents uploaded`}
+              onClick={() => goToStep(1)}
+            />
+            <ChecklistRow
+              done={allSecurityEnabled}
+              label="Protection"
+              detail={`${securityOnCount} of 3 enabled`}
+              onClick={() => goToStep(2)}
+            />
+          </div>
+          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm xl:p-3">
+            <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-slate-100">
+              {deviceInfo.customImageUrl || deviceInfo.deviceImageUrl ? (
+                <img
+                  src={deviceInfo.customImageUrl || deviceInfo.deviceImageUrl}
+                  alt={deviceInfo.deviceName || t('web.dashboard.device')}
+                  className="h-full w-full object-contain"
+                />
+              ) : (
+                <Smartphone className="h-8 w-8 text-slate-600" />
+              )}
             </div>
-            <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
-              <CheckCircle2 className="mr-1 inline h-4 w-4" /> {t('web.registerDevice.initialScanCompletedSuccessfully')}
+            <div className="min-w-0 flex-1 text-xs">
+              <p className="truncate text-sm font-semibold">{deviceSummaryName || tx('New device')}</p>
+              <p className="truncate text-slate-500">{deviceSummaryModel || '-'}</p>
+              <p className="mt-1 truncate font-mono text-[11px] text-emerald-700">{deviceId}</p>
             </div>
-          </Card>
-        </div>
-      </main>
-
-      <footer className="flex flex-col justify-between gap-2 border-t bg-white px-5 py-4 text-xs text-slate-500 md:flex-row md:px-8">
-        <p>{t('web.registerDevice.isaveKeepsYourDevicesData')}</p>
-        <p>{t('web.registerDevice.endToEndEncryptedYour')}</p>
-      </footer>
+            {qrDataUrl ? (
+              <img src={qrDataUrl} alt={`QR code for ${deviceId}`} className="h-16 w-16 shrink-0 object-contain" />
+            ) : null}
+          </div>
+          <p className="px-1 text-[11px] leading-snug text-slate-500">
+            {t('web.registerDevice.isaveKeepsYourDevicesData')} {t('web.registerDevice.endToEndEncryptedYour')}
+          </p>
+        </aside>
+      </div>
 
       {previewFile ? (
         <div

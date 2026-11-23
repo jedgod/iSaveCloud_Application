@@ -586,17 +586,17 @@ export default function RecoveryPage() {
   return (
     <AppShell
       backgroundClassName="bg-[#071022] text-white"
-      contentClassName="mx-auto max-w-[1500px] space-y-6 px-8 py-6">
-      <div className="space-y-6">
-        <header className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
+      contentClassName="mx-auto max-w-[1500px] px-8 py-6 xl:h-screen xl:max-w-none xl:overflow-hidden xl:px-6 xl:py-3">
+      <div className="flex flex-col gap-6 xl:h-full xl:min-h-0 xl:gap-2.5">
+        <header className="flex flex-col gap-5 xl:shrink-0 xl:flex-row xl:items-center xl:justify-between xl:gap-3">
           <div>
-            <p className="mb-2 tracking-[0.35em] text-cyan-300">
+            <p className="mb-2 tracking-[0.35em] text-cyan-300 xl:mb-0 xl:text-[11px]">
               {t('web.recovery.lostStolenRecovery')}
             </p>
-            <h1 className="text-5xl font-black tracking-tight">
+            <h1 className="text-5xl font-black tracking-tight xl:text-2xl">
               {t('web.recovery.recoveryCenter')}
             </h1>
-            <p className="mt-2 max-w-3xl text-slate-300">
+            <p className="mt-2 max-w-3xl text-slate-300 xl:mt-0 xl:hidden xl:text-xs 2xl:block">
               {t('web.recovery.toolsToHelpYouRecover')}
             </p>
           </div>
@@ -604,14 +604,14 @@ export default function RecoveryPage() {
           <div className="flex gap-3">
             <Button
               variant="outline"
-              className="border-slate-700 bg-slate-950/50"
+              className="border-slate-700 bg-slate-950/50 xl:h-8 xl:text-xs"
               onClick={() => router.push('/devices')}>
               <Smartphone className="mr-2 h-4 w-4" />
               {t('nav.devices')}
             </Button>
 
             <Button
-              className="bg-cyan-400 text-slate-950 hover:bg-cyan-300"
+              className="bg-cyan-400 text-slate-950 hover:bg-cyan-300 xl:h-8 xl:text-xs"
               onClick={() => setReportModalOpen(true)}>
               <AlertTriangle className="mr-2 h-4 w-4" />
               {t('web.recovery.reportMissingStolen')}

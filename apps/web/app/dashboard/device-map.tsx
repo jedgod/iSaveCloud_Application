@@ -17,8 +17,10 @@ type MapDevice = {
 
 export function DeviceMap({
   devices,
+  heightClassName = 'h-[420px]',
 }: {
   devices: MapDevice[];
+  heightClassName?: string;
 }): React.JSX.Element {
   const {t} = useI18n();
   const mapElementRef = useRef<HTMLDivElement | null>(null);
@@ -114,8 +116,12 @@ export function DeviceMap({
     mapRef.current = map;
     markersRef.current = markers;
     window.setTimeout(() => map.invalidateSize(), 150);
+    // The container can change size with the window (the dashboard fills the viewport), so keep the map in step.
+    const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => map.invalidateSize());
+    resizeObserver?.observe(mapElementRef.current);
 
     return () => {
+      resizeObserver?.disconnect();
       map.remove();
       mapRef.current = null;
       markersRef.current = null;
@@ -182,7 +188,7 @@ export function DeviceMap({
   }, [validDevices, coordinateKey, locationBounds, markerIcon]);
 
   return (
-    <div className="isavecloud-world-map relative h-[420px] overflow-hidden rounded-b-2xl bg-[#9fc7d3]">
+    <div className={`isavecloud-world-map relative overflow-hidden rounded-b-2xl bg-[#9fc7d3] ${heightClassName}`}>
       <div ref={mapElementRef} className="h-full w-full" />
       {!validDevices.length ? (
         <div className="pointer-events-none absolute inset-0 grid place-items-center bg-slate-950/10">

@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {CheckCircle2, Smartphone} from 'lucide-react';
 import {toast} from 'sonner';
 import {Badge} from '@/components/ui/badge';
@@ -58,58 +58,61 @@ export default function RecoveryTopSection({
   const typeLabel = (activeCase?.type ?? 'STOLEN').toString().toUpperCase();
 
   return (
-    <section className="grid gap-4 xl:grid-cols-12">
-      <div className="col-span-12 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl xl:col-span-4">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-xl font-bold">{t('web.recoveryTopSection.activeRecoveryCase')}</h2>
-          <Badge className="bg-red-950 px-3 py-1 text-red-300">
-            {typeLabel}
-          </Badge>
+    <section className="grid gap-4 xl:h-[clamp(215px,34vh,310px)] xl:shrink-0 xl:grid-cols-12 xl:gap-2.5">
+      <div className="col-span-12 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl xl:col-span-4 xl:flex xl:min-h-0 xl:flex-col xl:overflow-hidden xl:rounded-xl xl:p-3">
+        <div className="mb-4 flex items-center justify-between xl:mb-2">
+          <h2 className="text-xl font-bold xl:text-base">{t('web.recoveryTopSection.activeRecoveryCase')}</h2>
+          <span className="flex items-center gap-2">
+            {!activeCase ? <SampleBadge /> : null}
+            <Badge className="bg-red-950 px-3 py-1 text-red-300 xl:py-0.5">
+              {typeLabel}
+            </Badge>
+          </span>
         </div>
 
-        <div className="mb-5 flex gap-4 rounded-xl border border-slate-800 bg-slate-950/30 p-4">
-          <div className="flex h-24 w-20 shrink-0 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/80 text-slate-200">
-            <Smartphone className="h-8 w-8" />
+        <div className="mb-5 flex gap-4 rounded-xl border border-slate-800 bg-slate-950/30 p-4 xl:mb-2 xl:gap-3 xl:p-2">
+          <div className="flex h-24 w-20 shrink-0 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/80 text-slate-200 xl:h-12 xl:w-10">
+            <Smartphone className="h-8 w-8 xl:h-5 xl:w-5" />
           </div>
 
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold leading-tight text-white">
               {deviceName}
             </p>
-            <p className="mt-3 text-[12.5px] text-slate-300">{t('web.recoveryTopSection.imei')} {imei}</p>
-            <p className="mt-2 text-[12.5px] text-slate-300">
+            <p className="mt-3 text-[12.5px] text-slate-300 xl:mt-1 xl:text-xs">{t('web.recoveryTopSection.imei')} {imei}</p>
+            <p className="mt-2 text-[12.5px] text-slate-300 xl:mt-0.5 xl:text-xs">
               {t('web.recoveryTopSection.caseId')} {caseId}
             </p>
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-3 rounded-xl border border-slate-800 bg-slate-950/30 p-4">
+        <div className="grid grid-cols-3 gap-3 rounded-xl border border-slate-800 bg-slate-950/30 p-4 xl:gap-2 xl:p-2">
           <div>
             <p className="text-[12.5px] text-slate-400">{t('web.recoveryTopSection.reported')}</p>
-            <p className="mt-2 text-[12.5px] text-slate-200">{reportedAt}</p>
+            <p className="mt-2 text-[12.5px] text-slate-200 xl:mt-0.5 xl:text-[11px] xl:leading-tight">{reportedAt}</p>
           </div>
           <div>
             <p className="text-[12.5px] text-slate-400">{t('web.advanced.lastSeen')}</p>
-            <p className="mt-2 text-[12.5px] text-slate-200">{lastSeenAt}</p>
+            <p className="mt-2 text-[12.5px] text-slate-200 xl:mt-0.5 xl:text-[11px] xl:leading-tight">{lastSeenAt}</p>
           </div>
           <div>
             <p className="text-[12.5px] text-slate-400">{t('web.advanced.status')}</p>
-            <p className="mt-2 text-[12.5px] font-semibold text-red-400">
+            <p className="mt-2 text-[12.5px] font-semibold text-red-400 xl:mt-0.5 xl:text-[11px]">
               {statusLabel}
             </p>
           </div>
         </div>
 
-        <div className="mt-6 grid gap-3 sm:grid-cols-2">
+        <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:mt-auto xl:gap-2 xl:pt-2">
           <Button
             variant="outline"
-            className="h-12 border-slate-700 bg-transparent text-white hover:bg-slate-800"
+            className="h-12 border-slate-700 bg-transparent text-white hover:bg-slate-800 xl:h-8 xl:whitespace-nowrap xl:px-2 xl:text-[11px]"
             onClick={onViewCaseDetails}>
             {t('web.recoveryTopSection.viewCaseDetails')}
           </Button>
 
           <Button
-            className="h-12 bg-cyan-400 text-slate-950 hover:bg-cyan-300"
+            className="h-12 bg-cyan-400 text-slate-950 hover:bg-cyan-300 xl:h-8 xl:whitespace-nowrap xl:px-2 xl:text-[11px]"
             onClick={() => {
               const reportCaseId =
                 activeCase?.caseId ?? activeCase?.id ?? caseId;
@@ -247,8 +250,14 @@ function LastKnownLocation({
 
     layerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
+    const resizeObserver =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => map.invalidateSize());
+    resizeObserver?.observe(mapElementRef.current);
 
     return () => {
+      resizeObserver?.disconnect();
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
@@ -432,28 +441,29 @@ function LastKnownLocation({
     8;
 
   return (
-    <div className="col-span-12 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl xl:col-span-5">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-lg font-bold">{t('web.recoveryTopSection.lastKnownLocation')}</h2>
+    <div className="col-span-12 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl xl:col-span-5 xl:flex xl:min-h-0 xl:flex-col xl:overflow-hidden xl:rounded-xl xl:p-3">
+      <div className="mb-4 flex items-center justify-between xl:mb-2 xl:shrink-0">
+        <h2 className="text-lg font-bold xl:text-base">{t('web.recoveryTopSection.lastKnownLocation')}</h2>
         <div className="flex items-center gap-2">
+          {!activeCase ? <SampleBadge /> : null}
           <Badge className="bg-emerald-950 px-2.5 py-0.5 text-xs text-emerald-300">
             <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
             {t('web.recoveryTopSection.liveTracking')}
           </Badge>
           <Button
             variant="outline"
-            className="h-8 border-slate-700 bg-transparent px-3 text-xs text-white hover:bg-slate-800"
+            className="h-8 border-slate-700 bg-transparent px-3 text-xs text-white hover:bg-slate-800 xl:h-7"
             onClick={onRefreshLocation}>
             {t('web.advanced.refresh')}
           </Button>
         </div>
       </div>
 
-      <div className="isavecloud-world-map relative h-47.5 overflow-hidden rounded-xl border border-slate-800 bg-[#102033]">
+      <div className="isavecloud-world-map relative h-47.5 overflow-hidden rounded-xl border border-slate-800 bg-[#102033] xl:h-auto xl:min-h-[50px] xl:flex-1">
         <div ref={mapElementRef} className="h-full w-full" />
       </div>
 
-      <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/35 p-3 text-[11px] text-slate-300">
+      <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/35 p-3 text-[11px] text-slate-300 xl:mt-1.5 xl:shrink-0 xl:grid-cols-3 xl:gap-x-2 xl:gap-y-0.5 xl:p-1.5 xl:text-[10px]">
         <p>
           {t('web.recoveryTopSection.lat')}{' '}
           <span className="font-semibold text-cyan-300">
@@ -488,20 +498,20 @@ function LastKnownLocation({
         </p>
       </div>
 
-      <div className="mt-5 flex items-end justify-between gap-4">
-        <div>
-          <p className="text-[15px] font-semibold text-white">
+      <div className="mt-5 flex items-end justify-between gap-4 xl:mt-1.5 xl:shrink-0 xl:items-center xl:gap-3">
+        <div className="min-w-0">
+          <p className="text-[15px] font-semibold text-white xl:text-xs">
             {formatDate(streamPoint.createdAt ?? trackedAt)}
           </p>
-          <p className="mt-2 text-[13px] text-slate-300">{address}</p>
-          <p className="mt-2 text-xs text-slate-400">
+          <p className="mt-2 truncate text-[13px] text-slate-300 xl:mt-0 xl:text-[11px]">{address}</p>
+          <p className="mt-2 text-xs text-slate-400 xl:mt-0 xl:text-[11px]">
             {t('web.recoveryTopSection.accuracy')} {Number(streamPoint.accuracy ?? accuracy)}m
           </p>
         </div>
 
         <Button
           variant="outline"
-          className="h-12 min-w-40 border-slate-700 bg-transparent text-white hover:bg-slate-800"
+          className="h-12 min-w-40 shrink-0 border-slate-700 bg-transparent text-white hover:bg-slate-800 xl:h-8 xl:min-w-0 xl:px-3 xl:text-xs"
           onClick={onViewCaseDetails}>
           {t('web.recoveryTopSection.viewTimeline')}
         </Button>
@@ -519,22 +529,22 @@ function RecoveryWorkflow({
 }) {
   const {t, tx} = useI18n();
   return (
-    <div className="col-span-12 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl xl:col-span-3">
-      <div className="mb-6 flex items-center justify-between gap-2">
-        <h2 className="text-xl font-bold">{t('web.recoveryTopSection.recoveryWorkflow')}</h2>
+    <div className="col-span-12 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl xl:col-span-3 xl:flex xl:min-h-0 xl:flex-col xl:overflow-hidden xl:rounded-xl xl:p-3">
+      <div className="mb-6 flex items-center justify-between gap-2 xl:mb-2 xl:shrink-0">
+        <h2 className="text-xl font-bold xl:whitespace-nowrap xl:text-sm 2xl:text-base">{t('web.recoveryTopSection.recoveryWorkflow')}</h2>
         <Button
           variant="outline"
-          className="h-8 border-slate-700 bg-transparent px-3 text-xs text-white hover:bg-slate-800"
+          className="h-8 border-slate-700 bg-transparent px-3 text-xs text-white hover:bg-slate-800 xl:h-7"
           onClick={() => onAction?.('refreshWorkflow')}>
           {t('web.advanced.refresh')}
         </Button>
       </div>
 
-      <div className="relative space-y-5">
+      <div className="relative space-y-5 xl:min-h-0 xl:flex-1 xl:space-y-0 xl:flex xl:flex-col xl:justify-between xl:overflow-hidden">
         <div className="absolute left-2.75 top-6 h-[calc(100%-42px)] w-px bg-slate-700" />
 
         {workflow.map(step => (
-          <div key={step.title} className="relative flex gap-5">
+          <div key={step.title} className="relative flex gap-5 xl:gap-3">
             <div
               className={[
                 'z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-full',
@@ -551,11 +561,11 @@ function RecoveryWorkflow({
               )}
             </div>
 
-            <div>
-              <p className="text-sm font-semibold text-white">{tx(step.title)}</p>
+            <div className="xl:flex xl:min-w-0 xl:flex-1 xl:items-baseline xl:justify-between xl:gap-2">
+              <p className="text-sm font-semibold leading-tight text-white xl:truncate xl:text-xs">{tx(step.title)}</p>
               <p
                 className={[
-                  'mt-1 text-xs',
+                  'mt-1 text-xs xl:mt-0 xl:shrink-0 xl:text-[10px]',
                   step.state === 'done'
                     ? 'text-slate-400'
                     : step.state === 'active'
@@ -569,19 +579,29 @@ function RecoveryWorkflow({
         ))}
       </div>
 
-      <div className="mt-6 grid gap-2">
+      <div className="mt-6 grid gap-2 xl:mt-2 xl:shrink-0 xl:grid-cols-2 xl:gap-1.5">
         <Button
-          className="h-10 bg-emerald-500 text-slate-950 hover:bg-emerald-400"
+          className="h-10 bg-emerald-500 text-slate-950 hover:bg-emerald-400 xl:h-8 xl:whitespace-nowrap xl:px-1 xl:text-[11px]"
           onClick={() => onAction?.('markRecovered')}>
           {t('web.recoveryTopSection.markRecovered')}
         </Button>
         <Button
           variant="outline"
-          className="h-10 border-red-800 bg-red-950/30 text-red-200 hover:bg-red-950/50"
+          className="h-10 border-red-800 bg-red-950/30 text-red-200 hover:bg-red-950/50 xl:h-8 xl:whitespace-nowrap xl:px-1 xl:text-[11px]"
           onClick={() => onAction?.('stopLostMode')}>
           {t('web.caseOverview.stopLostMode')}
         </Button>
       </div>
     </div>
+  );
+}
+
+// The case, device and location shown when the account has no recovery case are placeholders; say so.
+function SampleBadge(): React.JSX.Element {
+  const {tx} = useI18n();
+  return (
+    <span className="rounded bg-amber-950/60 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+      {tx('Sample data')}
+    </span>
   );
 }

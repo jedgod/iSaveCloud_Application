@@ -58,7 +58,7 @@ type Share = {
 const panel =
   "rounded-xl border border-[#1b3b59] bg-[#07192d] shadow-[0_12px_35px_rgba(0,0,0,.16)]";
 const smallButton =
-  "rounded-md border border-[#285071] px-3 py-1.5 text-xs font-semibold text-blue-300 hover:border-blue-400 hover:bg-blue-500/10 disabled:opacity-50";
+  "rounded-md border border-[#285071] px-3 py-1.5 text-xs font-semibold text-blue-300 hover:border-blue-400 hover:bg-blue-500/10 disabled:opacity-50 xl:py-1";
 function formatBytes(value: number) {
   const gb = value / 1024 / 1024 / 1024;
   return gb >= 1
@@ -257,14 +257,14 @@ export default function FamilyPage(): React.JSX.Element {
   return (
     <AppShell
       backgroundClassName="bg-[#031426] text-white"
-      contentClassName="mx-auto max-w-[1600px] space-y-4 p-4 md:px-7 md:py-5"
+      contentClassName="mx-auto flex max-w-[1600px] flex-col gap-4 p-4 md:px-7 md:py-5 xl:h-screen xl:max-w-none xl:gap-2.5 xl:overflow-hidden xl:px-6 xl:py-3"
     >
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-start gap-4">
-          <Users className="mt-1 h-9 w-9 text-white" />
+      <header className="flex flex-wrap items-center justify-between gap-4 xl:shrink-0 xl:gap-3">
+        <div className="flex items-start gap-4 xl:items-center xl:gap-3">
+          <Users className="mt-1 h-9 w-9 text-white xl:mt-0 xl:h-7 xl:w-7" />
           <div>
-            <h1 className="text-3xl font-black">{t('nav.family')}</h1>
-            <p className="mt-1 text-sm text-slate-300">
+            <h1 className="text-3xl font-black xl:text-xl">{t('nav.family')}</h1>
+            <p className="mt-1 text-sm text-slate-300 xl:mt-0 xl:text-xs">
               {t('web.sharing.protectYourFamilyShareSecurely')}
             </p>
           </div>
@@ -272,15 +272,15 @@ export default function FamilyPage(): React.JSX.Element {
         <div className="flex flex-wrap items-center gap-3">
           <Link
             href="/billing"
-            className={`${panel} flex min-w-52 items-center gap-3 px-4 py-2.5`}
+            className={`${panel} flex min-w-52 items-center gap-3 px-4 py-2.5 xl:min-w-44 xl:px-3 xl:py-1.5`}
           >
-            <Users className="h-7 w-7 text-violet-400" />
+            <Users className="h-7 w-7 text-violet-400 xl:h-5 xl:w-5" />
             <span className="flex-1">
               <b className="block text-xs">{t('web.sharing.familyPlan')}</b>
               <small>
                 {usedSeats} / {seatLimit} {t('web.sharing.seatsUsed')}
               </small>
-              <i className="mt-2 block h-1 rounded bg-[#1b3b59]">
+              <i className="mt-2 block h-1 rounded bg-[#1b3b59] xl:mt-1">
                 <i
                   className="block h-full rounded bg-green-400"
                   style={{
@@ -292,7 +292,7 @@ export default function FamilyPage(): React.JSX.Element {
           </Link>
           <button
             onClick={() => setInviteOpen(true)}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold hover:bg-blue-500"
+            className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold hover:bg-blue-500 xl:h-8 xl:px-3 xl:text-xs"
           >
             <Plus className="h-4 w-4" />
             {t('web.sharing.inviteMember')}
@@ -316,9 +316,9 @@ export default function FamilyPage(): React.JSX.Element {
       </header>
       {notice ? (
         <div
-          className={`flex items-center justify-between rounded-lg border px-4 py-2 text-xs ${
+          className={`flex items-center justify-between rounded-lg border px-4 py-2 text-xs xl:shrink-0 xl:py-1 ${
             notice.ok
-              ? "border-green-500/25 bg-green-500/10 text-green-200"
+              ? "xl:hidden border-green-500/25 bg-green-500/10 text-green-200"
               : "border-red-500/30 bg-red-500/10 text-red-200"
           }`}
         >
@@ -328,7 +328,7 @@ export default function FamilyPage(): React.JSX.Element {
           </button>
         </div>
       ) : null}
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:shrink-0 xl:grid-cols-5 xl:gap-2.5">
         <Metric
           icon={Users}
           label={t('web.sharing.activeMembers')}
@@ -373,16 +373,16 @@ export default function FamilyPage(): React.JSX.Element {
           tone="green"
         />
       </section>
-      <section className="grid gap-4 xl:grid-cols-[1.18fr_1fr]">
-        <div className="space-y-4">
-          <section className={`${panel} overflow-hidden`}>
+      <section className="grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[1.18fr_1fr] xl:gap-2.5">
+        <div className="flex min-h-0 flex-col gap-4 xl:gap-2.5">
+          <section className={`${panel} flex flex-col overflow-hidden xl:min-h-0 xl:flex-1`}>
             <PanelTitle
               title={t('web.sharing.familyMembers')}
               action={() => setShowAllMembers((v) => !v)}
             />
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] text-left text-xs">
-                <thead className="text-slate-400">
+            <div className="overflow-x-auto xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
+              <table className="w-full min-w-[720px] text-left text-xs xl:min-w-0">
+                <thead className="sticky top-0 z-10 bg-[#07192d] text-slate-400">
                   <tr>
                     {[
                       "Member",
@@ -392,17 +392,24 @@ export default function FamilyPage(): React.JSX.Element {
                       "Status",
                       "Actions",
                     ].map((v) => (
-                      <th className="px-4 py-3 font-medium" key={v}>
+                      <th
+                        className={`px-4 py-3 font-medium xl:px-3 xl:py-1.5 ${
+                          v === "Devices" || v === "Backups"
+                            ? "xl:hidden 2xl:table-cell"
+                            : ""
+                        }`}
+                        key={v}
+                      >
                         {v}
                       </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {(showAllMembers ? rows : rows.slice(0, 6)).map((member) => (
+                  {(showAllMembers ? rows : rows.slice(0, 10)).map((member) => (
                     <tr key={member.id} className="border-t border-[#183751]">
-                      <td className="px-4 py-2">
-                        <span className="flex items-center gap-3">
+                      <td className="px-4 py-2 xl:px-3 xl:py-1">
+                        <span className="flex items-center gap-3 xl:gap-2">
                           <Avatar name={member.name} />
                           <span>
                             <b className="block">{member.name}</b>
@@ -412,13 +419,13 @@ export default function FamilyPage(): React.JSX.Element {
                           </span>
                         </span>
                       </td>
-                      <td className="px-4 py-2">
+                      <td className="px-4 py-2 xl:px-3 xl:py-1">
                         <Role role={member.role} />
                       </td>
-                      <td className="px-4 py-2 text-center">
+                      <td className="px-4 py-2 text-center xl:hidden 2xl:table-cell">
                         {member.id === "owner" ? devices.length : "—"}
                       </td>
-                      <td className="px-4 py-2 text-center">
+                      <td className="px-4 py-2 text-center xl:hidden 2xl:table-cell">
                         {member.id === "owner" ? (
                           <>
                             <b>{backups.length}</b>
@@ -431,7 +438,7 @@ export default function FamilyPage(): React.JSX.Element {
                         )}
                       </td>
                       <td
-                        className={`px-4 py-2 ${
+                        className={`px-4 py-2 xl:px-3 xl:py-1 ${
                           member.status === "pending"
                             ? "text-amber-400"
                             : "text-green-400"
@@ -442,7 +449,7 @@ export default function FamilyPage(): React.JSX.Element {
                           ? t('web.sharing.invitationPending')
                           : t('web.advanced.protected')}
                       </td>
-                      <td className="px-4 py-2">
+                      <td className="px-4 py-2 xl:px-3 xl:py-1">
                         {member.id === "owner" ? (
                           <Link className={smallButton} href="/settings">
                             {t('web.protection.manage')}
@@ -488,14 +495,14 @@ export default function FamilyPage(): React.JSX.Element {
               </table>
             </div>
           </section>
-          <section className={`${panel} overflow-hidden`}>
+          <section className={`${panel} flex flex-col overflow-hidden xl:min-h-0 xl:flex-1`}>
             <PanelTitle
               title={t('web.sharing.activeFamilyShares')}
               action={() => setShowAllShares((v) => !v)}
             />
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] text-left text-xs">
-                <thead className="text-slate-400">
+            <div className="overflow-x-auto xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
+              <table className="w-full min-w-[720px] text-left text-xs xl:min-w-0">
+                <thead className="sticky top-0 z-10 bg-[#07192d] text-slate-400">
                   <tr>
                     {[
                       "Name",
@@ -506,18 +513,23 @@ export default function FamilyPage(): React.JSX.Element {
                       "Status",
                       "Actions",
                     ].map((v) => (
-                      <th className="px-4 py-3 font-medium" key={v}>
+                      <th
+                        className={`px-4 py-3 font-medium xl:px-3 xl:py-1.5 ${
+                          v === "Type" ? "xl:hidden 2xl:table-cell" : ""
+                        }`}
+                        key={v}
+                      >
                         {v}
                       </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {(showAllShares ? shares : shares.slice(0, 5)).map(
+                  {(showAllShares ? shares : shares.slice(0, 10)).map(
                     (share) => (
                       <tr className="border-t border-[#183751]" key={share.id}>
-                        <td className="px-4 py-3">
-                          <span className="flex gap-3">
+                        <td className="px-4 py-3 xl:px-3 xl:py-1.5">
+                          <span className="flex gap-3 xl:gap-2">
                             {share.resourceType
                               ?.toLowerCase()
                               .includes("folder") ? (
@@ -526,25 +538,25 @@ export default function FamilyPage(): React.JSX.Element {
                               <File className="h-5 w-5 text-slate-200" />
                             )}
                             <span>
-                              <b>{share.resourceName}</b>
+                              <b className="block max-w-[200px] truncate xl:max-w-[150px] 2xl:max-w-[260px]">{share.resourceName}</b>
                               <small className="block text-slate-400">
                                 {share.resourceType || t('web.sharing.fileShare')}
                               </small>
                             </span>
                           </span>
                         </td>
-                        <td className="px-4 py-3">{t('web.files.encrypted')}</td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-3 xl:hidden 2xl:table-cell">{t('web.files.encrypted')}</td>
+                        <td className="px-4 py-3 xl:px-3 xl:py-1.5">
                           {share.recipientEmail || t('nav.family')}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-3 xl:px-3 xl:py-1.5">
                           {share.accessPolicy || t('web.sharing.viewOnly')}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-3 xl:px-3 xl:py-1.5">
                           {new Date(share.expiresAt).toLocaleDateString()}
                         </td>
                         <td
-                          className={`px-4 py-3 ${
+                          className={`px-4 py-3 xl:px-3 xl:py-1.5 ${
                             share.status === "ACTIVE"
                               ? "text-green-400"
                               : "text-amber-400"
@@ -552,7 +564,7 @@ export default function FamilyPage(): React.JSX.Element {
                         >
                           {roleLabel(share.status)}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-3 xl:px-3 xl:py-1.5">
                           <span className="flex gap-1">
                             <button
                               className={smallButton}
@@ -576,7 +588,7 @@ export default function FamilyPage(): React.JSX.Element {
                 </tbody>
               </table>
               {!shares.length ? (
-                <p className="p-8 text-center text-sm text-slate-400">
+                <p className="p-8 text-center text-sm text-slate-400 xl:p-4">
                   {t('web.sharing.noFamilySharesYetCreate')}{" "}
                   <Link href="/files" className="text-blue-400">
                     {t('nav.files')}
@@ -587,7 +599,7 @@ export default function FamilyPage(): React.JSX.Element {
             </div>
           </section>
         </div>
-        <div className="space-y-4">
+        <div className="flex min-h-0 flex-col gap-4 xl:gap-2.5">
           <ShareOverview
             total={shares.length}
             active={activeShares}
@@ -600,7 +612,7 @@ export default function FamilyPage(): React.JSX.Element {
         </div>
       </section>
       <footer
-        className={`${panel} flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs text-slate-400`}
+        className={`${panel} flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs text-slate-400 xl:shrink-0 xl:px-4 xl:py-1.5 xl:text-[11px]`}
       >
         <span>
           <Shield className="mr-2 inline h-4 w-4 text-violet-400" />
@@ -764,24 +776,24 @@ function Metric({
       ? "bg-red-500/10 text-red-400"
       : "bg-blue-500/10 text-blue-400";
   return (
-    <article className={`${panel} flex items-center gap-4 p-4`}>
+    <article className={`${panel} flex items-center gap-4 p-4 xl:gap-3 xl:px-3 xl:py-2`}>
       <span
-        className={`grid h-14 w-14 shrink-0 place-items-center rounded-full border border-current/20 ${color}`}
+        className={`grid h-14 w-14 shrink-0 place-items-center rounded-full border border-current/20 xl:h-10 xl:w-10 ${color}`}
       >
-        <Icon className="h-7 w-7" />
+        <Icon className="h-7 w-7 xl:h-5 xl:w-5" />
       </span>
-      <span>
-        <small className="uppercase tracking-wide text-slate-400">
+      <span className="min-w-0">
+        <small className="block truncate uppercase tracking-wide text-slate-400 xl:text-[10px]">
           {label}
         </small>
-        <b className="mt-1 block text-2xl">{value}</b>
+        <b className="mt-1 block text-2xl xl:mt-0 xl:text-xl xl:leading-tight">{value}</b>
         <small
           className={
-            tone === "red"
+            "block truncate xl:text-[11px] " + (tone === "red"
               ? "text-red-400"
               : tone === "green"
               ? "text-green-400"
-              : "text-blue-400"
+              : "text-blue-400")
           }
         >
           {helper}
@@ -793,8 +805,8 @@ function Metric({
 function PanelTitle({ title, action }: { title: string; action: () => void }) {
   const {t} = useI18n();
   return (
-    <div className="flex items-center justify-between border-b border-[#183751] px-4 py-3">
-      <h2 className="font-bold">{title}</h2>
+    <div className="flex items-center justify-between border-b border-[#183751] px-4 py-3 xl:shrink-0 xl:px-3 xl:py-2">
+      <h2 className="font-bold xl:text-sm">{title}</h2>
       <button className={smallButton} onClick={action}>
         {t('web.activity.viewAll')}
       </button>
@@ -803,7 +815,7 @@ function PanelTitle({ title, action }: { title: string; action: () => void }) {
 }
 function Avatar({ name }: { name: string }) {
   return (
-    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-linear-to-br from-blue-500 to-violet-500 font-bold">
+    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-linear-to-br from-blue-500 to-violet-500 font-bold xl:h-7 xl:w-7 xl:text-xs">
       {name
         .split(/\s+/)
         .slice(0, 2)
@@ -847,16 +859,16 @@ function ShareOverview({
     e = pct(expired),
     r = pct(revoked);
   return (
-    <section className={`${panel} p-4`}>
+    <section className={`${panel} p-4 xl:shrink-0 xl:p-3`}>
       <div className="flex justify-between">
-        <h2 className="font-bold">{t('web.sharing.shareOverview')}</h2>
+        <h2 className="font-bold xl:text-sm">{t('web.sharing.shareOverview')}</h2>
         <button className={smallButton} onClick={onView}>
           {t('web.activity.viewAll')}
         </button>
       </div>
-      <div className="mt-5 flex flex-col items-center gap-8 sm:flex-row">
+      <div className="mt-5 flex flex-col items-center gap-8 sm:flex-row xl:mt-2 xl:gap-5">
         <div
-          className="grid h-40 w-40 shrink-0 place-items-center rounded-full p-5"
+          className="grid h-40 w-40 shrink-0 place-items-center rounded-full p-5 xl:h-24 xl:w-24 xl:p-3"
           style={{
             background: `conic-gradient(#22c55e 0 ${a}%,#f59e0b ${a}% ${
               a + e
@@ -865,12 +877,12 @@ function ShareOverview({
         >
           <div className="grid h-full w-full place-items-center rounded-full bg-[#07192d] text-center">
             <span>
-              <b className="text-3xl">{total}</b>
-              <small className="block text-slate-400">{t('web.sharing.totalShares')}</small>
+              <b className="text-3xl xl:text-xl xl:leading-none">{total}</b>
+              <small className="block text-slate-400 xl:text-[10px]">{t('web.sharing.totalShares')}</small>
             </span>
           </div>
         </div>
-        <div className="w-full space-y-4 text-xs">
+        <div className="w-full space-y-4 text-xs xl:space-y-1.5">
           <Legend
             color="bg-green-500"
             label={t('web.backup.active')}
@@ -893,7 +905,7 @@ function ShareOverview({
           />
         </div>
       </div>
-      <div className="mt-5 grid grid-cols-3 gap-3">
+      <div className="mt-5 grid grid-cols-3 gap-3 xl:mt-2 xl:gap-2">
         <Mini icon={Lock} label={t('web.sharing.secureRooms')} value={String(active)} />
         <Mini
           icon={CloudUpload}
@@ -932,10 +944,10 @@ function Mini({
   value: string;
 }) {
   return (
-    <div className="rounded-lg border border-[#1b3b59] p-3">
-      <Icon className="mb-2 h-6 w-6 text-violet-400" />
-      <small className="text-slate-400">{label}</small>
-      <b className="block text-lg">{value}</b>
+    <div className="rounded-lg border border-[#1b3b59] p-3 xl:px-2 xl:py-1.5">
+      <Icon className="mb-2 h-6 w-6 text-violet-400 xl:mb-0.5 xl:h-4 xl:w-4" />
+      <small className="block truncate text-slate-400 xl:text-[10px]">{label}</small>
+      <b className="block text-lg xl:text-base xl:leading-tight">{value}</b>
     </div>
   );
 }
@@ -974,21 +986,21 @@ function Features() {
     ],
   ] as const;
   return (
-    <section className={`${panel} p-4`}>
-      <h2 className="font-bold">{t('web.sharing.familyProtectionFeatures')}</h2>
-      <div className="mt-3 divide-y divide-[#183751]">
+    <section className={`${panel} flex flex-col p-4 xl:min-h-0 xl:flex-1 xl:p-3`}>
+      <h2 className="font-bold xl:shrink-0 xl:text-sm">{t('web.sharing.familyProtectionFeatures')}</h2>
+      <div className="mt-3 divide-y divide-[#183751] xl:mt-1 xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
         {rows.map(([Icon, title, copy, href]) => (
           <Link
             href={href}
-            className="flex items-center gap-3 py-3"
+            className="flex items-center gap-3 py-3 xl:gap-2 xl:py-1.5"
             key={title}
           >
-            <span className="grid h-9 w-9 place-items-center rounded-lg bg-violet-500/20 text-violet-300">
-              <Icon className="h-5 w-5" />
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-violet-500/20 text-violet-300 xl:h-7 xl:w-7">
+              <Icon className="h-5 w-5 xl:h-4 xl:w-4" />
             </span>
             <span className="flex-1">
               <b className="text-xs">{title}</b>
-              <small className="block text-slate-400">{copy}</small>
+              <small className="block text-slate-400 xl:hidden 2xl:block">{copy}</small>
             </span>
             <b className="text-xs text-green-400">{t('web.backendControls.enabled')}</b>
             <ChevronRight className="h-4 w-4" />

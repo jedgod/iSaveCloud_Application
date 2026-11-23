@@ -74,7 +74,7 @@ type DashboardDevice = {
 const panel =
   'rounded-xl border border-[#17304f] bg-gradient-to-br from-[#0b1a2d] to-[#071321] shadow-[0_12px_34px_rgba(0,0,0,.22)]';
 const selectClass =
-  'h-10 rounded-lg border border-[#294260] bg-[#071321] px-3 text-xs text-white outline-none';
+  'h-10 rounded-lg border border-[#294260] bg-[#071321] px-3 text-xs text-white outline-none xl:h-9';
 
 export default function MyDevicesPage() {
   const {t} = useI18n();
@@ -199,6 +199,10 @@ export default function MyDevicesPage() {
     events.forEach(name => eventSource.addEventListener(name, refresh));
     return () => eventSource.close();
   }, [load]);
+  // On tall screens the table has room for more rows, so start at 10 per page (the selector still offers 8, 10 and 20).
+  useEffect(() => {
+    if (window.innerHeight >= 1000) setLimit(10);
+  }, []);
   useEffect(() => {
     setPage(1);
   }, [query, status, type, platform, protectedOnly, backupOnly, limit]);
@@ -360,21 +364,21 @@ export default function MyDevicesPage() {
   return (
     <AppShell
       backgroundClassName="bg-[#020b17] text-white"
-      contentClassName="w-full space-y-4 p-4 md:p-6">
-      <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex items-center gap-4">
-          <div className="grid h-12 w-12 place-items-center rounded-xl bg-blue-600/15 text-blue-400">
+      contentClassName="flex w-full flex-col gap-4 p-4 md:p-6 xl:h-screen xl:gap-2.5 xl:overflow-hidden xl:px-6 xl:py-3">
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between xl:shrink-0 xl:gap-3">
+        <div className="flex items-center gap-4 xl:gap-3">
+          <div className="grid h-12 w-12 place-items-center rounded-xl bg-blue-600/15 text-blue-400 xl:h-9 xl:w-9">
             <Smartphone size={27} />
           </div>
           <div>
-            <h1 className="text-2xl font-black md:text-3xl">{t('nav.devices')}</h1>
-            <p className="mt-1 text-xs text-slate-300">
+            <h1 className="text-2xl font-black md:text-3xl xl:text-xl">{t('nav.devices')}</h1>
+            <p className="mt-1 text-xs text-slate-300 xl:mt-0">
               {t('web.devices.registerMonitorProtectLockAnd')}
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="hidden items-center gap-3 rounded-xl border border-emerald-500/10 bg-emerald-500/5 px-4 py-2.5 sm:flex">
+        <div className="flex flex-wrap items-center gap-4 xl:gap-3">
+          <div className="hidden items-center gap-3 rounded-xl border border-emerald-500/10 bg-emerald-500/5 px-4 py-2.5 sm:flex xl:px-3 xl:py-1">
             <ShieldCheck
               className={stats.secure ? 'text-emerald-400' : 'text-amber-400'}
             />
@@ -400,13 +404,13 @@ export default function MyDevicesPage() {
           </Link>
           <button
             onClick={() => setRegisterOpen(true)}
-            className="flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-bold hover:bg-blue-500">
+            className="flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-bold hover:bg-blue-500 xl:h-8 xl:px-3 xl:text-xs">
             <Plus size={18} /> {t('web.devices.registerNewDevice')}
           </button>
         </div>
       </header>
 
-      <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:shrink-0 xl:grid-cols-6 xl:gap-2.5">
         <Stat
           icon={<Smartphone />}
           label={t('web.devices.totalDevices')}
@@ -451,16 +455,16 @@ export default function MyDevicesPage() {
         />
       </section>
 
-      <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_400px]">
-        <div className="min-w-0 space-y-3">
-          <section className={`${panel} flex flex-col gap-2 p-3 lg:flex-row`}>
+      <div className="grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-3 2xl:grid-cols-[minmax(0,1fr)_400px]">
+        <div className="flex min-h-0 min-w-0 flex-col gap-3 xl:gap-2.5">
+          <section className={`${panel} flex flex-col gap-2 p-3 lg:flex-row xl:shrink-0 xl:p-2`}>
             <label className="flex min-w-0 flex-1 items-center gap-3 rounded-lg border border-[#294260] bg-[#050e1a] px-3">
               <Search size={17} className="text-slate-500" />
               <input
                 value={query}
                 onChange={event => setQuery(event.target.value)}
                 placeholder={t('web.devices.searchDevicesByNameModel')}
-                className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none"
+                className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none xl:h-9"
               />
             </label>
             <Select
@@ -483,7 +487,7 @@ export default function MyDevicesPage() {
             />
             <button
               onClick={() => setMoreFilters(value => !value)}
-              className={`flex h-10 items-center justify-center gap-2 rounded-lg border border-[#294260] px-4 text-xs ${
+              className={`flex h-10 items-center justify-center gap-2 rounded-lg border border-[#294260] px-4 text-xs xl:h-9 ${
                 moreFilters ? 'bg-blue-600' : 'bg-[#071321]'
               }`}>
               <Filter size={15} /> {t('web.devices.moreFilters')} <ChevronDown size={13} />
@@ -491,7 +495,7 @@ export default function MyDevicesPage() {
           </section>
           {moreFilters && (
             <section
-              className={`${panel} flex flex-wrap items-center gap-5 px-4 py-3 text-xs`}>
+              className={`${panel} flex flex-wrap items-center gap-5 px-4 py-3 text-xs xl:shrink-0 xl:py-2`}>
               <label className="flex items-center gap-2">
                 <input
                   type="checkbox"
@@ -523,24 +527,24 @@ export default function MyDevicesPage() {
             </section>
           )}
 
-          <section className={`${panel} overflow-hidden`}>
-            <div className="flex items-center justify-between px-5 py-4">
+          <section className={`${panel} flex flex-col overflow-hidden xl:min-h-0 xl:flex-1`}>
+            <div className="flex items-center justify-between px-5 py-4 xl:shrink-0 xl:py-2">
               <h2 className="font-bold">{t('web.devices.devices')}{filtered.length})</h2>
               {loading && (
                 <Loader2 className="animate-spin text-blue-400" size={18} />
               )}
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-225 text-left text-xs">
-                <thead className="border-y border-[#17304f] bg-[#071422] text-slate-400">
+            <div className="overflow-x-auto xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
+              <table className="w-full min-w-225 text-left text-xs xl:min-w-0">
+                <thead className="sticky top-0 z-10 border-y border-[#17304f] bg-[#071422] text-slate-400">
                   <tr>
-                    <th className="px-5 py-3">{t('web.dashboard.device')}</th>
-                    <th className="px-3 py-3">{t('web.advanced.status')}</th>
-                    <th className="px-3 py-3">{t('web.dashboard.protection')}</th>
-                    <th className="px-3 py-3">{t('web.advanced.lastSeen')}</th>
-                    <th className="px-3 py-3">{t('web.backendControls.backup')}</th>
-                    <th className="px-3 py-3">{t('web.devices.location')}</th>
-                    <th className="px-5 py-3 text-right">{t('web.advanced.actions')}</th>
+                    <th className="px-5 py-3 xl:px-3 xl:py-1.5">{t('web.dashboard.device')}</th>
+                    <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.advanced.status')}</th>
+                    <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.dashboard.protection')}</th>
+                    <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.advanced.lastSeen')}</th>
+                    <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.backendControls.backup')}</th>
+                    <th className="px-3 py-3 xl:hidden xl:px-2 xl:py-1.5 2xl:table-cell">{t('web.devices.location')}</th>
+                    <th className="px-5 py-3 text-right xl:px-3 xl:py-1.5">{t('web.advanced.actions')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#142840]">
@@ -559,7 +563,7 @@ export default function MyDevicesPage() {
               </table>
             </div>
             {!loading && !visible.length && (
-              <div className="py-16 text-center">
+              <div className="py-16 text-center xl:py-8">
                 <HardDrive className="mx-auto text-slate-600" size={38} />
                 <p className="mt-3 font-semibold">{t('web.devices.noDevicesFound')}</p>
                 <p className="mt-1 text-xs text-slate-500">
@@ -567,7 +571,7 @@ export default function MyDevicesPage() {
                 </p>
               </div>
             )}
-            <div className="flex flex-col items-center justify-between gap-3 border-t border-[#17304f] px-5 py-4 text-xs text-slate-300 sm:flex-row">
+            <div className="flex flex-col items-center justify-between gap-3 border-t border-[#17304f] px-5 py-4 text-xs text-slate-300 sm:flex-row xl:shrink-0 xl:py-2">
               <p>
                 {t('web.activity.showing')} {filtered.length ? (page - 1) * limit + 1 : 0} to{' '}
                 {Math.min(page * limit, filtered.length)} of {filtered.length}{' '}
@@ -603,16 +607,18 @@ export default function MyDevicesPage() {
           </section>
         </div>
 
-        <aside className="space-y-3">
-          <LastKnownLocationsPanel />
-          <section className={`${panel} p-4`}>
+        <aside className="flex min-h-0 flex-col gap-3 xl:gap-2.5">
+          <div className="xl:min-h-0 xl:flex-1">
+            <LastKnownLocationsPanel />
+          </div>
+          <section className={`${panel} p-4 xl:shrink-0 xl:p-3`}>
             <h2 className="font-bold">{t('web.dashboard.quickActions')}</h2>
             <p className="mt-1 truncate text-[10px] text-slate-400">
               {selected
                 ? `Selected: ${selected.name}`
                 : t('web.devices.selectADeviceToManage')}
             </p>
-            <div className="mt-4 grid grid-cols-3 gap-2">
+            <div className="mt-4 grid grid-cols-3 gap-2 xl:mt-2 xl:gap-1.5">
               <Quick
                 icon={<Lock />}
                 label={t('web.advanced.lockDevice2')}
@@ -659,7 +665,7 @@ export default function MyDevicesPage() {
             <button
               disabled={!selected || Boolean(busy)}
               onClick={() => void action('scan')}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-[#294260] bg-[#091727] py-3 text-xs font-semibold hover:bg-[#10243d] disabled:opacity-35">
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-[#294260] bg-[#091727] py-3 text-xs font-semibold hover:bg-[#10243d] disabled:opacity-35 xl:mt-1.5 xl:py-1.5">
               {busy === 'scan' ? (
                 <Loader2 className="animate-spin" size={16} />
               ) : (
@@ -672,7 +678,7 @@ export default function MyDevicesPage() {
       </div>
 
       <footer
-        className={`${panel} flex flex-col items-center justify-between gap-3 px-5 py-4 text-xs text-slate-400 sm:flex-row`}>
+        className={`${panel} flex flex-col items-center justify-between gap-3 px-5 py-4 text-xs text-slate-400 sm:flex-row xl:shrink-0 xl:px-4 xl:py-1.5 xl:text-[11px]`}>
         <p className="flex items-center gap-2">
           <ShieldCheck size={16} className="text-blue-400" /> {t('web.devices.allDevicesAreEncryptedAnd')}
         </p>
@@ -787,18 +793,18 @@ function Stat({
     purple: 'text-fuchsia-400 bg-fuchsia-500/10 border-fuchsia-500/25',
   };
   return (
-    <article className={`${panel} p-4`}>
-      <div className="flex items-center gap-3">
+    <article className={`${panel} p-4 xl:px-3 xl:py-2`}>
+      <div className="flex items-center gap-3 xl:gap-2.5">
         <div
-          className={`grid h-10 w-10 place-items-center rounded-xl border ${colors[tone]}`}>
+          className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl border xl:h-8 xl:w-8 ${colors[tone]}`}>
           {icon}
         </div>
-        <div>
-          <p className="text-xs font-semibold">{label}</p>
-          <p className="mt-1 text-2xl font-black">{value}</p>
+        <div className="min-w-0">
+          <p className="truncate text-xs font-semibold">{label}</p>
+          <p className="mt-1 text-2xl font-black xl:mt-0 xl:text-xl xl:leading-tight">{value}</p>
         </div>
       </div>
-      <p className="mt-3 text-[10px] text-slate-400">{note}</p>
+      <p className="mt-3 truncate text-[10px] text-slate-400 xl:mt-1">{note}</p>
     </article>
   );
 }
@@ -849,9 +855,9 @@ function DeviceRow({
       className={`cursor-pointer hover:bg-blue-500/5 ${
         active ? 'bg-blue-500/[.06]' : ''
       }`}>
-      <td className="px-5 py-3">
-        <div className="flex items-center gap-3">
-          <div className="grid h-9 w-9 place-items-center rounded-lg border border-[#284360] bg-[#10243c] text-blue-300">
+      <td className="px-5 py-3 xl:px-3 xl:py-1.5">
+        <div className="flex items-center gap-3 xl:gap-2">
+          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-[#284360] bg-[#10243c] text-blue-300">
             {device.type === 'PHONE' || device.type === 'TABLET' ? (
               <Smartphone size={17} />
             ) : device.type === 'LAPTOP' ? (
@@ -861,14 +867,14 @@ function DeviceRow({
             )}
           </div>
           <div>
-            <p className="max-w-52 truncate font-semibold">{device.name}</p>
-            <p className="mt-1 text-[10px] text-slate-500">
+            <p className="max-w-52 truncate font-semibold xl:max-w-36 2xl:max-w-52">{device.name}</p>
+            <p className="mt-1 max-w-52 truncate text-[10px] text-slate-500 xl:mt-0 xl:max-w-36 2xl:max-w-52">
               {device.model} · {device.platform} {device.osVersion}
             </p>
           </div>
         </div>
       </td>
-      <td className="px-3 py-3">
+      <td className="px-3 py-3 xl:px-2 xl:py-1.5">
         <span
           className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[10px] font-bold ${statusTone(
             device,
@@ -877,7 +883,7 @@ function DeviceRow({
           {device.lostMode ? t('web.devices.lostMode') : device.status}
         </span>
       </td>
-      <td className="px-3 py-3">
+      <td className="px-3 py-3 xl:px-2 xl:py-1.5">
         <span
           className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] ${
             device.protected
@@ -888,8 +894,8 @@ function DeviceRow({
           {device.protected ? t('web.advanced.protected') : t('web.devices.review')}
         </span>
       </td>
-      <td className="px-3 py-3">{relative(device.lastSeenAt)}</td>
-      <td className="px-3 py-3">
+      <td className="px-3 py-3 xl:px-2 xl:py-1.5">{relative(device.lastSeenAt)}</td>
+      <td className="px-3 py-3 xl:px-2 xl:py-1.5">
         <p>
           {device.lastBackupAt
             ? relative(device.lastBackupAt)
@@ -899,13 +905,13 @@ function DeviceRow({
           {formatBytes(device.backupSizeBytes)}
         </p>
       </td>
-      <td className="px-3 py-3">
+      <td className="px-3 py-3 xl:hidden xl:px-2 xl:py-1.5 2xl:table-cell">
         <p className="max-w-44 truncate">{device.location}</p>
         <p className="mt-1 text-[10px] text-slate-500">
           {device.battery === undefined ? '' : `${device.battery}% battery`}
         </p>
       </td>
-      <td className="px-5 py-3">
+      <td className="px-5 py-3 xl:px-3 xl:py-1.5">
         <div className="flex justify-end gap-1">
           <button
             title={t('web.advanced.lockDevice')}
@@ -914,7 +920,7 @@ function DeviceRow({
               event.stopPropagation();
               lock();
             }}
-            className="rounded p-2 hover:bg-white/10 disabled:opacity-30">
+            className="rounded p-2 hover:bg-white/10 disabled:opacity-30 xl:p-1.5">
             <Lock size={15} />
           </button>
           <button
@@ -923,7 +929,7 @@ function DeviceRow({
               event.stopPropagation();
               info();
             }}
-            className="rounded bg-[#10243c] p-2 hover:bg-[#173452]">
+            className="rounded bg-[#10243c] p-2 hover:bg-[#173452] xl:p-1.5">
             <MoreHorizontal size={15} />
           </button>
         </div>
@@ -963,7 +969,7 @@ function Quick({
     <button
       disabled={disabled}
       onClick={onClick}
-      className="flex min-h-18 flex-col items-center justify-center gap-2 rounded-lg border border-[#294260] bg-[#091727] p-2 text-[10px] font-semibold hover:bg-[#10243d] disabled:opacity-35">
+      className="flex min-h-18 flex-col items-center justify-center gap-2 rounded-lg border border-[#294260] bg-[#091727] p-2 text-[10px] font-semibold hover:bg-[#10243d] disabled:opacity-35 xl:min-h-12 xl:gap-1 xl:p-1">
       <span className={tone}>{icon}</span>
       {label}
     </button>
