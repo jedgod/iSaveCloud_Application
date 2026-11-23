@@ -99,7 +99,7 @@ export default function CaseOverview({
   backupContent,
   auditContent,
 }: CaseOverviewProps) {
-  const {t, tx} = useI18n();
+  const {t} = useI18n();
   const tabTriggerClass =
     'data-[state=active]:border-b-2 data-[state=active]:border-cyan-400 data-[state=active]:text-cyan-300';
   const latestBackup = backups[0] ?? null;
@@ -109,23 +109,16 @@ export default function CaseOverview({
   const updatedAt = formatTimestamp(
     activeCase?.updatedAt ?? activeCase?.openedAt ?? activeCase?.createdAt,
   );
-  const caseStatus =
-    activeCase?.status === 'OPEN' ? 'Open' : activeCase?.status ?? 'Open';
-  const deviceStatus =
-    activeCase?.status === 'OPEN'
+  const rawStatus = String(activeCase?.status || '').toUpperCase();
+  const caseStatus = !activeCase ? '—' : rawStatus === 'OPEN' ? 'Open' : activeCase.status;
+  const deviceStatus = !activeCase
+    ? '—'
+    : rawStatus === 'LOST_MODE_ACTIVE' || rawStatus === 'LOCKED'
       ? t('web.devices.lostModeActive')
-      : activeCase?.status ?? t('web.devices.lostModeActive');
-  const contacts =
-    trustedContacts.length > 0
-      ? trustedContacts
-      : [
-          {
-            name: 'Maria Cruz',
-            phone: '+1 555-123-4567',
-            lastNotifiedAt: new Date().toISOString(),
-          },
-          {name: 'Carlos Cruz', email: 'carlos@example.com'},
-        ];
+      : rawStatus === 'RECOVERED' || rawStatus === 'CLOSED'
+        ? 'Recovered'
+        : 'Reported missing';
+  const contacts = trustedContacts;
 
   return (
     <>
@@ -151,8 +144,8 @@ export default function CaseOverview({
 
           <TabsContent value="overview" className="xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
             <div className="grid grid-cols-12 gap-4 xl:gap-2.5">
-              <Panel title={t('web.caseOverview.caseInformation')} sample={!activeCase}>
-                <InfoRow label={t('web.advanced.type')} value={activeCase?.type ?? 'Stolen'} />
+              <Panel title={t('web.caseOverview.caseInformation')}>
+                <InfoRow label={t('web.advanced.type')} value={activeCase?.type ?? '—'} />
                 <InfoRow
                   label={t('web.caseOverview.caseStatus')}
                   value={caseStatus}
@@ -160,12 +153,12 @@ export default function CaseOverview({
                 />
                 <InfoRow
                   label={t('web.caseOverview.policeCaseNo')}
-                  value={activeCase?.policeCaseNo ?? 'SF-24-56789'}
+                  value={activeCase?.policeCaseNo ?? '—'}
                 />
                 <InfoRow
                   label={t('web.caseOverview.description')}
                   value={
-                    activeCase?.description ?? t('web.caseOverview.deviceStolenFromVehicle')
+                    activeCase?.description ?? '—'
                   }
                 />
                 <InfoRow label={t('web.caseOverview.openedAt')} value={openedAt} />
@@ -186,29 +179,29 @@ export default function CaseOverview({
                 </Button>
               </Panel>
 
-              <Panel title={t('web.caseOverview.deviceInformation')} sample={!activeCase}>
+              <Panel title={t('web.caseOverview.deviceInformation')}>
                 <InfoRow
                   label={t('web.caseOverview.deviceName')}
-                  value={activeCase?.device?.name ?? 'iPhone 14 Pro Max'}
+                  value={activeCase?.device?.name ?? '—'}
                 />
                 <InfoRow
                   label={t('web.caseOverview.model')}
                   value={
                     activeCase?.device?.model ??
                     activeCase?.device?.type ??
-                    'A2894'
+                    '—'
                   }
                 />
                 <InfoRow
                   label={t('web.caseOverview.osVersion')}
-                  value={activeCase?.device?.osVersion ?? 'iOS 17.4.1'}
+                  value={activeCase?.device?.osVersion ?? '—'}
                 />
                 <InfoRow
                   label={t('web.caseOverview.serialNumber')}
-                  value={activeCase?.device?.serialNumber ?? 'F2LW12ABCD'}
+                  value={activeCase?.device?.serialNumber ?? '—'}
                 />
                 <InfoRow label={t('web.advanced.status')} value={deviceStatus} badge="danger" />
-                <InfoRow label={t('web.caseOverview.monitoring')} value="Active" badge="success" />
+                <InfoRow label={t('web.caseOverview.monitoring')} value={activeCase && (rawStatus === 'LOST_MODE_ACTIVE' || rawStatus === 'LOCKED') ? 'Active' : '—'} badge="success" />
 
                 <Button
                   variant="outline"
@@ -265,7 +258,7 @@ export default function CaseOverview({
                     meta={
                       latestBackup?.createdAt
                         ? formatTimestamp(latestBackup.createdAt)
-                        : t('web.caseOverview.may2020241040')
+                        : 'No backup available'
                     }
                     onClick={() =>
                       latestBackup && onDownloadBackup(latestBackup.id)
@@ -288,13 +281,9 @@ export default function CaseOverview({
 
                 <h3 className="mb-4 flex items-center justify-between text-lg font-bold xl:mb-1.5 xl:text-sm">
                   {t('web.caseOverview.trustedContacts')}
-                  {trustedContacts.length === 0 ? (
-                    <span className="rounded bg-amber-950/60 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                      {tx('Sample data')}
-                    </span>
-                  ) : null}
                 </h3>
 
+                {contacts.length === 0 ? <p className="mb-2 text-xs text-slate-400">No trusted contacts added yet.</p> : null}
                 {contacts.slice(0, 2).map((contact, index) => (
                   <ContactRow
                     key={contact.id ?? `${contact.name ?? 'contact'}-${index}`}

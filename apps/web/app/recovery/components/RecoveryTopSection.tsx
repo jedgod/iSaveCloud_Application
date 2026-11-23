@@ -86,7 +86,7 @@ export default function RecoveryTopSection({
     activeCase?.status === 'OPEN'
       ? t('web.activeRecoveryCase.lostModeActive')
       : (activeCase?.status ?? t('web.activeRecoveryCase.lostModeActive')).toString().toUpperCase();
-  const typeLabel = (activeCase?.type ?? 'STOLEN').toString().toUpperCase();
+  const typeLabel = (activeCase?.type ?? (activeCase ? 'MISSING' : '—')).toString().toUpperCase();
 
   return (
     <section className="grid gap-4 xl:h-[clamp(215px,34vh,310px)] xl:shrink-0 xl:grid-cols-12 xl:gap-2.5">
