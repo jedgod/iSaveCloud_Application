@@ -319,6 +319,9 @@ ${stable({eventId: row.event_id, ownerId: row.owner_id, type: row.event_type, ob
       expect((await as(staff, 'post', `${STAFF}/${id}/start-review`)).status).toBe(409);
       expect((await as(staff, 'post', `${STAFF}/${id}/resolve`).send({outcome: 'RESOLVED'})).status).toBe(400);
       expect((await as(staff, 'post', `${STAFF}/${id}/resolve`).send({outcome: 'MAYBE', resolution: 'because'})).status).toBe(400);
+      const transfer = await as(staff, 'post', `${STAFF}/${id}/resolve`).send({outcome: 'RESOLVED', resolution: 'because', newOwnerId: 'x'});
+      expect(transfer.status).toBe(400);
+      expect(transfer.body.code).toBe('OWNERSHIP_TRANSFER_NOT_ALLOWED');
       const done = await as(staff, 'post', `${STAFF}/${id}/resolve`).send({outcome: 'REJECTED', resolution: 'Claimant could not show proof of purchase.'});
       expect(done.body).toMatchObject({id, status: 'REJECTED'});
       expect((await as(staff, 'post', `${STAFF}/${id}/resolve`).send({outcome: 'RESOLVED', resolution: 'changed my mind'})).status).toBe(409); // terminal

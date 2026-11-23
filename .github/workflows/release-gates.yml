@@ -53,6 +53,11 @@ jobs:
       - name: API suites (scratch databases)
         working-directory: apps/api
         run: npx jest -c jest.scratch.config.js --runInBand --ci
+      - name: R6/R7 migration rehearsal (scratch database, applied twice)
+        working-directory: apps/api
+        env:
+          R6_DISPOSABLE_DB_CONFIRMED: 'YES'
+        run: npm run rehearse:r6-migrations
 
   web-and-mobile:
     name: Root Jest, typecheck, contracts, Next.js production build

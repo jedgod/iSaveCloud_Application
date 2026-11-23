@@ -27,3 +27,5 @@ Legend: **code** = implemented and tested on a disposable database with syntheti
 1. `:expo-constants:createExpoConfig` failed because the root `expo-notifications` plugin cannot resolve `expo` (hoisting). Setting `NODE_PATH` to the app's `node_modules` gets past it; the workspace layout should be fixed properly.
 2. `:expo-modules-core:buildCMakeDebug` then warned that object paths exceed Windows' 250-character limit under this deep OneDrive path, and the Gradle daemon disappeared.
 No APK was produced, and the Kotlin device-control sources were not compiled by Gradle. Build from a short path (for example `C:\w\isave`) or on the CI job `android-build`, which has never run.
+
+See `docs/r6-release-evidence.md` for the per-gate evidence matrix, the migration rehearsal command and the offline checkpoint-export verifier.

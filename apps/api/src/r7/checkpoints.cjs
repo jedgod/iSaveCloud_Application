@@ -73,6 +73,28 @@ async function exportCheckpoints(pool, key) {
   return { publicKeyPem: key.publicKey.export({ type: 'spki', format: 'pem' }), keyFingerprint: key.fingerprint, checkpoints: rows };
 }
 
+/**
+ * Verifies an exported proof set WITHOUT database access (for an auditor holding only the export): the public key matches its
+ * fingerprint, every signature verifies, and counts never decrease. It cannot see whether the live chain still matches; use
+ * verifyCheckpoints for that.
+ */
+function verifyExport(exported) {
+  const problems = [];
+  let publicKey;
+  try { publicKey = crypto.createPublicKey(exported.publicKeyPem); } catch { return { ok: false, checkpoints: 0, problems: [{ reason: 'public key is not readable' }] }; }
+  const fingerprint = crypto.createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
+  if (exported.keyFingerprint !== fingerprint) problems.push({ reason: 'key fingerprint does not match the public key' });
+  let last = -1;
+  for (const cp of exported.checkpoints || []) {
+    const count = Number(cp.chain_count);
+    if (cp.key_fingerprint !== fingerprint) problems.push({ id: cp.id, reason: 'signed by a different key' });
+    else if (!check(publicKey, message({ count, head: cp.head_hash }), cp.signature)) problems.push({ id: cp.id, reason: 'signature does not verify' });
+    if (count < last) problems.push({ id: cp.id, reason: 'checkpoint counts go backwards' });
+    last = Math.max(last, count);
+  }
+  return { ok: problems.length === 0, checkpoints: (exported.checkpoints || []).length, problems };
+}
+
 /** Creates a checkpoint on a timer; failures are logged, never thrown, and a missing key means no timer. Returns a stop function. */
 function startCheckpointSchedule(pool, key, { intervalMinutes = 15, log = console } = {}) {
   if (!key || !(intervalMinutes > 0)) return () => {};
@@ -82,4 +104,4 @@ function startCheckpointSchedule(pool, key, { intervalMinutes = 15, log = consol
   return () => clearInterval(timer);
 }
 
-module.exports = { startCheckpointSchedule, loadSigningKey, createCheckpoint, verifyCheckpoints, exportCheckpoints, message };
+module.exports = { verifyExport, startCheckpointSchedule, loadSigningKey, createCheckpoint, verifyCheckpoints, exportCheckpoints, message };

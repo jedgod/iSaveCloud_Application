@@ -99,6 +99,8 @@ function createOwnershipDisputeStaffRouter({ pool, authenticate, requireStaff, a
   }));
 
   router.post('/staff/ownership-disputes/:id/resolve', ...guard, json({ limit: '8kb' }), wrap(async (req, res) => {
+    // Deciding a dispute never moves a device between accounts; a separately approved workflow would be needed for that.
+    if (req.body && (req.body.transferOwnership || req.body.newOwnerId)) throw fail(400, 'OWNERSHIP_TRANSFER_NOT_ALLOWED', 'Ownership transfer is not part of a dispute decision');
     const outcome = String(req.body?.outcome || '').toUpperCase();
     const resolution = typeof req.body?.resolution === 'string' ? req.body.resolution.trim() : '';
     if (!OUTCOMES.has(outcome)) throw fail(400, 'BAD_OUTCOME', 'outcome must be RESOLVED or REJECTED');
