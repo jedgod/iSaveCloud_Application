@@ -2,6 +2,7 @@ import {AppState, Platform} from 'react-native';
 import {deviceControl} from '../native/deviceControl';
 import {getOfflineDeviceId} from '../offline/syncQueue';
 import {apiRequest} from './api';
+import {enrollDeviceKey} from './deviceEnrollment';
 
 /**
  * The phone's command agent. While the app is signed in it pulls the commands queued for THIS device, runs the ones it can,
@@ -71,8 +72,12 @@ export async function pollDeviceCommandsOnce(): Promise<number> {
 }
 
 /** Starts polling while the app is in the foreground; returns a stop function. Call it only while signed in. */
+let enrollmentTried = false;
+
 export function startDeviceCommandAgent(): () => void {
   let stopped = false;
+  // Once per app session, enroll this phone's hardware-attested key (needs a recent step-up; otherwise it is retried next session).
+  if (!enrollmentTried) { enrollmentTried = true; void enrollDeviceKey().catch(() => undefined); }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const tick = async () => {
     if (stopped) return;

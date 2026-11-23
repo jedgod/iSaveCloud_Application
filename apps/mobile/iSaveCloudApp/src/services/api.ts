@@ -4,6 +4,7 @@ import {Platform} from 'react-native';
 import type {ZodType} from 'zod';
 import {env} from '../config/env';
 import {tokenVault} from '../security/tokenVault';
+import {isSignedAgentPath, signDeviceRequest} from '../security/deviceKey';
 import {absorbSessionResponse, canRefresh, csrf, isCookieSessionMode, refreshBody, sessionFromRefresh, sessionRequestInit} from '../security/webSessionMode';
 import {ApiError, publicErrorMessage} from './api-errors';
 
@@ -98,8 +99,15 @@ export async function apiRequest<T>(path: string, options: RequestOptions<T> = {
   try {
     let stored = await tokenVault.load();
     const sessionInit = sessionRequestInit(cookieMode);
-    const run = () => fetch(`${getApiBase()}${normalizedPath}`, {
-      method: options.method || (options.body == null ? 'GET' : 'POST'),
+    const method = options.method || (options.body == null ? 'GET' : 'POST');
+    const bodyText = options.body == null ? undefined : JSON.stringify(options.body);
+    // Device-agent calls from an enrolled phone are signed with its hardware key, over the exact bytes and request target sent.
+    const signedHeaders = async (): Promise<Record<string, string>> => {
+      if (!isSignedAgentPath(normalizedPath)) return {};
+      return (await signDeviceRequest({method, target: `${getApiBase().replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]+/i, '')}${normalizedPath}`, body: bodyText})) ?? {};
+    };
+    const run = async () => fetch(`${getApiBase()}${normalizedPath}`, {
+      method,
       signal: controller.signal,
       credentials: sessionInit.credentials,
       headers: {
@@ -109,8 +117,9 @@ export async function apiRequest<T>(path: string, options: RequestOptions<T> = {
         ...((stored?.accessToken || options.token) ? {Authorization: `Bearer ${stored?.accessToken || options.token}`} : {}),
         ...(options.idempotencyKey ? {'Idempotency-Key': options.idempotencyKey} : {}),
         ...(options.extraHeaders ?? {}),
+        ...(await signedHeaders()),
       },
-      body: options.body == null ? undefined : JSON.stringify(options.body),
+      body: bodyText,
     });
     let response = await run();
     if(response.status===401&&options.retryAfterRefresh!==false&&canRefresh(cookieMode,stored)&&(cookieMode?Boolean(stored?.accessToken):true)){stored=await refreshSession();response=await run();}

@@ -45,6 +45,10 @@ const parityRoutes = require('./routes/parity');
 const runtimeInfoRoutes = require('./routes/runtime-info');
 const {eventsRouter} = require('./routes/events');
 const formatProtectionRoutes = require('./routes/format-protection');
+const {createR6} = require('./r6/router.cjs');
+const {requireAuth: r6RequireAuth} = require('./middleware/auth');
+const {requireRecentAuthentication: r6RecentAuth} = require('./lib/recent-auth');
+const {recordSecurityEvent: r6RecordSecurityEvent} = require('./lib/security-audit');
 const secureCommandRoutes = require('./routes/secure-commands');
 deviceRoutes.stack.unshift(...secureCommandRoutes.stack);
 const productionReadinessRoutes = require('./routes/production-readiness');
@@ -203,7 +207,8 @@ function buildApp() {
   // Base64 uploads travel inside JSON (4/3 overhead). Upload routes get their own, explicit ceiling that is consistent with
   // their decoded-size caps (registration uploads: 15 MB decoded); everything else keeps the general limit. Content-Length is
   // checked first for a fast 413, and body-parser then counts the bytes actually received (it never trusts the header).
-  const generalJson = express.json({limit: process.env.JSON_BODY_LIMIT || '10mb'});
+  const captureRawBody = (req, _res, buf) => { req.rawBody = Buffer.from(buf); }; // signed device requests hash the exact received bytes
+  const generalJson = express.json({limit: process.env.JSON_BODY_LIMIT || '10mb', verify: captureRawBody});
   const uploadJsonLimitBytes = Number(process.env.UPLOAD_JSON_BODY_BYTES || 21 * 1024 * 1024);
   const uploadJson = express.json({limit: uploadJsonLimitBytes});
   const uploadPath = /\/(registration-uploads|secure-files\/upload|ocr\/extract-id)\/?$/i;
@@ -254,6 +259,16 @@ function buildApp() {
   app.use('/api/v1', createOperationsRouter());
   app.use('/api/v1', operationalPolicy());
   app.use('/api/v1', enforceActiveTrialForWrites());
+  // Device attestation (R6): enrollment endpoints, plus signature enforcement on every device-agent endpoint. Ahead of all
+  // device-agent routers so no handler runs for an unsigned request from an enrolled device.
+  const r6 = createR6({pool: require('./db').pool, requireAuth: r6RequireAuth, requireRecentAuthentication: r6RecentAuth, recordSecurityEvent: r6RecordSecurityEvent});
+  app.locals.r6 = r6;
+  app.use('/api/v1', r6.router);
+  app.use('/api', r6.router);
+  for (const mount of ['/api/v1/device-agent', '/api/device-agent', '/api/v1/mobile/location', '/api/mobile/location']) {
+    app.use(mount, r6.enforceAgentSignature);
+  }
+  app.use(r6.errorHandler);
   app.use('/api/v1', formatProtectionRoutes);
   app.use('/api/v1', dbRoutes);
   app.use('/api/v1', meRoutes);
@@ -321,6 +336,7 @@ async function start() {
   }
 
   const app = buildApp();
+  app.locals.r6.startMaintenance();
   const port = Number(process.env.PORT) || 4111;
   app.listen(port, () => console.log(`API listening on port ${port}`));
   const {deliveryConfig, deliverPending} = require('./lib/password-recovery');
