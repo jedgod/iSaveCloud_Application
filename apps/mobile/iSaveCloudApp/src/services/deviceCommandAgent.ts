@@ -3,6 +3,7 @@ import {deviceControl} from '../native/deviceControl';
 import {getOfflineDeviceId} from '../offline/syncQueue';
 import {apiRequest} from './api';
 import {enrollDeviceKey} from './deviceEnrollment';
+import {pollR7CommandsOnce, reportRiskSignals} from './r7CommandAgent';
 
 /**
  * The phone's command agent. While the app is signed in it pulls the commands queued for THIS device, runs the ones it can,
@@ -54,7 +55,12 @@ async function handle(command: AgentCommand) {
     await report(command, 'ACKNOWLEDGED');
     await report(command, 'RUNNING');
     const outcome = await executeAgentCommand(command);
-    if (outcome.ok) await report(command, 'COMPLETED', {result: outcome.result ?? {}});
+    if (outcome.ok) {
+      await report(command, 'COMPLETED', {result: outcome.result ?? {}});
+      // A scan that finds root access is also reported as a (self-asserted) risk signal.
+      const findings = (outcome.result?.evidence as {findings?: Array<{id: string}>} | undefined)?.findings;
+      if (command.command === 'SECURITY_SCAN' && findings?.some(f => f.id === 'root')) void reportRiskSignals({rootReported: true});
+    }
     else await report(command, 'FAILED', {failureReason: outcome.reason});
   } catch {
     // A failed report leaves the command SENT/RUNNING; the next poll offers it again, and the server expires it if it never finishes.
@@ -68,6 +74,8 @@ export async function pollDeviceCommandsOnce(): Promise<number> {
   if (!deviceId) return 0;
   const {commands} = await apiRequest<{commands: AgentCommand[]}>(`/device-agent/pending-commands?deviceId=${encodeURIComponent(deviceId)}`);
   for (const command of commands ?? []) await handle(command);
+  // Zero-trust queue (R7): runs only once this phone has an enrolled, attested key.
+  await pollR7CommandsOnce().catch(() => undefined);
   return commands?.length ?? 0;
 }
 

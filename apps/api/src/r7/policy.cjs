@@ -1,0 +1,29 @@
+'use strict';
+// Pure authorization policy for owner-issued device commands. No I/O, so every rule is unit-testable.
+const ACTIONS = new Set(['REQUEST_LOCATION', 'ENABLE_LOST_MODE', 'STOP_LOST_MODE', 'LOCK_DEVICE']);
+const SENSITIVE = new Set(['LOCK_DEVICE', 'ENABLE_LOST_MODE', 'STOP_LOST_MODE']);
+const ATTESTATION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const STEP_UP_MAX_AGE_MS = 5 * 60 * 1000;
+const HIGH_RISK = 80;
+
+/**
+ * device.last_verified_at is refreshed whenever the device proves possession of its hardware-attested key (a valid signed
+ * request), so trust stays fresh while the device is in use and goes stale when it falls silent. attested_at is the fallback.
+ */
+function evaluate({ actor, device, action, stepUp, disputed = false, now = Date.now() }) {
+  if (!actor?.id || !device || device.owner_id !== actor.id) return { allow: false, code: 'OWNER_REQUIRED' };
+  if (actor.suspended || actor.deleted) return { allow: false, code: 'ACCOUNT_RESTRICTED' };
+  if (!ACTIONS.has(action)) return { allow: false, code: 'ACTION_UNSUPPORTED' };
+  if (disputed) return { allow: false, code: 'OWNERSHIP_DISPUTED' };
+  if (device.state !== 'verified' || !device.r6_key_id) return { allow: false, code: 'ATTESTATION_REQUIRED' };
+  const fresh = device.last_verified_at || device.attested_at;
+  if (!device.attested_at || !fresh || now - new Date(fresh).getTime() > ATTESTATION_MAX_AGE_MS) return { allow: false, code: 'ATTESTATION_STALE' };
+  if (SENSITIVE.has(action)) {
+    if (!stepUp?.verifiedAt || now - new Date(stepUp.verifiedAt).getTime() > STEP_UP_MAX_AGE_MS || stepUp.method === 'password-only') return { allow: false, code: 'MFA_STEP_UP_REQUIRED' };
+  }
+  if (actor.currentDeviceId && actor.currentDeviceId === device.device_id && ['LOCK_DEVICE', 'ENABLE_LOST_MODE'].includes(action)) return { allow: false, code: 'SAME_DEVICE_RESTRICTED' };
+  if (device.risk_score >= HIGH_RISK && action !== 'REQUEST_LOCATION') return { allow: false, code: 'HIGH_RISK_REVIEW' };
+  return { allow: true, code: 'ALLOW' };
+}
+
+module.exports = { evaluate, ACTIONS, SENSITIVE, HIGH_RISK };

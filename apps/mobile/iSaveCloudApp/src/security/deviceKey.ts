@@ -14,7 +14,7 @@ export const keyAlias = (deviceId: string) => `isavecloud_r6_${deviceId.replace(
 
 // Only these device-agent calls are signed; enrollment itself and the HMAC-authenticated endpoints are not.
 export const isSignedAgentPath = (path: string) =>
-  /^\/(device-agent|mobile\/location)\//.test(path) && !/^\/device-agent\/(attestation|commands|policies)(\/|$)/.test(path);
+  /^\/(device-agent|mobile\/location|r7\/agent)\//.test(path) && !/^\/device-agent\/(attestation|commands|policies)(\/|$)/.test(path);
 
 export async function thisDeviceId(): Promise<string> {
   return String((await SecureStore.getItemAsync(OFFLINE_DEVICE_ID_KEY)) || '');

@@ -46,6 +46,10 @@ const runtimeInfoRoutes = require('./routes/runtime-info');
 const {eventsRouter} = require('./routes/events');
 const formatProtectionRoutes = require('./routes/format-protection');
 const {createR6} = require('./r6/router.cjs');
+const {createR7, createStepUpResolver} = require('./r7/router.cjs');
+const r7Trust = require('./r7/trust.cjs');
+const {requireAdmin: r7RequireAdmin} = require('./routes/admin');
+const {getCurrentDeviceId: r7CurrentDevice} = require('./lib/same-device');
 const {requireAuth: r6RequireAuth} = require('./middleware/auth');
 const {requireRecentAuthentication: r6RecentAuth} = require('./lib/recent-auth');
 const {recordSecurityEvent: r6RecordSecurityEvent} = require('./lib/security-audit');
@@ -261,7 +265,16 @@ function buildApp() {
   app.use('/api/v1', enforceActiveTrialForWrites());
   // Device attestation (R6): enrollment endpoints, plus signature enforcement on every device-agent endpoint. Ahead of all
   // device-agent routers so no handler runs for an unsigned request from an enrolled device.
-  const r6 = createR6({pool: require('./db').pool, requireAuth: r6RequireAuth, requireRecentAuthentication: r6RecentAuth, recordSecurityEvent: r6RecordSecurityEvent});
+  const dbPool = require('./db').pool;
+  const r6 = createR6({
+    pool: dbPool, requireAuth: r6RequireAuth, requireRecentAuthentication: r6RecentAuth, recordSecurityEvent: r6RecordSecurityEvent,
+    // R7 device trust is provisioned only from verified R6 key events; the hooks are no-ops until the R7 migration is applied.
+    hooks: {
+      onKeyEvent: r7Trust.onKeyEvent,
+      onSignedRequest: r7Trust.onSignedRequest,
+      onReplay: ({deviceId}) => r7Trust.reportServerSignal(dbPool, {deviceId, signals: {agentReplay: true}, eventType: 'AGENT_REPLAY'}),
+    },
+  });
   app.locals.r6 = r6;
   app.use('/api/v1', r6.router);
   app.use('/api', r6.router);
@@ -269,6 +282,14 @@ function buildApp() {
     app.use(mount, r6.enforceAgentSignature);
   }
   app.use(r6.errorHandler);
+  // R7 zero-trust gateway: owner commands, R6-signed device queue, risk, incidents, evidence metadata, audit verification.
+  const r7 = createR7({
+    pool: dbPool, requireUser: r6RequireAuth, requireSignedAgent: r6.requireSignedAgent, resolveStepUp: createStepUpResolver(dbPool),
+    rateLimit: createRateLimiter({windowMs: 60_000, max: Math.max(10, Number(process.env.R7_RATE_LIMIT_MAX || 120)), keyFn: req => String(req.ip || 'unknown')}),
+    requireStaff: r7RequireAdmin, getCurrentDeviceId: r7CurrentDevice,
+  });
+  app.use('/api/v1/r7', r7);
+  app.use('/api/r7', r7);
   app.use('/api/v1', formatProtectionRoutes);
   app.use('/api/v1', dbRoutes);
   app.use('/api/v1', meRoutes);

@@ -22,7 +22,7 @@ const SIGNATURE_SKEW_MS = 60000;
 const BYPASS = /^\/(attestation|commands|policies|command-status|lock-status)(\/|$)/; // own auth (HMAC proofs) or retired endpoints
 const fail = (status, code, message) => Object.assign(new Error(message || code), { status, code });
 
-function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecurityEvent, providerVerifiers, expectedAppIds, mode } = {}) {
+function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecurityEvent, providerVerifiers, expectedAppIds, mode, hooks = {} } = {}) {
   if (!pool || !requireAuth || !requireRecentAuthentication) throw new Error('R6 dependencies required');
   // Trust anchors come from configuration; they are re-read per use so rotating a root needs no restart (enrollment is rare).
   const configuration = () => (providerVerifiers ? { providerVerifiers, expectedAppIds: expectedAppIds || {} } : createConfiguredVerifiers());
@@ -87,6 +87,7 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
         `INSERT INTO r6_device_keys(user_id,device_id,platform,public_key_pem,key_fingerprint,provider_key_id,attestation_evidence_hash) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
         [userId, b.deviceId, b.platform, b.publicKeyPem, fingerprint, verified.providerKeyId || null, verified.evidenceHash]);
       await audit(client, userId, b.deviceId, purpose, 'accepted', { platform: b.platform, keyId: inserted.rows[0].id });
+      if (hooks.onKeyEvent) await hooks.onKeyEvent(client, { event: purpose === 'rotate' ? 'rotated' : 'enrolled', deviceId: b.deviceId, ownerId: userId, keyId: inserted.rows[0].id });
       if (recordSecurityEvent) await recordSecurityEvent(client, { userId, deviceId: b.deviceId, action: `DEVICE_KEY_${purpose === 'rotate' ? 'ROTATED' : 'ENROLLED'}`, severity: 'INFO', metadata: { platform: b.platform } });
       await client.query('COMMIT');
       res.status(201).json({ keyId: inserted.rows[0].id, status: purpose === 'rotate' ? 'rotated' : 'enrolled' });
@@ -103,10 +104,23 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
     if (typeof deviceId !== 'string' || !deviceId || deviceId.length > 128) throw fail(400, 'BAD_DEVICE');
     const userId = userOf(req);
     await ownsDevice(userId, deviceId);
-    const r = await pool.query(`UPDATE r6_device_keys SET status='revoked', revoked_at=now(), revoked_reason='owner_revoked' WHERE device_id=$1 AND user_id=$2 AND status='active' RETURNING id`, [deviceId, userId]);
-    await audit(pool, userId, deviceId, 'revoke', r.rowCount ? 'accepted' : 'nothing_to_revoke');
-    if (recordSecurityEvent && r.rowCount) await recordSecurityEvent(pool, { userId, deviceId, action: 'DEVICE_KEY_REVOKED', severity: 'WARNING', metadata: {} });
-    res.json({ revoked: r.rowCount });
+    const client = await pool.connect();
+    let revoked;
+    try {
+      await client.query('BEGIN');
+      const r = await client.query(`UPDATE r6_device_keys SET status='revoked', revoked_at=now(), revoked_reason='owner_revoked' WHERE device_id=$1 AND user_id=$2 AND status='active' RETURNING id`, [deviceId, userId]);
+      revoked = r.rowCount;
+      await audit(client, userId, deviceId, 'revoke', r.rowCount ? 'accepted' : 'nothing_to_revoke');
+      if (r.rowCount && hooks.onKeyEvent) await hooks.onKeyEvent(client, { event: 'revoked', deviceId, ownerId: userId, keyId: r.rows[0].id });
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+    if (recordSecurityEvent && revoked) await recordSecurityEvent(pool, { userId, deviceId, action: 'DEVICE_KEY_REVOKED', severity: 'WARNING', metadata: {} });
+    res.json({ revoked });
   }));
 
   router.get('/device-agent/attestation/status', requireAuth, safe(async (req, res) => {
@@ -151,14 +165,35 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
     try {
       await pool.query('INSERT INTO r6_request_nonces(key_id,nonce_hash) VALUES($1,$2)', [key.id, hash(nonce)]);
     } catch (error) {
-      if (error.code === '23505') throw fail(409, 'REPLAY_DETECTED', 'Request was already used');
+      if (error.code === '23505') {
+        if (hooks.onReplay) Promise.resolve(hooks.onReplay({ deviceId, keyId: key.id })).catch(() => {});
+        throw fail(409, 'REPLAY_DETECTED', 'Request was already used');
+      }
       throw error;
     }
     if (counter !== null) {
       const moved = await pool.query('UPDATE r6_device_keys SET sign_counter=$2 WHERE id=$1 AND sign_counter<$2', [key.id, counter]);
       if (moved.rowCount !== 1) throw fail(409, 'REPLAY_DETECTED', 'Assertion counter did not advance');
     }
+    // Proof of key possession keeps the device's trust record fresh (best effort; never blocks the request).
+    if (hooks.onSignedRequest) Promise.resolve(hooks.onSignedRequest(pool, { deviceId, keyId: key.id })).catch(() => {});
   }
+
+  // Strict variant for endpoints that must NEVER fall back to a bare session (the R7 agent API): always requires an enrolled
+  // device, the device named in x-r6-device-id, and a valid signature from that device's key, whatever R6_AGENT_SIGNING says.
+  const requireSignedAgent = [
+    requireAuth,
+    safe(async (req, res, next) => {
+      const deviceId = req.get('x-r6-device-id');
+      if (!deviceId || deviceId.length > 128) throw fail(401, 'DEVICE_IDENTITY_REQUIRED', 'Device identity is required');
+      const key = await activeKey(deviceId);
+      if (!key || key.user_id !== userOf(req)) throw fail(403, 'DEVICE_NOT_ENROLLED', 'This device is not enrolled for attested requests');
+      await verifySigned(req, key, deviceId);
+      req.r6Device = { deviceId, keyId: key.id };
+      req.verifiedDevice = { deviceId, keyId: key.id };
+      return next();
+    }),
+  ];
 
   // Mount ahead of the device-agent routers: app.use(['/api/v1/device-agent', '/api/device-agent'], enforceAgentSignature)
   const enforceAgentSignature = [
@@ -195,7 +230,7 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
     res.status(error.status).json({ code: error.code, error: error.message });
   };
 
-  return { router, enforceAgentSignature, errorHandler, purgeExpired, startMaintenance };
+  return { router, enforceAgentSignature, requireSignedAgent, errorHandler, purgeExpired, startMaintenance };
 }
 
 module.exports = { createR6, SIGNATURE_SKEW_MS };
