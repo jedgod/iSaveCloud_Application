@@ -38,11 +38,35 @@ R6_APPLE_ROOT_PEM | R6_APPLE_ROOT_FILE         Apple App Attestation Root CA
 R6_IOS_APP_ID                                  TEAMID.bundle.id
 R6_IOS_ALLOW_DEVELOPMENT=true                  development App Attest environment; ignored when NODE_ENV=production
 ```
-A platform with no configured root cannot enroll (HTTP 503, fail closed). Revocation checking against Google's attestation status
-list is supported through an injectable `isRevoked` hook but is **not wired to the network**.
+R6_ANDROID_REVOCATION_CHECK=true               check every chain certificate against Google's attestation status list (fixed URL, cached 1 h, fails closed)
+R6_EXTERNAL_PATH_PREFIX=/prefix                fixed prefix a proxy strips from the path the device signed (never read from headers)
+R6_STRICT_BOOT=true                            refuse to start when the startup review (below) finds a problem
+R7_CHECKPOINT_PRIVATE_KEY_PEM | _FILE          Ed25519/ECDSA key that signs audit checkpoints (see docs/zero-trust-r7.md)
+```
+A platform with no configured root cannot enroll (HTTP 503, fail closed). Revocation is checked against Google's list only when
+`R6_ANDROID_REVOCATION_CHECK=true`; the list has never been fetched from the live service in testing (fake fetch only).
+
+## Completion additions
+- **Shared rate limits.** Challenge, enroll and revoke are limited per user and per IP, and repeated invalid signatures from one device are
+  throttled (20 per minute, then 429 even for a valid request). Counters live in PostgreSQL (`r6_rate_limits`), so every API replica sees
+  them (fixed one-minute windows, so a burst can straddle a boundary and briefly reach about twice the limit); `createRedisLimiter(client)` adapts Redis. **Fail closed:** if the limiter store is unreachable the endpoint answers 503.
+  The Redis adapter is exercised only with a fake client.
+- **External path.** The signed target is `req.originalUrl` (path + query) plus the configured prefix. `X-Forwarded-*`/`X-Original-URL` are never
+  read. Ambiguous paths (`//`, `.`/`..` segments, encoded dots/slashes/backslashes, control characters, `#`) are refused with 400
+  `DEVICE_PATH_AMBIGUOUS`, so a proxy and the app cannot read a path differently.
+- **iOS.** `apps/mobile/iSaveCloudApp/ios-r6/` holds the App Attest native module (Swift + bridge) and the JS wiring is in place: enrollment
+  sends only the attestation (the server takes the key from the verified certificate; a client-supplied key on iOS is refused), every
+  device-agent call carries an assertion, and a reinstall (key lost) is recovered by a rotation with owner step-up.
+  **Source only: there is no `ios/` project, nothing was compiled, nothing ran on an iPhone.**
+- **Android revocation** covers the whole chain, not only the leaf.
+- **Startup review.** `r6ConfigProblems()` logs configuration problems at start (production without `required` mode, no trust anchor, missing
+  certificate digest, revocation off, development App Attest in production, bad prefix) and refuses to start with `R6_STRICT_BOOT=true`.
+- **Staff ownership disputes** and **signed audit checkpoints** are described in `docs/zero-trust-r7.md`.
 
 ## Database
-`apps/api/db/migrations/20261123_r6_device_attestation.sql` — additive (`r6_device_keys`, `r6_challenges`, `r6_request_nonces`, `r6_audit`).
+`apps/api/db/migrations/20261123_r6_device_attestation.sql` — additive (`r6_device_keys`, `r6_challenges`, `r6_request_nonces`, `r6_audit`), and
+`20261125_r6_rate_limits.sql` (`r6_rate_limits`). The completion kit's own `20261124_r6_security_additions.sql` was NOT adopted: it duplicates
+`r6_request_nonces` with a different shape and defines credential tables this implementation does not use; applying both would conflict.
 Rehearse on a disposable PostgreSQL database first. **Not applied anywhere; production migration needs explicit approval.**
 Nonces and expired challenges are purged every 10 minutes by `startMaintenance()` (started by the server process).
 
@@ -59,7 +83,7 @@ missing step-up, no-downgrade, fail-closed with no trust anchor — using **synt
   `gradlew assembleDebug` has **not** been run: this machine lacks the `android-36` platform the project targets and the Gradle
   daemon exited during configuration. Nothing has run on an emulator or a physical phone (scan, command pull, Lost Mode stop,
   key enrollment and signing are all unexercised on a device).
-- **iOS client is not implemented.** The server side (App Attest attestation + assertion counters) exists; there is no iOS native code.
+- **iOS:** server verification and the app-side source exist (see Completion additions) but nothing has been compiled or run on an iPhone.
 - Play Integrity decode has never run against Google.
-- Not implemented: request rate limits on the attestation endpoints, retention/privacy policy text, staff review UI, independent security review.
-- Behind a proxy that rewrites the request path, the signed request target will not match; the signing target must equal `req.originalUrl`.
+- Not done: retention/privacy policy text, a staff web UI for disputes (API only), independent security review, clean CI.
+- Behind a proxy that rewrites the request path, set `R6_EXTERNAL_PATH_PREFIX` (a fixed prefix only); any other rewrite makes signatures fail by design.

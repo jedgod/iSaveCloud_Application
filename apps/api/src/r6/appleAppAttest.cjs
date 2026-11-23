@@ -105,9 +105,12 @@ function createAppleAdapter({ roots, allowDevelopment = false } = {}) {
       throw reject('APPLE_BAD_EVIDENCE');
     }
     const attested = verifyAppleAttestation({ attestation: evidence.attestation, challenge: input.challenge, keyId: evidence.keyId, appId: input.expectedAppId, roots, allowDevelopment });
-    const given = crypto.createPublicKey(input.publicKeyPem).export({ type: 'spki', format: 'der' });
-    if (!crypto.createPublicKey(attested.publicKeyPem).export({ type: 'spki', format: 'der' }).equals(given)) throw reject('APPLE_KEY_MISMATCH');
-    return { verified: true, challenge: input.challenge, deviceId: input.deviceId, appId: input.expectedAppId, keyFingerprint: input.keyFingerprint, evidenceHash: hash(input.evidence), providerKeyId: attested.keyId };
+    // The key comes from the verified attestation certificate. If a client key was sent anyway it must be that key.
+    if (input.publicKeyPem) {
+      const given = crypto.createPublicKey(input.publicKeyPem).export({ type: 'spki', format: 'der' });
+      if (!crypto.createPublicKey(attested.publicKeyPem).export({ type: 'spki', format: 'der' }).equals(given)) throw reject('APPLE_KEY_MISMATCH');
+    }
+    return { verified: true, challenge: input.challenge, deviceId: input.deviceId, appId: input.expectedAppId, keyFingerprint: input.keyFingerprint, publicKeyPem: attested.publicKeyPem, evidenceHash: hash(input.evidence), providerKeyId: attested.keyId };
   };
 }
 

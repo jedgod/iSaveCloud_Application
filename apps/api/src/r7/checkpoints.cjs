@@ -1,0 +1,75 @@
+'use strict';
+/**
+ * Signed audit checkpoints. The hash chain already detects edits to individual entries; a checkpoint additionally commits to
+ * "this many entries, ending in this head" with a signature, so rewriting history (even with a fresh, internally consistent chain)
+ * is detected by anyone holding the PUBLIC key and an exported checkpoint.
+ *
+ * Honest limits: the signing key here is a software key supplied by configuration (R7_CHECKPOINT_PRIVATE_KEY_PEM / _FILE), not a
+ * KMS/HSM key. Someone with BOTH database write access and that key could forge checkpoints. For the guarantee to mean anything,
+ * keep the key outside the database host and export checkpoints (and the public key) to storage the API cannot rewrite.
+ */
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const { verifyChain } = require('./audit.cjs');
+const { transaction, httpError } = require('./util.cjs');
+
+const message = ({ count, head }) => `R7-CHECKPOINT-V1\n${count}\n${head}`;
+
+function loadSigningKey(env = process.env) {
+  const pem = env.R7_CHECKPOINT_PRIVATE_KEY_PEM || (env.R7_CHECKPOINT_PRIVATE_KEY_FILE ? fs.readFileSync(env.R7_CHECKPOINT_PRIVATE_KEY_FILE, 'utf8') : '');
+  if (!pem) return null;
+  const privateKey = crypto.createPrivateKey(pem);
+  if (!['ed25519', 'ec'].includes(privateKey.asymmetricKeyType)) throw new Error('R7 checkpoint key must be Ed25519 or ECDSA');
+  const publicKey = crypto.createPublicKey(privateKey);
+  return { privateKey, publicKey, fingerprint: crypto.createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex') };
+}
+
+const sign = (key, text) => crypto.sign(key.privateKey.asymmetricKeyType === 'ed25519' ? null : 'sha256', Buffer.from(text), key.privateKey).toString('base64url');
+const check = (publicKey, text, signature) => {
+  try { return crypto.verify(publicKey.asymmetricKeyType === 'ed25519' ? null : 'sha256', Buffer.from(text), publicKey, Buffer.from(signature, 'base64url')); } catch { return false; }
+};
+
+/** Verifies the whole chain first (a broken chain is never signed), then records a signed checkpoint of its current end. */
+async function createCheckpoint(pool, key) {
+  if (!key) throw httpError(503, 'CHECKPOINT_KEY_UNAVAILABLE', 'No checkpoint signing key is configured');
+  return transaction(pool, async (c) => {
+    // Hold the chain head so no entry is appended between verification and signing.
+    await c.query('SELECT last_hash FROM r7.audit_head WHERE singleton=true FOR UPDATE');
+    const chain = await verifyChain(c);
+    if (!chain.ok) throw httpError(409, 'AUDIT_CHAIN_BROKEN', 'The audit chain does not verify; no checkpoint was signed');
+    const text = message({ count: chain.count, head: chain.head || '0'.repeat(64) });
+    const head = chain.head || '0'.repeat(64);
+    const r = await c.query(
+      'INSERT INTO r7.audit_checkpoints(chain_count, head_hash, key_fingerprint, signature) VALUES($1,$2,$3,$4) ON CONFLICT (chain_count, head_hash) DO NOTHING RETURNING id, taken_at',
+      [chain.count, head, key.fingerprint, sign(key, text)]);
+    return { created: r.rowCount === 1, count: chain.count, head, checkpointId: r.rows[0]?.id ?? null };
+  });
+}
+
+/**
+ * Re-verifies every checkpoint: the signature, and that the audit entry at that position still has the signed head hash.
+ * Entries are counted in id order, so a checkpoint for N entries must end at the N-th entry's hash.
+ */
+async function verifyCheckpoints(pool, publicKey) {
+  if (!publicKey) throw httpError(503, 'CHECKPOINT_KEY_UNAVAILABLE', 'No checkpoint key is configured');
+  const fingerprint = crypto.createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
+  const rows = (await pool.query('SELECT id, chain_count, head_hash, key_fingerprint, signature FROM r7.audit_checkpoints ORDER BY id ASC')).rows;
+  const entries = (await pool.query('SELECT entry_hash FROM r7.audit_chain ORDER BY id ASC')).rows;
+  const problems = [];
+  for (const cp of rows) {
+    const count = Number(cp.chain_count);
+    if (cp.key_fingerprint !== fingerprint) { problems.push({ id: cp.id, reason: 'signed by a different key' }); continue; }
+    if (!check(publicKey, message({ count, head: cp.head_hash }), cp.signature)) { problems.push({ id: cp.id, reason: 'signature does not verify' }); continue; }
+    const expected = count === 0 ? '0'.repeat(64) : entries[count - 1]?.entry_hash;
+    if (expected !== cp.head_hash) problems.push({ id: cp.id, reason: count > entries.length ? 'entries before this checkpoint were removed' : 'audit history changed after this checkpoint' });
+  }
+  return { ok: problems.length === 0, checkpoints: rows.length, chainEntries: entries.length, problems };
+}
+
+/** Exportable proof set for storage the API cannot rewrite (public key + signed checkpoints). */
+async function exportCheckpoints(pool, key) {
+  const rows = (await pool.query('SELECT id, taken_at, chain_count, head_hash, key_fingerprint, signature FROM r7.audit_checkpoints ORDER BY id ASC')).rows;
+  return { publicKeyPem: key.publicKey.export({ type: 'spki', format: 'pem' }), keyFingerprint: key.fingerprint, checkpoints: rows };
+}
+
+module.exports = { loadSigningKey, createCheckpoint, verifyCheckpoints, exportCheckpoints, message };

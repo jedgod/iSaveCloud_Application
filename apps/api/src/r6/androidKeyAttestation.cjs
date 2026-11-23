@@ -120,7 +120,8 @@ async function verifyAndroidKeyAttestation(p) {
   if (!kd.applicationId || !kd.applicationId.packages.includes(p.expectedPackage) || kd.applicationId.packages.length !== 1) throw reject('ATTESTATION_WRONG_APP', 'Key was not created by the expected app');
   const allowed = (p.allowedCertDigests || []).map((d) => d.toLowerCase());
   if (allowed.length && !kd.applicationId.digests.some((d) => allowed.includes(d))) throw reject('ATTESTATION_WRONG_SIGNER', 'App signing certificate is not allowed');
-  if (p.isRevoked && (await p.isRevoked(leaf.serialNumber.toLowerCase()))) throw reject('ATTESTATION_REVOKED', 'Attestation certificate is revoked');
+  // Google's status list covers the leaf and the intermediates: every certificate in the chain is checked.
+  if (p.isRevoked) for (const c of certs) if (await p.isRevoked(c.serialNumber.toLowerCase())) throw reject('ATTESTATION_REVOKED', 'An attestation certificate is revoked');
 
   return {
     appId: p.expectedPackage,

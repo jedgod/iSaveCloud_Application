@@ -16,14 +16,21 @@ const crypto = require('node:crypto');
 const { hash, canonical, verifyP256, spkiFingerprint } = require('./crypto.cjs');
 const { createConfiguredVerifiers } = require('./providers.cjs');
 const { verifyAppleAssertion } = require('./appleAppAttest.cjs');
+const { externalTarget } = require('./path.cjs');
+const { createPgLimiter, rateLimit } = require('./limits.cjs');
 
 const CHALLENGE_TTL_SECONDS = 300;
 const SIGNATURE_SKEW_MS = 60000;
 const BYPASS = /^\/(attestation|commands|policies|command-status|lock-status)(\/|$)/; // own auth (HMAC proofs) or retired endpoints
 const fail = (status, code, message) => Object.assign(new Error(message || code), { status, code });
 
-function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecurityEvent, providerVerifiers, expectedAppIds, mode, hooks = {} } = {}) {
+function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecurityEvent, providerVerifiers, expectedAppIds, mode, hooks = {}, limiter } = {}) {
   if (!pool || !requireAuth || !requireRecentAuthentication) throw new Error('R6 dependencies required');
+  // Shared limiter (PostgreSQL by default; pass createRedisLimiter(client) for Redis). Fails closed when unreachable.
+  const limits = limiter || createPgLimiter(pool);
+  const userKey = (req) => String(req.auth?.userId || req.ip || 'anonymous');
+  const limitEnrollment = (name, limit) => rateLimit({ limiter: limits, limit, windowSeconds: 60, keysOf: (req) => [`${name}:user:${userKey(req)}`] }); // per user; the (higher) per-IP limit is applied separately by limitIp
+  const limitIp = (name, limit) => rateLimit({ limiter: limits, limit, windowSeconds: 60, keysOf: (req) => [`${name}:ip:${req.ip || 'unknown'}`] });
   // Trust anchors come from configuration; they are re-read per use so rotating a root needs no restart (enrollment is rare).
   const configuration = () => (providerVerifiers ? { providerVerifiers, expectedAppIds: expectedAppIds || {} } : createConfiguredVerifiers());
   const currentMode = () => String(mode || process.env.R6_AGENT_SIGNING || 'enrolled').toLowerCase();
@@ -41,7 +48,7 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
   const router = require('express').Router();
   const json = require('express').json;
 
-  router.post('/device-agent/attestation/challenge', requireAuth, json({ limit: '8kb' }), safe(async (req, res) => {
+  router.post('/device-agent/attestation/challenge', limitIp('r6-challenge-ip', 120), requireAuth, limitEnrollment('r6-challenge', 20), json({ limit: '8kb' }), safe(async (req, res) => {
     const deviceId = req.body?.deviceId;
     if (typeof deviceId !== 'string' || !deviceId || deviceId.length > 128) throw fail(400, 'BAD_DEVICE');
     await ownsDevice(userOf(req), deviceId);
@@ -51,14 +58,18 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
     res.json({ challenge, purpose, expiresInSeconds: CHALLENGE_TTL_SECONDS });
   }));
 
-  router.post('/device-agent/attestation/enroll', requireAuth, requireRecentAuthentication, json({ limit: '96kb' }), safe(async (req, res) => {
+  router.post('/device-agent/attestation/enroll', limitIp('r6-enroll-ip', 120), requireAuth, requireRecentAuthentication, limitEnrollment('r6-enroll', 10), json({ limit: '96kb' }), safe(async (req, res) => {
     const b = req.body || {};
+    // Android sends the key it generated (its certificate chain proves it). iOS sends NO key: App Attest keys are not exportable, so the
+    // server takes the public key from the verified attestation certificate instead of trusting a self-asserted one.
     if (!['android', 'ios'].includes(b.platform) || typeof b.deviceId !== 'string' || typeof b.challenge !== 'string'
-      || typeof b.publicKeyPem !== 'string' || b.publicKeyPem.length > 4096 || typeof b.evidence !== 'string' || b.evidence.length > 65536) throw fail(400, 'BAD_ENROLLMENT');
+      || typeof b.evidence !== 'string' || b.evidence.length > 65536
+      || (b.platform === 'android' && (typeof b.publicKeyPem !== 'string' || b.publicKeyPem.length > 4096))
+      || (b.platform === 'ios' && b.publicKeyPem !== undefined)) throw fail(400, 'BAD_ENROLLMENT');
     const userId = userOf(req);
     await ownsDevice(userId, b.deviceId);
     let fingerprint;
-    try { fingerprint = spkiFingerprint(b.publicKeyPem); } catch { throw fail(400, 'BAD_KEY'); }
+    if (b.platform === 'android') { try { fingerprint = spkiFingerprint(b.publicKeyPem); } catch { throw fail(400, 'BAD_KEY'); } }
 
     // Burn the challenge first (one atomic statement, no lock held while the evidence is verified).
     const burned = await pool.query(
@@ -71,6 +82,11 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
     try {
       const configured = configuration();
       verified = await configured.providerVerifiers.verify({ platform: b.platform, challenge: b.challenge, deviceId: b.deviceId, publicKeyPem: b.publicKeyPem, keyFingerprint: fingerprint, evidence: b.evidence, expectedAppId: configured.expectedAppIds[b.platform] });
+      if (b.platform === 'ios') {
+        if (typeof verified.publicKeyPem !== 'string') throw fail(403, 'ATTESTATION_REJECTED');
+        b.publicKeyPem = verified.publicKeyPem;
+        fingerprint = spkiFingerprint(b.publicKeyPem);
+      }
     } catch (error) {
       await audit(pool, userId, b.deviceId, purpose, 'rejected', { code: error.code || 'ERROR' });
       throw error;
@@ -99,7 +115,7 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
     }
   }));
 
-  router.post('/device-agent/attestation/revoke', requireAuth, requireRecentAuthentication, json({ limit: '8kb' }), safe(async (req, res) => {
+  router.post('/device-agent/attestation/revoke', limitIp('r6-revoke-ip', 120), requireAuth, requireRecentAuthentication, limitEnrollment('r6-revoke', 10), json({ limit: '8kb' }), safe(async (req, res) => {
     const deviceId = req.body?.deviceId;
     if (typeof deviceId !== 'string' || !deviceId || deviceId.length > 128) throw fail(400, 'BAD_DEVICE');
     const userId = userOf(req);
@@ -148,17 +164,44 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
     return candidate;
   }
 
+  // Repeated bad signatures from one device (or against one device) are throttled: a pre-check, then a count of each failure.
+  const SIGNATURE_FAILURE_LIMIT = 20;
+  const failureKey = (deviceId) => `r6-sigfail:${deviceId}`;
   async function verifySigned(req, key, deviceId) {
+    try {
+      if ((await limits.count(failureKey(deviceId), { windowSeconds: 60 })) >= SIGNATURE_FAILURE_LIMIT) throw fail(429, 'DEVICE_RATE_LIMITED', 'Too many invalid signatures; try again shortly');
+    } catch (error) {
+      if (error.code === 'DEVICE_RATE_LIMITED') throw error;
+      throw fail(503, 'DEVICE_RATE_LIMIT_UNAVAILABLE', 'Rate limiting is unavailable, so the request was refused');
+    }
+    try {
+      await verifySignedUnthrottled(req, key, deviceId);
+    } catch (error) {
+      if (/^(BAD_DEVICE_SIGNATURE|DEVICE_KEY_REVOKED|APPLE_)/.test(String(error.code))) await limits.consume(failureKey(deviceId), { limit: SIGNATURE_FAILURE_LIMIT, windowSeconds: 60 }).catch(() => {});
+      throw error;
+    }
+  }
+
+  async function verifySignedUnthrottled(req, key, deviceId) {
     const keyId = req.get('x-r6-key-id'), nonce = req.get('x-r6-nonce'), ts = req.get('x-r6-timestamp'), sig = req.get('x-r6-signature');
     if (!keyId || !nonce || !ts || !sig || nonce.length > 128 || sig.length > 4096) throw fail(401, 'DEVICE_SIGNATURE_REQUIRED', 'This device must sign the request');
     if (keyId !== key.id) throw fail(403, 'DEVICE_KEY_REVOKED', 'Device key is not active');
     const epoch = Number(ts);
     if (!Number.isSafeInteger(epoch) || Math.abs(Date.now() - epoch) > SIGNATURE_SKEW_MS) throw fail(401, 'DEVICE_SIGNATURE_EXPIRED', 'Signature timestamp is outside the allowed window');
     const body = Buffer.isBuffer(req.rawBody) ? req.rawBody : Buffer.alloc(0);
-    const message = canonical({ method: req.method, target: req.originalUrl, deviceId, nonce, timestamp: epoch, body });
+    const message = canonical({ method: req.method, target: externalTarget(req), deviceId, nonce, timestamp: epoch, body });
     let counter = null;
     if (key.platform === 'ios') {
-      counter = verifyAppleAssertion({ assertion: sig, message, publicKeyPem: key.public_key_pem, appId: configuration().expectedAppIds.ios, previousCounter: key.sign_counter }).counter;
+      try {
+        counter = verifyAppleAssertion({ assertion: sig, message, publicKeyPem: key.public_key_pem, appId: configuration().expectedAppIds.ios, previousCounter: key.sign_counter }).counter;
+      } catch (error) {
+        // A counter that did not advance is a replay, reported (and fed to the risk engine) like a reused nonce.
+        if (error.code === 'APPLE_COUNTER_REPLAY') {
+          if (hooks.onReplay) Promise.resolve(hooks.onReplay({ deviceId, keyId: key.id })).catch(() => {});
+          throw fail(409, 'REPLAY_DETECTED', 'Assertion counter did not advance');
+        }
+        throw error;
+      }
     } else if (!verifyP256(key.public_key_pem, message, sig)) {
       throw fail(403, 'BAD_DEVICE_SIGNATURE', 'Device signature is invalid');
     }
@@ -221,6 +264,7 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
   async function purgeExpired() {
     await pool.query(`DELETE FROM r6_request_nonces WHERE created_at < now() - interval '15 minutes'`);
     await pool.query(`DELETE FROM r6_challenges WHERE expires_at < now() - interval '1 day'`);
+    if (limits.purge) await limits.purge();
   }
   const startMaintenance = (everyMs = 10 * 60 * 1000) => { const t = setInterval(() => purgeExpired().catch(() => {}), everyMs); t.unref(); return t; };
 

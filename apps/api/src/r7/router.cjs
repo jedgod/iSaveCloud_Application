@@ -15,6 +15,7 @@ const { enqueue, pull, acknowledge } = require('./commands.cjs');
 const { reportDeviceRisk } = require('./trust.cjs');
 const { verifyChain, appendAudit } = require('./audit.cjs');
 const { newId, httpError, transaction } = require('./util.cjs');
+const checkpoints = require('./checkpoints.cjs');
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 const isUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v));
@@ -38,7 +39,7 @@ function createStepUpResolver(pool) {
   };
 }
 
-function createR7({ pool, requireUser, requireSignedAgent, resolveStepUp, rateLimit, requireStaff, getCurrentDeviceId }) {
+function createR7({ pool, requireUser, requireSignedAgent, resolveStepUp, rateLimit, requireStaff, getCurrentDeviceId, checkpointKey = null }) {
   for (const [k, v] of Object.entries({ pool, requireUser, requireSignedAgent, resolveStepUp, rateLimit, requireStaff })) if (!v) throw new Error(`Missing R7 integration dependency: ${k}`);
   const r = express.Router();
   r.use(rateLimit);
@@ -124,6 +125,16 @@ function createR7({ pool, requireUser, requireSignedAgent, resolveStepUp, rateLi
 
   // ---- staff: tamper check of the audit chain
   r.get('/audit/verify', requireUser, requireStaff, wrap(async (_req, res) => { res.json(await verifyChain(pool)); }));
+  // Signed checkpoints of the audit chain (needs R7_CHECKPOINT_PRIVATE_KEY_PEM / _FILE). Export them, with the public key, to storage this API cannot rewrite.
+  r.post('/audit/checkpoint', requireUser, requireStaff, wrap(async (_req, res) => { res.status(201).json(await checkpoints.createCheckpoint(pool, checkpointKey)); }));
+  r.get('/audit/checkpoints/verify', requireUser, requireStaff, wrap(async (_req, res) => {
+    if (!checkpointKey) throw httpError(503, 'CHECKPOINT_KEY_UNAVAILABLE', 'No checkpoint signing key is configured');
+    res.json(await checkpoints.verifyCheckpoints(pool, checkpointKey.publicKey));
+  }));
+  r.get('/audit/checkpoints/export', requireUser, requireStaff, wrap(async (_req, res) => {
+    if (!checkpointKey) throw httpError(503, 'CHECKPOINT_KEY_UNAVAILABLE', 'No checkpoint signing key is configured');
+    res.json(await checkpoints.exportCheckpoints(pool, checkpointKey));
+  }));
 
   r.use((err, req, res, next) => {
     if (res.headersSent) return next(err);

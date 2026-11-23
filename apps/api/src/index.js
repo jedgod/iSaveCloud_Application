@@ -48,6 +48,11 @@ const formatProtectionRoutes = require('./routes/format-protection');
 const {createR6} = require('./r6/router.cjs');
 const {createR7, createStepUpResolver} = require('./r7/router.cjs');
 const r7Trust = require('./r7/trust.cjs');
+const r7Checkpoints = require('./r7/checkpoints.cjs');
+const {r6ConfigProblems} = require('./r6/config.cjs');
+const {createOwnershipDisputeStaffRouter} = require('./routes/ownership-disputes-staff');
+const {requireStaff: staffRequireStaff} = require('./routes/staff');
+const {appendAudit: r7AppendAudit} = require('./r7/audit.cjs');
 const {requireAdmin: r7RequireAdmin} = require('./routes/admin');
 const {getCurrentDeviceId: r7CurrentDevice} = require('./lib/same-device');
 const {requireAuth: r6RequireAuth} = require('./middleware/auth');
@@ -287,9 +292,15 @@ function buildApp() {
     pool: dbPool, requireUser: r6RequireAuth, requireSignedAgent: r6.requireSignedAgent, resolveStepUp: createStepUpResolver(dbPool),
     rateLimit: createRateLimiter({windowMs: 60_000, max: Math.max(10, Number(process.env.R7_RATE_LIMIT_MAX || 120)), keyFn: req => String(req.ip || 'unknown')}),
     requireStaff: r7RequireAdmin, getCurrentDeviceId: r7CurrentDevice,
+    // Optional: signs periodic checkpoints of the audit chain (R7_CHECKPOINT_PRIVATE_KEY_PEM / _FILE). Without a key those endpoints answer 503.
+    checkpointKey: r7Checkpoints.loadSigningKey(),
   });
   app.use('/api/v1/r7', r7);
   app.use('/api/r7', r7);
+  // Staff review of device ownership disputes (OPEN -> REVIEW -> RESOLVED/REJECTED); an open dispute freezes R7 remote commands.
+  const disputeRouter = createOwnershipDisputeStaffRouter({pool: dbPool, authenticate: r6RequireAuth, requireStaff: staffRequireStaff, appendAudit: r7AppendAudit});
+  app.use('/api/v1', disputeRouter);
+  app.use('/api', disputeRouter);
   app.use('/api/v1', formatProtectionRoutes);
   app.use('/api/v1', dbRoutes);
   app.use('/api/v1', meRoutes);
@@ -358,6 +369,9 @@ async function start() {
 
   const app = buildApp();
   app.locals.r6.startMaintenance();
+  const r6Problems = r6ConfigProblems();
+  for (const problem of r6Problems) console.warn(`[r6] configuration: ${problem}`);
+  if (r6Problems.length && process.env.R6_STRICT_BOOT === 'true') throw new Error('R6 configuration is incomplete (R6_STRICT_BOOT=true)');
   const port = Number(process.env.PORT) || 4111;
   app.listen(port, () => console.log(`API listening on port ${port}`));
   const {deliveryConfig, deliverPending} = require('./lib/password-recovery');
