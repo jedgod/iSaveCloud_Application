@@ -35,6 +35,9 @@ services:
       REFRESH_TOKEN_PEPPER: ${STAGING_REFRESH_PEPPER:?unique to staging}
       MFA_ENCRYPTION_KEY_V1: ${STAGING_MFA_KEY:?unique to staging}
       MFA_ACTIVE_KEY_VERSION: "1"
+      DEVICE_IDENTIFIER_ACTIVE_KEY_VERSION: "1"
+      DEVICE_IDENTIFIER_ENCRYPTION_KEY_V1: ${STAGING_DEVICE_ID_KEY:?base64 32-byte key unique to staging; the API refuses to start in production mode without it}
+      DEVICE_IDENTIFIER_HMAC_KEY: ${STAGING_DEVICE_ID_HMAC_KEY:?32+ characters, separate from every other secret}
       MALWARE_SCAN_MODE: clamd
       CLAMAV_HOST: clamav
       OCR_EXTERNAL_ENABLED: "false"

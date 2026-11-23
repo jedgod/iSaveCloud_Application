@@ -1,0 +1,227 @@
+iSAVECLOUD - DEVICE REGISTRATION AUDIT
+Date: 2026-11-22      Branch: security/isavecloud-release-hardening
+Method: static code review of the live API runtime (apps/api/src, JavaScript), the mobile client (Expo), and the web client;
+        plus a start on the existing device tests (ownership-documents, v81-entitlements) on a disposable scratch database. That run
+        had produced no output when this report was written (slow host), so NO test result is claimed here; findings are from code reading.
+        No production system, real device, or real card was touched.
+Status of production: remains NO-GO (unchanged).
+
+======================================================================================================
+1. SCOPE AND WHAT "DEVICE REGISTRATION" IS HERE
+======================================================================================================
+Two server paths create a protected device record (table: devices):
+  A. POST /api/v1/devices            (apps/api/src/routes/devices.js:598)  - the typed form (web RegisterDeviceModal, legacy/manual)
+  B. POST /api/v1/devices/register-mobile (devices.js:755)                 - the mobile app, multipart, with proof files
+Supporting code:
+  - POST /devices/lookup (device catalog match), devices.js:534
+  - Plan/limit gate: apps/api/src/lib/entitlements.js (checkDeviceRegistrationAllowed)
+  - Ownership evidence: apps/api/src/services/ownership-documents.js; routes ownership-documents.js, registration-uploads.js
+  - Mobile client: apps/mobile/.../features/devices/device.service.ts, security/deviceIdentity.ts
+  - Web client: apps/web/features/devices/components/RegisterDeviceModal.tsx
+  - Post-registration agent endpoints (/device-agent/*), enrollment (production-readiness.js) were read only for how identity is proven.
+
+Not covered / not verifiable here: real Android/iOS devices, push delivery, MDM/Apple enrollment, the NestJS TypeScript tree
+(apps/api/src/devices/*.ts - not mounted by the live runtime), the trusted-device (sign-in) feature, performance under load.
+
+======================================================================================================
+2. SUMMARY
+======================================================================================================
+What is solid:
+  * Every device route is behind requireAuth, which rejects unknown, deleted and suspended users; every lookup is scoped by userId
+    (no cross-user read/modify path found in registration).
+  * Plan limit is enforced from the database, never from token claims, under a per-user advisory lock in one transaction (race-safe
+    for the same user). Subscription lapsed => registration refused.
+  * Trust status is server-assigned ('pending' / 'pending_verification'); clients cannot self-certify a device as trusted.
+  * Mobile route stores identifiers (serial, IMEI, EID, ICCID, push token) AES-256-GCM encrypted and masks them in responses.
+  * Ownership documents: size cap 15 MB, magic-byte type detection (not the client MIME), image decode check, PDF header check,
+    SHA-256 de-duplication, per-user unique index, storage path traversal guard, audit and verification-event trail, cross-account
+    duplicate flagging. Malware scan is already wired on /registration-uploads, /ownership-documents and /ocr.
+  * 5xx responses are sanitised globally (error-boundary.js), so internal error text does not reach clients.
+
+What is not solid (details in section 3): 12 findings - 2 High, 6 Medium, 4 Low.
+  HIGH   R1  POST /devices stores serial/IMEI in plaintext and fakes "encrypted" columns with base64.
+  HIGH   R2  Nothing stops a second account from registering the same physical device (no global uniqueness, no block on duplicate).
+  MED    R3  /devices/register-mobile proof files are not malware scanned (the three other upload routes are).
+  MED    R4  Identifier hashes are unsalted SHA-256 of low-entropy values (IMEI, serial, EID, ICCID): reversible by brute force.
+  MED    R5  Encryption key silently falls back to JWT_SECRET, is undocumented, and has no key id or rotation.
+  MED    R6  Device identity is entirely client-asserted: no attestation, no per-device credential; heartbeats use the user token.
+  MED    R7  No rate limit on registration endpoints; heartbeat writes an audit row per call (unbounded growth).
+  MED    R8  No input bounds on the typed path (name length, storageTotalGb, free-text, metadata size).
+  LOW    R9  Idempotency-Key is sent by the mobile app but ignored by the server; retry after timeout shows a false failure.
+  LOW    R10 Cross-account duplicate lookups have no index (full scans on every registration).
+  LOW    R11 Leftover demo code: hardcoded display name for one email, "ProtectIdentifierForDemo", dead ghost-user creation.
+  LOW    R12 Test coverage of the registration routes is thin; none for register-mobile.
+
+======================================================================================================
+3. FINDINGS
+======================================================================================================
+
+R1 (HIGH) Plaintext identifiers and fake encryption on the typed path - devices.js:603-613, 660-699, 165-168
+  What: POST /devices writes imei and serialNumber into the plaintext columns "imei" and "serialNumber", and writes
+        protectIdentifierForDemo(...) (plain base64) into serial_number_encrypted / imei_encrypted and into the metadata
+        (vendorIdentifierProtected, imei2Protected, eidProtected, iccidProtected). Base64 is encoding, not protection.
+        mapDevice() then returns raw serialNumber, imei and imeiHash to the client in every list response.
+  Why it matters: a database read (backup leak, SQL injection elsewhere, support access) exposes every identifier of every device
+        registered through this path. Column names promise encryption that does not exist. The two paths also behave differently,
+        so identifiers of the same kind have two different protection levels.
+  Fix: route A should use encryptRestrictedIdentifier like route B, store NULL in the plaintext columns, and return masked values.
+        Migrate old rows (decode base64, re-encrypt, null the plaintext) in a rehearsed migration. Delete protectIdentifierForDemo.
+
+R2 (HIGH) No global uniqueness of a physical device - devices.js:816-827 (duplicate check) and db.js (no unique index)
+  What: the only duplicate check is per user (installationId or deviceFingerprint, both client-generated). There is no unique
+        constraint or lookup on IMEI, serial, EID or ICCID across accounts. ownership_identifier_evidence flags a cross-account
+        match as DUPLICATE_FLAGGED but never blocks, notifies the real owner, or queues staff review that I could find.
+  Why it matters: a thief or fraudster can register a stolen phone under their own account first, or register a victim's identifiers
+        to obtain "ownership evidence" for it. For a product whose value is proving ownership and recovering devices, first-come
+        registration with no conflict handling is the central business-logic risk.
+  Fix: keyed (HMAC) hash of each hardware identifier with a unique partial index per active registration; on conflict return a
+        neutral response, write an audit event, and open a staff ownership-dispute case; never reveal who owns it. Require
+        proof (document or staff check) before a device can issue remote lock/wipe commands.
+
+R3 (MED) Malware scan missing on mobile registration - devices.js:27-36, 755-971, ownership-documents service
+  What: multer writes the uploaded receipt/invoice/warranty/photos to disk and persistOwnershipDocument stores them. The ClamAV
+        guard (lib/upload-scan-guard.js, added this session for three other routes) is not called here. multer's fileFilter trusts
+        the client MIME type; real type detection happens later in inspectOwnershipFile (good) but nothing scans the bytes.
+  Why it matters: this is the most-used upload path (every phone enrolment) and it is the one without the control. Staff open these
+        documents during ownership review.
+  Fix: call allowUpload for each file before persistOwnershipDocument (fail closed 422 / 503 like the other routes); add the
+        route to the integration test file test/upload-scan-routes.integration.test.js. Also move the type check ahead of the disk write.
+
+R4 (MED) Unsalted SHA-256 of low-entropy identifiers - devices.js:160-163; ownership-documents.js:304; also imei_hash
+  What: imei_hash, value_hash (IMEI/serial/EID/ICCID), vendorIdentifierHash are plain SHA-256. An IMEI is 15 digits with a Luhn digit and a
+        known TAC prefix; EIDs and ICCIDs are structured. Anyone with the table can test candidates offline. imeiHash is also returned
+        to API clients by mapDevice().
+  Fix: HMAC-SHA-256 with a server-side secret (separate from the encryption key), stop returning the hash to clients.
+
+R5 (MED) Key handling for identifier encryption - devices.js:170-198
+  What: the AES key is SHA-256(DEVICE_IDENTIFIER_ENCRYPTION_KEY or JWT_SECRET). The variable is not in .env.example, docs or
+        deployment examples, so production will in practice use JWT_SECRET. No key version is stored in the ciphertext. Rotating
+        JWT_SECRET (a normal security action) makes every stored identifier undecryptable; decryptRestrictedIdentifier then returns
+        null silently, which looks like "no identifier".
+  Fix: require a dedicated key in production (refuse to start without it), store a key id in the ciphertext (like MFA_ENCRYPTION_KEY_V1
+        / MFA_ACTIVE_KEY_VERSION already do), document and test rotation, and use a real KDF or a raw 32-byte key.
+
+R6 (MED) Device identity is client-asserted - device.service.ts:176-191; devices.js:2626 (heartbeat) and device-agent endpoints
+  What: installationId is a random UUID kept in SecureStore; deviceFingerprint is SHA-256 of fields the app itself supplies. No Play
+        Integrity / App Attest, no per-device keypair or enrollment secret. Agent calls (/device-agent/heartbeat, sim-change,
+        security-event, command-status) authenticate with the owner's user token and only check that the deviceId belongs to that user.
+        Reinstalling the app creates a new installationId, so the same phone can be registered again and consume a second slot.
+        A rooted device or a script holding a token can report any battery/GPS/"rooted:false" value.
+  Fix: device-bound credential issued at enrolment (public key registered, requests signed, existing secure-commands signing is a start),
+        platform attestation, and tie the duplicate check to hardware identifiers where the OS allows it.
+
+R7 (MED) Missing rate limits and unbounded audit writes - index.js:217-235; devices.js:2670
+  What: only auth routes and OCR have rate limiters. POST /devices, /devices/register-mobile (multipart up to 5 x 15 MB files),
+        /devices/lookup and /device-agent/* have none. Every heartbeat inserts a device_audit_logs row, and CRITICAL severity when
+        rooted is true.
+  Why it matters: a valid account can fill disk and the audit table, burn CPU in sharp/pdf-parse, or hide real audit events in noise.
+  Fix: per-user limits (for example registration 10/hour, lookup 60/min, heartbeat 1/10 s), audit heartbeats only on state change,
+        and a retention/aggregation policy.
+
+R8 (MED) No bounds on typed input - devices.js:599-613, 893, 700-734
+  What: name, model, brand, notes, registrationSource, carrier, etc. have no length limit (only the 10 MB general JSON limit);
+        storageTotalGb accepts any finite number including negative or huge; registrationSource is free text (a client can claim
+        'ios_auto_manual'); deviceImageUrl, customImageUrl, receiptUrl, invoiceUrl, warrantyCardUrl, devicePhotoUrl are stored as arbitrary
+        strings. The web UI does not currently render the image URLs (only the type file references them), so stored-XSS is not
+        demonstrated, but any future <img src> or link on these values would need a scheme allow-list.
+  Fix: a schema validator (zod/joi) with max lengths, numeric ranges, enums for registrationSource, https-only or relative-path
+        allow-list for URLs (or drop the URL fields; proof is now uploaded as files).
+
+R9 (LOW) Idempotency not honoured - device.service.ts:148
+  What: mobile sends an Idempotency-Key; devices.js ignores it (only index.js, backup-upgrade, secure-commands, password-recovery,
+        format-protection use it). If the first request succeeds but the response is lost, the retry hits the duplicate check and the app
+        shows "already registered" as an error although the device exists.
+  Fix: return the existing registration (200) when the same installationId retries within the idempotency window.
+
+R10 (LOW) Missing indexes - ownership-documents.js:250-253, 307-310
+  What: the cross-account checks use "userId" <> $1 AND sha256 = $2 and "userId" <> $1 AND value_hash = $2; the only indexes lead
+        with userId / deviceId, so each registration scans these tables. No index on devices.imei_hash either.
+  Fix: index sha256 and value_hash (and the keyed hash from R2/R4).
+
+R11 (LOW) Leftover demo and dead code - devices.js:134-149, 165-168
+  What: ensureUserForDeviceRegistration inserts a user row with a made-up @isavecloud.local email and hardcodes the display name
+        "Jerry Wonder" for one specific email. It cannot fire today because requireAuth already returns 401 for a missing user, so it is
+        dead and misleading code (and it would resurrect a hard-deleted account if requireAuth ever changed).
+  Fix: delete it and the demo helper.
+
+R12 (LOW) Test coverage
+  What: tests that touch /devices exist only inside entitlement and recovery suites (v81-entitlements, route-step-up, v82). There is no
+        test for register-mobile (duplicates, limit, bad file, rollback leaving orphan files), none for /devices/lookup, and none for
+        identifier masking.
+  Also seen: ownership files are written to storage (persistOwnershipDocument, line 265) before the transaction commits; a later
+        failure rolls back the database but leaves the file on disk (orphan, cleaned by nothing).
+  Fix: add integration tests on disposable DB; write files after commit or delete on rollback.
+
+======================================================================================================
+4. WHAT I COULD NOT VERIFY
+======================================================================================================
+  * Behaviour on real Android/iOS hardware (detected values, push token, biometric prompts, upload from the camera).
+  * Whether production has DEVICE_IDENTIFIER_ENCRYPTION_KEY set (not in any example file; read nothing from production).
+  * Whether staff tooling consumes DUPLICATE_FLAGGED / DUPLICATE_HASH_OTHER_ACCOUNT (I found the flags written, no consumer).
+  * The TypeScript NestJS device module is not mounted by the live runtime; its code was not audited.
+  * Load behaviour of registration (CPU use of sharp/pdf-parse under many concurrent uploads).
+
+======================================================================================================
+5. RECOMMENDED ORDER OF WORK
+======================================================================================================
+  1. R3 malware scan on register-mobile (small, same pattern as the earlier three routes; add test).
+  2. R1 + R4 + R5 together: one identifier-protection change (encrypt on route A, HMAC hashes, dedicated versioned key, stop returning
+     hashes) with a data migration rehearsed on a disposable copy, as with the audit migration. Needs your approval before any real data.
+  3. R2 duplicate-device policy (needs a product decision: block, flag, or dispute flow) plus staff queue.
+  4. R7 + R8 rate limits and input validation.
+  5. R9, R10, R11, R12 housekeeping and tests.
+  6. R6 attestation / device-bound credential: larger design item.
+
+The audit itself changed no code. Section 6 records the fixes made afterwards.
+
+======================================================================================================
+6. REMEDIATION STATUS (2026-11-22, local only: not committed, not pushed, nothing applied to any real database)
+======================================================================================================
+FIXED IN CODE (each covered by tests on a disposable scratch database):
+  R1  Typed route no longer stores plaintext or base64: identifiers are AES-256-GCM ciphertext only, plaintext columns NULL, API returns masked
+      values only. New: apps/api/src/lib/device-identifiers.js. Demo helper protectIdentifierForDemo deleted.
+  R3  /devices/register-mobile now scans every uploaded file (same clamd gate as the other upload routes: infected 422, scanner down 503,
+      audited) before any database or storage work. Also fixed a related leak found on the way: uploaded files were left on disk when the
+      request was refused early; every exit path now cleans them up. Evidence files written before a failed commit are deleted.
+  R4  Lookup hashes are HMAC-SHA-256 with a separate secret (DEVICE_IDENTIFIER_HMAC_KEY); the hash is no longer returned to clients.
+  R5  Dedicated, versioned key (DEVICE_IDENTIFIER_ENCRYPTION_KEY_V<N>, active version variable, ciphertext carries "v<N>"). In production the API
+      refuses to start without both keys (no silent JWT_SECRET fallback). Rotation tested (V1 value still readable after V2 becomes active).
+      Documented in apps/api/.env.example and the staging compose example.
+  R2  One physical device, one account: new registry (device_identifier_registry, unique on type + keyed hash) claims IMEI (both slots share one
+      type), serial number and EID. A second account gets a neutral 409 DEVICE_REGISTRATION_CONFLICT that never names the owner; the attempt is written
+      to device_ownership_disputes (status OPEN) and the audit log. The same account re-presenting its own identifier is treated as already
+      registered / a retry. Deleting a device frees its identifiers. Two simultaneous claims: exactly one wins (tested).
+      ICCID is deliberately not claimed (a SIM moves between phones).
+  R7  Per-account limits: registration 10 per hour (DEVICE_REGISTRATION_RATE_LIMIT_PER_HOUR), lookup 60 per minute, heartbeat 12 per minute,
+      keyed by user, not IP. Routine heartbeats no longer write an audit row (only first contact or a rooted report).
+  R8  Input validation: length caps, storageTotalGb 1..100000, registrationSource allow-list, URL fields only https or an app path, no objects
+      where text is expected, at most 10 ownership documents. New: src/lib/device-registration-input.js.
+  R9  A retried registration (same installation, or same hardware identifier on the same account) returns the existing device with 200 and
+      replayed:true instead of an error or a second slot. This changes an old expectation (409); the v81 test was updated to match.
+  R10 Indexes added: ownership_documents(sha256), ownership_identifier_evidence(value_hash), devices(imei_hash).
+  R11 Dead ghost-user creation and the hardcoded display name removed.
+  R12 New test file apps/api/test/device-registration.integration.test.js (30 tests): protection, rotation, production key check, conflict and
+      dispute, dual-SIM IMEI, delete frees identifiers, concurrent claims, replay, reinstall, early-refusal cleanup, malware (clean / infected /
+      scanner down), input bounds (11 cases), rate limit, heartbeat audit volume, and the migration (3 tests).
+
+MIGRATION FOR EXISTING DATA (prepared, NOT applied anywhere):
+  npm run migrate:device-identifiers (apps/api/scripts/reprotect-device-identifiers.js, logic in src/lib/device-identifier-migration.js).
+  Re-encrypts every legacy form (plaintext columns, base64, 3-part JWT-keyed ciphertext) to the current versioned form, NULLs plaintext, rewrites
+  hashes to the keyed form, removes legacy metadata keys, backfills the registry and REPORTS (does not resolve) historical clashes between accounts.
+  Dry run by default (always rolled back); refuses to run unless the target is declared a restored copy; --apply on a non-copy name needs an explicit
+  production approval variable. Never prints identifier values. A row it cannot decrypt is left untouched and listed.
+  Before production: rehearse on a restored copy, review the clash list with staff, set the new keys, take a verified backup. Needs your approval.
+
+TEST EVIDENCE (disposable scratch databases, run one suite at a time):
+  device-registration 30/30, v81-entitlements 18/18, v82-recovery-authorization 51/51, ownership-documents 4/4, upload-scan-routes 6/6,
+  route-step-up 19/19, structured-log 5/5  =  133 passed, 0 failed.
+  Caveat: a single combined jest run of all seven files hung on this host (idle for 25 minutes, cause not found; the same files pass individually),
+  so the results above come from separate runs. The hung process could not be stopped from this session (permission denied) and may still exist.
+  Two older tests had to change because the intended behavior changed (rate limit disabled in the shared test setup for burst tests; retry now 200 not 409).
+
+STILL OPEN:
+  R6  Device identity attestation / per-device credential (Play Integrity, App Attest, signed agent requests): larger design item, not started.
+  No staff screen yet reads device_ownership_disputes; rows are written and audited but someone must be able to review them.
+  Production keys are not created; the registry and index creation run lazily on first use, so the first production request after deploy does the DDL.
+  Not verified on real Android/iOS devices. Web and mobile clients were not changed (the neutral 409 text is shown as the error message).
+  The typed route's per-IP/user enumeration signal (409 vs 201 reveals that an identifier is registered somewhere) is limited by the rate limit, not removed.

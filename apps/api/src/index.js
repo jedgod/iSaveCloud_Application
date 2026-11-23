@@ -312,6 +312,8 @@ function buildApp() {
 }
 
 async function start() {
+  // Production must have dedicated device-identifier keys; refuse to start on the silent JWT_SECRET fallback.
+  require('./lib/device-identifiers').assertIdentifierKeysConfigured();
   try {
     await initializeDatabase();
   } catch (error) {

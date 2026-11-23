@@ -16,6 +16,7 @@
     "seed:recovery-demo": "node scripts/seed-recovery-demo.js",
     "inject:recovery-live": "node scripts/inject-recovery-live-demo.js",
     "migrate:mfa-hardening": "node scripts/apply-mfa-hardening.js",
+    "migrate:device-identifiers": "node scripts/reprotect-device-identifiers.js",
     "migrate:advanced-auth-security": "node scripts/apply-advanced-auth-security.js",
     "mfa:cleanup": "node src/jobs/mfa-challenge-cleanup.js",
     "test:mfa": "jest test/mfa.integration.test.js --runInBand",

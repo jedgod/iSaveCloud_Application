@@ -8,4 +8,6 @@ dotenv.config({path: path.resolve(__dirname, '../../.env.test'), override: true}
 process.env.DATABASE_URL = scratchUrl;
 process.env.TEST_DATABASE_URL = scratchUrl;
 process.env.NODE_ENV = 'test';
+// Registration is throttled per account in production (10/hour); burst tests register many devices for one account.
+process.env.DEVICE_REGISTRATION_RATE_LIMIT_PER_HOUR = process.env.DEVICE_REGISTRATION_RATE_LIMIT_PER_HOUR || '1000';
 dotenv.config = () => ({parsed: {}});

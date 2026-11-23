@@ -141,7 +141,10 @@ describeDb('v8.1 entitlement authority and device registration (real PostgreSQL)
       const u = await createUser({plan: 'pro', status: 'active', maxDevices: 25});
       const results = await Promise.all(Array.from({length: 6}, () => addMobile(u.token, 'same-install')));
       expect(results.filter(r => r.status === 201)).toHaveLength(1);
-      expect(results.filter(r => r.status === 409)).toHaveLength(5);
+      // A retry of the same installation now gets the existing registration back (200, replayed) instead of a 409.
+      const replays = results.filter(r => r.status === 200);
+      expect(replays).toHaveLength(5);
+      expect(replays.every(r => r.body.replayed === true)).toBe(true);
       expect(await deviceCount(u.id)).toBe(1);
     });
 
