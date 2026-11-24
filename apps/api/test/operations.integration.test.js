@@ -26,9 +26,14 @@ beforeAll(async () => {
   await db.query(`CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT,full_name TEXT,name TEXT,role TEXT,plan_id TEXT,account_deleted_at TIMESTAMP,email_verified BOOLEAN DEFAULT true);
   CREATE TABLE plans(id TEXT PRIMARY KEY,tier TEXT,name TEXT);
   INSERT INTO plans VALUES('free','FREE','Free'),('pro','PRO','Professional');
-  INSERT INTO users(id,email,full_name,role,plan_id) VALUES('admin','admin@example.invalid','Admin','ADMIN','free'),('reviewer','reviewer@example.invalid','Reviewer','ADMIN','free'),('staff','staff@example.invalid','Staff','STAFF','free'),('customer','private@example.invalid','Customer','USER','free'),('database','database@example.invalid','Database','DATABASE_ADMIN','free');
-  CREATE TABLE auth_sessions(id TEXT PRIMARY KEY,"userId" TEXT,revoked_at TIMESTAMP,expires_at TIMESTAMP,created_at TIMESTAMP DEFAULT NOW(),last_used_at TIMESTAMP);
-  INSERT INTO auth_sessions(id,"userId",expires_at) VALUES('session-customer','customer',NOW()+INTERVAL '1 day');
+  INSERT INTO users(id,email,full_name,role,plan_id) VALUES('admin','admin@example.invalid','Admin','ADMIN','free'),('reviewer','reviewer@example.invalid','Reviewer','ADMIN','free'),('staff','staff@example.invalid','Staff','STAFF','free'),('customer','private@example.invalid','Customer','USER','free'),('database','database@example.invalid','Database','DATABASE_ADMIN','free'),('root','root@example.invalid','Root','SUPER_ADMIN','free'),('support-only','support-only@example.invalid','Support Only','STAFF','free'),('directory-staff','directory-staff@example.invalid','Directory Staff','STAFF','free');
+  -- Staff have the "support" department by default; every other department needs an explicit grant (security/operations-permissions.js).
+  -- This fixture staff member is granted the departments these tests exercise. "directory" stays ungranted on purpose (see the directory test).
+  ALTER TABLE users ADD COLUMN operations_permissions JSONB NOT NULL DEFAULT '[]'::jsonb;
+  UPDATE users SET operations_permissions='["storage","sharing","security","billing","platform","communications","audit"]'::jsonb WHERE id='staff';
+  UPDATE users SET operations_permissions='["directory"]'::jsonb WHERE id='directory-staff';
+  CREATE TABLE auth_sessions(id TEXT PRIMARY KEY,"userId" TEXT,revoked_at TIMESTAMP,expires_at TIMESTAMP,created_at TIMESTAMP DEFAULT NOW(),last_used_at TIMESTAMP,mfa_verified_at TIMESTAMP);
+  INSERT INTO auth_sessions(id,"userId",expires_at) VALUES('session-customer','customer',NOW()+INTERVAL '1 day'),('current','root',NOW()+INTERVAL '1 day');
   CREATE TABLE support_tickets(id TEXT PRIMARY KEY,user_id TEXT,subject TEXT,message TEXT,priority TEXT,status TEXT,created_at TIMESTAMP DEFAULT NOW(),updated_at TIMESTAMP DEFAULT NOW());
   INSERT INTO support_tickets(id,user_id,subject,message,priority,status) VALUES('case-1','customer','A support issue','Details','high','open');`);
   app = express();
@@ -58,6 +63,59 @@ afterAll(async () => {
   }
   await appPool.end();
 });
+describe('department permissions (staff are limited to the departments they are granted)', () => {
+  test('a staff member with no grants keeps "support" but is refused every other department', async () => {
+    expect((await call('get', 'summary', 'STAFF', 'support-only')).status).toBe(200);
+    // Some department endpoints are administrator-only at route level; only compare the ones a fully granted staff member can open.
+    const staffOpens = [];
+    for (const path of ['files-overview', 'storage-assist', 'sharing-assist', 'security-overview', 'billing-overview', 'incident-overview', 'comms-overview', 'audit-logs']) {
+      if ((await call('get', path, 'STAFF', 'staff')).status === 200) staffOpens.push(path);
+    }
+    expect(staffOpens.length).toBeGreaterThanOrEqual(4);
+    for (const path of staffOpens) {
+      const res = await call('get', path, 'STAFF', 'support-only');
+      expect([path, res.status, res.body.code]).toEqual([path, 403, 'DEPARTMENT_PERMISSION_REQUIRED']);
+    }
+  });
+
+  test('administrators are not limited by department grants', async () => {
+    expect((await call('get', 'files-overview', 'ADMIN', 'admin')).status).toBe(200);
+  });
+
+  test('a refused department access is recorded in the audit trail', async () => {
+    await call('get', 'storage-overview', 'STAFF', 'support-only');
+    const rows = (await db.query(`SELECT count(*)::int c FROM operations_audit WHERE action = 'Department access denied'`)).rows[0];
+    expect(rows.c).toBeGreaterThan(0);
+  });
+
+  test('only a Super Admin may change department access, and with invalid names it is refused', async () => {
+    const grant = (role, id, body) => call('patch', 'permissions/support-only', role, id).send(body);
+    expect((await grant('STAFF', 'staff', {permissions: ['storage']})).status).toBe(403);
+    expect((await grant('ADMIN', 'admin', {permissions: ['storage']})).status).toBe(403);
+    expect((await grant('SUPER_ADMIN', 'root', {permissions: ['everything']})).status).toBe(400);
+    expect((await grant('SUPER_ADMIN', 'root', {permissions: ['storage', 'storage']})).status).toBe(400);
+    expect((await grant('SUPER_ADMIN', 'root', {permissions: 'storage'})).status).toBe(400);
+  });
+
+  test('a Super Admin needs MFA verified in the last five minutes, then the grant takes effect and can be removed', async () => {
+    const grant = permissions => call('patch', 'permissions/support-only', 'SUPER_ADMIN', 'root').send({permissions});
+    expect((await grant(['storage'])).status).toBe(403); // no MFA on the session
+    await db.query(`UPDATE auth_sessions SET mfa_verified_at = NOW() - INTERVAL '10 minutes' WHERE id = 'current'`);
+    expect((await grant(['storage'])).status).toBe(403); // too old
+    await db.query(`UPDATE auth_sessions SET mfa_verified_at = NOW() WHERE id = 'current'`);
+    expect((await grant(['storage'])).status).toBe(200);
+    expect((await call('get', 'files-overview', 'STAFF', 'support-only')).status).toBe(200);
+    expect((await call('get', 'security-overview', 'STAFF', 'support-only')).status).toBe(403); // only what was granted
+    expect((await grant([])).status).toBe(200);
+    expect((await call('get', 'files-overview', 'STAFF', 'support-only')).status).toBe(403);
+  });
+
+  test('permissions can only be set on a staff account', async () => {
+    await db.query(`UPDATE auth_sessions SET mfa_verified_at = NOW() WHERE id = 'current'`);
+    expect((await call('patch', 'permissions/customer', 'SUPER_ADMIN', 'root').send({permissions: ['storage']})).status).toBe(404);
+  });
+});
+
 test.each(['USER', 'DATABASE_ADMIN', 'UNKNOWN'])(
   'blocks %s from operational data',
   async role => {
@@ -68,6 +126,8 @@ test('boots persistent schema and returns masked staff account results', async (
   const response = await call(
     'get',
     'users?q=private%40example.invalid',
+    'STAFF',
+    'directory-staff',
   ).expect(200);
   expect(response.body.users).toHaveLength(1);
   expect(response.body.users[0].email).toBe('p***@example.invalid');
@@ -77,6 +137,8 @@ test('parameterizes account search instead of interpreting SQL', async () => {
   const response = await call(
     'get',
     `users?q=${encodeURIComponent("' OR true --")}`,
+    'STAFF',
+    'directory-staff',
   ).expect(200);
   expect(response.body.users).toEqual([]);
 });
@@ -554,7 +616,7 @@ describe('devices and sessions', () => {
       ('d2','customer','Old tablet','TABLET','Tab','OFFLINE','pending_verification',NULL,NULL,NULL),
       ('d3','staff','Staff laptop','LAPTOP','XPS','LOCKED','untrusted','Windows','11',NOW());
     INSERT INTO device_locations(id,"deviceId",city,country) VALUES('l1','d1','Austin','US');
-    ALTER TABLE auth_sessions ADD COLUMN user_agent TEXT, ADD COLUMN mfa_verified_at TIMESTAMP;
+    ALTER TABLE auth_sessions ADD COLUMN user_agent TEXT, ADD COLUMN IF NOT EXISTS mfa_verified_at TIMESTAMP;
     INSERT INTO auth_sessions(id,"userId",expires_at,last_used_at,user_agent,mfa_verified_at) VALUES
       ('session-browser','customer',NOW()+INTERVAL '1 day',NOW(),'Mozilla/5.0 (Windows NT 10.0) Chrome/120.0 Safari/537.36',NOW()),
       ('session-staff','staff',NOW()+INTERVAL '1 day',NOW(),'okhttp/4.12.0',NULL),

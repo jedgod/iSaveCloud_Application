@@ -82,6 +82,17 @@ export async function POST(req: Request) {
     .toLowerCase();
   const password = String(body?.password || '');
   const rememberMe = body?.rememberMe !== false;
+  const contextHeaders: Record<string, string> = {};
+  const contextKey = process.env.AUTH_CONTEXT_PROXY_SECRET;
+  if (contextKey && process.env.AUTH_TRUST_INGRESS_HEADERS === 'true') {
+    const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim();
+    const country = (req.headers.get('x-vercel-ip-country') || req.headers.get('cf-ipcountry') || '').toUpperCase();
+    const timestamp = String(Date.now());
+    contextHeaders['x-auth-client-ip'] = ip;
+    contextHeaders['x-auth-client-country'] = country;
+    contextHeaders['x-auth-context-time'] = timestamp;
+    contextHeaders['x-auth-context-proof'] = createHmac('sha256', contextKey).update(JSON.stringify({email, ip, country, timestamp})).digest('hex');
+  }
 
   if (!isValidEmail(email) || password.length < 1) {
     return NextResponse.json(
@@ -96,8 +107,8 @@ export async function POST(req: Request) {
     try {
       const response = await fetch(`${base.replace(/\/$/, '')}/auth/login`, {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({email, password}),
+        headers: {'Content-Type': 'application/json', ...contextHeaders},
+        body: JSON.stringify({email, password, deviceFingerprintHash: typeof body?.deviceFingerprintHash === 'string' ? body.deviceFingerprintHash.slice(0,128) : undefined}),
         cache: 'no-store',
       });
       const data = await response.json().catch(() => ({}));

@@ -20,10 +20,13 @@ const R6 = '/api/v1/device-agent';
 describeDb('v8.6 R6 completion (real PostgreSQL)', () => {
   let scratch, app, db, signAccessToken;
 
-  async function createUser({role = 'USER', mfa = true} = {}) {
+  async function createUser({role = 'USER', mfa = true, departments = ['security']} = {}) {
     const id = crypto.randomUUID();
     const email = `person-${id.slice(0, 8)}@example.com`;
     await db.query(`INSERT INTO users (id, email, name, email_verified, role, plan, plan_id, subscription_status, max_devices, storage_limit_gb, card_on_file) VALUES ($1,$2,'T',TRUE,$3,'pro','pro','active',25,3,TRUE)`, [id, email, role]);
+    // Staff reach other departments only through explicit grants (security/operations-permissions.js); dispute review needs "security".
+    await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS operations_permissions JSONB NOT NULL DEFAULT '[]'::jsonb`);
+    if (role === 'STAFF') await db.query(`UPDATE users SET operations_permissions = $2::jsonb WHERE id = $1`, [id, JSON.stringify(departments)]);
     const sid = crypto.randomUUID();
     await db.query(`INSERT INTO auth_sessions(id,"userId",refresh_token_hash,refresh_token_family_id,expires_at,last_step_up_at,mfa_verified_at) VALUES($1,$2,$3,$4,$5,now(),$6)`, [sid, id, 'x', crypto.randomUUID(), new Date(Date.now() + 86400000), mfa ? new Date() : null]);
     return {id, email, token: signAccessToken({sub: id, email, sid})};
@@ -301,6 +304,12 @@ ${stable({eventId: row.event_id, ownerId: row.owner_id, type: row.event_type, ob
       await db.query(`INSERT INTO device_ownership_disputes (id,"claimantUserId","existingDeviceId",identifier_type,status) VALUES ($1,$2,$3,'IMEI','OPEN')`, [id, claimant.id, existingDeviceId]);
       return id;
     }
+
+    it('a staff member without the security department grant is refused, even though they are staff', async () => {
+      const noGrant = await createUser({role: 'STAFF', departments: ['storage']});
+      const res = await as(noGrant, 'get', STAFF);
+      expect([res.status, res.body.code]).toEqual([403, 'DEPARTMENT_PERMISSION_REQUIRED']);
+    });
 
     it('is staff-only, masks accounts, and moves OPEN -> REVIEW -> RESOLVED with a written reason and an audit trail', async () => {
       const staff = await createUser({role: 'STAFF'}); const plain = await createUser();

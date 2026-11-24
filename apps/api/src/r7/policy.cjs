@@ -17,9 +17,11 @@ function evaluate({ actor, device, action, stepUp, disputed = false, now = Date.
   if (disputed) return { allow: false, code: 'OWNERSHIP_DISPUTED' };
   if (device.state !== 'verified' || !device.r6_key_id) return { allow: false, code: 'ATTESTATION_REQUIRED' };
   const fresh = device.last_verified_at || device.attested_at;
-  if (!device.attested_at || !fresh || now - new Date(fresh).getTime() > ATTESTATION_MAX_AGE_MS) return { allow: false, code: 'ATTESTATION_STALE' };
+  const freshTime = new Date(fresh).getTime();
+  if (!device.attested_at || !fresh || !Number.isFinite(freshTime) || freshTime > now || now - freshTime > ATTESTATION_MAX_AGE_MS) return { allow: false, code: 'ATTESTATION_STALE' };
   if (SENSITIVE.has(action)) {
-    if (!stepUp?.verifiedAt || now - new Date(stepUp.verifiedAt).getTime() > STEP_UP_MAX_AGE_MS || stepUp.method === 'password-only') return { allow: false, code: 'MFA_STEP_UP_REQUIRED' };
+    const verifiedTime = new Date(stepUp?.verifiedAt || 0).getTime();
+    if (!stepUp?.verifiedAt || !Number.isFinite(verifiedTime) || verifiedTime > now || now - verifiedTime > STEP_UP_MAX_AGE_MS || stepUp.method !== 'mfa') return { allow: false, code: 'MFA_STEP_UP_REQUIRED' };
   }
   if (actor.currentDeviceId && actor.currentDeviceId === device.device_id && ['LOCK_DEVICE', 'ENABLE_LOST_MODE'].includes(action)) return { allow: false, code: 'SAME_DEVICE_RESTRICTED' };
   if (device.risk_score >= HIGH_RISK && action !== 'REQUEST_LOCATION') return { allow: false, code: 'HIGH_RISK_REVIEW' };

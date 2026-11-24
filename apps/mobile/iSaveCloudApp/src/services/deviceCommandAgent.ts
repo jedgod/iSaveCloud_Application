@@ -3,6 +3,7 @@ import {deviceControl} from '../native/deviceControl';
 import {getOfflineDeviceId} from '../offline/syncQueue';
 import {apiRequest} from './api';
 import {enrollDeviceKey} from './deviceEnrollment';
+import {pollFormatPoliciesOnce} from './formatPolicyAgent';
 import {pollR7CommandsOnce, reportRiskSignals} from './r7CommandAgent';
 
 /**
@@ -72,27 +73,37 @@ async function handle(command: AgentCommand) {
 export async function pollDeviceCommandsOnce(): Promise<number> {
   const deviceId = await getOfflineDeviceId();
   if (!deviceId) return 0;
-  const {commands} = await apiRequest<{commands: AgentCommand[]}>(`/device-agent/pending-commands?deviceId=${encodeURIComponent(deviceId)}`);
+  const {commands} = await apiRequest<{commands: AgentCommand[]}>(`/device-agent/pending-commands?deviceId=${encodeURIComponent(deviceId)}`).catch(() => ({commands: []}));
   for (const command of commands ?? []) await handle(command);
   // Zero-trust queue (R7): runs only once this phone has an enrolled, attested key.
   await pollR7CommandsOnce().catch(() => undefined);
+  await pollFormatPoliciesOnce().catch(() => undefined);
   return commands?.length ?? 0;
 }
 
 /** Starts polling while the app is in the foreground; returns a stop function. Call it only while signed in. */
-let enrollmentTried = false;
+
 
 export function startDeviceCommandAgent(): () => void {
   let stopped = false;
   // Once per app session, enroll this phone's hardware-attested key (needs a recent step-up; otherwise it is retried next session).
-  if (!enrollmentTried) { enrollmentTried = true; void enrollDeviceKey().catch(() => undefined); }
+  let nextEnrollmentAttempt = 0;
+  let polling = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const tick = async () => {
-    if (stopped) return;
-    if (AppState.currentState === 'active') await pollDeviceCommandsOnce().catch(() => undefined);
+    if (stopped || polling) return;
+    polling = true;
+    if (AppState.currentState === 'active') {
+      if (Date.now() >= nextEnrollmentAttempt) {
+        nextEnrollmentAttempt = Date.now() + 60_000;
+        await enrollDeviceKey().catch(() => undefined);
+      }
+      await pollDeviceCommandsOnce().catch(() => undefined);
+    }
+    polling = false;
     if (!stopped) timer = setTimeout(tick, POLL_MS);
   };
   void tick();
-  const sub = AppState.addEventListener('change', state => { if (state === 'active' && !stopped) void pollDeviceCommandsOnce().catch(() => undefined); });
+  const sub = AppState.addEventListener('change', state => { if (state === 'active' && !stopped) { if (timer) clearTimeout(timer); void tick(); } });
   return () => { stopped = true; if (timer) clearTimeout(timer); sub.remove(); };
 }

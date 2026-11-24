@@ -559,7 +559,7 @@ router.post('/auth/register', async (req, res) => {
     return res.status(400).json({error:'Use 12?128 characters with an uppercase letter, lowercase letter, number, and symbol.'});
   }
 
-  if (isExpandedRegistration && (!req.body?.acceptTerms || !req.body?.acceptPrivacy || !req.body?.acceptRecoveryLimitations || !req.body?.consentEncryptedStorage)) {
+  if ([req.body?.acceptTerms, req.body?.acceptPrivacy, req.body?.acceptRecoveryLimitations, req.body?.consentEncryptedStorage].some(value => value !== true)) {
     res.status(400).json({error: 'All required privacy and legal consents must be accepted'});
     return;
   }
@@ -911,6 +911,7 @@ router.post('/auth/login', async (req, res) => {
 
     const validPassword = await verifyPassword(password, user.password_hash);
     if (!validPassword) {
+      await require('../security/login-context').recordFailure(pool, email);
       if (isDemoLogin(email, password)) {
         res.status(200).json({requiresMfa: false, ...await issueAuthResponse(buildDemoUser(user), req)});
         return;
@@ -1015,11 +1016,8 @@ router.post('/auth/login', async (req, res) => {
 
     const risk = await riskEngine.assessLoginRisk(pool, {
       userId: user.id,
-      ipAddress: req.ip,
-      countryCode: req.get('x-country-code') || null,
+      ...await require('../security/login-context').loginContext(pool, req, email),
       deviceFingerprintHash,
-      failedAttempts: 0,
-      impossibleTravel: false,
     });
 
     if (risk.decision === 'BLOCK') {
@@ -1100,7 +1098,18 @@ router.post('/auth/login', async (req, res) => {
 router.post('/auth/refresh', async (req, res) => {
   const sessionId=String(req.body?.sessionId||''),refreshToken=String(req.body?.refreshToken||'');
   if(!sessionId||refreshToken.length<20)return res.status(400).json({error:'Session and refresh token are required'});
-  try{await ensureSessionSchema();const result=await pool.query(`SELECT s.*,u.* FROM auth_sessions s JOIN users u ON u.id::text=s."userId" WHERE s.id=$1`,[sessionId]);const session=result.rows[0];if(!session||session.revoked_at||new Date(session.expires_at)<=new Date())return res.status(401).json({error:'Refresh session is invalid'});const actual=Buffer.from(hashRefreshToken(refreshToken),'hex'),expected=Buffer.from(session.refresh_token_hash,'hex');if(actual.length!==expected.length||!crypto.timingSafeEqual(actual,expected)){await pool.query(`UPDATE auth_sessions SET revoked_at=NOW(),reuse_detected_at=NOW() WHERE refresh_token_family_id=$1`,[session.refresh_token_family_id]);return res.status(401).json({error:'Refresh token reuse detected; session family revoked'});}const next=createToken();await pool.query(`UPDATE auth_sessions SET refresh_token_hash=$1,refresh_token_version=refresh_token_version+1,last_used_at=NOW() WHERE id=$2`,[hashRefreshToken(next),sessionId]);const base=toAuthResponse(session),accessToken=signAccessToken({sub:session.id,email:session.email,planId:resolvePlan(session),tier:normalizeTier(session),sid:sessionId});res.json({...base,token:accessToken,accessToken,accessTokenExpiresAt:new Date(Date.now()+15*60*1000).toISOString(),refreshToken:next,refreshTokenExpiresAt:new Date(session.expires_at).toISOString(),sessionId});}catch(error){res.status(500).json({error:'Unable to refresh session'});}
+  try {
+    await ensureSessionSchema();
+    const rotated = await require('../services/refresh-session').rotateRefreshSession(pool, {sessionId, refreshToken, hashToken: hashRefreshToken, createToken});
+    if (rotated.status !== 200) return res.status(rotated.status).json({error: rotated.error});
+    const user = rotated.user;
+    const accessToken = signAccessToken({sub: String(user.id), email: user.email, planId: resolvePlan(user), tier: normalizeTier(user), sid: sessionId});
+    res.json({...toAuthResponse(user), token: accessToken, accessToken, accessTokenExpiresAt: new Date(Date.now()+15*60*1000).toISOString(), refreshToken: rotated.nextToken, refreshTokenExpiresAt: new Date(rotated.expiresAt).toISOString(), sessionId});
+  } catch (error) {
+    // Message only (never the token). This used to swallow the error, so a failing query looked like an anonymous 503.
+    console.error(`[auth] refresh failed: ${String(error?.message || error).slice(0, 200)}`);
+    res.status(503).json({error: 'Unable to refresh session'});
+  }
 });
 
 // Refreshes the current session's step-up recency (last_step_up_at) without

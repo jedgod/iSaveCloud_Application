@@ -25,6 +25,7 @@ import {
   getOwnershipDocuments,
   type OwnershipDocumentRecord,
 } from './ownershipDocument.service';
+import {getOfflineDeviceId} from '../../offline/syncQueue';
 import {useI18n} from '../../i18n/I18nProvider';
 
 type Props = {
@@ -75,9 +76,8 @@ export default function DeviceListScreen({
     loadDevices();
   }, [loadDevices]);
 
-  const currentMobileDeviceId =
-    devices.find(device => String(device.registrationSource || '').toLowerCase() === 'mobile_auto')
-      ?.id || '';
+  const [currentMobileDeviceId, setCurrentMobileDeviceId] = useState('');
+  useEffect(() => { let active = true; void getOfflineDeviceId().then(id => { if (active) setCurrentMobileDeviceId(id || ''); }); return () => { active = false; }; }, [token]);
   const plan = normalizeMobilePlan(planName);
 
   async function runDeviceAction(action: string, device: RegisteredDevice) {
@@ -147,11 +147,7 @@ export default function DeviceListScreen({
       }
 
       if (action === 'SIM Alerts') {
-        await reportDeviceSecurityEvent(token || '', device.id, 'NETWORK_CHANGED', {
-          source: 'mobile_action_card',
-          note: 'User opened SIM/network alert status from mobile.',
-        });
-        onDeviceAction?.(`SIM and network alert status synced for ${name}`);
+        onDeviceAction?.('SIM alerts require an observed device event; opening this view does not create one.');
         return;
       }
 

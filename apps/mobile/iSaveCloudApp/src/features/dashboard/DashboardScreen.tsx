@@ -410,7 +410,7 @@ function AppContent({
       return (
         <ScreenFrame
           title={t('nav.registerDevice')}
-          subtitle={t('m.dashboardScreen.addAPhoneTabletLaptop')}
+          subtitle="Register this phone. Register other devices from their own iSaveCloud app."
           onBack={() => navigate('devices')}>
           <RegisterDeviceScreen
             token={session.accessToken}
@@ -877,7 +877,7 @@ function RecoveryScreen({
         </Text>
         <Text style={styles.body}>{t('m.dashboardScreen.plan')} {normalizedPlan}</Text>
         <ActionGrid>
-          <LargeAction label={t('m.dashboardScreen.track')} onPress={() => addActivity('Recovery case tracking opened')} />
+          <LargeAction label="Tracking view unavailable" disabled onPress={() => {}} />
           <LargeAction
             disabled={!canPreviewPoliceReport}
             label={
@@ -888,8 +888,8 @@ function RecoveryScreen({
             onPress={handlePoliceReportPreview}
             variant="outline"
           />
-          <LargeAction label={t('web.billingPageClient.evidence')} onPress={() => addActivity('Evidence package opened')} variant="outline" />
-          <LargeAction label={t('m.dashboardScreen.contacts')} onPress={() => addActivity('Recovery contacts opened')} variant="outline" />
+          <LargeAction label="Evidence package unavailable" disabled onPress={() => {}} variant="outline" />
+          <LargeAction label="Recovery contacts unavailable" disabled onPress={() => {}} variant="outline" />
         </ActionGrid>
         {!canPreviewPoliceReport ? (
           <Text style={styles.lockNote}>

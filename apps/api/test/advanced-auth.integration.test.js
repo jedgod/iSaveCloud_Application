@@ -9,11 +9,21 @@ const riskEngine = require('../src/lib/risk-engine');
 const trustedDeviceStore = require('../src/lib/trusted-device-store');
 const pushMfa = require('../src/lib/push-mfa');
 
+// The login country and client IP are trusted only when they arrive with an HMAC proof from the ingress that is allowed to assert them
+// (security/login-context.js). A bare X-Country-Code header from a client is ignored. These helpers play the part of that ingress.
+const INGRESS_SECRET = 'advanced-auth-test-ingress-secret-0123456789';
+const ingressHeaders = (email, {ip = '203.0.113.5', country, secret = INGRESS_SECRET, ageMs = 0} = {}) => {
+  const timestamp = String(Date.now() - ageMs);
+  const proof = crypto.createHmac('sha256', secret).update(JSON.stringify({ email, ip, country, timestamp })).digest('hex');
+  return { 'X-Auth-Context-Proof': proof, 'X-Auth-Context-Time': timestamp, 'X-Auth-Client-Ip': ip, 'X-Auth-Client-Country': country };
+};
+
 describe('Advanced authentication integration', () => {
   let app;
   let user;
 
   beforeAll(async () => {
+    process.env.AUTH_CONTEXT_PROXY_SECRET = INGRESS_SECRET;
     app = buildApp();
     await authModule.ensureAuthColumns();
     await authModule.ensureSessionSchema();
@@ -107,7 +117,7 @@ describe('Advanced authentication integration', () => {
     test('risk assessment is persisted and the client never receives the raw score', async () => {
       const response = await request(app)
         .post('/api/auth/login')
-        .set('X-Country-Code', 'US')
+        .set(ingressHeaders(user.email, { country: 'US' }))
         .send({ email: user.email, password: 'Correct-Horse-Battery-Staple-1!', deviceFingerprintHash: 'device-x' });
 
       expect(response.status).toBe(200);
@@ -117,6 +127,42 @@ describe('Advanced authentication integration', () => {
       const stored = await testDb.query(`SELECT total_score, decision FROM auth_risk_assessments WHERE user_id = $1`, [user.id]);
       expect(stored.rowCount).toBe(1);
       expect(typeof stored.rows[0].total_score).toBe('number');
+    });
+
+    describe('login country and IP are not taken from the client', () => {
+      const establishUsHistory = () => riskEngine.assessLoginRisk(appPool, {
+        userId: user.id, ipAddress: '203.0.113.5', countryCode: 'US', deviceFingerprintHash: 'device-a',
+      });
+      const login = (headers) => request(app).post('/api/auth/login').set(headers)
+        .send({ email: user.email, password: 'Correct-Horse-Battery-Staple-1!', deviceFingerprintHash: 'device-a' });
+
+      test('a bare X-Country-Code header changes nothing (it cannot be used to raise or to dodge risk)', async () => {
+        await establishUsHistory();
+        const response = await login({ 'X-Country-Code': 'FR' });
+        expect(response.status).toBe(200); // same device, same (unasserted) country: no risk
+      });
+
+      test('a context proof made with the wrong secret is ignored', async () => {
+        await establishUsHistory();
+        const response = await login(ingressHeaders(user.email, { country: 'FR', secret: 'not-the-ingress-secret-0123456789abcd' }));
+        expect(response.status).toBe(200);
+        const stored = await testDb.query(`SELECT decision FROM auth_risk_assessments WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`, [user.id]);
+        expect(stored.rows[0].decision).toBe('ALLOW');
+      });
+
+      test('a proof for a different email, or one older than a minute, is ignored', async () => {
+        await establishUsHistory();
+        expect((await login(ingressHeaders('someone-else@example.com', { country: 'FR' }))).status).toBe(200);
+        expect((await login(ingressHeaders(user.email, { country: 'FR', ageMs: 120000 }))).status).toBe(200);
+      });
+
+      test('a valid proof is honoured: the asserted country is used', async () => {
+        await establishUsHistory();
+        const response = await login(ingressHeaders(user.email, { country: 'FR' }));
+        const stored = await testDb.query(`SELECT country_code FROM auth_risk_assessments WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`, [user.id]);
+        expect(response.status).toBeLessThan(500);
+        expect(stored.rows[0]?.country_code).toBe('FR');
+      });
     });
 
     test('a high-risk login is blocked at the HTTP layer with a generic message', async () => {
@@ -129,7 +175,7 @@ describe('Advanced authentication integration', () => {
 
       const response = await request(app)
         .post('/api/auth/login')
-        .set('X-Country-Code', 'FR')
+        .set(ingressHeaders(user.email, { country: 'FR' }))
         .send({
           email: user.email,
           password: 'Correct-Horse-Battery-Staple-1!',
@@ -390,7 +436,7 @@ describe('Advanced authentication integration', () => {
 
       const loginResponse = await request(app)
         .post('/api/auth/login')
-        .set('X-Country-Code', 'FR')
+        .set(ingressHeaders(user.email, { country: 'FR' }))
         .send({ email: user.email, password: 'Correct-Horse-Battery-Staple-1!', deviceFingerprintHash: 'unknown-device' });
 
       expect(loginResponse.status).toBe(200);

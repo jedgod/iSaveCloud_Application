@@ -110,6 +110,17 @@ async function ensureUploadSchemaDdl(pool) {
   `);
 }
 
+router.get('/registration-uploads', async (req, res) => {
+  try {
+    await ensureUploadSchema();
+    const code = String(req.query.code || '');
+    if (!/^ISC-[A-Z0-9-]{8,64}$/.test(code)) return res.status(400).json({error: 'Invalid registration code.'});
+    const result = await pool.query(`SELECT id,"uploadKind","documentType","originalFileName","mimeType","deviceId" FROM registration_uploads WHERE "userId"=$1 AND "deviceRegistrationCode"=$2 ORDER BY "createdAt" DESC`, [String(req.auth.userId), code]);
+    res.set('Cache-Control', 'private, no-store');
+    res.json({uploads: result.rows});
+  } catch { res.status(503).json({error: 'Unable to resume registration uploads.'}); }
+});
+
 router.post('/registration-uploads', async (req, res) => {
   try {
     await ensureUploadSchema();
@@ -198,15 +209,16 @@ router.post('/registration-uploads/link-device', async (req, res) => {
     if (!owned.rowCount) {
       return res.status(404).json({error: 'Device not found.'});
     }
-    const result = await pool.query(
-      `
-        UPDATE registration_uploads
-        SET "deviceId" = $1
-        WHERE "userId" = $2 AND "deviceRegistrationCode" = $3
-      `,
-      [String(deviceId), String(userId), String(deviceRegistrationCode)],
-    );
-    res.json({linked: result.rowCount});
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const linked = await require('../services/registration-evidence').linkRegistrationEvidence(client, {userId, deviceId: String(deviceId), code: String(deviceRegistrationCode), uploadIds: req.body.uploadIds});
+      await client.query('COMMIT');
+      res.json({linked});
+    } catch (error) {
+      await client.query('ROLLBACK');
+      res.status(error.status || 503).json({code: error.code, error: error.status ? error.message : 'Unable to link evidence.'});
+    } finally { client.release(); }
   } catch (error) {
     res.status(500).json({error: error.message || 'Failed to link uploaded files.'});
   }

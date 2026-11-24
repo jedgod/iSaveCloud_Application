@@ -313,6 +313,7 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
 
     if (
       entitlements.trial?.expired &&
+      !['/recovery', '/devices', '/recovery-device'].some(path => pathname === path || pathname.startsWith(`${path}/`)) &&
       pathname !== '/billing' &&
       !pathname.startsWith('/billing/') &&
       pathname !== '/dashboard' &&

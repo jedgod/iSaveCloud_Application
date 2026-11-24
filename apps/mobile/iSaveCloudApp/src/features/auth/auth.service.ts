@@ -208,10 +208,14 @@ export async function reauthenticate(token: string, password: string, mfaCode?: 
 
 export async function logout(): Promise<void> {
   const session = await tokenVault.load();
+  const cookieRequest = isCookieSessionMode(Platform.OS, typeof window !== 'undefined') ? cookieLogoutRequest() : null;
+  // Clear local credentials before network revocation so a delayed logout cannot erase a newer sign-in.
+  csrf.clear();
+  await tokenVault.clear();
   try {
-    if (isCookieSessionMode(Platform.OS, typeof window !== 'undefined')) {
+    if (cookieRequest) {
       // Browser: the refresh token is an HttpOnly cookie. The server revokes the session and clears the cookie; CSRF token required.
-      const request = cookieLogoutRequest();
+      const request = cookieRequest;
       await apiRequest(request.path, {method: 'POST', body: {}, extraHeaders: request.headers, retryAfterRefresh: false});
     } else if (session)
       await apiRequest('/auth/logout', {
@@ -222,8 +226,5 @@ export async function logout(): Promise<void> {
       });
   } catch {
     // Best-effort server revocation; local session is cleared regardless.
-  } finally {
-    csrf.clear();
-    await tokenVault.clear();
   }
 }

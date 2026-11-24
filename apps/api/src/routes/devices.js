@@ -90,6 +90,7 @@ const mobileProofUpload = multer({
 
 // In-memory pub/sub for SSE location updates
 const locations = require('../services/location-records');
+const { validateIdentifierQuality } = require('../lib/device-identifier-quality');
 const locationEmitter = locations.emitter;
 const { acquireStreamSlot, watchStreamSession } = require('../lib/stream-guard');
 
@@ -599,6 +600,10 @@ router.post('/devices', async (req, res) => {
   const imei = String(req.body?.imei || '').trim() || null;
   const storageTotalGb = Number(req.body?.storageTotalGb || 128);
   const registrationSource = emptyToNull(req.body?.registrationSource) || 'manual';
+  const registrationCode = String(req.body?.registrationCode || '').trim();
+  const webEvidence = req.body?.registrationFlow === 'web-evidence-v1';
+  if (webEvidence && !/^ISC-[A-Z0-9-]{8,64}$/.test(registrationCode)) return res.status(400).json({error: 'A registration request code is required.'});
+  const requestHash = crypto.createHash('sha256').update(JSON.stringify({name, type, model, serialNumber, imei, registrationSource})).digest('hex');
   const brand = emptyToNull(req.body?.brand);
   const modelNumber = emptyToNull(req.body?.modelNumber);
   const osFamily = emptyToNull(req.body?.osFamily);
@@ -640,7 +645,14 @@ router.post('/devices', async (req, res) => {
   }
 
   if (imei && !/^\d{15}$/.test(imei)) {
-    res.status(400).json({ error: 'IMEI must contain exactly 15 digits' });
+    res.status(400).json({ error: 'IMEI must contain exactly 15 digits', code: 'IDENTIFIER_INVALID' });
+    return;
+  }
+  // Identifiers that cannot be genuine (placeholders, wrong IMEI check digit) would collide across unrelated users or let one phone
+  // register twice under invented values, so they are refused with a clear message instead of being claimed.
+  const identifierError = validateIdentifierQuality({ imei, imei2: req.body?.imei2, serialNumber, eid: req.body?.eid });
+  if (identifierError) {
+    res.status(400).json({ error: identifierError, code: 'IDENTIFIER_INVALID' });
     return;
   }
 
@@ -657,6 +669,18 @@ router.post('/devices', async (req, res) => {
     await client.query('BEGIN');
     // Per-user advisory lock, then DB-authoritative entitlement lookup + count, then (below) the INSERT, all in
     // this one transaction. Token claims are never consulted for limits.
+    await lockUserForDeviceRegistration(client, userId);
+    if (registrationCode) {
+      const replay = await client.query(`SELECT * FROM devices WHERE "userId"=$1 AND registration_metadata->>'registrationCode'=$2 LIMIT 1`, [userId, registrationCode]);
+      if (replay.rows[0]) {
+        if (replay.rows[0].registration_metadata.requestHash !== requestHash) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({code: 'REGISTRATION_REQUEST_CHANGED', error: 'This request already created a device. Resume it or start a new registration.'});
+        }
+        await client.query('COMMIT');
+        return res.json({...mapDevice(replay.rows[0]), replayed: true});
+      }
+    }
     const gate = await checkDeviceRegistrationAllowed(client, userId);
     if (!gate.allowed) {
       await client.query('ROLLBACK');
@@ -703,6 +727,9 @@ router.post('/devices', async (req, res) => {
         customImageUrl,
         trustStatus,
         JSON.stringify({
+          registrationCode: registrationCode || null,
+          requestHash,
+          registrationStatus: 'PENDING_OWNERSHIP_VERIFICATION',
           platform: isIosAutoManual ? 'ios' : null,
           modelIdentifier: emptyToNull(req.body?.modelNumber),
           vendorIdentifierEncrypted: protectedIds.vendor.encrypted,
@@ -738,6 +765,8 @@ router.post('/devices', async (req, res) => {
       ]
     );
 
+    if (webEvidence) await require('../services/registration-evidence').linkRegistrationEvidence(client, {userId, deviceId: created.rows[0].id, code: registrationCode, uploadIds: req.body.uploadIds});
+
     // One physical device, one account: claim its identifiers; a clash rolls the whole registration back.
     const claim = await claimIdentifiers(client, { userId, deviceId: created.rows[0].id, claims: claimsFor(protectedIds) });
     if (!claim.ok) {
@@ -764,7 +793,7 @@ router.post('/devices', async (req, res) => {
     res.status(201).json(mapDevice(created.rows[0]));
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
-    res.status(500).json({ error: error.message || 'Unable to register device' });
+    res.status(error.status || 500).json({ code: error.code, error: error.status ? error.message : 'Unable to register device' });
   } finally {
     client.release();
   }
@@ -799,6 +828,11 @@ async function registerMobileDevice(req, res) {
   }
   if (Array.isArray(metadata.ownershipDocuments) && metadata.ownershipDocuments.length > 10) {
     res.status(400).json({ error: 'Too many ownership documents', code: 'VALIDATION_FAILED' });
+    return;
+  }
+  const mobileIdentifierError = validateIdentifierQuality({ imei: metadata.imei, imei2: metadata.imei2, serialNumber: metadata.serialNumber, eid: metadata.eid });
+  if (mobileIdentifierError) {
+    res.status(400).json({ error: mobileIdentifierError, code: 'IDENTIFIER_INVALID' });
     return;
   }
 
@@ -848,13 +882,45 @@ async function registerMobileDevice(req, res) {
   const pushTokenEncrypted = encryptIdentifier(metadata.pushToken);
   await ensureDeviceConflictSchema();
   const writtenFiles = [];
+  const persistProofFiles = async (target, targetId) => {
+    const drafts = Array.isArray(metadata.ownershipDocuments) ? metadata.ownershipDocuments : [];
+    const ownershipFiles = [
+      {file: firstFile('receipt'), type: 'PURCHASE_RECEIPT'},
+      {file: firstFile('invoice'), type: 'INVOICE'},
+      {file: firstFile('warranty'), type: 'WARRANTY_CARD'},
+      {file: firstFile('deviceBoxPhoto'), type: 'DEVICE_BOX'},
+      {file: firstFile('devicePhoto'), type: 'DEVICE_PHOTO'},
+    ].filter(item => item.file);
+    for (const item of ownershipFiles) {
+      const draft = drafts.find(value => value?.type === item.type);
+      const bytes = await fs.promises.readFile(item.file.path);
+      const hash = crypto.createHash('sha256').update(bytes).digest('hex');
+      const existing = await target.query('SELECT "deviceId" FROM ownership_documents WHERE "userId"=$1 AND sha256=$2 LIMIT 1', [userId, hash]);
+      if (existing.rows[0]?.deviceId === targetId) continue;
+      await persistOwnershipDocument(target, {
+        deviceId: targetId,
+        document: {
+          metadata: draft?.metadata || {},
+          skipConfirmation: !draft,
+          source: draft?.source || 'FILES',
+          type: item.type,
+        },
+        file: item.file,
+        userId,
+        deviceIdentifiers: [metadata.serialNumber, metadata.imei, metadata.imei2],
+        writtenFiles,
+      });
+    }
+
+  };
+
 
   // A retry of a request whose response was lost (same installation, or same hardware identifiers on the same account) returns the
   // existing registration instead of an error or a second device slot.
   const replay = async existingId => {
     const existing = await pool.query('SELECT * FROM devices WHERE id = $1 AND "userId" = $2', [existingId, userId]);
     if (!existing.rowCount) return false;
-    res.status(200).json({ ...mapDevice(existing.rows[0]), displayName: existing.rows[0].name, replayed: true });
+    res.status(200).json({ ...mapDevice(existing.rows[0]), displayName: existing.rows[0].name, registrationStatus: existing.rows[0].registration_metadata?.registrationStatus || 'PENDING_OWNERSHIP_VERIFICATION', replayed: true });
     return true;
   };
 
@@ -873,7 +939,13 @@ async function registerMobileDevice(req, res) {
       [userId, installationId, fingerprint],
     );
     if (duplicate.rowCount > 0) {
-      await client.query('ROLLBACK');
+      // Resume evidence on this installation without consuming a second device slot.
+      if (hasDocumentProof) {
+        await persistProofFiles(client, duplicate.rows[0].id);
+        await client.query(`UPDATE devices SET registration_metadata=jsonb_set(COALESCE(registration_metadata,'{}'::jsonb),'{registrationStatus}',to_jsonb(CASE WHEN registration_metadata->>'registrationStatus'='VERIFIED' THEN 'VERIFIED'::text ELSE 'UNDER_REVIEW'::text END)) WHERE id=$1`, [duplicate.rows[0].id]);
+        await insertAuditLog(client, {userId, deviceId: duplicate.rows[0].id, action: 'MOBILE_REGISTRATION_EVIDENCE_RESUMED', metadata: {}});
+        await client.query('COMMIT');
+      } else await client.query('ROLLBACK');
       if (await replay(duplicate.rows[0].id)) return;
       res.status(409).json({ error: 'This mobile installation is already registered', deviceId: duplicate.rows[0].id });
       return;
@@ -983,29 +1055,7 @@ async function registerMobileDevice(req, res) {
       },
       userId,
     });
-    const ownershipFiles = [
-      {file: firstFile('receipt'), type: 'PURCHASE_RECEIPT'},
-      {file: firstFile('invoice'), type: 'INVOICE'},
-      {file: firstFile('warranty'), type: 'WARRANTY_CARD'},
-      {file: firstFile('deviceBoxPhoto'), type: 'DEVICE_BOX'},
-      {file: firstFile('devicePhoto'), type: 'DEVICE_PHOTO'},
-    ].filter(item => item.file);
-    for (const item of ownershipFiles) {
-      const draft = ownershipDrafts.find(value => value?.type === item.type);
-      await persistOwnershipDocument(client, {
-        deviceId,
-        document: {
-          metadata: draft?.metadata || {},
-          skipConfirmation: !draft,
-          source: draft?.source || 'FILES',
-          type: item.type,
-        },
-        file: item.file,
-        userId,
-        deviceIdentifiers: [metadata.serialNumber, metadata.imei, metadata.imei2],
-        writtenFiles,
-      });
-    }
+    await persistProofFiles(client, deviceId);
 
     await insertAuditLog(client, {
       userId,
@@ -1088,6 +1138,9 @@ router.patch('/devices/:deviceId/rename', async (req, res) => {
 router.patch('/devices/:deviceId/settings', async (req, res) => {
   const updates = {};
   for (const key of ['wipeProtectionEnabled', 'factoryResetProtectionEnabled', 'remoteLockEnabled', 'monitoringEnabled']) {
+    if (['wipeProtectionEnabled', 'factoryResetProtectionEnabled'].includes(key) && req.body?.[key] === true) {
+      return res.status(409).json({code: 'MANAGED_POLICY_REQUIRED', error: 'Reset protection requires verified managed-device policy installation.'});
+    }
     if (typeof req.body?.[key] === 'boolean') {
       updates[key] = req.body[key];
     }
@@ -1207,7 +1260,7 @@ router.post('/devices/:deviceId/lock', async (req, res) => {
       },
     });
 
-    await client.query('UPDATE devices SET status = $1 WHERE id = $2', ['LOCKED', device.id]);
+    // A queued request is not evidence that the device was locked.
 
     await insertAuditLog(client, {
       userId: device.userId,
@@ -1489,7 +1542,7 @@ router.post('/devices/:deviceId/secure-freeze', requireRecentAuthentication,  as
       payload: { freeze: true },
     });
 
-    await client.query('UPDATE devices SET status = $1 WHERE id = $2', ['LOCKED', device.id]);
+    // A queued request is not evidence that the device was locked.
 
     await insertAuditLog(client, {
       userId: device.userId,

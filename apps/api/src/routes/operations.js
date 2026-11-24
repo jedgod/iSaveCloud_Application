@@ -216,6 +216,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
         await connection.query('BEGIN');
         await connection.query('SELECT pg_advisory_xact_lock(60421021)');
         await connection.query(schemaSql);
+        await connection.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS operations_permissions JSONB NOT NULL DEFAULT '[]'::jsonb");
         await connection.query('COMMIT');
       } catch (error) {
         await connection.query('ROLLBACK');
@@ -245,6 +246,12 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       }
       try {
         await ensure();
+        const permissions = require('../security/operations-permissions');
+        const permission = permissions.permissionForPath(req.path);
+        if (!await permissions.hasPermission(database, req, permission)) {
+          await audit(database, req, 'Department access denied', String(req.path).slice(0,200), {permission});
+          return res.status(403).json({code: 'DEPARTMENT_PERMISSION_REQUIRED', error: `The ${permission} department permission is required.`});
+        }
         await fn(req, res);
       } catch (error) {
         res.status(error.status || (error.code === '23505' ? 409 : 503)).json({
@@ -4678,6 +4685,22 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       res.status(201).json({id, token, expiresInHours: 24});
     }, true),
   );
+  router.patch('/operations/permissions/:userId', ...route(async (req, res) => {
+    if (!isSuperAdmin(req)) throw fail('Only a Super Admin can change department access.', 403);
+    const grants = req.body?.permissions;
+    const {PERMISSIONS} = require('../security/operations-permissions');
+    if (!Array.isArray(grants) || grants.length > PERMISSIONS.length || grants.some(value => !PERMISSIONS.includes(value)) || new Set(grants).size !== grants.length) throw fail('Choose valid department permissions.');
+    const session = (await database.query(`SELECT mfa_verified_at FROM auth_sessions WHERE id=$1 AND "userId"=$2 AND revoked_at IS NULL AND expires_at>NOW()`, [req.auth.sessionId, actor(req)])).rows[0];
+    const verifiedAt = new Date(session?.mfa_verified_at || 0).getTime();
+    if (!Number.isFinite(verifiedAt) || Date.now()-verifiedAt > 300000 || verifiedAt > Date.now()) throw fail('Verify MFA before changing department permissions.', 403);
+    await transaction(async db => {
+      const target = (await db.query(`UPDATE users SET operations_permissions=$1::jsonb WHERE id::text=$2 AND UPPER(role)='STAFF' AND account_deleted_at IS NULL RETURNING id`, [JSON.stringify(grants), req.params.userId])).rows[0];
+      if (!target) throw fail('Staff account not found.', 404);
+      await audit(db, req, 'Department permissions changed', req.params.userId, {permissions: grants});
+    });
+    res.json({permissions: grants});
+  }, true));
+
   // Invitation acceptance intentionally permits an ordinary authenticated account.
   router.post(
     '/operations/invitations/accept',
@@ -4766,7 +4789,7 @@ function operationalPolicy(database = pool) {
       if (
         !value.uploadsEnabled &&
         req.method === 'POST' &&
-        /^\/(secure-files\/upload|backups|registration-uploads|uploads)\/?$/.test(
+        /^\/(secure-files\/upload|backups|registration-uploads|uploads|devices\/register-mobile)\/?$/.test(
           req.path,
         )
       )
@@ -4785,7 +4808,7 @@ function operationalPolicy(database = pool) {
           .json({error: 'New sharing is disabled by organization policy.'});
       next();
     } catch (error) {
-      if (error.code === '42P01') return next();
+      if (error.code === '42P01' && process.env.NODE_ENV !== 'production') return next();
       res.status(503).json({
         error: 'Organization policy validation is unavailable. Please retry.',
       });

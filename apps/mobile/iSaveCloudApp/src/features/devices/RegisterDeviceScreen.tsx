@@ -13,6 +13,7 @@ import OwnershipProofStep from './OwnershipProofStep';
 import type {OwnershipDocumentDraft} from './receipt.types';
 import {normalizePurchaseDate, validateOwnershipDocuments} from './receipt.validation';
 import {useI18n} from '../../i18n/I18nProvider';
+import {setOfflineDeviceId} from '../../offline/syncQueue';
 
 type Props = {onRegistered?: (device?: RegisteredDevice) => void; scrollable?: boolean; token?: string};
 type Step = 'detect' | 'manual' | 'proof' | 'review' | 'submitting' | 'complete';
@@ -246,6 +247,10 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
     setMessage('');
     try {
       const result = await registerDevice(token, payload);
+      // The command agent, hardware-key enrollment and signed requests all read "this phone's device id" from this store. Registration is the
+      // moment that id becomes known; it used to be written only by the Backup screens, so a freshly registered phone had no id (or kept a stale
+      // one from an earlier account or backend, and then polled and signed for a device that does not exist).
+      if (result?.id) await setOfflineDeviceId(result.id).catch(() => undefined);
       setRegistered(result);
       setStep('complete');
     } catch (error) {
@@ -315,8 +320,8 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
           <CompletionRow label={t('m.registerDeviceScreen.isavecloudDeviceId')} value={registered?.uniqueDeviceId || 'Generated'} />
           <CompletionRow label={t('m.registerDeviceScreen.registrationStatus')} value={registered?.registrationStatus || 'PENDING_OWNERSHIP_VERIFICATION'} />
           <CompletionRow label={t('m.registerDeviceScreen.registeredDate')} value={registered?.registeredAt || new Date().toISOString()} />
-          <ActionButton label={t('m.registerDeviceScreen.goToDashboard')} icon="grid-outline" onPress={() => onRegistered?.(registered || undefined)} />
-          <ActionButton label={t('m.registerDeviceScreen.registerAnotherDevice')} icon="add-circle-outline" variant="outline" onPress={reset} />
+          <ActionButton label={t('web.advanced.continue')} icon="grid-outline" onPress={() => onRegistered?.(registered || undefined)} />
+          <ActionButton label="Review this phone again" icon="add-circle-outline" variant="outline" onPress={reset} />
         </View>
       ) : null}
     </>

@@ -2908,11 +2908,8 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
     await client.query(
       `
         UPDATE devices
-        SET status = 'LOCKED',
-            monitoring_enabled = TRUE,
-            remote_lock_enabled = TRUE,
-            wipe_protection_enabled = TRUE,
-            factory_reset_protection_enabled = TRUE
+        SET monitoring_enabled = TRUE,
+            remote_lock_enabled = TRUE
         WHERE id = $1
       `,
       [recoveryCase.device_id],
@@ -2927,9 +2924,9 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
         createId(),
         recoveryCaseId,
         recoveryCase.device_id,
-        'LOST_MODE_ACTIVATED',
-        'Lost Mode activated',
-        'Device entered high-security recovery mode with location, heartbeat, tamper, SIM, and evidence tracking enabled according to selected options.',
+        'LOST_MODE_QUEUED',
+        'Lost Mode queued',
+        'Lost Mode was requested and queued for the device. It is not active until the device acknowledges the command; the selected options apply from then on.',
         JSON.stringify({
           sessionId: session.id,
           commandId,
@@ -2976,7 +2973,7 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
 
     await recordSecurityEvent(
       client,
-      { userId, deviceId: recoveryCase.device_id, commandId, action: 'LOST_MODE_ACTIVATED', severity: 'CRITICAL', metadata: { recoveryCaseId, sessionId: session.id } },
+      { userId, deviceId: recoveryCase.device_id, commandId, action: 'LOST_MODE_QUEUED', severity: 'CRITICAL', metadata: { recoveryCaseId, sessionId: session.id } },
       { strict: true },
     );
     await client.query('COMMIT');
@@ -2984,7 +2981,7 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
     res.json({
       session: mapLostModeSession(session),
       command: mapCommand(commandResult.rows[0]),
-      message: 'Lost Mode activated and command queued for the enrolled device agent.',
+      message: 'Lost Mode command queued; device execution has not yet been confirmed.',
     });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -3433,7 +3430,7 @@ router.patch('/recovery/cases/:caseId/recovered', async (req, res) => {
       ['RECOVERED', recoveryCase.id]
     );
 
-    const updatedDevice = await client.query('UPDATE devices SET status = $1 WHERE id = $2 RETURNING *', ['ONLINE', recoveryCase.device_id]);
+    const updatedDevice = await client.query('SELECT * FROM devices WHERE id = $1', [recoveryCase.device_id]);
 
     await recordSecurityEvent(
       client,

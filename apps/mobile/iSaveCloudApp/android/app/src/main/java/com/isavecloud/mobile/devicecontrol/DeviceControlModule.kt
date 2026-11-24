@@ -10,6 +10,23 @@ class DeviceControlModule(private val context:ReactApplicationContext):ReactCont
 @ReactMethod fun runSecurityScan(mode:String,p:Promise){Thread{try{p.resolve(SecurityScanner.run(context,mode))}catch(e:Exception){p.reject("SCAN_FAILED","The device scan could not complete.",e)}}.start()}
 @ReactMethod fun playAlarm(_sound:String?,p:Promise){try{player.getAndSet(null)?.release();val audio=context.getSystemService(Context.AUDIO_SERVICE) as AudioManager;audio.setStreamVolume(AudioManager.STREAM_ALARM,audio.getStreamMaxVolume(AudioManager.STREAM_ALARM),0);val m=MediaPlayer().apply{setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build());setDataSource(context,Settings.System.DEFAULT_ALARM_ALERT_URI);isLooping=true;prepare();start()};player.set(m);p.resolve(true)}catch(e:Exception){p.reject("ALARM_FAILED","Unable to play alarm.",e)}}
 @ReactMethod fun stopAlarm(p:Promise){player.getAndSet(null)?.let{try{if(it.isPlaying)it.stop()}finally{it.release()}};p.resolve(true)}
+// Managed restrictions apply only to a provisioned Device Owner. Read back actual OS policy before reporting success.
+@ReactMethod fun setFormatProtection(enabled:Boolean,p:Promise){
+ val d=dpm();val a=admin()
+ if(!d.isDeviceOwnerApp(context.packageName))return p.reject("DEVICE_OWNER_REQUIRED","Managed reset restrictions require Device Owner enrollment.")
+ try{
+  for(key in arrayOf(android.os.UserManager.DISALLOW_FACTORY_RESET,android.os.UserManager.DISALLOW_SAFE_BOOT,android.os.UserManager.DISALLOW_ADD_USER)){
+   if(enabled)d.addUserRestriction(a,key) else d.clearUserRestriction(a,key)
+  }
+  val rules=d.getUserRestrictions(a)
+  p.resolve(Arguments.createMap().apply{
+   putBoolean("deviceOwner",d.isDeviceOwnerApp(context.packageName))
+   putBoolean("factoryResetBlocked",rules.getBoolean(android.os.UserManager.DISALLOW_FACTORY_RESET))
+   putBoolean("safeBootBlocked",rules.getBoolean(android.os.UserManager.DISALLOW_SAFE_BOOT))
+   putBoolean("addUserBlocked",rules.getBoolean(android.os.UserManager.DISALLOW_ADD_USER))
+  })
+ }catch(e:Exception){p.reject("POLICY_FAILED","Android did not confirm the requested restrictions.",e)}
+}
 // ---- R6 device attestation: a non-exportable P-256 key generated in the TEE/StrongBox, with the platform attestation chain
 private fun keyStore():KeyStore=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
 private fun pem(der:ByteArray)="-----BEGIN PUBLIC KEY-----\n"+Base64.encodeToString(der,Base64.NO_WRAP).chunked(64).joinToString("\n")+"\n-----END PUBLIC KEY-----\n"

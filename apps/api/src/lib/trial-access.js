@@ -135,6 +135,7 @@ function isBillingOrAccountPath(pathname) {
  * write remain blocked. Nothing here deletes data; ownership documents can still be added/confirmed, never removed.
  */
 const EVIDENCE_PRESERVING_WRITES = [
+  ['POST', /^\/api(?:\/v1)?\/r7\/agent\/[^/]+(?:\/[^/]+)*$/],
   ['PATCH', /^\/api(?:\/v1)?\/recovery\/cases\/[^/]+\/(?:recovered|close)$/],
   ['POST', /^\/api(?:\/v1)?\/recovery\/cases\/[^/]+\/lost-mode\/stop$/],
   ['POST', /^\/api(?:\/v1)?\/recovery\/locations$/],

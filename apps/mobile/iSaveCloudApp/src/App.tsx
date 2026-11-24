@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {ActivityIndicator, AppState, StyleSheet, View} from 'react-native';
+import {ActivityIndicator, AppState, Pressable, Text, StyleSheet, View} from 'react-native';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 import {I18nProvider} from './i18n/I18nProvider';
 import AuthScreen from './features/auth/AuthScreen';
@@ -14,7 +14,7 @@ import {startOfflineSyncMonitor} from './offline/networkMonitor';
 import {verifyMobileRuntime} from './services/runtime.service';
 import {startDeviceCommandAgent} from './services/deviceCommandAgent';
 import {restoreCookieSession} from './services/api';
-import {BiometricUnavailableError, requireBiometric} from './security/biometric';
+import {requireBiometric} from './security/biometric';
 import {sessionGuard} from './security/sessionGuard';
 import {tokenVault} from './security/tokenVault';
 
@@ -31,6 +31,8 @@ export default function App(): React.JSX.Element {
 function AppContent(): React.JSX.Element {
 	const [session, setSession] = useState<AuthSession | null>(null);
 	const [restoring, setRestoring] = useState(true);
+	const [setupError, setSetupError] = useState(false);
+	const [setupAttempt, setSetupAttempt] = useState(0);
 	const [onboardingStatus, setOnboardingStatus] = useState<OnboardingStatus | null>(null);
 	const [pendingPushApprovalChallengeId, setPendingPushApprovalChallengeId] = useState<string | null>(null);
 
@@ -49,25 +51,17 @@ function AppContent(): React.JSX.Element {
 		}
 
 		let cancelled = false;
+		setSetupError(false);
 		getOnboardingStatus(session.accessToken)
 			.then(status => {
 				if (!cancelled) setOnboardingStatus(status);
 			})
-			.catch(() => {
-				if (!cancelled) {
-					setOnboardingStatus({
-						onboardingComplete: true,
-						recoveryPinCreated: false,
-						biometricPreferenceSet: false,
-						recoverySecretIssued: false,
-					});
-				}
-			});
+			.catch(() => { if (!cancelled) setSetupError(true); });
 
 		return () => {
 			cancelled = true;
 		};
-	}, [session?.accessToken]);
+	}, [session?.accessToken, setupAttempt]);
 
 	useEffect(() => {
 		tokenVault
@@ -86,19 +80,22 @@ function AppContent(): React.JSX.Element {
 				sessionGuard.markActivity();
 				return;
 			}
-			if (onboardingStatus?.biometricPreferenceEnabled !== true) {
+			if (!onboardingStatus) {
+                setSession(null);
+                void logout().catch(() => tokenVault.clear());
+                return;
+            }
+			if (onboardingStatus.biometricPreferenceEnabled !== true) {
 				sessionGuard.reset();
 				return;
 			}
 			requireBiometric('Unlock iSaveCloud')
 				.then(() => sessionGuard.reset())
-				.catch(error => {
-					if (error instanceof BiometricUnavailableError) {
-						sessionGuard.reset();
-						return;
-					}
-					setSession(null);
-				});
+				.catch(() => {
+                    // Hardware unavailability requires account authentication; it never clears the lock.
+                    setSession(null);
+                    void logout().catch(() => tokenVault.clear());
+                });
 		});
 		return () => sub.remove();
 	}, [onboardingStatus?.biometricPreferenceEnabled, session]);
@@ -146,6 +143,13 @@ function AppContent(): React.JSX.Element {
 		);
 	}
 
+	if (session && setupError) return (
+        <View style={styles.loading}>
+          <Text>Unable to verify account setup. Retry to continue securely.</Text>
+          <Pressable accessibilityRole="button" onPress={() => setSetupAttempt(n => n + 1)}><Text>Retry setup check</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => void signOut()}><Text>Sign out</Text></Pressable>
+        </View>
+    );
 	return (
 		<View style={styles.safeArea}>
 			{session && !onboardingStatus ? (

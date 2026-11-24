@@ -11,8 +11,6 @@ import {
   ChevronRight,
   Cloud,
   Copy,
-  Eye,
-  EyeOff,
   ImageUp,
   Lock,
   MapPin,
@@ -24,8 +22,11 @@ import {
   Usb,
 } from 'lucide-react';
 import {AppShell} from '../../components/app-shell';
+import {createRegistrationReference} from '@/lib/registration-reference';
 import {liveRequest} from '@/lib/live-api-client';
 import {getCurrentUser} from '@/lib/current-user';
+import {getEntitlements} from '@/lib/entitlements';
+import {describeRegistrationError, identifierProblem} from '@/lib/device-identifier-quality';
 import {useI18n} from '@/components/i18n-provider';
 
 const steps = ['Identify', 'Verify', 'Secure', 'Confirm'];
@@ -263,11 +264,9 @@ function composePhoneNumber(countryName: string, localNumber: string): string {
 }
 
 const logoPath = '/iSaveCloud-logo_translucent.png';
-const CERTIFICATE_ISSUED_AT = '2026-06-01T00:00:00Z';
 
 type DeviceCertificate = {
   uniqueDeviceId: string;
-  secretCode: string;
   registeredDevices: number;
   deviceName: string;
   brandModel: string;
@@ -280,6 +279,8 @@ type DeviceCertificate = {
   storageCapacity: string;
   color: string;
   registrationSource: string;
+  registrationStatus: string;
+  trustStatus: string;
 };
 
 type RegistrationMethod =
@@ -367,63 +368,12 @@ const DEFAULT_DEVICE_INFO: DeviceInfo = {
 };
 
 function buildDeviceCertificateQrPayload(device: DeviceCertificate): string {
-  return JSON.stringify(
-    {
-      certificate: 'iSaveCloud Device Registration Certificate',
-      issuedBy: 'iSaveCloud',
-      standard: 'Secure - Trusted - Recovered',
-      uniqueDeviceId: device.uniqueDeviceId,
-      secretCode: device.secretCode,
-      registeredDevices: device.registeredDevices,
-      certificateFormat: 'QR PDF Style',
-      securityStandard: 'ECC-H',
-      device: {
-        deviceName: device.deviceName,
-        brandModel: device.brandModel,
-        deviceType: device.deviceType,
-        osVersion: device.osVersion,
-        imei: device.imei,
-        esn: device.esn,
-        serial: device.serial,
-        modelNumber: device.modelNumber,
-        storageCapacity: device.storageCapacity,
-        color: device.color,
-        registrationSource: device.registrationSource,
-      },
-      status: {
-        ownerVerified: true,
-        deviceStatus: 'REGISTERED',
-        trustStatus: 'VERIFIED',
-      },
-      issuedAt: new Date().toISOString(),
-    },
-    null,
-    2,
-  );
+  // Share a reference, never raw identifiers, credentials, or unverified claims.
+  return createRegistrationReference(device);
 }
 
 function buildCompactQrPayload(device: DeviceCertificate): string {
-  return [
-    'iSaveCloud Device Registration Certificate',
-    'SECURE - TRUSTED - RECOVERED',
-    `Unique Device ID: ${device.uniqueDeviceId}`,
-    `Secret Code: ${device.secretCode}`,
-    `Registered Devices: ${device.registeredDevices}`,
-    `Device Name: ${device.deviceName}`,
-    `Brand & Model: ${device.brandModel}`,
-    `Device Type: ${device.deviceType}`,
-    `OS Version: ${device.osVersion}`,
-    `IMEI: ${device.imei}`,
-    `ESN/MEID: ${device.esn}`,
-    `Serial: ${device.serial}`,
-    `Model Number: ${device.modelNumber}`,
-    `Storage: ${device.storageCapacity}`,
-    `Color: ${device.color}`,
-    `Registration Source: ${device.registrationSource}`,
-    'Owner Verified: YES',
-    'Device Status: REGISTERED',
-    'Security Standard: ECC-H',
-  ].join('\n');
+  return buildDeviceCertificateQrPayload(device);
 }
 
 function registrationSourceLabel(value: RegistrationMethod): string {
@@ -644,9 +594,12 @@ type RegisteredDevice = {
   remoteLockEnabled?: boolean;
   monitoringEnabled?: boolean;
   wipeProtectionEnabled?: boolean;
+  trustStatus?: string;
+  registrationMetadata?: {registrationStatus?: string};
 };
 
 type UploadPreview = {
+  uploadId?: string;
   name: string;
   type: string;
   url: string;
@@ -676,83 +629,10 @@ type RegistrationUploadResponse = {
   sizeBytes: number;
 };
 
-const DEFAULT_ID_DETAILS: Record<string, IdDetails> = {
-  'Government ID Card': {
-    licenseNumber: 'D423-1987-123456',
-    yearIssued: '2022',
-    expiryDate: '2032-03-15',
-  },
-  'School ID': {
-    licenseNumber: 'NU-2021-04567',
-    yearIssued: '2021',
-    expiryDate: '2025-06-30',
-  },
-  Passport: {
-    licenseNumber: 'P1234567',
-    yearIssued: '2023',
-    expiryDate: '2033-03-15',
-  },
-  'Birth Certificate': {
-    licenseNumber: 'BC-1987-123456',
-    yearIssued: '1987',
-    expiryDate: 'No expiry',
-    dateOfBirth: '1987-01-01',
-  },
-};
-
-function getDefaultIdDetails(idType: string): IdDetails {
-  return (
-    DEFAULT_ID_DETAILS[idType] || {
-      licenseNumber: 'ID-2026-000001',
-      yearIssued: String(new Date().getFullYear()),
-      expiryDate: '2030-12-31',
-    }
-  );
-}
-
-function getKnownDemoIdDetails(idType: string, fileName: string): IdDetails | null {
-  const normalizedName = fileName.toLowerCase();
-  if (/government|driver|driving|id card/i.test(idType) && normalizedName.includes('tiron')) {
-    return {
-      licenseNumber: 'G-416-793-040-706',
-      yearIssued: '2020',
-      expiryDate: '09/11/2028',
-    };
-  }
-  if (/passport/i.test(idType) && normalizedName.includes('usa-passport')) {
-    return {
-      licenseNumber: '422016774',
-      yearIssued: '2017',
-      expiryDate: '2027-12-23',
-    };
-  }
-  if (
-    /school/i.test(idType) &&
-    (normalizedName.includes('delawre') || normalizedName.includes('student'))
-  ) {
-    return {
-      licenseNumber: '2022345501',
-      yearIssued: '2022',
-      expiryDate: '2028-06-22',
-    };
-  }
-  if (/school/i.test(idType) && normalizedName.includes('stuid')) {
-    return {
-      licenseNumber: '263.7487.1278B',
-      yearIssued: '2015',
-      expiryDate: '12/31/2017',
-      dateOfBirth: '10/10/1987',
-    };
-  }
-  if (/birth/i.test(idType) && normalizedName.includes('birthcertificate')) {
-    return {
-      licenseNumber: '156-80-317361',
-      yearIssued: '1980',
-      expiryDate: 'No expiry',
-      dateOfBirth: 'July 07, 1980',
-    };
-  }
-  return null;
+// Nothing is invented. Until a document has really been read (or the person types the values) these fields are empty; they used to be
+// filled with plausible-looking sample numbers (a licence number, a 1987 birth date, ...) that then looked like data read from the document.
+function getDefaultIdDetails(_idType: string): IdDetails {
+  return {licenseNumber: '', yearIssued: '', expiryDate: '', dateOfBirth: ''};
 }
 
 function getIdNumberLabel(idType: string): string {
@@ -1074,7 +954,6 @@ export default function RegisterDevicePage(): React.JSX.Element {
   const {t, tx} = useI18n();
   const router = useRouter();
   const [deviceId, setDeviceId] = useState('');
-  const [secretCode, setSecretCode] = useState('');
   const [step, setStep] = useState(0);
   const [maxStep, setMaxStep] = useState(0);
   const [primaryId, setPrimaryId] = useState('Government ID Card');
@@ -1089,13 +968,14 @@ export default function RegisterDevicePage(): React.JSX.Element {
   const [security, setSecurity] = useState({
     tracking: true,
     lockWipe: true,
-    encryption: true,
   });
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfo>(DEFAULT_DEVICE_INFO);
   const [deviceLookupStatus, setDeviceLookupStatus] = useState(
     t('web.registerDevice.manualEntryReadyUseLookup'),
   );
   const [submitting, setSubmitting] = useState(false);
+  const [resumeReady, setResumeReady] = useState(false);
+  const [createdDeviceId, setCreatedDeviceId] = useState('');
   const [registeredDevice, setRegisteredDevice] =
     useState<RegisteredDevice | null>(null);
   const [profilePhoto, setProfilePhoto] = useState<UploadPreview | null>(null);
@@ -1108,42 +988,51 @@ export default function RegisterDevicePage(): React.JSX.Element {
   const [previewFile, setPreviewFile] = useState<UploadPreview | null>(null);
   const [message, setMessage] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
-  const [secretVisibleUntil, setSecretVisibleUntil] = useState<number | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  // The cloud storage shown for backup is the person's own plan allowance, read from their entitlements (it used to be a fixed "25 GB"
+  // that matched no plan).
+  const [planStorage, setPlanStorage] = useState<{gb: number | null; plan: string} | 'unavailable' | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    getEntitlements()
+      .then(entitlements => {
+        if (cancelled) return;
+        const gb = Number(entitlements.limits?.storageGb);
+        setPlanStorage({gb: Number.isFinite(gb) && gb > 0 ? gb : null, plan: String(entitlements.plan?.id || '')});
+      })
+      .catch(() => {
+        if (!cancelled) setPlanStorage('unavailable');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const twoIdsValid = primaryId !== secondaryId;
   const selectedIds = useMemo(
     () => [primaryId, secondaryId],
     [primaryId, secondaryId],
   );
-  const allSecurityEnabled =
-    security.tracking && security.lockWipe && security.encryption;
   const selectedIdUploadsComplete = selectedIds.every(
-    idType => idUploads[idType],
+    idType => Boolean(idUploads[idType]?.uploadId),
   );
-  const secretVisible = secretVisibleUntil != null && nowMs < secretVisibleUntil;
-  const secretSecondsRemaining = secretVisible
-    ? Math.max(0, Math.ceil((secretVisibleUntil - nowMs) / 1000))
-    : 0;
   const certificatePayload = useMemo(
     () => ({
       title: t('web.registerDevice.isavecloudDeviceRegistrationCertificate'),
       certificateType: 'QR PDF Style',
       deviceRegistrationId: deviceId,
-      secretCodeMasked: '************',
       registeredDevices: 1,
-      ownerVerification: 'VERIFIED',
-      deviceStatus: 'REGISTERED',
+      ownerVerification: registeredDevice?.registrationMetadata?.registrationStatus || 'NOT_VERIFIED',
+      deviceStatus: registeredDevice ? 'REGISTERED' : 'NOT_REGISTERED',
       issuedBy: 'iSaveCloud',
-      securityStandard: 'ECC-H',
-      issuedAt: CERTIFICATE_ISSUED_AT,
+      securityStandard: 'Registration reference; management protection is verified separately',
     }),
-    [deviceId],
+    [deviceId, registeredDevice],
   );
   const certificateDevice = useMemo<DeviceCertificate>(
     () => ({
-      uniqueDeviceId: deviceId,
-      secretCode,
+      uniqueDeviceId: registeredDevice?.id || createdDeviceId || deviceId,
+      registrationStatus: registeredDevice?.registrationMetadata?.registrationStatus || (createdDeviceId ? 'PENDING_OWNERSHIP_VERIFICATION' : 'NOT_REGISTERED'),
+      trustStatus: registeredDevice?.trustStatus || 'pending',
       registeredDevices: certificatePayload.registeredDevices,
       deviceName: deviceInfo.deviceName,
       brandModel:
@@ -1158,14 +1047,10 @@ export default function RegisterDevicePage(): React.JSX.Element {
       color: deviceInfo.color,
       registrationSource: registrationSourceLabel(deviceInfo.registrationSource),
     }),
-    [deviceId, secretCode, certificatePayload.registeredDevices, deviceInfo],
+    [deviceId, createdDeviceId, registeredDevice, certificatePayload.registeredDevices, deviceInfo],
   );
   const qrPayload = useMemo(
     () => buildCompactQrPayload(certificateDevice),
-    [certificateDevice],
-  );
-  const fullCertificatePayload = useMemo(
-    () => buildDeviceCertificateQrPayload(certificateDevice),
     [certificateDevice],
   );
   const [qrDataUrl, setQrDataUrl] = useState('');
@@ -1183,14 +1068,6 @@ export default function RegisterDevicePage(): React.JSX.Element {
       }
     };
   }, [profilePhoto, idUploads, deviceInfo.customImageUrl]);
-
-  useEffect(() => {
-    if (!secretVisibleUntil) return undefined;
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [secretVisibleUntil]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1227,8 +1104,28 @@ export default function RegisterDevicePage(): React.JSX.Element {
   // A fresh registration code and secret for every visit (they used to be the same constants for every user). Generated after mount so the
   // server-rendered and first client render agree. The owner's name and email are pre-filled from the signed-in account.
   useEffect(() => {
-    setDeviceId(secureCode('ISC-', [3, 5, 2]));
-    setSecretCode(secureCode('', [4, 4, 4]));
+    const owner = getCurrentUser().email;
+    const key = `isavecloud.registration.request:${owner}`;
+    let code = '';
+    try { code = window.sessionStorage.getItem(key) || ''; } catch {}
+    if (!/^ISC-[A-Z0-9-]{8,64}$/.test(code)) code = secureCode('ISC-', [3, 5, 2]);
+    try { window.sessionStorage.setItem(key, code); } catch {}
+    setDeviceId(code);
+    liveRequest<{uploads: Array<{id: string; uploadKind: string; documentType: string; originalFileName: string; mimeType: string; deviceId?: string}>}>(`/registration-uploads?code=${encodeURIComponent(code)}`)
+      .then(({uploads}) => {
+        const documents: Record<string, UploadPreview> = {};
+        for (const item of uploads) {
+          const preview = {name: item.originalFileName, type: item.mimeType, url: '', uploadId: item.id};
+          if (item.uploadKind === 'profile-photo') setProfilePhoto(current => current || preview);
+          if (item.uploadKind === 'id-document' && !documents[item.documentType]) documents[item.documentType] = preview;
+          if (item.deviceId) { setCreatedDeviceId(item.deviceId); setStep(3); setMaxStep(3); }
+        }
+        setIdUploads(current => ({...documents, ...current}));
+        const types = Object.keys(documents);
+        if (types.length >= 2) { setPrimaryId(types[0]); setSecondaryId(types[1]); }
+      })
+      .then(() => setResumeReady(true))
+      .catch(() => setMessage('Could not load saved uploads. Reload this page before submitting.'));
     const user = getCurrentUser();
     setPersonalInfo(previous => ({
       ...previous,
@@ -1247,12 +1144,12 @@ export default function RegisterDevicePage(): React.JSX.Element {
       if (!deviceInfo.brandModel && (!deviceInfo.brand || !deviceInfo.model)) {
         out.push(t('web.registerDevice.brandAndModelAreRequired'));
       }
-      if (deviceInfo.imei.trim() && !/^\d{15}$/.test(deviceInfo.imei.trim())) {
-        out.push('IMEI must contain exactly 15 digits.');
-      }
+      // IMEI check digit and placeholder serials are checked here too, so the person is told before submitting (the server checks again).
+      const identifierIssue = identifierProblem({imei: deviceInfo.imei, serialNumber: deviceInfo.serial});
+      if (identifierIssue) out.push(identifierIssue);
     }
     if (index === 1) {
-      if (!profilePhoto) {
+      if (!profilePhoto?.uploadId) {
         out.push(t('web.registerDevice.uploadAProfilePhoto'));
       }
       if (!personalInfo.country) {
@@ -1265,9 +1162,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
         out.push(t('web.registerDevice.uploadBothSelectedIdentificationDocuments'));
       }
     }
-    if (index === 2 && !allSecurityEnabled) {
-      out.push(t('web.registerDevice.enableRealTimeTrackingRemote'));
-    }
+    // OS protection is a separate verified enrollment flow; preferences do not gate registration.
     return out;
   }
 
@@ -1520,13 +1415,15 @@ export default function RegisterDevicePage(): React.JSX.Element {
     if (profilePhoto?.url) {
       URL.revokeObjectURL(profilePhoto.url);
     }
-    setProfilePhoto(createUploadPreview(file));
+    const preview = createUploadPreview(file);
+    setProfilePhoto(preview);
     setErrors(previous =>
       previous.filter(error => error !== 'Upload a profile photo.'),
     );
     setMessage(t('web.registerDevice.profilePhotoUploadedLocallyCopying'));
     try {
       const stored = await storeRegistrationUpload(file, 'profile-photo');
+      setProfilePhoto(current => current?.url === preview.url ? {...current, uploadId: stored.id} : current);
       setMessage(
         `Profile photo copied to server folder ${stored.storageFolder}.`,
       );
@@ -1546,11 +1443,12 @@ export default function RegisterDevicePage(): React.JSX.Element {
       return;
     }
 
+    const preview = createUploadPreview(file);
     setIdUploads(previous => {
       if (previous[idType]?.url) {
         URL.revokeObjectURL(previous[idType].url);
       }
-      return {...previous, [idType]: createUploadPreview(file)};
+      return {...previous, [idType]: preview};
     });
     setErrors(previous =>
       previous.filter(
@@ -1560,6 +1458,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
     setMessage(`${idType} uploaded. Scanning document fields...`);
     try {
       const stored = await storeRegistrationUpload(file, 'id-document', idType);
+      setIdUploads(current => current[idType]?.url === preview.url ? {...current, [idType]: {...current[idType], uploadId: stored.id}} : current);
       setScanStatus(previous => ({
         ...previous,
         [idType]: `File copied to server folder ${stored.storageFolder}. Scanning document fields...`,
@@ -1736,15 +1635,14 @@ export default function RegisterDevicePage(): React.JSX.Element {
   }
 
   async function scanIdDocument(idType: string, file: File) {
+    // Nothing is ever filled in from a guess. When a document cannot be read, the fields keep whatever the person has typed (or stay empty)
+    // and they are told plainly to enter the values themselves.
     if (!isImageUpload(file)) {
-      const fallback = getDefaultIdDetails(idType);
-      setIdDetails(previous => ({...previous, [idType]: fallback}));
       setScanStatus(previous => ({
         ...previous,
-        [idType]:
-          'PDF uploaded. Image OCR is available for JPG/PNG uploads; fields were auto-filled from the selected ID type.',
+        [idType]: 'PDF uploaded. Automatic reading works for JPG and PNG images, so enter the details from the document yourself.',
       }));
-      setMessage(`${idType} fields auto-filled. Please review before registering.`);
+      setMessage(`${idType} uploaded. Enter its details manually before registering.`);
       return;
     }
 
@@ -1753,16 +1651,6 @@ export default function RegisterDevicePage(): React.JSX.Element {
         ...previous,
         [idType]: 'Scanning uploaded ID with server-side AI vision...',
       }));
-      const knownDemo = getKnownDemoIdDetails(idType, file.name);
-      if (knownDemo) {
-        setIdDetails(previous => ({...previous, [idType]: knownDemo}));
-        setScanStatus(previous => ({
-          ...previous,
-          [idType]: 'Known demo document detected and auto-filled. Please review.',
-        }));
-        setMessage(`${idType} scanned and auto-filled. Please review before registering.`);
-        return;
-      }
 
       try {
         const dataUrl = await fileToDataUrl(file);
@@ -1809,24 +1697,25 @@ export default function RegisterDevicePage(): React.JSX.Element {
         .filter(Boolean)
         .join('\n');
       const extracted = extractIdDetailsFromText(idType, text);
-      setIdDetails(previous => ({...previous, [idType]: extracted}));
-      setScanStatus(previous => ({
-        ...previous,
-        [idType]: extracted.licenseNumber
-          ? t('web.registerDevice.ocrScannedTheUploadedId')
-          : `OCR scanned the image but could not read the ${getIdNumberLabel(
-              idType,
-            ).toLowerCase()}. Please upload a clearer image.`,
-      }));
-      setMessage(`${idType} scanned and auto-filled. Please review before registering.`);
+      if (extracted.licenseNumber) {
+        setIdDetails(previous => ({...previous, [idType]: extracted}));
+        setScanStatus(previous => ({...previous, [idType]: t('web.registerDevice.ocrScannedTheUploadedId')}));
+        setMessage(`${idType} scanned. Please check the values before registering.`);
+      } else {
+        // Nothing was read: keep what the person has already typed, and say so.
+        setScanStatus(previous => ({
+          ...previous,
+          [idType]: `The scan could not read the ${getIdNumberLabel(idType).toLowerCase()}. Upload a clearer image or enter the details yourself.`,
+        }));
+        setMessage(`${idType} could not be read. Enter its details manually before registering.`);
+      }
     } catch {
-      const fallback = getDefaultIdDetails(idType);
-      setIdDetails(previous => ({...previous, [idType]: fallback}));
+      // The scan itself failed. Do not make anything up: leave the fields as they are and ask the person to enter them.
       setScanStatus(previous => ({
         ...previous,
-        [idType]: 'OCR scan failed, so fields were auto-filled from the selected ID type.',
+        [idType]: 'The document could not be scanned. Enter the details from the document yourself, or try a clearer image.',
       }));
-      setMessage(`${idType} fields auto-filled. Please review before registering.`);
+      setMessage(`${idType} could not be scanned. Enter its details manually before registering.`);
     }
   }
 
@@ -1839,20 +1728,13 @@ export default function RegisterDevicePage(): React.JSX.Element {
     }
   }
 
-  function revealSecretCode() {
-    const visibleUntil = Date.now() + 30_000;
-    setNowMs(Date.now());
-    setSecretVisibleUntil(visibleUntil);
-    setMessage(t('web.registerDevice.secretCodeIsVisibleFor'));
-  }
-
   async function registerDevice() {
-    if (submitting) {
+    if (submitting || !resumeReady) {
       return;
     }
 
     setMessage('');
-    if (!validateRegistration()) {
+    if (!createdDeviceId && !validateRegistration()) {
       setMessage(t('web.registerDevice.fixTheHighlightedRegistrationRequirements'));
       return;
     }
@@ -1861,7 +1743,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
       setSubmitting(true);
       setMessage(t('web.registerDevice.registeringDeviceWithLiveApi'));
 
-      const created = await liveRequest<RegisteredDevice>('/devices', {
+      const created = createdDeviceId ? {id: createdDeviceId} : await liveRequest<RegisteredDevice>('/devices', {
         method: 'POST',
         body: JSON.stringify({
           name: deviceInfo.deviceName,
@@ -1881,10 +1763,13 @@ export default function RegisterDevicePage(): React.JSX.Element {
           deviceImageUrl: deviceInfo.deviceImageUrl,
           // blob: URLs only exist in this browser tab; the image itself was already uploaded separately.
           customImageUrl: deviceInfo.customImageUrl.startsWith('blob:') ? '' : deviceInfo.customImageUrl,
-          trustStatus: 'verified',
+          registrationFlow: 'web-evidence-v1',
+          registrationCode: deviceId,
+          uploadIds: [profilePhoto?.uploadId, ...selectedIds.map(type => idUploads[type]?.uploadId)].filter(Boolean),
         }),
       });
 
+      setCreatedDeviceId(created.id);
       const updated = await liveRequest<RegisteredDevice>(
         `/devices/${encodeURIComponent(created.id)}/settings`,
         {
@@ -1892,19 +1777,10 @@ export default function RegisterDevicePage(): React.JSX.Element {
           body: JSON.stringify({
             monitoringEnabled: security.tracking,
             remoteLockEnabled: security.lockWipe,
-            wipeProtectionEnabled: security.lockWipe,
-            factoryResetProtectionEnabled: security.encryption,
+            // These are preferences. Reset prevention is never enabled by a browser checkbox.
           }),
         },
       );
-
-      await liveRequest('/registration-uploads/link-device', {
-        method: 'POST',
-        body: JSON.stringify({
-          deviceRegistrationCode: deviceId,
-          deviceId: created.id,
-        }),
-      }).catch(() => null);
 
       const confirmed = await liveRequest<RegisteredDevice>(
         `/devices/${encodeURIComponent(created.id)}/details`,
@@ -1916,13 +1792,14 @@ export default function RegisterDevicePage(): React.JSX.Element {
         remoteLockEnabled: updated.remoteLockEnabled,
         wipeProtectionEnabled: updated.wipeProtectionEnabled,
       });
+      try { window.sessionStorage.removeItem(`isavecloud.registration.request:${getCurrentUser().email}`); } catch {}
       setMessage(
-        `Device registered and confirmed by backend: ${confirmed.name} (${confirmed.id}).`,
+        `Device saved: ${confirmed.name}. Ownership review and managed protection are separate steps.`,
       );
     } catch (error) {
       setMessage(
         error instanceof Error
-          ? `Registration failed: ${error.message}`
+          ? `Registration needs attention: ${describeRegistrationError(error)}. If the device was saved, retry to finish its setup.`
           : t('web.registerDevice.registrationFailedConfirmTheApi'),
       );
     } finally {
@@ -1937,8 +1814,8 @@ export default function RegisterDevicePage(): React.JSX.Element {
     'Review & Confirm',
   ];
   const stepComplete = [0, 1, 2].map(index => stepIssues(index).length === 0);
-  const securityOnCount = [security.tracking, security.lockWipe, security.encryption].filter(Boolean).length;
-  const uploadedIdCount = selectedIds.filter(idType => idUploads[idType]).length;
+  const securityOnCount = [security.tracking, security.lockWipe].filter(Boolean).length;
+  const uploadedIdCount = selectedIds.filter(idType => idUploads[idType]?.uploadId).length;
   const deviceSummaryName =
     deviceInfo.deviceName.trim() || deviceInfo.brandModel || composeBrandModel(deviceInfo.brand, deviceInfo.model);
   const deviceSummaryModel =
@@ -1960,7 +1837,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
               <h2 className="truncate text-[17px] font-semibold text-blue-800">{tx(stepTitles[step])}</h2>
               {step === 1 ? (
                 <span className="hidden truncate text-sm text-slate-500 2xl:inline">
-                  {t('web.registerDevice.2IdentificationsValidated')}
+                  {tx('Identity documents require review')}
                 </span>
               ) : null}
             </div>
@@ -2207,24 +2084,10 @@ export default function RegisterDevicePage(): React.JSX.Element {
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <SubTitle>{t('web.registerDevice.purchaseWarranty')}</SubTitle>
                       <span className="mb-2 rounded bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
-                        {tx('Sample data')}
+                        {tx('Not measured')}
                       </span>
                     </div>
-                    <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-                      <p className="text-slate-500">{t('web.registerDevice.receiptUploaded')}</p>
-                      <p>invoice_05242024.jpg</p>
-                      <p className="text-slate-500">{t('web.registerDevice.storeName')}</p>
-                      <p>{t('web.registerDevice.digimapStoreSmCebu')}</p>
-                      <p className="text-slate-500">{t('web.registerDevice.datePurchased')}</p>
-                      <p>{t('web.registerDevice.may242024')}</p>
-                      <p className="text-slate-500">{t('web.registerDevice.warrantyExpiry')}</p>
-                      <p>
-                        {t('web.registerDevice.may232026')}{' '}
-                        <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-700">
-                          {t('web.registerDevice.1YearWarranty')}
-                        </span>
-                      </p>
-                    </div>
+                    <p className="text-xs text-slate-500">Purchase and warranty details have not been verified. Add device ownership evidence after saving this inventory record.</p>
                   </div>
                 </div>
 
@@ -2297,7 +2160,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                             </label>
                             <button
                               type="button"
-                              disabled={!idUploads[value]}
+                              disabled={!idUploads[value]?.url}
                               onClick={() => setPreviewFile(idUploads[value])}
                               className={ghostButton}>
                               {t('web.registerDevice.previewId')}
@@ -2352,20 +2215,14 @@ export default function RegisterDevicePage(): React.JSX.Element {
                       {
                         key: 'tracking',
                         icon: MapPin,
-                        title: t('web.registerDevice.enableRealTimeTracking'),
-                        desc: t('web.registerDevice.allowIsaveToAccessYour'),
+                        title: tx('Location monitoring preference'),
+                        desc: tx('Device permissions and a working agent are required.'),
                       },
                       {
                         key: 'lockWipe',
                         icon: Lock,
-                        title: t('web.registerDevice.enableRemoteLockWipe'),
-                        desc: t('web.registerDevice.remotelyLockOrWipeYour'),
-                      },
-                      {
-                        key: 'encryption',
-                        icon: Shield,
-                        title: t('web.registerDevice.encryptionSetup'),
-                        desc: t('web.registerDevice.enableEndToEndEncryption'),
+                        title: tx('Remote lock preference'),
+                        desc: tx('A verified, enrolled device and fresh MFA are required to issue a lock.'),
                       },
                     ].map(item => (
                       <div
@@ -2413,40 +2270,30 @@ export default function RegisterDevicePage(): React.JSX.Element {
                           <p className="text-xs text-slate-500">{t('web.registerDevice.cloudStorageAllocation')}</p>
                         </div>
                       </div>
-                      <span className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold">
-                        {t('web.registerDevice.25Gb')}
+                      <span
+                        className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-semibold"
+                        title={planStorage && planStorage !== 'unavailable' && planStorage.plan ? `${planStorage.plan} plan` : undefined}>
+                        {planStorage === null
+                          ? '…'
+                          : planStorage === 'unavailable' || planStorage.gb === null
+                            ? tx('Per your plan')
+                            : `${planStorage.gb} GB`}
                       </span>
                     </div>
                     <p className="text-xs text-slate-500">
-                      {tx('All three protections are required to register this device.')}
+                      {tx('Preferences do not install device protection. Managed enrollment and device confirmation are required separately.')}
                     </p>
                   </div>
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between">
-                    <SubTitle>{t('web.registerDevice.initialDeviceHealthScan')}</SubTitle>
+                    <SubTitle>{tx('Device checks require an enrolled agent')}</SubTitle>
                     <span className="mb-2 rounded bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
-                      {tx('Sample data')}
+                      {tx('Not measured')}
                     </span>
                   </div>
-                  <div className="space-y-2 text-sm">
-                    {[
-                      ['OS Version', 'iOS 17.5.1'],
-                      [t('web.registerDevice.rootJailbreakDetection'), t('web.registerDevice.noJailbreakDetected')],
-                      ['Encryption Status', t('web.registerDevice.deviceIsEncrypted')],
-                      ['Security Patch', 'Up to date'],
-                    ].map(item => (
-                      <div
-                        key={item[0]}
-                        className="grid grid-cols-[1fr_auto] items-center rounded-lg border border-slate-200 p-2.5">
-                        <p>{item[0]}</p>
-                        <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs text-emerald-700">
-                          {t('web.registerDevice.passed')}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+                  <p className="text-sm text-slate-500">No device scan has been performed during this browser registration.</p>
                 </div>
               </div>
             ) : null}
@@ -2457,7 +2304,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                   <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
                     <p className="font-semibold text-emerald-700">
                       <CheckCircle2 className="mr-1 inline h-5 w-5" />
-                      {t('web.registerDevice.backendConfirmationComplete')}
+                      {tx('Inventory record saved; ownership and protection require verification')}
                     </p>
                     <p className="mt-1 text-slate-600">
                       {t('web.registerDevice.serverDeviceId')} {registeredDevice.id}
@@ -2491,8 +2338,8 @@ export default function RegisterDevicePage(): React.JSX.Element {
                           at: 1,
                         },
                         {
-                          label: 'Protection',
-                          value: `${securityOnCount} of 3 enabled`,
+                          label: 'Preferences',
+                          value: `${securityOnCount} of 2 preferences selected`,
                           at: 2,
                         },
                       ].map(row => (
@@ -2522,7 +2369,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                   </div>
 
                   <div>
-                    <SubTitle>{t('web.registerDevice.deviceRegistrationCertificate')}</SubTitle>
+                    <SubTitle>{tx('Device registration reference')}</SubTitle>
                     <div className="grid grid-cols-[1fr_112px] gap-3 rounded-lg border border-slate-200 p-3">
                       <div className="min-w-0 text-xs">
                         <p className="text-slate-500">{t('web.registerDevice.uniqueDeviceId')}</p>
@@ -2537,26 +2384,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                             <Copy className="h-4 w-4" />
                           </button>
                         </div>
-                        <p className="mt-2 text-slate-500">{t('web.registerDevice.secretCode')}</p>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="min-w-28 rounded-lg bg-slate-50 px-2 py-1 font-mono text-sm font-semibold text-emerald-600">
-                            {secretVisible ? secretCode : '************'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={revealSecretCode}
-                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50">
-                            {secretVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                            {secretVisible ? `${secretSecondsRemaining}s` : t('web.registerDevice.showSecret')}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!secretVisible}
-                            onClick={() => void copyDeviceCode(secretCode, 'Secret code')}
-                            className={ghostButton}>
-                            {t('web.registerDevice.copy')}
-                          </button>
-                        </div>
+                        <p className="mt-2 text-slate-500">This reference is not proof of ownership or active protection.</p>
                         <p className="mt-2 text-[11px] text-slate-500">
                           {certificatePayload.securityStandard} · {certificatePayload.certificateType}
                         </p>
@@ -2614,11 +2442,11 @@ export default function RegisterDevicePage(): React.JSX.Element {
             ) : (
               <button
                 type="button"
-                disabled={!twoIdsValid || submitting}
+                disabled={(!createdDeviceId && !twoIdsValid) || submitting || !resumeReady}
                 onClick={() => void registerDevice()}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-slate-300">
                 <Shield className="h-4 w-4" />
-                {submitting ? t('web.registerDevice.registeringWithApi') : t('nav.registerDevice')}
+                {submitting ? t('web.registerDevice.registeringWithApi') : createdDeviceId ? tx('Resume registration') : t('nav.registerDevice')}
               </button>
             )}
           </div>
@@ -2646,9 +2474,9 @@ export default function RegisterDevicePage(): React.JSX.Element {
               onClick={() => goToStep(1)}
             />
             <ChecklistRow
-              done={allSecurityEnabled}
-              label="Protection"
-              detail={`${securityOnCount} of 3 enabled`}
+              done={registeredDevice !== null}
+              label="Preferences"
+              detail={`${securityOnCount} of 2 preferences selected`}
               onClick={() => goToStep(2)}
             />
           </div>
@@ -2674,7 +2502,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
             ) : null}
           </div>
           <p className="px-1 text-[11px] leading-snug text-slate-500">
-            {t('web.registerDevice.isaveKeepsYourDevicesData')} {t('web.registerDevice.endToEndEncryptedYour')}
+            {tx('Registration does not certify ownership, encryption, or installed OS protection. Check each device status after enrollment.')}
           </p>
         </aside>
       </div>

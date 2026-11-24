@@ -77,10 +77,7 @@ function buildAllowedOrigins() {
 
   return new Set([
     ...configured,
-    'http://localhost:3810',
-    'http://127.0.0.1:3810',
-    'http://localhost:4100',
-    'http://127.0.0.1:4100',
+    ...(process.env.NODE_ENV === 'production' ? [] : ['http://localhost:3810', 'http://127.0.0.1:3810', 'http://localhost:4100', 'http://127.0.0.1:4100']),
   ]);
 }
 
@@ -100,6 +97,7 @@ function createRateLimiter({
   keyFn,
   match,
 }) {
+  if (process.env.NODE_ENV === 'production') return require('./security/shared-rate-limit').createSharedRateLimiter({pool: require('./db').pool, windowMs, max, keyFn, match});
   const buckets = new Map();
   return (req, res, next) => {
     if (typeof match === 'function' && !match(req)) {
@@ -258,17 +256,21 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   app.use('/api/v1', eventsRouter);
   app.use('/api', runtimeInfoRoutes);
   app.use('/api', eventsRouter);
-  app.use('/api/v1', authRoutes);
-  app.use('/api/v1', mfaRoutes);
-  app.use('/api/v1', passkeyRoutes);
-  app.use('/api/v1', trustedDeviceRoutes);
-  app.use('/api/v1', pushMfaRoutes);
-  app.use('/api/v1', adminRoutes);
-  app.use('/api/v1', staffRoutes);
-  app.use('/api/v1', createTopbarRouter());
-  app.use('/api/v1', createOperationsRouter());
-  app.use('/api/v1', operationalPolicy());
-  app.use('/api/v1', enforceActiveTrialForWrites());
+  app.use(['/api/v1', '/api'], authRoutes);
+  app.use(['/api/v1', '/api'], mfaRoutes);
+  app.use(['/api/v1', '/api'], passkeyRoutes);
+  app.use(['/api/v1', '/api'], trustedDeviceRoutes);
+  app.use(['/api/v1', '/api'], pushMfaRoutes);
+  app.use(['/api/v1', '/api'], adminRoutes);
+  app.use(['/api/v1', '/api'], staffRoutes);
+  app.use(['/api/v1', '/api'], createTopbarRouter());
+  app.use(['/api/v1', '/api'], createOperationsRouter());
+  const organizationPolicy = operationalPolicy();
+  const trialPolicy = enforceActiveTrialForWrites();
+  app.use(['/api/v1', '/api'], organizationPolicy);
+  app.use(['/api/v1', '/api'], trialPolicy);
+  const commandPolicy = require('./security/command-policy').createCommandPolicy({pool: require('./db').pool, requireAuth: r6RequireAuth});
+  app.use(['/api/v1', '/api'], commandPolicy);
   // Device attestation (R6): enrollment endpoints, plus signature enforcement on every device-agent endpoint. Ahead of all
   // device-agent routers so no handler runs for an unsigned request from an enrolled device.
   const dbPool = require('./db').pool;
@@ -292,6 +294,7 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   for (const path of ['/api/v1/devices/locations', '/api/devices/locations', '/api/v1/recovery/locations', '/api/recovery/locations']) {
     app.post(path, r6.enforceAgentSignature);
   }
+  app.use(['/api/v1/device-agent/policies', '/api/device-agent/policies'], r6.requireSignedAgent);
   app.use(r6.errorHandler);
   // R7 zero-trust gateway: owner commands, R6-signed device queue, risk, incidents, evidence metadata, audit verification.
   const r7 = createR7({
@@ -304,7 +307,7 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   app.use('/api/v1/r7', r7);
   app.use('/api/r7', r7);
   // Staff review of device ownership disputes (OPEN -> REVIEW -> RESOLVED/REJECTED); an open dispute freezes R7 remote commands.
-  const disputeRouter = createOwnershipDisputeStaffRouter({pool: dbPool, authenticate: r6RequireAuth, requireStaff: staffRequireStaff, appendAudit: r7AppendAudit});
+  const disputeRouter = createOwnershipDisputeStaffRouter({pool: dbPool, authenticate: r6RequireAuth, requireStaff: require('./security/operations-permissions').requirePermission(dbPool, 'security'), appendAudit: r7AppendAudit});
   app.use('/api/v1', disputeRouter);
   app.use('/api', disputeRouter);
   app.use('/api/v1', formatProtectionRoutes);
@@ -327,17 +330,6 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   app.use('/api/v1', mobileModulesRoutes);
   app.use('/api/v1', parityRoutes);
   app.use('/api', dbRoutes);
-  app.use('/api', authRoutes);
-  app.use('/api', mfaRoutes);
-  app.use('/api', passkeyRoutes);
-  app.use('/api', trustedDeviceRoutes);
-  app.use('/api', pushMfaRoutes);
-  app.use('/api', adminRoutes);
-  app.use('/api', staffRoutes);
-  app.use('/api', createTopbarRouter());
-  app.use('/api', createOperationsRouter());
-  app.use('/api', operationalPolicy());
-  app.use('/api', enforceActiveTrialForWrites());
   app.use('/api', formatProtectionRoutes);
   app.use('/api', deviceRoutes);
   app.use('/api', onboardingRoutes);
@@ -365,14 +357,26 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
 }
 
 async function start() {
+  require('./security/production-config').assertProductionConfig();
   // Production must have dedicated device-identifier keys; refuse to start on the silent JWT_SECRET fallback.
   require('./lib/device-identifiers').assertIdentifierKeysConfigured();
   try {
     await initializeDatabase();
   } catch (error) {
+    if (process.env.NODE_ENV === 'production') throw new Error('Database initialization failed; production startup refused');
     console.warn(`Database initialization skipped: ${error.message || error}`);
   }
 
+  if (process.env.NODE_ENV === 'production') {
+    await require('./security/shared-rate-limit').ensureRateLimitSchema(require('./db').pool);
+    await require('./lib/schema-once').ensureOnce('production-operations-v1', async client => {
+      await client.query(require('./lib/operations-schema').schemaSql);
+      await client.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS operations_permissions JSONB NOT NULL DEFAULT '[]'::jsonb");
+    });
+    require('./lib/password-recovery').deliveryConfig();
+    const purgeRates = setInterval(() => require('./db').pool.query("DELETE FROM api_rate_limits WHERE window_start < NOW()-INTERVAL '1 day'").catch(() => {}), 3600000);
+    purgeRates.unref();
+  }
   // KMS key (preferred) or software key signs audit checkpoints; none configured => the checkpoint endpoints answer 503.
   const checkpointKey = (await loadKmsKey()) || r7Checkpoints.loadSigningKey();
   const app = buildApp({checkpointKey});

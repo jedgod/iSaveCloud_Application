@@ -8,7 +8,8 @@ function isRecent(value, maxAgeSeconds = STEP_UP_MAX_AGE_SECONDS) {
   const timestamp = new Date(value).getTime();
   if (Number.isNaN(timestamp)) return false;
 
-  return Date.now() - timestamp <= maxAgeSeconds * 1000;
+  const age = Date.now() - timestamp;
+  return age >= 0 && age <= maxAgeSeconds * 1000;
 }
 
 async function markStepUp(client, { sessionId, method }) {

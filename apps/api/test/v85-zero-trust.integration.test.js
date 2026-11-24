@@ -41,7 +41,7 @@ describeDb('v8.5 zero-trust gateway (real PostgreSQL)', () => {
     const built = fx.androidChain({challenge: ch.body.challenge, pkg: PKG, digestHex: DIGEST, leafKey: key});
     process.env.R6_ANDROID_ROOTS_PEM = built.rootPem;
     const res = await as(u, 'post', '/api/v1/device-agent/attestation/enroll').send({platform: 'android', deviceId, challenge: ch.body.challenge, publicKeyPem: fx.pem(key.publicKey), evidence: JSON.stringify({chain: built.chain})});
-    expect(res.status).toBe(201);
+    expect({status: res.status, body: res.body}).toMatchObject({status: 201});
     return {deviceId, key, keyId: res.body.keyId};
   }
 

@@ -37,7 +37,13 @@ describeDb('device registration hardening (real PostgreSQL)', () => {
     );
     return {id, token: signAccessToken({sub: id, email, sid})};
   }
-  const imeiFor = () => `35${String(Math.floor(Math.random() * 1e13)).padStart(13, '0')}`;
+  // A real-shaped IMEI: 14 digits plus the Luhn check digit every genuine IMEI carries (registration now refuses IMEIs without one).
+  const imeiFor = () => {
+    const body = `35${String(Math.floor(Math.random() * 1e12)).padStart(12, '0')}`;
+    const {luhnValid} = require('../src/lib/device-identifier-quality');
+    for (let digit = 0; digit < 10; digit += 1) if (luhnValid(`${body}${digit}`)) return `${body}${digit}`;
+    throw new Error('unreachable');
+  };
   const typed = (u, body) => request(app).post('/api/v1/devices').set('Authorization', `Bearer ${u.token}`).send({name: 'Phone', type: 'PHONE', ...body});
   const mobile = (u, meta, file) => {
     const req = request(app).post('/api/v1/devices/register-mobile').set('Authorization', `Bearer ${u.token}`)

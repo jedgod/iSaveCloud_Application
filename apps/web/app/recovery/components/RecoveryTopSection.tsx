@@ -22,7 +22,7 @@ function buildWorkflow(activeCase: any, locationCount: number, lastLocationAt?: 
   const has = (type: string) => evidence.some(item => item.type === type);
   const closed = status === 'RECOVERED' || status === 'CLOSED';
   const lostActive = status === 'LOST_MODE_ACTIVE' || status === 'LOCKED';
-  const lostEver = lostActive || has('LOST_MODE_ACTIVATED');
+  const lostEver = lostActive || has('LOST_MODE_QUEUED') || has('LOST_MODE_ACTIVATED');
   const short = (value?: string) => (value ? new Date(value).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}) : '');
   const steps: WorkflowStep[] = [
     {title: 'Case reported', status: short(activeCase.openedAt) || 'Completed', state: 'done'},

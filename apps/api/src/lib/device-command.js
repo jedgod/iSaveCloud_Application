@@ -18,4 +18,10 @@ function mapCommand(row) {
   };
 }
 
-module.exports = { mapCommand };
+function mapAttestedCommand(row) {
+  const expired = ['pending','leased'].includes(row.state) && new Date(row.expires_at).getTime() <= Date.now();
+  return {id:row.id,deviceId:row.device_id,type:row.action,status:expired?'EXPIRED':({pending:'QUEUED',leased:'DELIVERED',acknowledged:'EXECUTED',failed:'FAILED',expired:'EXPIRED'})[row.state] || 'FAILED',
+    expiresAt:row.expires_at?.toISOString?.(),updatedAt:(row.acknowledged_at||row.created_at)?.toISOString?.(),failureReason:row.state==='failed'?row.result_code:null,
+    verificationBasis:'attested-agent-receipt',osEnforcementVerified:false};
+}
+module.exports = { mapCommand, mapAttestedCommand };

@@ -23,6 +23,10 @@ function createHealthRouter({pool, checkDependencies, timeoutMs = 2000} = {}) {
         (async () => {
           const db = pool || require('../db').pool;
           await db.query('SELECT 1');
+          if (process.env.NODE_ENV === 'production') {
+            const state = await db.query("SELECT to_regclass('api_rate_limits') AS limiter");
+            if (!state.rows[0]?.limiter) throw new Error('shared request protection unavailable');
+          }
           if (checkDependencies) await checkDependencies();
         })(),
         timeout,

@@ -54,6 +54,14 @@ describeDb('v8.2 recovery and authorization (real PostgreSQL)', () => {
     }, reject);
     return test;
   };
+  // A device as R6/R7 see it once it has proven its hardware key: verified, key-backed and freshly attested. The live remote-command route
+  // (POST /devices/:id/commands) queues only for such devices, so tests that exercise it set one up like this.
+  const attest = (deviceId, ownerId) => db.query(
+    `INSERT INTO r7.device_trust(device_id,owner_id,state,r6_key_id,attested_at,last_verified_at,risk_score) VALUES ($1,$2,'verified',$3,now(),now(),10)
+     ON CONFLICT (device_id) DO UPDATE SET owner_id=$2,state='verified',r6_key_id=$3,attested_at=now(),last_verified_at=now(),risk_score=10`,
+    [deviceId, ownerId, crypto.randomUUID()]);
+  // Lock and lost-mode need a step-up that used MFA, not just a re-typed password.
+  const verifyMfa = sid => db.query(`UPDATE auth_sessions SET last_step_up_at=NOW(), mfa_verified_at=NOW() WHERE id=$1`, [sid]);
   const auditActions = async userId => (await db.query(`SELECT action FROM device_audit_logs WHERE "userId"=$1`, [userId])).rows.map(r => r.action);
   const count = async (sql, params) => (await db.query(sql, params)).rows[0].c;
   const caseCount = userId => count(`SELECT count(*)::int c FROM recovery_cases WHERE "userId"=$1`, [userId]);
@@ -306,7 +314,7 @@ describeDb('v8.2 recovery and authorization (real PostgreSQL)', () => {
       const viaHeader = await as(u, 'post', `/api/v1/recovery/cases/${caseId}/lost-mode`).set('x-current-device-id', device).send({});
       expect(viaHeader.status).toBe(403);
       expect(await count(`SELECT count(*)::int c FROM device_commands WHERE "deviceId"=$1`, [device])).toBe(0);
-      expect(await auditActions(u.id)).toContain('LOST_MODE_DENIED:SAME_DEVICE');
+      expect(await auditActions(u.id)).toContain('DEVICE_COMMAND_DENIED:SAME_DEVICE_RESTRICTED');
 
       // a DIFFERENT current device (or the web, which has none) may act on it
       expect((await as(u, 'post', `/api/v1/recovery/cases/${caseId}/lost-mode`).send({currentDeviceId: other})).status).toBe(200);
@@ -324,21 +332,24 @@ describeDb('v8.2 recovery and authorization (real PostgreSQL)', () => {
       const u = await createUser();
       const device = await createDevice(u.id);
       const other = await createDevice(u.id);
+      await attest(device, u.id); await attest(other, u.id); await verifyMfa(u.sid);
       const key = () => crypto.randomUUID();
       const issue = (deviceId, type, extra = {}, headers = {}) =>
         as(u, 'post', `/api/v1/devices/${deviceId}/commands`).set('Idempotency-Key', key()).set(headers).send({commandType: type, ...extra});
 
-      for (const type of ['REMOTE_LOCK', 'LOST_MODE', 'LOCATE_DEVICE']) {
+      // Lock and lost mode are refused when they come from the device itself, with the response every legacy route used.
+      for (const type of ['REMOTE_LOCK', 'LOST_MODE']) {
         const res = await issue(device, type, {currentDeviceId: device});
-        expect(res.status).toBe(403);
-        expect(res.body.error).toBe('COMMAND_BLOCKED_SAME_DEVICE');
+        expect([type, res.status, res.body.error]).toEqual([type, 403, 'COMMAND_BLOCKED_SAME_DEVICE']);
       }
       expect((await issue(device, 'REMOTE_LOCK', {}, {'x-current-device-id': device})).status).toBe(403);
-      expect(await count(`SELECT count(*)::int c FROM device_commands WHERE "deviceId"=$1`, [device])).toBe(0);
+      expect(await count(`SELECT count(*)::int c FROM r7.commands WHERE device_id=$1`, [device])).toBe(0);
 
       expect((await issue(device, 'REMOTE_LOCK', {currentDeviceId: other})).status).toBe(202);
       expect((await issue(device, 'LOCATE_DEVICE')).status).toBe(202); // from the web: no current device
-      expect(await auditActions(u.id)).toEqual(expect.arrayContaining(['DEVICE_COMMAND_DENIED:SAME_DEVICE', 'DEVICE_COMMAND_ISSUED:REMOTE_LOCK']));
+      // Changed with the move to the shared policy: locating a device from that same device is allowed (it locks nothing).
+      expect((await issue(device, 'LOCATE_DEVICE', {currentDeviceId: device})).status).toBe(202);
+      expect(await auditActions(u.id)).toEqual(expect.arrayContaining(['DEVICE_COMMAND_DENIED:SAME_DEVICE_RESTRICTED']));
     });
   });
 
@@ -425,11 +436,19 @@ describeDb('v8.2 recovery and authorization (real PostgreSQL)', () => {
       const lock = await as(u, 'post', `/api/v1/devices/${device}/commands`).set('Idempotency-Key', crypto.randomUUID()).send({commandType: 'REMOTE_LOCK'});
       expect(lock.status).toBe(403);
       expect(lock.body.code).toBe('STEP_UP_REQUIRED');
-      // low-risk command types do not need step-up
-      expect((await as(u, 'post', `/api/v1/devices/${device}/commands`).set('Idempotency-Key', crypto.randomUUID()).send({commandType: 'PLAY_ALARM'})).status).toBe(202);
-
+      const command = type => as(u, 'post', `/api/v1/devices/${device}/commands`).set('Idempotency-Key', crypto.randomUUID()).send({commandType: type});
+      await attest(device, u.id);
+      // locating needs an attested device but no step-up
+      expect((await command('LOCATE_DEVICE')).status).toBe(202);
+      // re-typing the password is not enough for lock (or a siren, which is gated like a lock): the step-up must have used MFA
       await db.query(`UPDATE auth_sessions SET last_step_up_at=NOW() WHERE id=$1`, [u.sid]);
-      expect((await as(u, 'post', `/api/v1/devices/${device}/commands`).set('Idempotency-Key', crypto.randomUUID()).send({commandType: 'REMOTE_LOCK'})).status).toBe(202);
+      expect((await command('REMOTE_LOCK')).status).toBe(403);
+      expect((await command('PLAY_ALARM')).body.code).toBe('MFA_STEP_UP_REQUIRED');
+      await verifyMfa(u.sid);
+      // a siren has no verified device-side delivery, so even a fully authorised request is refused instead of being queued and reported as done
+      const alarm = await command('PLAY_ALARM');
+      expect([alarm.status, alarm.body.code]).toEqual([501, 'COMMAND_DELIVERY_UNAVAILABLE']);
+      expect((await command('REMOTE_LOCK')).status).toBe(202);
       expect((await as(u, 'post', `/api/v1/recovery/cases/${caseId}/lost-mode`).send({})).status).toBe(200);
     });
   });
@@ -445,7 +464,7 @@ describeDb('v8.2 recovery and authorization (real PostgreSQL)', () => {
       expect(results.filter(r => r.body.alreadyActive === true)).toHaveLength(5);
       expect(await count(`SELECT count(*)::int c FROM device_commands WHERE "deviceId"=$1 AND command='LOST_MODE_ACTIVATE'`, [device])).toBe(1);
       expect(await count(`SELECT count(*)::int c FROM lost_mode_sessions WHERE "recoveryCaseId"=$1`, [caseId])).toBe(1);
-      expect((await auditActions(u.id)).filter(a => a === 'LOST_MODE_ACTIVATED')).toHaveLength(1);
+      expect((await auditActions(u.id)).filter(a => a === 'LOST_MODE_QUEUED')).toHaveLength(1);
 
       const stop = await as(u, 'post', `/api/v1/recovery/cases/${caseId}/lost-mode/stop`).send({reason: 'found it'});
       expect(stop.status).toBe(200);
@@ -472,15 +491,16 @@ describeDb('v8.2 recovery and authorization (real PostgreSQL)', () => {
       const u = await createUser();
       const a = await createDevice(u.id);
       const b = await createDevice(u.id);
+      await attest(a, u.id); await attest(b, u.id); await verifyMfa(u.sid);
       const key = crypto.randomUUID();
       const send = (deviceId, type = 'REMOTE_LOCK') => as(u, 'post', `/api/v1/devices/${deviceId}/commands`).set('Idempotency-Key', key).send({commandType: type});
       const results = await Promise.all(Array.from({length: 8}, () => send(a)));
       expect(results.every(r => r.status === 202)).toBe(true);
       expect(new Set(results.map(r => r.body.id)).size).toBe(1);
-      expect(await count(`SELECT count(*)::int c FROM device_commands WHERE "userId"=$1 AND payload->>'idempotencyKey'=$2`, [u.id, key])).toBe(1);
+      expect(await count(`SELECT count(*)::int c FROM r7.commands WHERE owner_id=$1 AND request_key=$2`, [u.id, key])).toBe(1);
       expect((await send(b)).status).toBe(409); // same key, different device
       expect((await send(a, 'LOST_MODE')).status).toBe(409); // same key, different command
-      expect((await auditActions(u.id)).filter(x => x === 'DEVICE_COMMAND_ISSUED:REMOTE_LOCK')).toHaveLength(1);
+      expect(await count(`SELECT count(*)::int c FROM r7.commands WHERE owner_id=$1`, [u.id])).toBe(1);
     });
 
     it('case state changes and backup transfers are audited', async () => {
@@ -524,8 +544,20 @@ describeDb('v8.2 recovery and authorization (real PostgreSQL)', () => {
       const other = await createUser();
       const mine = await createDevice(owner.id);
       const theirs = await createDevice(other.id);
-      expect((await as(owner, 'post', '/api/v1/registration-uploads/link-device').send({deviceRegistrationCode: 'code-1', deviceId: theirs})).status).toBe(404);
-      expect((await as(owner, 'post', '/api/v1/registration-uploads/link-device').send({deviceRegistrationCode: 'code-1', deviceId: mine})).status).toBe(200);
+      const link = (u, body) => as(u, 'post', '/api/v1/registration-uploads/link-device').send({deviceRegistrationCode: 'code-1', ...body});
+      expect((await link(owner, {deviceId: theirs})).status).toBe(404);
+      const upload = async (u, kind, documentType) => {
+        const id = crypto.randomUUID();
+        await db.query(`INSERT INTO registration_uploads (id,"userId","deviceRegistrationCode","uploadKind","documentType","storageFolder","storagePath","originalFileName","mimeType","sizeBytes") VALUES ($1,$2,'code-1',$3,$4,'f','p','x.png','image/png',10)`, [id, u.id, kind, documentType]);
+        return id;
+      };
+      const photo = await upload(owner, 'profile-photo', null);
+      const passport = await upload(owner, 'id-document', 'Passport');
+      const licence = await upload(owner, 'id-document', 'Government ID Card');
+      expect((await link(owner, {deviceId: mine})).status).toBe(400); // evidence is mandatory
+      expect((await link(owner, {deviceId: mine, uploadIds: [photo, passport]})).status).toBe(400);
+      const ok = await link(owner, {deviceId: mine, uploadIds: [photo, passport, licence]});
+      expect([ok.status, ok.body.linked]).toEqual([200, 3]);
     });
 
     it('mobile audit events may only reference the caller\'s own devices, and are size-bounded', async () => {

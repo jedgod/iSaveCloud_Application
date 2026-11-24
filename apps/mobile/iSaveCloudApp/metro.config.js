@@ -32,7 +32,9 @@ config.resolver.useWatchman = 'true';
 // readlink).
 config.resolver.blockList = [
   ...[].concat(config.resolver.blockList || []),
-  /node_modules[\\/]@expo[\\/][^\\/]+[\\/]node_modules[\\/]/,
+  // ...except metro-runtime: with expo hoisted to the workspace root, @expo/metro's own metro-runtime (a different patch version from the
+  // root copy) is nested there, and Metro must be able to resolve its empty-module.js when bundling.
+  /node_modules[\\/]@expo[\\/][^\\/]+[\\/]node_modules[\\/](?!metro-runtime[\\/])/,
   /node_modules[\\/]\.pnpm[\\/]/,
   // Native Gradle/Xcode sources and build output are never bundled by Metro.
   /node_modules[\\/].*[\\/](android|ios|expo-module-gradle-plugin)[\\/]/,
