@@ -89,10 +89,9 @@ const mobileProofUpload = multer({
 });
 
 // In-memory pub/sub for SSE location updates
-const locationEmitter = new EventEmitter();
 const locations = require('../services/location-records');
+const locationEmitter = locations.emitter;
 const { acquireStreamSlot, watchStreamSession } = require('../lib/stream-guard');
-locationEmitter.setMaxListeners(500);
 
 const DEVICE_TYPES = new Set(['PHONE', 'TABLET', 'LAPTOP', 'DESKTOP', 'OTHER']);
 const COMMAND_TYPES = new Set([
@@ -303,6 +302,7 @@ function toRelativeTime(value) {
 }
 
 async function ensureLocateSchema(client) {
+  await locations.ensureLocationSchema(client); // the device_locations definition now lives in the shared location service
   await client.query(`
     CREATE TABLE IF NOT EXISTS device_locations (
       id TEXT PRIMARY KEY,
@@ -1917,6 +1917,8 @@ router.get('/devices/last-known-locations', async (req, res) => {
           l.battery,
           l."networkType",
           l."markerColor",
+          l.source,
+          l.suspicious,
           l."recordedAt"
         FROM devices d
         LEFT JOIN LATERAL (
@@ -1948,6 +1950,8 @@ router.get('/devices/last-known-locations', async (req, res) => {
       networkType: row.networkType || undefined,
       recordedAt: row.recordedAt ? row.recordedAt.toISOString() : undefined,
       freshness: locations.classifyFreshness(row.recordedAt),
+      source: row.source || undefined,
+      suspicious: row.suspicious === true ? true : undefined,
     }));
 
     res.json(payload);
@@ -1962,6 +1966,12 @@ router.post('/devices/locations', async (req, res) => {
   const deviceId = String(req.body?.deviceId || '').trim();
   if (!deviceId) {
     res.status(400).json({ error: 'deviceId is required' });
+    return;
+  }
+  // A manual entry is validated like every other report (it used to accept null coordinates and insert them).
+  const checked = locations.validateLocationReport(req.body);
+  if (!checked.ok) {
+    res.status(400).json({ error: checked.error, code: checked.code });
     return;
   }
 
@@ -1979,49 +1989,14 @@ router.post('/devices/locations', async (req, res) => {
       return;
     }
 
-    const inserted = await client.query(
-      `
-        INSERT INTO device_locations (
-          id,
-          "userId",
-          "deviceId",
-          lat,
-          lng,
-          address,
-          city,
-          region,
-          country,
-          accuracy,
-          battery,
-          "networkType",
-          "markerColor",
-          source,
-          "recordedAt"
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'PANEL', NOW())
-        RETURNING *
-      `,
-      [
-        createId(),
-        userId,
-        deviceId,
-        Number.isFinite(Number(req.body?.lat)) ? Number(req.body.lat) : null,
-        Number.isFinite(Number(req.body?.lng)) ? Number(req.body.lng) : null,
-        req.body?.address ? String(req.body.address) : null,
-        req.body?.city ? String(req.body.city) : null,
-        req.body?.region ? String(req.body.region) : null,
-        req.body?.country ? String(req.body.country) : null,
-        Number.isFinite(Number(req.body?.accuracy)) ? Number(req.body.accuracy) : null,
-        Number.isFinite(Number(req.body?.battery)) ? Number(req.body.battery) : null,
-        req.body?.networkType ? String(req.body.networkType) : null,
-        req.body?.markerColor ? String(req.body.markerColor) : 'blue',
-      ],
-    );
+    const stored = await locations.recordLocation(client, { userId, deviceId, report: checked.report, source: 'PANEL', createId });
+    const inserted = { rows: [stored.row] };
 
     await insertAuditLog(client, {
       userId,
       deviceId,
-      action: 'DEVICE_LOCATION_MANUAL_UPSERT',
+      action: stored.suspicious ? 'LOCATION_SUSPICIOUS_MOVEMENT' : 'DEVICE_LOCATION_MANUAL_UPSERT',
+      severity: stored.suspicious ? 'WARNING' : 'INFO',
       metadata: {
         lat: inserted.rows[0].lat,
         lng: inserted.rows[0].lng,
@@ -2030,6 +2005,7 @@ router.post('/devices/locations', async (req, res) => {
     });
 
     await client.query('COMMIT');
+    locations.publishLocation({ userId, deviceId, report: checked.report, stored });
     res.status(201).json(mapLocation(inserted.rows[0]));
   } catch (error) {
     await client.query('ROLLBACK');
@@ -2162,17 +2138,7 @@ router.post('/device-agent/location-heartbeat', async (req, res) => {
     await client.query('COMMIT');
 
     // An older (offline / out-of-order) report is stored but must not move live markers.
-    if (stored.isNewest) {
-      locationEmitter.emit('location', {
-        deviceId,
-        userId: device.userId,
-        lat,
-        lng,
-        accuracy: checked.report.accuracy ?? undefined,
-        suspicious: stored.suspicious || undefined,
-        updatedAt: new Date(stored.row.recordedAt).toISOString(),
-      });
-    }
+    locations.publishLocation({ userId: device.userId, deviceId, report: checked.report, stored });
 
     res.status(201).json({ ...mapLocation(inserted.rows[0]), suspicious: stored.suspicious || undefined });
   } catch (error) {
@@ -2454,17 +2420,7 @@ router.post('/mobile/location/heartbeat', async (req, res) => {
 
     await client.query('COMMIT');
 
-    if (stored.isNewest) {
-      locationEmitter.emit('location', {
-        deviceId: device.id,
-        userId,
-        lat,
-        lng,
-        accuracy: checked.report.accuracy ?? undefined,
-        suspicious: stored.suspicious || undefined,
-        updatedAt: new Date(stored.row.recordedAt).toISOString(),
-      });
-    }
+    locations.publishLocation({ userId, deviceId: device.id, report: checked.report, stored });
 
     res.status(201).json({
       ok: true,
@@ -2907,18 +2863,29 @@ router.post('/device-agent/heartbeat', async (req, res) => {
       metadata: { battery: req.body?.battery ?? null, network: req.body?.network ?? null },
     });
 
+    // GPS carried in a heartbeat is a location report like any other: validated and stored once, through the shared service, so it
+    // lands in the same table the maps read. A heartbeat whose GPS is unusable is still accepted as a heartbeat.
+    let gpsStored = null;
+    let gpsReport = null;
+    if (req.body?.gps && typeof req.body.gps === 'object') {
+      const gps = req.body.gps;
+      // The heartbeat's own capture time applies to its GPS when the GPS block carries none.
+      const gpsChecked = locations.validateLocationReport({
+        ...gps,
+        battery: gps.battery ?? req.body?.battery,
+        networkType: gps.networkType ?? req.body?.network,
+        recordedAt: gps.recordedAt ?? gps.capturedAt ?? gps.timestamp ?? req.body?.recordedAt ?? req.body?.capturedAt ?? req.body?.timestamp,
+      });
+      if (gpsChecked.ok) {
+        gpsReport = gpsChecked.report;
+        gpsStored = await locations.recordLocation(client, { userId: device.userId, deviceId: device.id, report: gpsReport, source: 'DEVICE_HEARTBEAT', createId });
+        if (gpsStored.suspicious) await locations.auditLocation(client, { userId: device.userId, deviceId: device.id, report: gpsReport, stored: gpsStored, source: 'DEVICE_HEARTBEAT', createId });
+      }
+    }
+
     await client.query('COMMIT');
 
-    // Broadcast live location update to any SSE clients subscribed for this user
-    if (typeof req.body?.gps?.lat === 'number' && typeof req.body?.gps?.lng === 'number') {
-      locationEmitter.emit('location', {
-        deviceId: device.id,
-        userId: device.userId,
-        lat: req.body.gps.lat,
-        lng: req.body.gps.lng,
-        updatedAt: new Date().toISOString(),
-      });
-    }
+    if (gpsStored) locations.publishLocation({ userId: device.userId, deviceId: device.id, report: gpsReport, stored: gpsStored });
 
     res.status(201).json(mapHeartbeat(inserted.rows[0]));
   } catch (error) {
@@ -2935,20 +2902,25 @@ router.post('/device-agent/heartbeat', async (req, res) => {
 // The newer of the two wins, so the dashboard map agrees with My Devices and Lost/Stolen Recovery. Coordinates outside the valid
 // range, or missing, are dropped rather than plotted. 0,0 is a valid coordinate and is kept.
 async function latestPositionsForUser(db, userId) {
+  await locations.ensureLocationSchema(db);
   const result = await db.query(
-    `SELECT DISTINCT ON ("deviceId") "deviceId", lat, lng, address, city, accuracy, source, "recordedAt"
+    `SELECT DISTINCT ON ("deviceId") "deviceId", lat, lng, address, city, accuracy, source, suspicious, "recordedAt"
        FROM (
          SELECT dl."deviceId" AS "deviceId", dl.lat::double precision AS lat, dl.lng::double precision AS lng,
-                dl.address, dl.city, dl.accuracy::double precision AS accuracy, dl.source AS source, dl."recordedAt" AS "recordedAt"
+                dl.address, dl.city, dl.accuracy::double precision AS accuracy, dl.source AS source, dl.suspicious AS suspicious, dl."recordedAt" AS "recordedAt"
            FROM device_locations dl
            JOIN devices d ON d.id = dl."deviceId" AND d."userId" = $1
           WHERE dl."userId" = $1
          UNION ALL
+         -- Legacy fallback only: GPS carried in a heartbeat is now also written to device_locations (shared location service), and a
+         -- heartbeat row is stamped with its arrival time, which would outrank a correctly ordered (e.g. delayed offline) report. So raw
+         -- heartbeat GPS counts only for a device that has no device_locations rows at all (data from before that change).
          SELECT dh."deviceId", (dh.gps->>'lat')::double precision, (dh.gps->>'lng')::double precision,
-                NULL, NULL, NULL, 'HEARTBEAT', dh."createdAt"
+                NULL, NULL, NULL, 'HEARTBEAT', FALSE, dh."createdAt"
            FROM device_heartbeats dh
            JOIN devices d ON d.id = dh."deviceId"
           WHERE d."userId" = $1 AND dh.gps IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM device_locations x WHERE x."deviceId" = dh."deviceId")
        ) positions
       WHERE lat IS NOT NULL AND lng IS NOT NULL AND lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180
       ORDER BY "deviceId", "recordedAt" DESC`,
@@ -2977,6 +2949,7 @@ router.get('/devices/location/latest', async (req, res) => {
         city: row.city || undefined,
         accuracy: row.accuracy ?? undefined,
         source: row.source || undefined,
+        suspicious: row.suspicious === true ? true : undefined,
         recordedAt: row.recordedAt.toISOString(),
         updatedAt: row.recordedAt.toISOString(), // kept for older clients
         freshness: locations.classifyFreshness(row.recordedAt),

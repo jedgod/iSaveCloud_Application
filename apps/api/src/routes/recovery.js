@@ -13,6 +13,7 @@ const { checkRecoveryCaseCreationAllowed } = require('../lib/entitlements');
 const { getCurrentDeviceId, isBlockedSameDeviceCommand } = require('../lib/same-device');
 const { recordSecurityEvent } = require('../lib/security-audit');
 const { mapCommand } = require('../lib/device-command');
+const locationService = require('../services/location-records');
 
 // Forward-only command status machine for device-reported Lost Mode progress. Terminal states are immutable.
 const LOST_MODE_STATUS_TRANSITIONS = {
@@ -3842,17 +3843,15 @@ router.post('/recovery/locations', async (req, res) => {
   const userId = getUserId(req);
   const recoveryCaseId = String(req.body?.recoveryCaseId || '').trim();
   const deviceId = String(req.body?.deviceId || '').trim();
-  const lat = Number(req.body?.lat);
-  const lng = Number(req.body?.lng);
-  const accuracy = req.body?.accuracy != null ? Number(req.body?.accuracy) : null;
-  const source = String(req.body?.source || 'DEVICE_AGENT').trim() || 'DEVICE_AGENT';
+  // Same validator and same table as every other location report (device_locations); the case timeline reads them back by device and time.
+  const checked = locationService.validateLocationReport(req.body);
 
-  if (!recoveryCaseId || !deviceId || Number.isNaN(lat) || Number.isNaN(lng)) {
+  if (!recoveryCaseId || !deviceId) {
     res.status(400).json({ error: 'recoveryCaseId, deviceId, lat, and lng are required' });
     return;
   }
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180 || (accuracy != null && (!Number.isFinite(accuracy) || accuracy < 0))) {
-    res.status(400).json({ error: 'lat/lng/accuracy are out of range' });
+  if (!checked.ok) {
+    res.status(400).json({ error: checked.error, code: checked.code });
     return;
   }
 
@@ -3869,17 +3868,15 @@ router.post('/recovery/locations', async (req, res) => {
       return;
     }
 
-    const inserted = await client.query(
-      `
-        INSERT INTO recovery_location_points (id, recovery_case_id, device_id, lat, lng, accuracy, source)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        RETURNING *
-      `,
-      [createId(), recoveryCaseId, deviceId, lat, lng, accuracy, source]
-    );
+    await client.query('BEGIN');
+    const stored = await locationService.recordLocation(client, { userId, deviceId, report: checked.report, source: 'RECOVERY_REPORT', createId });
+    if (stored.suspicious) await locationService.auditLocation(client, { userId, deviceId, report: checked.report, stored, source: 'RECOVERY_REPORT', createId });
+    await client.query('COMMIT');
+    locationService.publishLocation({ userId, deviceId, report: checked.report, stored });
 
-    res.status(201).json(mapLocationPoint(inserted.rows[0]));
+    res.status(201).json({ ...mapLocationPoint({ ...stored.row, recovery_case_id: recoveryCaseId, device_id: deviceId, created_at: stored.row.recordedAt }), suspicious: stored.suspicious || undefined });
   } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ error: error.message || 'Unable to record location point' });
   } finally {
     client.release();
@@ -3905,8 +3902,9 @@ router.get('/recovery/cases/:id/locations', async (req, res) => {
     // Positions the phone reported through the normal location channel (device_locations) since this case opened belong on the same
     // timeline; without them the map forgot the device after a page reload (live points existed only in the browser).
     try {
+      await locationService.ensureLocationSchema(client);
       const reported = await client.query(
-        `SELECT id, "deviceId" AS device_id, lat, lng, accuracy, source, "recordedAt" AS created_at
+        `SELECT id, "deviceId" AS device_id, lat, lng, accuracy, source, suspicious, "recordedAt" AS created_at
            FROM device_locations
           WHERE "userId" = $1 AND "deviceId" = $2 AND "recordedAt" >= $3
           ORDER BY "recordedAt" DESC LIMIT 500`,
@@ -3914,7 +3912,7 @@ router.get('/recovery/cases/:id/locations', async (req, res) => {
       );
       const seen = new Set(points.map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)},${p.createdAt.slice(0, 19)}`));
       for (const row of reported.rows) {
-        const point = mapLocationPoint({ ...row, id: `dl-${row.id}`, recovery_case_id: recoveryCase.id, source: row.source || 'DEVICE_LOCATION' });
+        const point = { ...mapLocationPoint({ ...row, id: `dl-${row.id}`, recovery_case_id: recoveryCase.id, source: row.source || 'DEVICE_LOCATION' }), suspicious: row.suspicious === true ? true : undefined };
         const key = `${point.lat.toFixed(6)},${point.lng.toFixed(6)},${point.createdAt.slice(0, 19)}`;
         if (!seen.has(key) && Number.isFinite(point.lat) && Number.isFinite(point.lng)) { seen.add(key); points.push(point); }
       }

@@ -365,4 +365,86 @@ ${stable({eventId: row.event_id, ownerId: row.owner_id, type: row.event_type, ob
       expect((await queue()).status).toBe(202);
     });
   });
+
+  describe('every location-reporting route honours R6 device signatures', () => {
+    const base = '/api/v1';
+    const here = {lat: 37.7749, lng: -122.4194, accuracy: 12};
+    // route, body builder
+    const routes = (deviceId) => [
+      ['mobile location', `${base}/mobile/location/heartbeat`, {deviceId, latitude: here.lat, longitude: here.lng, accuracy: here.accuracy}],
+      ['agent location', `${base}/device-agent/location-heartbeat`, {deviceId, ...here}],
+      ['heartbeat GPS', `${base}/device-agent/heartbeat`, {deviceId, battery: 80, gps: here}],
+      ['manual entry', `${base}/devices/locations`, {deviceId, ...here}],
+      ['recovery report', `${base}/recovery/locations`, {deviceId, recoveryCaseId: 'none', ...here}],
+    ];
+
+    it('an enrolled device cannot be reported on with a bare session, on any route', async () => {
+      const u = await createUser(); const deviceId = await createDevice(u.id); await enrollAndroid(u, deviceId);
+      for (const [name, path, body] of routes(deviceId)) {
+        const res = await as(u, 'post', path).send(body);
+        expect([name, res.status, res.body.code]).toEqual([name, 401, 'DEVICE_SIGNATURE_REQUIRED']);
+      }
+      expect((await db.query(`SELECT count(*)::int c FROM device_locations WHERE "deviceId"=$1`, [deviceId])).rows[0].c).toBe(0);
+    });
+
+    it('a correctly signed report is accepted, lands in the shared table, and a replay of it is rejected', async () => {
+      const u = await createUser(); const deviceId = await createDevice(u.id); const dev = await enrollAndroid(u, deviceId);
+      const path = `${base}/mobile/location/heartbeat`;
+      const body = {deviceId, latitude: here.lat, longitude: here.lng, accuracy: here.accuracy};
+      const raw = JSON.stringify(body);
+      const nonce = crypto.randomBytes(12).toString('hex'); const timestamp = Date.now();
+      const signature = crypto.sign('sha256', Buffer.from(canonical({method: 'POST', target: path, deviceId, nonce, timestamp, body: Buffer.from(raw)})), dev.key.privateKey).toString('base64url');
+      const send = () => as(u, 'post', path).set({'x-r6-key-id': dev.keyId, 'x-r6-nonce': nonce, 'x-r6-timestamp': String(timestamp), 'x-r6-device-id': deviceId, 'x-r6-signature': signature}).set('Content-Type', 'application/json').send(raw);
+      expect((await send()).status).toBe(201);
+      const replay = await send();
+      expect(replay.status).toBe(409);
+      expect(replay.body.code).toBe('REPLAY_DETECTED');
+      expect((await db.query(`SELECT count(*)::int c FROM device_locations WHERE "deviceId"=$1`, [deviceId])).rows[0].c).toBe(1);
+    });
+
+    it('an invalid signature, or a signature over a different body, is rejected', async () => {
+      const u = await createUser(); const deviceId = await createDevice(u.id); const dev = await enrollAndroid(u, deviceId);
+      const path = `${base}/device-agent/location-heartbeat`;
+      const body = {deviceId, ...here};
+      expect((await androidSigned(u, dev, 'POST', path, {body, tamper: true})).body.code).toBe('BAD_DEVICE_SIGNATURE');
+      // a valid signature over one position cannot be reused to submit another
+      const real = JSON.stringify(body); const other = JSON.stringify({deviceId, lat: 1, lng: 1});
+      const nonce = crypto.randomBytes(12).toString('hex'); const timestamp = Date.now();
+      const signature = crypto.sign('sha256', Buffer.from(canonical({method: 'POST', target: path, deviceId, nonce, timestamp, body: Buffer.from(real)})), dev.key.privateKey).toString('base64url');
+      const swapped = await as(u, 'post', path).set({'x-r6-key-id': dev.keyId, 'x-r6-nonce': nonce, 'x-r6-timestamp': String(timestamp), 'x-r6-device-id': deviceId, 'x-r6-signature': signature}).set('Content-Type', 'application/json').send(other);
+      expect(swapped.status).toBe(403);
+      expect((await db.query(`SELECT count(*)::int c FROM device_locations WHERE "deviceId"=$1`, [deviceId])).rows[0].c).toBe(0);
+    });
+
+    it('another account\'s signature or key cannot report for this device', async () => {
+      const owner = await createUser(); const other = await createUser();
+      const deviceId = await createDevice(owner.id); await enrollAndroid(owner, deviceId);
+      const otherDeviceId = await createDevice(other.id); const otherDev = await enrollAndroid(other, otherDeviceId);
+      // the other account signs with its own (valid) key but names the owner's device
+      const res = await androidSigned(other, {...otherDev, deviceId}, 'POST', `${base}/mobile/location/heartbeat`, {body: {deviceId, latitude: 1, longitude: 1}});
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      expect((await db.query(`SELECT count(*)::int c FROM device_locations WHERE "deviceId"=$1`, [deviceId])).rows[0].c).toBe(0);
+    });
+
+    it('with signing required, a revoked or never-enrolled device is rejected on every route', async () => {
+      const previous = process.env.R6_AGENT_SIGNING;
+      process.env.R6_AGENT_SIGNING = 'required';
+      try {
+        const u = await createUser(); const revokedId = await createDevice(u.id); const never = await createDevice(u.id);
+        const dev = await enrollAndroid(u, revokedId);
+        expect((await as(u, 'post', `${R6}/attestation/revoke`).send({deviceId: revokedId})).status).toBe(200);
+        for (const [name, path, body] of routes(revokedId)) {
+          const res = await androidSigned(u, dev, 'POST', path, {body}); // signed with the now-revoked key
+          expect([name, res.status >= 400]).toEqual([name, true]);
+        }
+        for (const [name, path, body] of routes(never)) {
+          const res = await as(u, 'post', path).send(body);
+          expect([name, res.status, res.body.code]).toEqual([name, 403, 'DEVICE_NOT_ENROLLED']);
+        }
+        expect((await db.query(`SELECT count(*)::int c FROM device_locations WHERE "deviceId" = ANY($1)`, [[revokedId, never]])).rows[0].c).toBe(0);
+      } finally {
+        process.env.R6_AGENT_SIGNING = previous;
+      }
+    });
+  });
 });

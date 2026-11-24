@@ -78,20 +78,23 @@ describeDb('v8.7 map locations are consistent across Dashboard, My Devices and R
     try { await db?.end(); } finally { await scratch?.drop(); }
   }, 60000);
 
-  it('Dashboard latest positions include mobile location reports, and the newer of report/heartbeat wins', async () => {
+  it('Dashboard latest positions include mobile location reports; raw heartbeat GPS is only a fallback for devices with no location records', async () => {
     const u = await createUser();
     const reportedOnly = await createDevice(u.id);
     const both = await createDevice(u.id);
+    const legacyOnly = await createDevice(u.id);
     const none = await createDevice(u.id);
     await report(u.id, reportedOnly, 37.78, -122.41, 30, {address: '1 Market St', accuracy: 12});
-    await report(u.id, both, 10, 10, 600); // older report
-    await heartbeat(both, 51.5, -0.12, 60); // newer heartbeat wins
+    await report(u.id, both, 10, 10, 600); // the authoritative record
+    await heartbeat(both, 51.5, -0.12, 60); // a raw heartbeat row is stamped with its arrival time and must not outrank the record
+    await heartbeat(legacyOnly, 35.0, 139.0, 120); // data from before consolidation: no location records for this device
     const res = await as(u, '/api/v1/devices/location/latest');
     expect(res.status).toBe(200);
     const byId = Object.fromEntries(res.body.map((r) => [r.deviceId, r]));
     expect(byId[reportedOnly]).toMatchObject({lat: 37.78, lng: -122.41, address: '1 Market St', accuracy: 12});
     expect(typeof byId[reportedOnly].recordedAt).toBe('string'); // the dashboard reads recordedAt
-    expect(byId[both]).toMatchObject({lat: 51.5, lng: -0.12});
+    expect(byId[both]).toMatchObject({lat: 10, lng: 10});
+    expect(byId[legacyOnly]).toMatchObject({lat: 35.0, lng: 139.0});
     expect(byId[none]).toBeUndefined(); // no position: nothing invented
   });
 

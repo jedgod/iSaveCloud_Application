@@ -287,6 +287,11 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   for (const mount of ['/api/v1/device-agent', '/api/device-agent', '/api/v1/mobile/location', '/api/mobile/location']) {
     app.use(mount, r6.enforceAgentSignature);
   }
+  // Older reporting routes that sit outside /device-agent must not be a way around device signatures: for a device with an active R6
+  // key (mode enrolled) or any device (mode required), a bare user session is no longer enough to post a position for it.
+  for (const path of ['/api/v1/devices/locations', '/api/devices/locations', '/api/v1/recovery/locations', '/api/recovery/locations']) {
+    app.post(path, r6.enforceAgentSignature);
+  }
   app.use(r6.errorHandler);
   // R7 zero-trust gateway: owner commands, R6-signed device queue, risk, incidents, evidence metadata, audit verification.
   const r7 = createR7({
