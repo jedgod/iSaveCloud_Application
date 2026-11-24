@@ -95,6 +95,33 @@ function verifyExport(exported) {
   return { ok: problems.length === 0, checkpoints: (exported.checkpoints || []).length, problems };
 }
 
+/**
+ * Compares an exported proof set with the AUTHORITATIVE live audit chain (read-only queries). Checks, beyond the offline signatures:
+ * the live chain verifies end to end; it is at least as long as the newest checkpoint; each checkpoint's head equals the live entry
+ * at that position (so nothing before it was removed or rewritten); every exported checkpoint still exists in the database table
+ * (a deleted checkpoint row is caught); and reports how many entries lie after the newest checkpoint (not yet covered).
+ */
+async function compareExportToLive(pool, exported) {
+  const offline = verifyExport(exported);
+  const problems = [...offline.problems];
+  const chain = await verifyChain(pool);
+  if (!chain.ok) problems.push({ reason: `live chain does not verify: ${chain.reason}` });
+  const entries = (await pool.query('SELECT entry_hash FROM r7.audit_chain ORDER BY id ASC')).rows;
+  const stored = new Map((await pool.query('SELECT id, chain_count, head_hash FROM r7.audit_checkpoints')).rows.map((r) => [String(r.id), r]));
+  let newest = 0;
+  for (const cp of exported.checkpoints || []) {
+    const count = Number(cp.chain_count);
+    newest = Math.max(newest, count);
+    const expected = count === 0 ? '0'.repeat(64) : entries[count - 1]?.entry_hash;
+    if (count > entries.length) problems.push({ id: cp.id, reason: 'live chain is shorter than this checkpoint (entries removed)' });
+    else if (expected !== cp.head_hash) problems.push({ id: cp.id, reason: 'live entry at this position differs from the signed head (history changed)' });
+    const row = stored.get(String(cp.id));
+    if (!row) problems.push({ id: cp.id, reason: 'checkpoint is missing from the database table' });
+    else if (row.head_hash !== cp.head_hash || Number(row.chain_count) !== count) problems.push({ id: cp.id, reason: 'database checkpoint row differs from the export' });
+  }
+  return { ok: problems.length === 0, checkpoints: offline.checkpoints, liveEntries: entries.length, uncoveredEntries: Math.max(0, entries.length - newest), problems };
+}
+
 /** Creates a checkpoint on a timer; failures are logged, never thrown, and a missing key means no timer. Returns a stop function. */
 function startCheckpointSchedule(pool, key, { intervalMinutes = 15, log = console } = {}) {
   if (!key || !(intervalMinutes > 0)) return () => {};
@@ -104,4 +131,4 @@ function startCheckpointSchedule(pool, key, { intervalMinutes = 15, log = consol
   return () => clearInterval(timer);
 }
 
-module.exports = { verifyExport, startCheckpointSchedule, loadSigningKey, createCheckpoint, verifyCheckpoints, exportCheckpoints, message };
+module.exports = { compareExportToLive, verifyExport, startCheckpointSchedule, loadSigningKey, createCheckpoint, verifyCheckpoints, exportCheckpoints, message };

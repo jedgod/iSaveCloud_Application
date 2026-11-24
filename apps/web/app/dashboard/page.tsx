@@ -28,6 +28,7 @@ import {
   Users,
 } from 'lucide-react';
 import {AppShell} from '@/components/app-shell';
+import {NotificationBell} from '@/components/notification-bell';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {getCurrentUser} from '@/lib/current-user';
@@ -191,10 +192,10 @@ export default function DashboardPage() {
         </div>
         <div className="flex items-center gap-3 xl:gap-2.5">
           <Link href="/settings" className={`${panel} flex items-center gap-3 px-4 py-2.5 text-xs xl:gap-2 xl:px-3 xl:py-1.5 xl:text-[11px]`}><ShieldCheck className="h-5 w-5 text-green-400 xl:h-4 xl:w-4"/><span>{t('web.dashboard.accountSecurity')}<br/><b className="text-green-400">{protectionScore >= 80 ? t('web.dashboard.excellent') : protectionScore >= 50 ? t('web.backup.good') : t('web.backup.needsSetup')}</b></span></Link>
-          <Link href="/activity" aria-label={t('web.dashboard.activityNotifications')} className="relative p-2 text-slate-300 xl:p-1"><Bell className="h-5 w-5 xl:h-4 xl:w-4"/>{data.activity.length ? <span className="absolute right-0 top-0 grid h-4 w-4 place-items-center rounded-full bg-red-500 text-[9px]">{Math.min(9,data.activity.length)}</span>:null}</Link>
+          <NotificationBell className="relative p-2 text-slate-300 xl:p-1" iconClassName="h-5 w-5 xl:h-4 xl:w-4"/>
           <Link href="/support" aria-label={t('web.dashboard.help')}><HelpCircle className="h-5 w-5 text-slate-300 xl:h-4 xl:w-4"/></Link>
           <Link href="/settings" aria-label={t('nav.settings')}><Settings className="h-5 w-5 text-slate-300 xl:h-4 xl:w-4"/></Link>
-          <Link href="/register-device" className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold shadow-[0_8px_20px_rgba(37,99,235,.25)] hover:bg-blue-500 xl:h-8 xl:px-3 xl:text-xs"><Plus className="h-4 w-4"/>{t('web.advanced.addNewDevice')}<ChevronDown className="h-3.5 w-3.5"/></Link>
+          <AddDeviceMenu label={t('web.advanced.addNewDevice')}/>
         </div>
       </header>
 
@@ -202,18 +203,18 @@ export default function DashboardPage() {
 
       <section className={`${panel} grid gap-4 border-l-2 border-l-green-500 p-5 lg:grid-cols-[1fr_auto_auto_auto] lg:items-center xl:gap-3 xl:px-4 xl:py-2.5`}>
         <div className="flex items-start gap-4 xl:items-center xl:gap-3"><ShieldCheck className="h-9 w-9 text-green-400 xl:h-7 xl:w-7"/><div><h2 className="font-bold text-green-400 xl:text-sm">{protectionScore >= 70 ? t('web.dashboard.allSystemsSecure') : t('web.dashboard.protectionSetupNeedsAttention')}</h2><p className="mt-1 text-sm text-slate-300 xl:mt-0 xl:text-xs">{t('web.dashboard.yourAccountAndEnrolledDevices')}</p></div></div>
-        <HealthFact label={t('web.dashboard.lastBackup')} value={relativeTime(data.readiness?.lastSuccessfulBackup)} icon={CloudUpload}/>
-        <HealthFact label={t('web.dashboard.lastScan')} value={data.activity[0] ? relativeTime(data.activity[0].createdAt) : t('web.dashboard.noScanReported')} icon={ShieldCheck}/>
-        <HealthFact label={t('web.dashboard.subscription')} value={planLabel} icon={Crown}/>
+        <HealthFact label={t('web.dashboard.lastBackup')} value={relativeTime(data.readiness?.lastSuccessfulBackup)} icon={CloudUpload} href="/backup"/>
+        <HealthFact label={t('web.dashboard.lastScan')} value={data.activity[0] ? relativeTime(data.activity[0].createdAt) : t('web.dashboard.noScanReported')} icon={ShieldCheck} href="/protection"/>
+        <HealthFact label={t('web.dashboard.subscription')} value={planLabel} icon={Crown} href="/billing"/>
       </section>
 
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 xl:gap-2.5">
-        <MetricCard icon={Smartphone} label={t('web.advanced.devicesRegistered')} value={String(data.devices.length)} helper={`of ${deviceLimit == null ? 'unlimited' : deviceLimit} limit`} progress={deviceLimit ? data.devices.length/deviceLimit*100 : 0}/>
-        <MetricCard icon={ShieldCheck} label={t('web.backup.protectionStatus')} value={`${protectionScore}%`} helper={protectionScore >= 80 ? t('m.dashboardScreen.allGood') : t('web.dashboard.reviewRecommendations')} progress={protectionScore} tone="green"/>
-        <MetricCard icon={Database} label={t('web.backup.storageUsed')} value={formatBytes(storageUsed)} helper={`of ${formatBytes(storageTotal)}`} progress={storagePercent}/>
-        <MetricCard icon={CloudUpload} label={t('nav.backups')} value={String(data.backups.length)} helper={`Last: ${relativeTime(data.readiness?.lastSuccessfulBackup)}`}/>
+        <MetricCard icon={Smartphone} label={t('web.advanced.devicesRegistered')} value={String(data.devices.length)} helper={`of ${deviceLimit == null ? 'unlimited' : deviceLimit} limit`} progress={deviceLimit ? data.devices.length/deviceLimit*100 : 0} href="/devices"/>
+        <MetricCard icon={ShieldCheck} label={t('web.backup.protectionStatus')} value={`${protectionScore}%`} helper={protectionScore >= 80 ? t('m.dashboardScreen.allGood') : t('web.dashboard.reviewRecommendations')} progress={protectionScore} tone="green" href="/protection"/>
+        <MetricCard icon={Database} label={t('web.backup.storageUsed')} value={formatBytes(storageUsed)} helper={`of ${formatBytes(storageTotal)}`} progress={storagePercent} href="/billing"/>
+        <MetricCard icon={CloudUpload} label={t('nav.backups')} value={String(data.backups.length)} helper={`Last: ${relativeTime(data.readiness?.lastSuccessfulBackup)}`} href="/backup"/>
         <MetricCard icon={TriangleAlert} label={t('web.advanced.recoveryCases')} value={String(data.recoveryCases.length)} helper={t('web.dashboard.activeCases')} href="/recovery"/>
-        <MetricCard icon={Lock} label={t('web.dashboard.accountSecurity')} value={protectionScore >= 80 ? 'Excellent' : 'Review'} helper={t('web.dashboard.encryptedAccountControls')} dots={Math.max(1,Math.round(protectionScore/20))}/>
+        <MetricCard icon={Lock} label={t('web.dashboard.accountSecurity')} value={protectionScore >= 80 ? 'Excellent' : 'Review'} helper={t('web.dashboard.encryptedAccountControls')} dots={Math.max(1,Math.round(protectionScore/20))} href="/settings"/>
       </section>
 
       <section className="grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[1.3fr_1fr_1fr] xl:gap-3">
@@ -234,7 +235,29 @@ export default function DashboardPage() {
   );
 }
 
-function HealthFact({label,value,icon:Icon}:any){return <div className="flex min-w-40 items-center gap-3 border-l border-[#1d3a5b] pl-5 xl:min-w-32 xl:gap-2 xl:pl-4"><Icon className="h-6 w-6 text-blue-400 xl:h-5 xl:w-5"/><div><p className="text-xs text-slate-400 xl:text-[11px]">{label}</p><p className="mt-1 text-sm font-semibold xl:mt-0 xl:text-xs">{value}</p></div></div>}
+function AddDeviceMenu({label}:{label:string}){
+  const [open,setOpen]=useState(false);
+  useEffect(()=>{
+    if(!open) return;
+    const close=(event:KeyboardEvent)=>{if(event.key==='Escape') setOpen(false);};
+    window.addEventListener('keydown',close);
+    return ()=>window.removeEventListener('keydown',close);
+  },[open]);
+  const items=[['Register this device','/register-device'],['Manage registered devices','/devices'],['Registration help','/support']] as const;
+  return (
+    <div className="relative">
+      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={()=>setOpen(value=>!value)} className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold shadow-[0_8px_20px_rgba(37,99,235,.25)] hover:bg-blue-500 xl:h-8 xl:px-3 xl:text-xs"><Plus className="h-4 w-4"/>{label}<ChevronDown className={`h-3.5 w-3.5 transition ${open?'rotate-180':''}`}/></button>
+      {open?<>
+        <button type="button" aria-label="Close menu" tabIndex={-1} className="fixed inset-0 z-30 cursor-default" onClick={()=>setOpen(false)}/>
+        <div role="menu" className="absolute right-0 z-40 mt-1 w-56 overflow-hidden rounded-lg border border-[#294866] bg-[#0a2039] text-xs shadow-xl">
+          {items.map(([text,href])=><Link key={href} role="menuitem" href={href} onClick={()=>setOpen(false)} className="block px-3 py-2 text-slate-100 hover:bg-blue-600">{text}</Link>)}
+        </div>
+      </>:null}
+    </div>
+  );
+}
+
+function HealthFact({label,value,icon:Icon,href}:any){return <Link href={href} className="flex min-w-40 hover:text-blue-300 items-center gap-3 border-l border-[#1d3a5b] pl-5 xl:min-w-32 xl:gap-2 xl:pl-4"><Icon className="h-6 w-6 text-blue-400 xl:h-5 xl:w-5"/><div><p className="text-xs text-slate-400 xl:text-[11px]">{label}</p><p className="mt-1 text-sm font-semibold xl:mt-0 xl:text-xs">{value}</p></div></Link>}
 
 function MetricCard({icon:Icon,label,value,helper,progress,tone='blue',href,dots}:any){
   const {t} = useI18n();
@@ -344,7 +367,7 @@ function BackupSummary({backups,readiness}:{backups:DeviceBackup[];readiness:Bac
 
 function QuickActions(){
   const {t} = useI18n();
-  const actions=[['Create Backup','/backup',CloudUpload],['Transfer Data','/backup',RefreshCw],['Restore Backup','/backup',ArchiveRestore],['View Devices','/devices',Smartphone]] as const;
+  const actions=[['Create Backup','/backup?action=create',CloudUpload],['Transfer Data','/backup?action=transfer',RefreshCw],['Restore Backup','/backup?action=restore',ArchiveRestore],['View Devices','/devices',Smartphone]] as const;
   return (
     <section className={`${panel} p-4 xl:px-3 xl:py-2.5`}>
       <h2 className="font-bold xl:text-sm">{t('web.dashboard.quickActions')}</h2>

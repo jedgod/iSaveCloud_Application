@@ -478,11 +478,19 @@ function LastKnownLocation({
   const trackingLive = !noFix && ['LOST_MODE_ACTIVE', 'LOCKED'].includes(String(activeCase?.status || '').toUpperCase());
 
   return (
-    <div className="col-span-12 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl xl:col-span-5 xl:flex xl:min-h-0 xl:flex-col xl:overflow-hidden xl:rounded-xl xl:p-3">
-      <h2 className="text-lg font-bold xl:text-base">{t('web.recoveryTopSection.lastKnownLocation')}</h2>
+    <div className="col-span-12 rounded-2xl border border-slate-800 bg-slate-900/70 px-6 pb-6 pt-3 shadow-xl xl:col-span-5 xl:flex xl:min-h-0 xl:flex-col xl:overflow-hidden xl:rounded-xl xl:px-3 xl:pb-3 xl:pt-1">
+      {/* Title and Refresh share the top row, close to the border; the MAP / View Timeline buttons sit under them and the rest is map. */}
+      <div className="flex items-center justify-between gap-3 xl:shrink-0">
+        <h2 className="text-lg font-bold leading-tight xl:text-base">{t('web.recoveryTopSection.lastKnownLocation')}</h2>
+        <Button
+          variant="outline"
+          className="h-8 shrink-0 border-slate-700 bg-transparent px-4 text-sm text-white hover:bg-slate-800 xl:h-7 xl:text-xs"
+          onClick={onRefreshLocation}>
+          {t('web.advanced.refresh')}
+        </Button>
+      </div>
 
-      {/* Embedded page buttons (MAP / View Timeline) with the status and refresh control; the card below is the map only. */}
-      <div className="mt-1 mb-3 flex items-center justify-between gap-3 xl:mb-2 xl:shrink-0">
+      <div className="mb-2 mt-0.5 xl:mb-1.5 xl:shrink-0">
         <div role="tablist" aria-label={t('web.recoveryTopSection.lastKnownLocation')} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-white xl:text-xs">
           <button
             type="button"
@@ -510,12 +518,6 @@ function LastKnownLocation({
             </Badge>
           )}
         </div>
-        <Button
-          variant="outline"
-          className="h-9 shrink-0 border-slate-700 bg-transparent px-4 text-sm text-white hover:bg-slate-800 xl:h-8 xl:text-xs"
-          onClick={onRefreshLocation}>
-          {t('web.advanced.refresh')}
-        </Button>
       </div>
 
       <div

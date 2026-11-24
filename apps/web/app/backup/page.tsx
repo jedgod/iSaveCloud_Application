@@ -61,6 +61,19 @@ export default function BackupDashboardPage() {
   } = useBackups();
   const [plan, setPlan] = useState<Plan>('free');
   const [createMode, setCreateMode] = useState<BackupType | null>(null);
+  const [highlight, setHighlight] = useState<string | null>(null);
+  // Deep links from the dashboard Quick Actions. "create" opens the create dialog; the others scroll to and highlight the card.
+  // Nothing is started automatically: the person still confirms inside the dialog or presses the card.
+  useEffect(() => {
+    const action = new URLSearchParams(window.location.search).get('action');
+    if (action === 'create') setCreateMode('INCREMENTAL');
+    else if (action === 'transfer' || action === 'restore') {
+      setHighlight(action);
+      document.getElementById(`backup-action-${action}`)?.scrollIntoView({block: 'center', behavior: 'smooth'});
+      const timer = window.setTimeout(() => setHighlight(null), 4000);
+      return () => window.clearTimeout(timer);
+    }
+  }, []);
   const [notice, setNotice] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [allView, setAllView] = useState<
@@ -186,8 +199,8 @@ export default function BackupDashboardPage() {
 
       <section className="grid gap-3 sm:grid-cols-2 xl:shrink-0 xl:grid-cols-5 xl:gap-2.5">
         <ActionCard icon={CloudUpload} title={t('web.advanced.createBackup')} text={t('web.backup.startANewBackupFor')} tone="blue" onClick={() => setCreateMode('INCREMENTAL')} />
-        <ActionCard icon={CloudUpload} title={t('web.backup.transferBackup')} text={t('web.backup.transferToAnotherRegisteredDevice')} tone="blue" onClick={() => void startTransfer(latestCompleted)} />
-        <ActionCard icon={ArchiveRestore} title={t('web.backup.restoreBackup')} text={t('web.backup.restoreDataToADevice')} tone="blue" onClick={() => void startTransfer(latestCompleted)} />
+        <ActionCard id="backup-action-transfer" active={highlight === 'transfer'} icon={CloudUpload} title={t('web.backup.transferBackup')} text={t('web.backup.transferToAnotherRegisteredDevice')} tone="blue" onClick={() => void startTransfer(latestCompleted)} />
+        <ActionCard id="backup-action-restore" active={highlight === 'restore'} icon={ArchiveRestore} title={t('web.backup.restoreBackup')} text={t('web.backup.restoreDataToADevice')} tone="blue" onClick={() => void startTransfer(latestCompleted)} />
         <ActionCard icon={ShieldCheck} title={t('web.backup.evidenceVault')} text={t('web.backup.immutableBackupsForRecoveryCases')} tone="violet" onClick={() => setCreateMode('EVIDENCE')} />
         <ActionCard icon={CheckCircle2} title={t('web.advanced.testRestore2')} text={t('web.backup.verifyBackupIntegrityAndRestore')} tone="violet" onClick={() => void testRestore(latestCompleted)} />
       </section>
@@ -288,7 +301,7 @@ function Legend({color,label,value}:any){return <p className="flex items-center"
 function ValueLine({label,active,disabledText='Needs setup'}:any){
   const {t} = useI18n();return <p className="flex justify-between gap-2 text-slate-400"><span>{label}</span><span className={active?'text-green-400':'text-amber-400'}>{active?t('web.backup.active'):disabledText}</span></p>}
 
-function ActionCard({icon: Icon,title,text,tone,onClick}:any){return <button onClick={onClick} className={`${panel} group flex min-h-24 items-center gap-4 p-4 text-left transition hover:-translate-y-0.5 hover:border-blue-500/70 xl:min-h-0 xl:gap-3 xl:rounded-xl xl:px-3 xl:py-2`}><span className={`grid h-12 w-12 shrink-0 place-items-center rounded-full xl:h-9 xl:w-9 ${tone==='violet'?'bg-violet-500/20 text-violet-300 shadow-[0_0_20px_rgba(139,92,246,.25)]':'bg-blue-500/20 text-blue-300 shadow-[0_0_20px_rgba(59,130,246,.25)]'}`}><Icon className="h-6 w-6 xl:h-5 xl:w-5" /></span><span className="min-w-0"><b className="text-sm xl:text-xs">{title}</b><small className="mt-1 block leading-5 text-slate-400 xl:mt-0 xl:truncate xl:text-[11px] xl:leading-4">{text}</small></span></button>}
+function ActionCard({icon: Icon,title,text,tone,onClick,id,active}:any){return <button id={id} onClick={onClick} className={`${active?'ring-2 ring-blue-400 ':''}${panel} group flex min-h-24 items-center gap-4 p-4 text-left transition hover:-translate-y-0.5 hover:border-blue-500/70 xl:min-h-0 xl:gap-3 xl:rounded-xl xl:px-3 xl:py-2`}><span className={`grid h-12 w-12 shrink-0 place-items-center rounded-full xl:h-9 xl:w-9 ${tone==='violet'?'bg-violet-500/20 text-violet-300 shadow-[0_0_20px_rgba(139,92,246,.25)]':'bg-blue-500/20 text-blue-300 shadow-[0_0_20px_rgba(59,130,246,.25)]'}`}><Icon className="h-6 w-6 xl:h-5 xl:w-5" /></span><span className="min-w-0"><b className="text-sm xl:text-xs">{title}</b><small className="mt-1 block leading-5 text-slate-400 xl:mt-0 xl:truncate xl:text-[11px] xl:leading-4">{text}</small></span></button>}
 
 function SnapshotsPanel({backups,loading,onDetails,onRestore}:any){
   const {t} = useI18n();return <div className={`${panel} overflow-hidden`}><SectionTitle action={<Link href="/backup/advanced" className="text-xs text-blue-400">{t('web.activity.viewAll')}</Link>}>{t('web.backendControls.recentBackupSnapshots')}</SectionTitle>{loading?<p className="p-8 text-center text-slate-400">{t('web.backendControls.loadingSnapshots')}</p>:backups.length===0?<p className="p-8 text-center text-slate-400">{t('web.backendControls.noBackupSnapshotsYetRegister')}</p>:<div className="overflow-x-auto"><table className="w-full min-w-[800px] text-left text-xs"><thead className="bg-[#091c33] text-slate-300"><tr><th className="p-3">{t('web.backendControls.snapshotName')}</th><th className="p-3">{t('web.backendControls.sourceDevice')}</th><th className="p-3">{t('web.advanced.type')}</th><th className="p-3">{t('web.advanced.status')}</th><th className="p-3">{t('web.backendControls.files')}</th><th className="p-3">{t('web.backendControls.size')}</th><th className="p-3">{t('web.advanced.created')}</th><th className="p-3">{t('web.advanced.actions')}</th></tr></thead><tbody>{backups.slice(0,5).map((backup:DeviceBackup)=><tr key={backup.id} className="border-t border-[#18344e]"><td className="p-3"><p className="font-semibold">{String(backup.metadata?.label||`${backup.backupType} Backup`)}</p><p className="mt-1 max-w-36 truncate text-slate-500">{t('web.backendControls.snapshotId')} {backup.id}</p></td><td className="p-3"><p>{backup.device?.name||t('web.backendControls.registeredDevice')}</p><p className="mt-1 max-w-28 truncate text-slate-500">{backup.deviceId}</p></td><td className="p-3"><BackupBadge type={backup.backupType}/></td><td className="p-3"><StatusBadge status={backup.status}/></td><td className="p-3">{Number(backup.metadata?.fileCount||0).toLocaleString()}</td><td className="p-3">{formatBytes(backup.sizeBytes)}</td><td className="p-3">{new Date(backup.createdAt).toLocaleDateString()}<br/><span className="text-slate-500">{new Date(backup.createdAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span></td><td className="p-3"><div className="flex gap-1"><button aria-label={t('web.backendControls.viewSnapshot')} className="grid h-7 w-7 place-items-center rounded-full bg-[#18344e]" onClick={()=>onDetails(backup)}><Eye className="h-3.5 w-3.5"/></button><button aria-label={t('web.backendControls.restoreSnapshot')} className="grid h-7 w-7 place-items-center rounded-full bg-[#18344e]" onClick={()=>onRestore(backup)}><RotateCcw className="h-3.5 w-3.5"/></button><span className="grid h-7 w-7 place-items-center rounded-full bg-[#18344e]"><MoreHorizontal className="h-3.5 w-3.5"/></span></div></td></tr>)}</tbody></table></div>}</div>}

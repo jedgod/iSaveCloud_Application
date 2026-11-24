@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import {toast} from 'sonner';
 import {AppShell} from '@/components/app-shell';
+import {NotificationBell} from '@/components/notification-bell';
 import {liveRequest} from '@/lib/live-api-client';
 import {authSessionStore} from '@/lib/auth-client';
 import {sessionStore} from '@/lib/auth';
@@ -428,7 +429,7 @@ export default function SettingsPage() {
             className="flex h-11 items-center gap-2 rounded-lg border border-[#294260] bg-[#091727] px-4 text-sm xl:h-9 xl:px-3 xl:text-xs">
             <Activity size={16} /> {t('web.files.activityLog')} <ChevronDown size={14} />
           </Link>
-          <Bell size={20} />
+          <NotificationBell iconClassName="h-5 w-5" className="relative p-1 text-slate-300 hover:text-white" />
         </div>
       </header>
 

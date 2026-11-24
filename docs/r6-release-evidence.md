@@ -26,3 +26,7 @@ Output is a JSON report (files, two passes, objects present). Keep it with the a
 ## Verifying exported audit checkpoints without the database
 `GET /api/r7/audit/checkpoints/export` -> save the JSON in write-once storage -> `npm run verify:checkpoint-export -- export.json`.
 It checks the key fingerprint, every signature and that counts never go backwards. It cannot tell whether the live chain still matches; use `/audit/checkpoints/verify` for that.
+
+## Comparing an export with the live audit chain (staging)
+`DATABASE_URL=<staging, read-only role> npm run verify:checkpoints-live -- export.json`
+Beyond the offline signature check it requires: the live chain verifies end to end; it is at least as long as the newest checkpoint; each checkpoint head equals the live entry at that position; every exported checkpoint still exists in `r7.audit_checkpoints`; and it reports `uncoveredEntries` (entries after the newest checkpoint). Tested on a scratch database (a consistent history rewrite is caught); **never run against staging or a real KMS key**.

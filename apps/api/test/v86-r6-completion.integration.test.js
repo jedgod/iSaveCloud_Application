@@ -233,6 +233,10 @@ describeDb('v8.6 R6 completion (real PostgreSQL)', () => {
       const cp = exported.body.checkpoints[0];
       const ok2 = crypto.verify(null, Buffer.from(`R7-CHECKPOINT-V1\n${cp.chain_count}\n${cp.head_hash}`), crypto.createPublicKey(exported.body.publicKeyPem), Buffer.from(cp.signature, 'base64url'));
       expect(ok2).toBe(true);
+      const {compareExportToLive} = require('../src/r7/checkpoints.cjs');
+      expect(await compareExportToLive(db, exported.body)).toMatchObject({ok: true, checkpoints: 2, uncoveredEntries: 0}); // export agrees with the live chain
+      await add(1);
+      expect(await compareExportToLive(db, exported.body)).toMatchObject({ok: true, uncoveredEntries: 1}); // new entries after the newest checkpoint are reported, not hidden
 
       await expect(db.query(`UPDATE r7.audit_checkpoints SET head_hash=repeat('a',64)`)).rejects.toThrow(/append-only/);
       await expect(db.query('DELETE FROM r7.audit_checkpoints')).rejects.toThrow(/append-only/);
@@ -257,6 +261,9 @@ ${stable({eventId: row.event_id, ownerId: row.owner_id, type: row.event_type, ob
       expect((await as(admin, 'get', `${R7}/audit/verify`)).body.ok).toBe(true); // the hash chain alone cannot see a consistent rewrite
       const rewritten = await as(admin, 'get', `${R7}/audit/checkpoints/verify`);
       expect(rewritten.body.ok).toBe(false);
+      const live = await compareExportToLive(db, exported.body);
+      expect(live.ok).toBe(false);
+      expect(live.problems.map((p) => p.reason).join(' ')).toMatch(/history changed/);
       expect(rewritten.body.problems.map((p) => p.reason)).toEqual(expect.arrayContaining(['audit history changed after this checkpoint']));
     });
 

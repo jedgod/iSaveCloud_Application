@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import {toast} from 'sonner';
 import {AppShell} from '@/components/app-shell';
+import {NotificationBell} from '@/components/notification-bell';
 import {
   buildLiveApiUrl,
   liveRequest,
@@ -412,7 +413,7 @@ export default function SupportPage() {
               />{' '}
               {t('web.support.systemStatus')}
             </button>
-            <Bell className="mt-3 xl:mt-0" size={20} />
+            <div className="mt-3 xl:mt-0"><NotificationBell iconClassName="h-5 w-5" className="relative p-1 text-slate-300 hover:text-white" /></div>
           </div>
         </div>
       </header>

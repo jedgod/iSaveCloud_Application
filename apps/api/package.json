@@ -10,6 +10,7 @@
     "start": "node src/index.js",
     "rehearse:r6-migrations": "node -e \"require('dotenv').config({path:'.env.test'});require('./scripts/rehearse-r6-migrations.js').main().catch(e=>{console.error(e.message);process.exit(1)})\"",
     "verify:checkpoint-export": "node scripts/verify-checkpoint-export.js",
+    "verify:checkpoints-live": "node scripts/compare-checkpoints-live.js",
     "prisma:generate": "prisma generate --schema prisma/schema.prisma",
     "prisma:migrate:dev": "prisma migrate dev",
     "prisma:studio": "prisma studio",
