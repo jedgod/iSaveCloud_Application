@@ -73,6 +73,7 @@ type LocationRow = {
   city?: string;
   accuracy?: number;
   recordedAt?: string;
+  freshness?: 'recent' | 'stale' | 'unavailable';
 };
 
 type ActivityRow = {
@@ -202,6 +203,8 @@ export default function DashboardPage() {
       status: ['ONLINE','SYNCING','LOCKED'].includes(String(device.status || '').toUpperCase()) ? 'Healthy' as const : 'Warning' as const,
       location: location.address || location.city || `${Number(location.lat).toFixed(4)}, ${Number(location.lng).toFixed(4)}`,
       lastSeen: relativeTime(location.recordedAt),
+      recordedAt: location.recordedAt,
+      freshness: location.freshness,
       accuracy: accuracyMeters(location.accuracy),
       lat: Number(location.lat),
       lng: Number(location.lng),

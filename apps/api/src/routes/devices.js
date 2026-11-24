@@ -90,6 +90,8 @@ const mobileProofUpload = multer({
 
 // In-memory pub/sub for SSE location updates
 const locationEmitter = new EventEmitter();
+const locations = require('../services/location-records');
+const { acquireStreamSlot, watchStreamSession } = require('../lib/stream-guard');
 locationEmitter.setMaxListeners(500);
 
 const DEVICE_TYPES = new Set(['PHONE', 'TABLET', 'LAPTOP', 'DESKTOP', 'OTHER']);
@@ -1945,6 +1947,7 @@ router.get('/devices/last-known-locations', async (req, res) => {
       battery: row.battery ?? undefined,
       networkType: row.networkType || undefined,
       recordedAt: row.recordedAt ? row.recordedAt.toISOString() : undefined,
+      freshness: locations.classifyFreshness(row.recordedAt),
     }));
 
     res.json(payload);
@@ -2077,13 +2080,17 @@ router.get('/devices/:deviceId/location/export', async (req, res) => {
 
 router.post('/device-agent/location-heartbeat', async (req, res) => {
   const deviceId = String(req.body?.deviceId || '').trim();
-  const lat = Number(req.body?.lat);
-  const lng = Number(req.body?.lng);
+  const checked = locations.validateLocationReport(req.body);
 
-  if (!deviceId || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+  if (!deviceId) {
     res.status(400).json({ error: 'deviceId, lat, and lng are required' });
     return;
   }
+  if (!checked.ok) {
+    res.status(400).json({ error: checked.error, code: checked.code });
+    return;
+  }
+  const { lat, lng } = checked.report;
 
   const client = await pool.connect();
   try {
@@ -2091,33 +2098,17 @@ router.post('/device-agent/location-heartbeat', async (req, res) => {
     await ensureLocateSchema(client);
     await client.query('BEGIN');
 
-    const deviceResult = await client.query('SELECT * FROM devices WHERE id = $1', [deviceId]);
-    if (deviceResult.rowCount === 0) {
+    // The device must belong to the signed-in account. (This used to look the device up by id alone, so any account could post
+    // positions for someone else's device and have them show on the owner's maps.)
+    const device = await loadDevice(client, deviceId, getUserId(req));
+    if (!device) {
       await client.query('ROLLBACK');
       res.status(404).json({ error: 'Device not found' });
       return;
     }
 
-    const device = deviceResult.rows[0];
-
-    const inserted = await client.query(
-      `
-        INSERT INTO device_locations (id, "userId", "deviceId", lat, lng, address, accuracy, battery, "networkType", source, "recordedAt")
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'DEVICE_AGENT', NOW())
-        RETURNING *
-      `,
-      [
-        createId(),
-        device.userId,
-        deviceId,
-        lat,
-        lng,
-        req.body?.address ? String(req.body.address) : null,
-        typeof req.body?.accuracy === 'number' ? req.body.accuracy : null,
-        typeof req.body?.battery === 'number' ? req.body.battery : null,
-        req.body?.networkType ? String(req.body.networkType) : null,
-      ]
-    );
+    const stored = await locations.recordLocation(client, { userId: device.userId, deviceId, report: checked.report, source: 'DEVICE_AGENT', createId });
+    const inserted = { rows: [stored.row] };
 
     await client.query(
       `
@@ -2156,26 +2147,34 @@ router.post('/device-agent/location-heartbeat', async (req, res) => {
       userId: device.userId,
       deviceId,
       commandId: req.body?.commandId ? String(req.body.commandId) : null,
-      action: 'DEVICE_LOCATION_HEARTBEAT_RECEIVED',
+      action: stored.suspicious ? 'LOCATION_SUSPICIOUS_MOVEMENT' : 'DEVICE_LOCATION_HEARTBEAT_RECEIVED',
+      severity: stored.suspicious ? 'WARNING' : 'INFO',
       metadata: {
         lat,
         lng,
-        accuracy: req.body?.accuracy ?? null,
-        battery: req.body?.battery ?? null,
+        accuracy: checked.report.accuracy,
+        battery: checked.report.battery,
+        clockSkew: checked.report.clockSkew || undefined,
+        impliedSpeedKmh: stored.suspicious ? Math.round(stored.speedKmh) : undefined,
       },
     });
 
     await client.query('COMMIT');
 
-    locationEmitter.emit('location', {
-      deviceId,
-      userId: device.userId,
-      lat,
-      lng,
-      updatedAt: new Date().toISOString(),
-    });
+    // An older (offline / out-of-order) report is stored but must not move live markers.
+    if (stored.isNewest) {
+      locationEmitter.emit('location', {
+        deviceId,
+        userId: device.userId,
+        lat,
+        lng,
+        accuracy: checked.report.accuracy ?? undefined,
+        suspicious: stored.suspicious || undefined,
+        updatedAt: new Date(stored.row.recordedAt).toISOString(),
+      });
+    }
 
-    res.status(201).json(mapLocation(inserted.rows[0]));
+    res.status(201).json({ ...mapLocation(inserted.rows[0]), suspicious: stored.suspicious || undefined });
   } catch (error) {
     await client.query('ROLLBACK');
     res.status(500).json({ error: error.message || 'Unable to ingest location heartbeat' });
@@ -2400,13 +2399,17 @@ router.post('/devices/:deviceId/update-os', (req, res) =>
 
 router.post('/mobile/location/heartbeat', async (req, res) => {
   const deviceId = String(req.body?.deviceId || '').trim();
-  const lat = Number(req.body?.latitude ?? req.body?.lat);
-  const lng = Number(req.body?.longitude ?? req.body?.lng);
+  const checked = locations.validateLocationReport(req.body);
 
-  if (!deviceId || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+  if (!deviceId) {
     res.status(400).json({ error: 'deviceId, latitude, and longitude are required' });
     return;
   }
+  if (!checked.ok) {
+    res.status(400).json({ error: checked.error, code: checked.code });
+    return;
+  }
+  const { lat, lng } = checked.report;
 
   const client = await pool.connect();
   try {
@@ -2422,27 +2425,8 @@ router.post('/mobile/location/heartbeat', async (req, res) => {
       return;
     }
 
-    const inserted = await client.query(
-      `
-        INSERT INTO device_locations (
-          id, "userId", "deviceId", lat, lng, address, accuracy,
-          battery, "networkType", source, "recordedAt"
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'MOBILE_REALTIME', NOW())
-        RETURNING *
-      `,
-      [
-        createId(),
-        userId,
-        device.id,
-        lat,
-        lng,
-        req.body?.address ? String(req.body.address) : null,
-        typeof req.body?.accuracy === 'number' ? req.body.accuracy : null,
-        typeof req.body?.battery === 'number' ? req.body.battery : null,
-        req.body?.networkType ? String(req.body.networkType) : null,
-      ]
-    );
+    const stored = await locations.recordLocation(client, { userId, deviceId: device.id, report: checked.report, source: 'MOBILE_REALTIME', createId });
+    const inserted = { rows: [stored.row] };
 
     await client.query(
       `
@@ -2457,27 +2441,35 @@ router.post('/mobile/location/heartbeat', async (req, res) => {
     await insertAuditLog(client, {
       userId,
       deviceId: device.id,
-      action: 'MOBILE_LOCATION_HEARTBEAT_RECEIVED',
+      action: stored.suspicious ? 'LOCATION_SUSPICIOUS_MOVEMENT' : 'MOBILE_LOCATION_HEARTBEAT_RECEIVED',
+      severity: stored.suspicious ? 'WARNING' : 'INFO',
       metadata: {
         lat,
         lng,
-        accuracy: req.body?.accuracy ?? null,
+        accuracy: checked.report.accuracy,
+        clockSkew: checked.report.clockSkew || undefined,
+        impliedSpeedKmh: stored.suspicious ? Math.round(stored.speedKmh) : undefined,
       },
     });
 
     await client.query('COMMIT');
 
-    locationEmitter.emit('location', {
-      deviceId: device.id,
-      userId,
-      lat,
-      lng,
-      updatedAt: new Date().toISOString(),
-    });
+    if (stored.isNewest) {
+      locationEmitter.emit('location', {
+        deviceId: device.id,
+        userId,
+        lat,
+        lng,
+        accuracy: checked.report.accuracy ?? undefined,
+        suspicious: stored.suspicious || undefined,
+        updatedAt: new Date(stored.row.recordedAt).toISOString(),
+      });
+    }
 
     res.status(201).json({
       ok: true,
       location: mapLocation(inserted.rows[0]),
+      suspicious: stored.suspicious || undefined,
     });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -2987,6 +2979,7 @@ router.get('/devices/location/latest', async (req, res) => {
         source: row.source || undefined,
         recordedAt: row.recordedAt.toISOString(),
         updatedAt: row.recordedAt.toISOString(), // kept for older clients
+        freshness: locations.classifyFreshness(row.recordedAt),
       }))
     );
   } catch (error) {
@@ -2998,6 +2991,13 @@ router.get('/devices/location/latest', async (req, res) => {
 // heartbeat with GPS arrives for any device belonging to the authenticated user.
 router.get('/devices/location/stream', async (req, res) => {
   const userId = getUserId(req);
+  const releaseSlot = acquireStreamSlot(userId);
+  if (!releaseSlot) {
+    res.status(429).json({ error: 'Too many open location streams for this account', code: 'STREAM_LIMIT' });
+    return;
+  }
+  // Ends the stream when the session is revoked or the access token expires (requireAuth only checks at connect time).
+  const stopWatching = watchStreamSession({ req, res, pool, userId });
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -3041,10 +3041,18 @@ router.get('/devices/location/stream', async (req, res) => {
     res.write(': ping\n\n');
   }, 25_000);
 
-  req.on('close', () => {
+  // Both ends are listened to: the response closing is the reliable signal that the client went away. Cleanup is idempotent.
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
     locationEmitter.off('location', onLocation);
     clearInterval(keepAlive);
-  });
+    stopWatching();
+    releaseSlot();
+  };
+  req.on('close', cleanup);
+  res.on('close', cleanup);
 });
 
 router.post('/device-agent/command-status', async (req, res) => {

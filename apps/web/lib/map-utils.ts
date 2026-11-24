@@ -20,6 +20,20 @@ export function isValidCoordinate(lat: unknown, lng: unknown): boolean {
   return Number.isFinite(la) && Number.isFinite(lo) && la >= -90 && la <= 90 && lo >= -180 && lo <= 180;
 }
 
+export type Freshness = 'recent' | 'stale' | 'unavailable';
+const FRESH_MS = 15 * 60 * 1000; // keep in step with the API (services/location-records.js)
+
+/** Prefer the server's classification; derive it from the time only when an older API response lacks it. */
+export function freshnessOf(recordedAt?: string | null, serverValue?: unknown): Freshness {
+  if (serverValue === 'recent' || serverValue === 'stale' || serverValue === 'unavailable') return serverValue;
+  if (!recordedAt) return 'unavailable';
+  const time = new Date(recordedAt).getTime();
+  if (!Number.isFinite(time)) return 'unavailable';
+  return Date.now() - time <= FRESH_MS ? 'recent' : 'stale';
+}
+
+export const FRESHNESS_LABEL: Record<Freshness, string> = {recent: 'Recent', stale: 'Stale', unavailable: 'No location'};
+
 /** Accuracy in metres only when the device actually reported one (null otherwise; never a made-up default). */
 export function accuracyMeters(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;

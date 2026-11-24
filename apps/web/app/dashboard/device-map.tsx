@@ -3,7 +3,7 @@
 import React, {useEffect, useMemo, useRef} from 'react';
 import L from 'leaflet';
 import {useI18n} from '@/components/i18n-provider';
-import {escapeHtml, isValidCoordinate, OSM_ATTRIBUTION, OSM_TILE_URL} from '@/lib/map-utils';
+import {escapeHtml, FRESHNESS_LABEL, freshnessOf, isValidCoordinate, OSM_ATTRIBUTION, OSM_TILE_URL} from '@/lib/map-utils';
 
 type MapDevice = {
   id: string;
@@ -11,6 +11,8 @@ type MapDevice = {
   status: 'Healthy' | 'Warning';
   location: string;
   lastSeen?: string;
+  recordedAt?: string;
+  freshness?: 'recent' | 'stale' | 'unavailable';
   accuracy?: number | null;
   lat: number;
   lng: number;
@@ -70,7 +72,7 @@ export function DeviceMap({
     `<div style="font-size: 12px; line-height: 1.35;">
       <strong>${escapeHtml(device.name)}</strong><br/>
       ${escapeHtml(device.location)}<br/>
-      Status: ${escapeHtml(device.status)}${device.lastSeen ? `<br/>Last seen: ${escapeHtml(device.lastSeen)}` : ''}${
+      Status: ${escapeHtml(device.status)} \u00b7 ${FRESHNESS_LABEL[freshnessOf(device.recordedAt, device.freshness)]}${device.lastSeen ? `<br/>Last seen: ${escapeHtml(device.lastSeen)}` : ''}${
         typeof device.accuracy === 'number' ? `<br/>Accuracy: ±${Math.round(device.accuracy)} m` : ''
       }
     </div>`;
@@ -150,6 +152,7 @@ export function DeviceMap({
       if (existingMarker) {
         existingMarker.setLatLng(markerPosition);
         existingMarker.setIcon(markerIcon(markerBase));
+        existingMarker.setOpacity(freshnessOf(device.recordedAt, device.freshness) === 'stale' ? 0.55 : 1);
         existingMarker.bindPopup(buildPopup(device));
         return;
       }
@@ -158,6 +161,7 @@ export function DeviceMap({
         icon: markerIcon(markerBase),
         keyboard: true,
         title: device.name,
+        opacity: freshnessOf(device.recordedAt, device.freshness) === 'stale' ? 0.55 : 1,
       }).bindPopup(buildPopup(device));
 
       marker.addTo(markers);

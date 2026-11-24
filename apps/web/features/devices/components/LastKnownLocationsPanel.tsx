@@ -15,7 +15,7 @@ import {
 import {useLastKnownLocations} from '../hooks/useLastKnownLocations';
 import type {LastKnownLocation} from '../services/device-location-panel.api';
 import {useI18n} from '@/components/i18n-provider';
-import {escapeHtml, isValidCoordinate, OSM_ATTRIBUTION, OSM_TILE_URL} from '@/lib/map-utils';
+import {escapeHtml, freshnessOf, FRESHNESS_LABEL, isValidCoordinate, OSM_ATTRIBUTION, OSM_TILE_URL} from '@/lib/map-utils';
 
 const MARKER_COLORS: Record<string, string> = {
   green: '#22c55e',
@@ -104,8 +104,16 @@ export function LastKnownLocationsPanel({
         iconSize: [size, size],
         iconAnchor: [size / 2, size / 2],
       });
-      L.marker([point.lat as number, point.lng as number], {icon, zIndexOffset: isSelected ? 1000 : 0})
-        .bindTooltip(escapeHtml(point.deviceName), {direction: 'top', offset: [0, -10]})
+      const freshness = freshnessOf(point.recordedAt, point.freshness);
+      // The uncertainty radius is drawn for the selected device, only when the device reported an accuracy.
+      if (isSelected && typeof point.accuracy === 'number' && point.accuracy > 0) {
+        L.circle([point.lat as number, point.lng as number], {radius: point.accuracy, color, weight: 1, fillColor: color, fillOpacity: 0.12, interactive: false}).addTo(layer);
+      }
+      L.marker([point.lat as number, point.lng as number], {icon, zIndexOffset: isSelected ? 1000 : 0, opacity: freshness === 'stale' ? 0.55 : 1})
+        .bindTooltip(
+          `${escapeHtml(point.deviceName)}<br/>${FRESHNESS_LABEL[freshness]}${point.time ? ` \u00b7 ${escapeHtml(point.time)}` : ''}${typeof point.accuracy === 'number' ? `<br/>\u00b1${Math.round(point.accuracy)} m` : ''}`,
+          {direction: 'top', offset: [0, -10]},
+        )
         .on('click', () => onSelectDevice?.(point.deviceId))
         .addTo(layer);
     }

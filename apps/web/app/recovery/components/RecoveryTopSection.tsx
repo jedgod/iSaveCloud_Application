@@ -8,7 +8,7 @@ import {Button} from '@/components/ui/button';
 import {recoveryApi} from '@/features/recovery/services/recovery.api';
 import {downloadPoliceReport} from '@/lib/police-report-api';
 import {useI18n} from '@/components/i18n-provider';
-import {accuracyMeters, isValidCoordinate, OSM_ATTRIBUTION, OSM_TILE_URL} from '@/lib/map-utils';
+import {accuracyMeters, freshnessOf, isValidCoordinate, OSM_ATTRIBUTION, OSM_TILE_URL} from '@/lib/map-utils';
 
 type WorkflowStep = {title: string; status: string; state: 'done' | 'active' | 'pending'};
 
@@ -434,6 +434,10 @@ function LastKnownLocation({
 
     latLngs.forEach((latLng, index) => {
       const isLatest = index === latLngs.length - 1;
+      // Uncertainty radius for the latest fix, only when the device reported an accuracy.
+      if (isLatest && typeof points[index]?.accuracy === 'number' && points[index].accuracy > 0) {
+        L.circle(latLng, {radius: points[index].accuracy, color: '#ef4444', weight: 1, fillColor: '#ef4444', fillOpacity: 0.12, interactive: false}).addTo(layer);
+      }
       L.circleMarker(latLng, {
         radius: isLatest ? 8 : 5,
         color: isLatest ? '#ef4444' : '#38bdf8',
@@ -511,7 +515,7 @@ function LastKnownLocation({
             </Badge>
           ) : (
             <Badge className="bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
-              {noFix ? tx('No location yet') : tx('Last known')}
+              {noFix ? tx('No location yet') : freshnessOf(streamPoint.createdAt) === 'stale' ? tx('Stale') : tx('Last known')}
             </Badge>
           )}
         </div>

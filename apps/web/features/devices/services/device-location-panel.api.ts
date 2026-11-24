@@ -14,6 +14,7 @@ export type LastKnownLocation = {
   battery?: number;
   networkType?: string;
   recordedAt?: string;
+  freshness?: 'recent' | 'stale' | 'unavailable';
 };
 
 export const deviceLocationPanelApi = {
