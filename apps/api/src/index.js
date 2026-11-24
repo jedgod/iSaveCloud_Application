@@ -372,6 +372,16 @@ async function start() {
   const checkpointKey = (await loadKmsKey()) || r7Checkpoints.loadSigningKey();
   const app = buildApp({checkpointKey});
   app.locals.r6.startMaintenance();
+  // Location history retention (opt-in): once a day, delete device positions older than LOCATION_RETENTION_DAYS, except those inside an
+  // open recovery case (evidence). Nothing is deleted unless this variable is set; the policy text itself needs legal review.
+  if (process.env.LOCATION_RETENTION_DAYS) {
+    const days = Number(process.env.LOCATION_RETENTION_DAYS);
+    const purge = () => require('./services/location-records').purgeExpiredLocations(require('./db').pool, {days})
+      .then(count => { if (count) console.log(`[locations] retention removed ${count} position(s) older than ${days} days`); })
+      .catch(error => console.warn(`[locations] retention purge failed: ${error.message}`));
+    setInterval(purge, 24 * 60 * 60 * 1000).unref();
+    setTimeout(purge, 60_000).unref();
+  }
   if (process.env.R7_CHECKPOINT_INTERVAL_MINUTES) r7Checkpoints.startCheckpointSchedule(require('./db').pool, checkpointKey, {intervalMinutes: Number(process.env.R7_CHECKPOINT_INTERVAL_MINUTES)});
   const r6Problems = r6ConfigProblems();
   for (const problem of r6Problems) console.warn(`[r6] configuration: ${problem}`);
