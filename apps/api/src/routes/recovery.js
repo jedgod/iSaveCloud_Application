@@ -3900,8 +3900,31 @@ router.get('/recovery/cases/:id/locations', async (req, res) => {
       'SELECT * FROM recovery_location_points WHERE recovery_case_id = $1 ORDER BY created_at DESC',
       [recoveryCase.id]
     );
+    const points = result.rows.map(mapLocationPoint);
 
-    res.json(result.rows.map(mapLocationPoint));
+    // Positions the phone reported through the normal location channel (device_locations) since this case opened belong on the same
+    // timeline; without them the map forgot the device after a page reload (live points existed only in the browser).
+    try {
+      const reported = await client.query(
+        `SELECT id, "deviceId" AS device_id, lat, lng, accuracy, source, "recordedAt" AS created_at
+           FROM device_locations
+          WHERE "userId" = $1 AND "deviceId" = $2 AND "recordedAt" >= $3
+          ORDER BY "recordedAt" DESC LIMIT 500`,
+        [userId, recoveryCase.device_id, recoveryCase.opened_at || new Date(0)]
+      );
+      const seen = new Set(points.map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)},${p.createdAt.slice(0, 19)}`));
+      for (const row of reported.rows) {
+        const point = mapLocationPoint({ ...row, id: `dl-${row.id}`, recovery_case_id: recoveryCase.id, source: row.source || 'DEVICE_LOCATION' });
+        const key = `${point.lat.toFixed(6)},${point.lng.toFixed(6)},${point.createdAt.slice(0, 19)}`;
+        if (!seen.has(key) && Number.isFinite(point.lat) && Number.isFinite(point.lng)) { seen.add(key); points.push(point); }
+      }
+      points.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    } catch (error) {
+      // device_locations may not exist on a fresh install; the case's own points are still returned.
+      if (error?.code !== '42P01') console.warn(`[recovery] device location merge skipped: ${error.message}`);
+    }
+
+    res.json(points.slice(0, 500));
   } catch (error) {
     res.status(500).json({ error: error.message || 'Unable to load location timeline' });
   } finally {

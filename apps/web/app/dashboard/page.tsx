@@ -32,7 +32,9 @@ import {NotificationBell} from '@/components/notification-bell';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {getCurrentUser} from '@/lib/current-user';
-import {liveRequest} from '@/lib/live-api-client';
+import {buildLiveEventStreamUrl, liveRequest} from '@/lib/live-api-client';
+import {getCurrentUserId} from '@/features/devices/services/device-api-client';
+import {accuracyMeters, isValidCoordinate} from '@/lib/map-utils';
 import {getEntitlements, type EntitlementsResponse} from '@/lib/entitlements';
 import type {BackupReadiness, BackupStorageUsage, DeviceBackup} from '@/features/backups/services/backup.api';
 import {useI18n} from '@/components/i18n-provider';
@@ -69,6 +71,7 @@ type LocationRow = {
   lng: number;
   address?: string;
   city?: string;
+  accuracy?: number;
   recordedAt?: string;
 };
 
@@ -158,6 +161,28 @@ export default function DashboardPage() {
     return () => window.clearInterval(timer);
   }, [refresh]);
 
+  // Live positions: the same server-sent stream My Devices and Recovery use, so a marker moves as soon as the phone reports.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
+    const source = new EventSource(buildLiveEventStreamUrl('/devices/location/stream', {userId: getCurrentUserId()}));
+    source.onmessage = event => {
+      try {
+        const point = JSON.parse(event.data || '{}');
+        if (!point.deviceId || !isValidCoordinate(point.lat, point.lng)) return;
+        const recordedAt = point.updatedAt || point.recordedAt || new Date().toISOString();
+        setData(current => {
+          const existing = current.locations.find(row => row.deviceId === point.deviceId);
+          if (existing?.recordedAt && new Date(existing.recordedAt).getTime() > new Date(recordedAt).getTime()) return current;
+          const next: LocationRow = {...existing, deviceId: point.deviceId, lat: Number(point.lat), lng: Number(point.lng), accuracy: accuracyMeters(point.accuracy) ?? existing?.accuracy, recordedAt};
+          return {...current, locations: [next, ...current.locations.filter(row => row.deviceId !== point.deviceId)]};
+        });
+      } catch {
+        // Ignore malformed packets; the 60 second refresh still reconciles.
+      }
+    };
+    return () => source.close();
+  }, []);
+
   const planId = String(data.entitlements?.plan?.id || 'free').toLowerCase();
   const planLabel = `${planId.charAt(0).toUpperCase()}${planId.slice(1)} Plan`;
   const deviceLimit = data.entitlements?.limits?.devices;
@@ -167,19 +192,23 @@ export default function DashboardPage() {
   const onlineDevices = data.devices.filter(device => ['ONLINE','SYNCING','LOCKED'].includes(String(device.status || '').toUpperCase()));
   const protectionScore = data.readiness?.score || 0;
   const locationByDevice = useMemo(() => new Map(data.locations.map(location => [location.deviceId, location])), [data.locations]);
-  const mapDevices = data.devices.map((device, index) => {
+  // Only devices that have actually reported a position are plotted. (This used to invent coordinates for the rest.)
+  const mapDevices = data.devices.flatMap((device, index) => {
     const location = locationByDevice.get(device.id);
-    return {
+    if (!location || !isValidCoordinate(location.lat, location.lng)) return [];
+    return [{
       id: device.id,
       name: device.name,
       status: ['ONLINE','SYNCING','LOCKED'].includes(String(device.status || '').toUpperCase()) ? 'Healthy' as const : 'Warning' as const,
-      health: ['ONLINE','SYNCING','LOCKED'].includes(String(device.status || '').toUpperCase()) ? 100 : 65,
-      location: location?.address || location?.city || 'Location pending',
-      lat: Number(location?.lat ?? 20 + index * 2),
-      lng: Number(location?.lng ?? -10 + index * 15),
+      location: location.address || location.city || `${Number(location.lat).toFixed(4)}, ${Number(location.lng).toFixed(4)}`,
+      lastSeen: relativeTime(location.recordedAt),
+      accuracy: accuracyMeters(location.accuracy),
+      lat: Number(location.lat),
+      lng: Number(location.lng),
       markerColor: ['#22c55e','#3b82f6','#eab308','#a855f7'][index % 4],
-    };
+    }];
   });
+  const deviceNames = useMemo(() => new Map(data.devices.map(device => [device.id, device.name])), [data.devices]);
 
   // Desktop (xl and up): the workspace is one screen. The shell is exactly viewport height, the three panel rows share what is left, and a
   // panel that has more rows than fit scrolls inside itself. Below xl the page keeps its normal stacked, scrolling layout.
@@ -219,7 +248,7 @@ export default function DashboardPage() {
 
       <section className="grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[1.3fr_1fr_1fr] xl:gap-3">
         <DevicesPanel devices={data.devices} />
-        <LocationsPanel locations={data.locations} mapDevices={mapDevices} />
+        <LocationsPanel locations={data.locations} mapDevices={mapDevices} deviceNames={deviceNames} />
         <ActivityPanel items={data.activity} />
       </section>
 
@@ -303,7 +332,7 @@ function DevicesPanel({devices}:{devices:ApiDevice[]}){
   );
 }
 
-function LocationsPanel({locations,mapDevices}:{locations:LocationRow[];mapDevices:any[]}){
+function LocationsPanel({locations,mapDevices,deviceNames}:{locations:LocationRow[];mapDevices:any[];deviceNames:Map<string,string>}){
   const {t} = useI18n();
   return (
     <section className={`${panel} flex flex-col overflow-hidden xl:min-h-0`}>
@@ -313,7 +342,7 @@ function LocationsPanel({locations,mapDevices}:{locations:LocationRow[];mapDevic
         {locations.slice(0,4).map((location,index)=>(
           <div key={`${location.deviceId}-${index}`} className="flex items-center gap-3 text-xs xl:gap-2">
             <MapPin className={`h-4 w-4 shrink-0 ${['text-green-400','text-blue-400','text-amber-400','text-violet-400'][index%4]}`}/>
-            <p className="min-w-0 flex-1"><b className="block truncate">{location.address||location.city||t('web.dashboard.locationReported')}</b><small className="block truncate text-slate-500">{location.deviceId} · {relativeTime(location.recordedAt)}</small></p>
+            <p className="min-w-0 flex-1"><b className="block truncate">{location.address||location.city||t('web.dashboard.locationReported')}</b><small className="block truncate text-slate-500">{deviceNames.get(location.deviceId)||location.deviceId} · {relativeTime(location.recordedAt)}</small></p>
             <span className="text-slate-400">{index===0?t('web.dashboard.current'):t('web.dashboard.recent')}</span>
           </div>
         ))}

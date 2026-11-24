@@ -15,6 +15,7 @@ import {
 import {useLastKnownLocations} from '../hooks/useLastKnownLocations';
 import type {LastKnownLocation} from '../services/device-location-panel.api';
 import {useI18n} from '@/components/i18n-provider';
+import {escapeHtml, isValidCoordinate, OSM_ATTRIBUTION, OSM_TILE_URL} from '@/lib/map-utils';
 
 const MARKER_COLORS: Record<string, string> = {
   green: '#22c55e',
@@ -45,7 +46,7 @@ export function LastKnownLocationsPanel({
   const [listOpen, setListOpen] = useState(false);
   const {locations, loading, refreshing, error, updatedAt, refresh} = useLastKnownLocations(follow ? 5000 : 15000);
   const points = useMemo(
-    () => locations.filter(item => Number.isFinite(item.lat) && Number.isFinite(item.lng)),
+    () => locations.filter(item => isValidCoordinate(item.lat, item.lng)),
     [locations],
   );
   const selected = points.find(item => item.deviceId === selectedDeviceId) || null;
@@ -65,8 +66,9 @@ export function LastKnownLocationsPanel({
       const L = await import('leaflet');
       if (cancelled || !mapElRef.current || mapRef.current) return;
       leafletRef.current = L;
-      const map = L.map(mapElRef.current, {zoomControl: false, attributionControl: false, worldCopyJump: true, minZoom: 2}).setView([20, 0], 2);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19}).addTo(map);
+      const map = L.map(mapElRef.current, {zoomControl: false, attributionControl: true, worldCopyJump: true, minZoom: 2}).setView([20, 0], 2);
+      map.attributionControl.setPrefix(false);
+      L.tileLayer(OSM_TILE_URL, {maxZoom: 19, attribution: OSM_ATTRIBUTION}).addTo(map);
       layerRef.current = L.layerGroup().addTo(map);
       mapRef.current = map;
       if (typeof ResizeObserver !== 'undefined') {
@@ -103,7 +105,7 @@ export function LastKnownLocationsPanel({
         iconAnchor: [size / 2, size / 2],
       });
       L.marker([point.lat as number, point.lng as number], {icon, zIndexOffset: isSelected ? 1000 : 0})
-        .bindTooltip(point.deviceName, {direction: 'top', offset: [0, -10]})
+        .bindTooltip(escapeHtml(point.deviceName), {direction: 'top', offset: [0, -10]})
         .on('click', () => onSelectDevice?.(point.deviceId))
         .addTo(layer);
     }

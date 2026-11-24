@@ -2938,28 +2938,55 @@ router.post('/device-agent/heartbeat', async (req, res) => {
 });
 
 // Returns the most recent GPS heartbeat per device for the authenticated user
+// One latest position per device, from BOTH places a position can be recorded: location reports (device_locations, written by the
+// mobile app's /mobile/location/heartbeat and the agent's location-heartbeat) and GPS in generic heartbeats (device_heartbeats).
+// The newer of the two wins, so the dashboard map agrees with My Devices and Lost/Stolen Recovery. Coordinates outside the valid
+// range, or missing, are dropped rather than plotted. 0,0 is a valid coordinate and is kept.
+async function latestPositionsForUser(db, userId) {
+  const result = await db.query(
+    `SELECT DISTINCT ON ("deviceId") "deviceId", lat, lng, address, city, accuracy, source, "recordedAt"
+       FROM (
+         SELECT dl."deviceId" AS "deviceId", dl.lat::double precision AS lat, dl.lng::double precision AS lng,
+                dl.address, dl.city, dl.accuracy::double precision AS accuracy, dl.source AS source, dl."recordedAt" AS "recordedAt"
+           FROM device_locations dl
+           JOIN devices d ON d.id = dl."deviceId" AND d."userId" = $1
+          WHERE dl."userId" = $1
+         UNION ALL
+         SELECT dh."deviceId", (dh.gps->>'lat')::double precision, (dh.gps->>'lng')::double precision,
+                NULL, NULL, NULL, 'HEARTBEAT', dh."createdAt"
+           FROM device_heartbeats dh
+           JOIN devices d ON d.id = dh."deviceId"
+          WHERE d."userId" = $1 AND dh.gps IS NOT NULL
+       ) positions
+      WHERE lat IS NOT NULL AND lng IS NOT NULL AND lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180
+      ORDER BY "deviceId", "recordedAt" DESC`,
+    [userId]
+  );
+  return result.rows;
+}
+
 router.get('/devices/location/latest', async (req, res) => {
   try {
     const userId = getUserId(req);
-    const result = await pool.query(
-      `SELECT DISTINCT ON (dh."deviceId")
-         dh."deviceId" AS "deviceId",
-         (dh.gps->>'lat')::double precision AS lat,
-         (dh.gps->>'lng')::double precision AS lng,
-         dh."createdAt"
-       FROM device_heartbeats dh
-       JOIN devices d ON d.id = dh."deviceId"
-       WHERE d."userId" = $1
-         AND dh.gps IS NOT NULL
-       ORDER BY dh."deviceId", dh."createdAt" DESC`,
-      [userId]
-    );
-    res.json(
-      result.rows.map((row) => ({
+    const client = await pool.connect();
+    let rows;
+    try {
+      await ensureLocateSchema(client);
+      rows = await latestPositionsForUser(client, userId);
+    } finally {
+      client.release();
+    }
+    res.set('Cache-Control', 'private, no-store').json(
+      rows.map((row) => ({
         deviceId: row.deviceId,
         lat: row.lat,
         lng: row.lng,
-        updatedAt: row.createdAt.toISOString(),
+        address: row.address || undefined,
+        city: row.city || undefined,
+        accuracy: row.accuracy ?? undefined,
+        source: row.source || undefined,
+        recordedAt: row.recordedAt.toISOString(),
+        updatedAt: row.recordedAt.toISOString(), // kept for older clients
       }))
     );
   } catch (error) {
@@ -2980,25 +3007,14 @@ router.get('/devices/location/stream', async (req, res) => {
 
   // Push the latest known position for each device immediately on connect
   try {
-    const initial = await pool.query(
-      `SELECT DISTINCT ON (dh."deviceId")
-         dh."deviceId" AS "deviceId",
-         (dh.gps->>'lat')::double precision AS lat,
-         (dh.gps->>'lng')::double precision AS lng,
-         dh."createdAt"
-       FROM device_heartbeats dh
-       JOIN devices d ON d.id = dh."deviceId"
-       WHERE d."userId" = $1
-         AND dh.gps IS NOT NULL
-       ORDER BY dh."deviceId", dh."createdAt" DESC`,
-      [userId]
-    );
+    const initial = { rows: await latestPositionsForUser(pool, userId) };
     for (const row of initial.rows) {
       const payload = JSON.stringify({
         deviceId: row.deviceId,
         lat: row.lat,
         lng: row.lng,
-        updatedAt: row.createdAt.toISOString(),
+        accuracy: row.accuracy ?? undefined,
+        updatedAt: row.recordedAt.toISOString(),
       });
       res.write(`data: ${payload}\n\n`);
     }

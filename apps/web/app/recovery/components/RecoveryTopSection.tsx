@@ -8,6 +8,7 @@ import {Button} from '@/components/ui/button';
 import {recoveryApi} from '@/features/recovery/services/recovery.api';
 import {downloadPoliceReport} from '@/lib/police-report-api';
 import {useI18n} from '@/components/i18n-provider';
+import {accuracyMeters, isValidCoordinate, OSM_ATTRIBUTION, OSM_TILE_URL} from '@/lib/map-utils';
 
 type WorkflowStep = {title: string; status: string; state: 'done' | 'active' | 'pending'};
 
@@ -195,18 +196,14 @@ function LastKnownLocation({
     const known = activeCase?.lastLocation ?? activeCase?.location ?? (typeof activeCase?.lastKnownLocation === 'object' ? activeCase.lastKnownLocation : null);
     const lat = Number(known?.lat ?? known?.latitude);
     const lng = Number(known?.lng ?? known?.longitude);
-    const real = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
+    const real = isValidCoordinate(lat, lng);
 
     return {
       placeholder: !real,
       lat: real ? lat : fallbackLat,
       lng: real ? lng : fallbackLng,
-      accuracy:
-        Number(
-          activeCase?.lastLocation?.accuracyMeters ??
-            activeCase?.location?.accuracyMeters ??
-            8,
-        ) || 8,
+      // Accuracy is only shown when the device reported one; there is no default.
+      accuracy: accuracyMeters(activeCase?.lastLocation?.accuracyMeters ?? activeCase?.location?.accuracyMeters),
       source: 'device-heartbeat',
       createdAt:
         activeCase?.lastSeenAt ??
@@ -275,11 +272,12 @@ function LastKnownLocation({
 
     const map = L.map(mapElementRef.current, {
       zoomControl: true,
-      attributionControl: false,
+      attributionControl: true,
     }).setView([fallbackPoint.lat, fallbackPoint.lng], fallbackPoint.placeholder ? 2 : 14);
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '',
+    map.attributionControl.setPrefix(false);
+    L.tileLayer(OSM_TILE_URL, {
+      attribution: OSM_ATTRIBUTION,
       maxZoom: 19,
     }).addTo(map);
 
@@ -323,7 +321,7 @@ function LastKnownLocation({
               ...point,
               lat: Number(point.lat),
               lng: Number(point.lng),
-              accuracy: Number(point.accuracy ?? 8),
+              accuracy: accuracyMeters(point.accuracy),
             }))
             .filter(
               (point: any) =>
@@ -379,7 +377,7 @@ function LastKnownLocation({
         const nextPoint = {
           lat,
           lng,
-          accuracy: Number(payload.accuracy ?? 8) || 8,
+          accuracy: accuracyMeters(payload.accuracy),
           source: 'device-agent-live',
           createdAt,
           deviceId,
@@ -448,7 +446,7 @@ function LastKnownLocation({
             5,
           )}, Lng ${latLng[1].toFixed(5)}<br/>${
             isLatest ? 'Latest location' : 'History'
-          }`,
+          }${typeof points[index]?.accuracy === 'number' ? `<br/>Accuracy ±${Math.round(points[index].accuracy)} m` : ''}`,
         )
         .addTo(layer);
     });
@@ -474,7 +472,6 @@ function LastKnownLocation({
       activeCase?.lastLocation?.address ??
       activeCase?.location?.address ??
       `${Number(streamPoint.lat).toFixed(4)}, ${Number(streamPoint.lng).toFixed(4)}`);
-  const accuracy = activeCase?.lastLocation?.accuracyMeters ?? activeCase?.location?.accuracyMeters;
   const trackingLive = !noFix && ['LOST_MODE_ACTIVE', 'LOCKED'].includes(String(activeCase?.status || '').toUpperCase());
 
   return (
