@@ -479,9 +479,26 @@ function LastKnownLocation({
 
   return (
     <div className="col-span-12 rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl xl:col-span-5 xl:flex xl:min-h-0 xl:flex-col xl:overflow-hidden xl:rounded-xl xl:p-3">
-      <div className="mb-4 flex items-center justify-between xl:mb-2 xl:shrink-0">
-        <h2 className="text-lg font-bold xl:text-base">{t('web.recoveryTopSection.lastKnownLocation')}</h2>
-        <div className="flex items-center gap-2">
+      <h2 className="text-lg font-bold xl:text-base">{t('web.recoveryTopSection.lastKnownLocation')}</h2>
+
+      {/* Embedded page buttons (MAP / View Timeline) with the status and refresh control; the card below is the map only. */}
+      <div className="mt-1 mb-3 flex items-center justify-between gap-3 xl:mb-2 xl:shrink-0">
+        <div role="tablist" aria-label={t('web.recoveryTopSection.lastKnownLocation')} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-white xl:text-xs">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="true"
+            className="font-medium text-sky-200 underline decoration-sky-300 underline-offset-4">
+            {tx('MAP')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected="false"
+            className="text-white hover:text-sky-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+            onClick={onViewCaseDetails}>
+            {t('web.recoveryTopSection.viewTimeline')}
+          </button>
           {trackingLive ? (
             <Badge className="bg-emerald-950 px-2.5 py-0.5 text-xs text-emerald-300">
               <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
@@ -492,71 +509,19 @@ function LastKnownLocation({
               {noFix ? tx('No location yet') : tx('Last known')}
             </Badge>
           )}
-          <Button
-            variant="outline"
-            className="h-8 border-slate-700 bg-transparent px-3 text-xs text-white hover:bg-slate-800 xl:h-7"
-            onClick={onRefreshLocation}>
-            {t('web.advanced.refresh')}
-          </Button>
         </div>
-      </div>
-
-      <div className="isavecloud-world-map relative h-47.5 overflow-hidden rounded-xl border border-slate-800 bg-[#102033] xl:h-auto xl:min-h-[50px] xl:flex-1">
-        <div ref={mapElementRef} className="h-full w-full" />
-      </div>
-
-      <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/35 p-3 text-[11px] text-slate-300 xl:mt-1.5 xl:shrink-0 xl:grid-cols-3 xl:gap-x-2 xl:gap-y-0.5 xl:p-1.5 xl:text-[10px]">
-        <p>
-          {t('web.recoveryTopSection.lat')}{' '}
-          <span className="font-semibold text-cyan-300">
-            {noFix ? '—' : Number(streamPoint.lat).toFixed(5)}
-          </span>
-        </p>
-        <p>
-          {t('web.recoveryTopSection.lng')}{' '}
-          <span className="font-semibold text-cyan-300">
-            {noFix ? '—' : Number(streamPoint.lng).toFixed(5)}
-          </span>
-        </p>
-        <p>
-          {t('web.recoveryTopSection.speed')}{' '}
-          <span className="font-semibold text-cyan-300">{noFix ? '—' : `${speedKph} km/h`}</span>
-        </p>
-        <p>
-          {t('web.recoveryTopSection.heading')}{' '}
-          <span className="font-semibold text-cyan-300">{tx(heading)}</span>
-        </p>
-        <p>
-          {t('web.recoveryTopSection.source')}{' '}
-          <span className="font-semibold text-cyan-300">
-            {noFix ? '—' : (streamPoint.source ?? 'device-heartbeat')}
-          </span>
-        </p>
-        <p>
-          {t('web.recoveryTopSection.flowUpdated')}{' '}
-          <span className="font-semibold text-cyan-300">
-            {noFix ? '—' : formatDate(lastUpdateAt)}
-          </span>
-        </p>
-      </div>
-
-      <div className="mt-5 flex items-end justify-between gap-4 xl:mt-1.5 xl:shrink-0 xl:items-center xl:gap-3">
-        <div className="min-w-0">
-          <p className="text-[15px] font-semibold text-white xl:text-xs">
-            {noFix ? '—' : formatDate(streamPoint.createdAt ?? trackedAt)}
-          </p>
-          <p className="mt-2 truncate text-[13px] text-slate-300 xl:mt-0 xl:text-[11px]">{address}</p>
-          <p className="mt-2 text-xs text-slate-400 xl:mt-0 xl:text-[11px]">
-            {t('web.recoveryTopSection.accuracy')} {noFix || !Number.isFinite(Number(streamPoint.accuracy ?? accuracy)) ? '—' : `${Number(streamPoint.accuracy ?? accuracy)}m`}
-          </p>
-        </div>
-
         <Button
           variant="outline"
-          className="h-12 min-w-40 shrink-0 border-slate-700 bg-transparent text-white hover:bg-slate-800 xl:h-8 xl:min-w-0 xl:px-3 xl:text-xs"
-          onClick={onViewCaseDetails}>
-          {t('web.recoveryTopSection.viewTimeline')}
+          className="h-9 shrink-0 border-slate-700 bg-transparent px-4 text-sm text-white hover:bg-slate-800 xl:h-8 xl:text-xs"
+          onClick={onRefreshLocation}>
+          {t('web.advanced.refresh')}
         </Button>
+      </div>
+
+      <div
+        className="isavecloud-world-map relative h-64 overflow-hidden rounded-2xl border border-slate-800 bg-[#102033] xl:h-auto xl:min-h-[50px] xl:flex-1"
+        title={noFix ? undefined : `${address} - ${trackedAt}`}>
+        <div ref={mapElementRef} className="h-full w-full" />
       </div>
     </div>
   );
