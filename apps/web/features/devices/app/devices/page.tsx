@@ -24,6 +24,7 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
+import {DeviceImage, deviceCategory} from '@/components/device-image';
 import {AppShell} from '@/components/app-shell';
 import {RegisterDeviceModal} from '@/features/devices/components/RegisterDeviceModal';
 import {OwnershipParityPanel} from '@/features/devices/components/OwnershipParityPanel';
@@ -800,13 +801,7 @@ function DeviceRow({
       <td className="px-5 py-3 xl:px-3 xl:py-1.5">
         <div className="flex items-center gap-3 xl:gap-2">
           <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-[#284360] bg-[#10243c] text-blue-300">
-            {device.type === 'PHONE' || device.type === 'TABLET' ? (
-              <Smartphone size={17} />
-            ) : device.type === 'LAPTOP' ? (
-              <Laptop size={17} />
-            ) : (
-              <Monitor size={17} />
-            )}
+            <DeviceImage deviceId={device.id} category={deviceCategory(device.type, device.platform)} className="h-8 w-8 object-contain" />
           </div>
           <div>
             <p className="max-w-52 truncate font-semibold xl:max-w-36 2xl:max-w-52">{device.name}</p>

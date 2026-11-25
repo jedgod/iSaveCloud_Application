@@ -301,9 +301,11 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
       const database = pathname === '/admin/database' || pathname.startsWith('/admin/database/');
       // Support Tickets is day-to-day staff work; every other admin page stays administrator-only.
       const support = pathname === '/admin/support' || pathname.startsWith('/admin/support/');
+      // R8.4: the Device Catalog is staff work too. The page only shows what the API lets this account see: the catalog permission is enforced server-side.
+      const catalog = pathname === '/admin/catalog' || pathname.startsWith('/admin/catalog/');
       const allowed = database
         ? ['SUPER_ADMIN', 'DATABASE_ADMIN']
-        : support
+        : support || catalog
         ? ['STAFF', 'ADMIN', 'SUPER_ADMIN', 'DATABASE_ADMIN']
         : ['ADMIN', 'SUPER_ADMIN', 'DATABASE_ADMIN'];
       return allowed.includes(role)
