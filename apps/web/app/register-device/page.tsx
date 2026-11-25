@@ -24,6 +24,7 @@ import {
 import {AppShell} from '../../components/app-shell';
 import {createRegistrationReference} from '@/lib/registration-reference';
 import {liveRequest} from '@/lib/live-api-client';
+import {PhoneLocationQr, RegistrationLocationConsent, captureRegistrationLocation} from './registration-location-panel';
 import {getCurrentUser} from '@/lib/current-user';
 import {getEntitlements} from '@/lib/entitlements';
 import {describeRegistrationError, identifierProblem} from '@/lib/device-identifier-quality';
@@ -977,6 +978,10 @@ export default function RegisterDevicePage(): React.JSX.Element {
   const [deviceLookupStatus, setDeviceLookupStatus] = useState(
     t('web.registerDevice.manualEntryReadyUseLookup'),
   );
+  // R8.3: optional, consent-based registration location. Registration never depends on it.
+  const [locationConsent, setLocationConsent] = useState(false);
+  const [usbSerial, setUsbSerial] = useState('');
+  const [locationDone, setLocationDone] = useState(false);
   // Phones the local USB agent can see. With more than one, the person picks which to register first.
   const [usbChoices, setUsbChoices] = useState<{serial: string; model: string}[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -1354,6 +1359,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
         deviceImageUrl: '/devices/generic-phone.svg',
       };
       setDeviceInfo(nextDeviceInfo);
+      setUsbSerial(String(detected.adbSerial || ''));
       setUsbChoices([]);
       setDeviceLookupStatus(
         nextDeviceInfo.imei
@@ -1824,8 +1830,14 @@ export default function RegisterDevicePage(): React.JSX.Element {
         wipeProtectionEnabled: updated.wipeProtectionEnabled,
       });
       try { window.sessionStorage.removeItem(`isavecloud.registration.request:${getCurrentUser().email}`); } catch {}
+      let locationNote = '';
+      if (locationConsent && !locationDone) {
+        const outcome = await captureRegistrationLocation({deviceId: created.id, method: deviceInfo.registrationSource, usbSerial});
+        if (outcome.recorded) setLocationDone(true);
+        locationNote = ` ${outcome.message}`;
+      }
       setMessage(
-        `Device saved: ${confirmed.name}. Ownership review and managed protection are separate steps.`,
+        `Device saved: ${confirmed.name}. Ownership review and managed protection are separate steps.${locationNote}`,
       );
     } catch (error) {
       setMessage(
@@ -2038,6 +2050,8 @@ export default function RegisterDevicePage(): React.JSX.Element {
                 <p className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800">
                   {deviceLookupStatus}
                 </p>
+
+                <RegistrationLocationConsent method={deviceInfo.registrationSource} checked={locationConsent} onChange={setLocationConsent} />
               </div>
             ) : null}
 
@@ -2357,6 +2371,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                     <p className="mt-1 text-slate-600">
                       {t('web.registerDevice.serverDeviceId')} {registeredDevice.id}
                     </p>
+                    {locationDone ? <p className="mt-1 text-slate-600">Registration location recorded. It appears as a distinct marker on your maps.</p> : null}
                   </div>
                 ) : (
                   <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">
@@ -2364,6 +2379,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                     {t('web.registerDevice.yourDeviceIsReadyTo')}
                   </p>
                 )}
+                {registeredDevice && !locationDone ? <PhoneLocationQr deviceId={registeredDevice.id} /> : null}
 
                 <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
                   <div>

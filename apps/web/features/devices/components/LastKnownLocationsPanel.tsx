@@ -16,6 +16,7 @@ import {useLastKnownLocations} from '../hooks/useLastKnownLocations';
 import type {LastKnownLocation} from '../services/device-location-panel.api';
 import {useI18n} from '@/components/i18n-provider';
 import {escapeHtml, freshnessOf, FRESHNESS_LABEL, isValidCoordinate, OSM_ATTRIBUTION, OSM_TILE_URL} from '@/lib/map-utils';
+import {drawRegistrationMarkers, loadRegistrationMarkers} from '@/lib/registration-markers';
 
 const MARKER_COLORS: Record<string, string> = {
   green: '#22c55e',
@@ -55,6 +56,7 @@ export function LastKnownLocationsPanel({
   const mapRef = useRef<any>(null);
   const leafletRef = useRef<any>(null);
   const layerRef = useRef<any>(null);
+  const registrationLayerRef = useRef<any>(null); // R8.3: Registration Location / First Known Location markers, separate from the live ones
   const fittedRef = useRef(false);
   const [ready, setReady] = useState(false);
 
@@ -70,6 +72,7 @@ export function LastKnownLocationsPanel({
       map.attributionControl.setPrefix(false);
       L.tileLayer(OSM_TILE_URL, {maxZoom: 19, attribution: OSM_ATTRIBUTION}).addTo(map);
       layerRef.current = L.layerGroup().addTo(map);
+      registrationLayerRef.current = L.layerGroup().addTo(map);
       mapRef.current = map;
       if (typeof ResizeObserver !== 'undefined') {
         observer = new ResizeObserver(() => map.invalidateSize());
@@ -83,9 +86,20 @@ export function LastKnownLocationsPanel({
       mapRef.current?.remove();
       mapRef.current = null;
       layerRef.current = null;
+      registrationLayerRef.current = null;
       setReady(false);
     };
   }, []);
+
+  // R8.3: where each device was registered (or, with no registration location, its earliest known position). Drawn once the map is ready.
+  useEffect(() => {
+    const L = leafletRef.current;
+    const layer = registrationLayerRef.current;
+    if (!ready || !L || !layer) return;
+    let cancelled = false;
+    void loadRegistrationMarkers().then(items => { if (!cancelled && registrationLayerRef.current === layer) drawRegistrationMarkers(L, layer, items); });
+    return () => { cancelled = true; };
+  }, [ready]);
 
   // Markers: rebuilt when the data or the selection changes, but the view (zoom and centre) is left alone.
   useEffect(() => {

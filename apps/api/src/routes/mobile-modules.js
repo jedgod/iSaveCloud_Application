@@ -1437,6 +1437,8 @@ router.delete('/account', requireAuth, requireSensitiveAction('account.delete'),
       `UPDATE auth_sessions SET revoked_at=NOW() WHERE "userId"=$1`,
       [userId],
     );
+    // R8.3: registration locations are erased with the account, except any under legal hold (kept until the hold is released).
+    await require('../services/registration-location').eraseForUser(client, String(userId));
     await client.query('COMMIT');
     res.json({ok: true, deleted: true});
   } catch (error) {

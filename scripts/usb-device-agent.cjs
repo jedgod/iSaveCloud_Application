@@ -107,6 +107,37 @@ async function describe(serial) {
   };
 }
 
+// ---- last location fix (R8.3 registration location) -------------------------------------------------------------------------------
+// Reads the phone's own most recent fix from `dumpsys location`. The fix's `et=` is elapsed time since boot, so its age is the phone's
+// uptime minus that. A fix older than MAX_FIX_AGE_MS is refused: it would not be "where the phone is now". Nothing is estimated.
+const MAX_FIX_AGE_MS = 9 * 60 * 1000;
+function parseElapsed(text) {
+  const match = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?:(\d+)ms)?$/.exec(text);
+  if (!match) return NaN;
+  const [, d = 0, h = 0, m = 0, sec = 0, ms = 0] = match;
+  return ((Number(d) * 24 + Number(h)) * 60 + Number(m)) * 60000 + Number(sec) * 1000 + Number(ms);
+}
+async function lastFix(serial) {
+  const dump = await shell(serial, 'dumpsys', 'location');
+  const uptime = await shell(serial, 'cat', '/proc/uptime');
+  const uptimeMs = parseFloat(uptime.split(' ')[0]) * 1000;
+  if (!Number.isFinite(uptimeMs)) return {error: 'Could not read the phone clock.'};
+  let best = null;
+  for (const match of dump.matchAll(/Location\[(\w+) (-?\d+\.\d+),(-?\d+\.\d+) hAcc=([\d.]+) et=\+([0-9dhms]+)/g)) {
+    const ageMs = uptimeMs - parseElapsed(match[5]);
+    const lat = Number(match[2]); const lng = Number(match[3]);
+    if (!Number.isFinite(ageMs) || ageMs < -5000 || Math.abs(lat) > 90 || Math.abs(lng) > 180) continue;
+    if (!best || ageMs < best.ageMs) best = {ageMs: Math.max(0, ageMs), provider: match[1], latitude: lat, longitude: lng, accuracy: Number(match[4])};
+  }
+  if (!best) return {error: 'The phone has no location fix. Turn on Location and open a map app, then try again.'};
+  if (best.ageMs > MAX_FIX_AGE_MS) {
+    const minutes = Math.round(best.ageMs / 60000);
+    const age = minutes >= 120 ? `${Math.round(minutes / 60)} hours` : `${minutes} minutes`;
+    return {error: `The phone's last location fix is ${age} old. Open a map app on the phone to get a fresh fix, then try again.`, ageMs: best.ageMs};
+  }
+  return {fix: {latitude: best.latitude, longitude: best.longitude, accuracy: Number.isFinite(best.accuracy) ? best.accuracy : undefined, capturedAt: new Date(Date.now() - best.ageMs).toISOString(), provider: best.provider, source: 'DEVICE_USB'}};
+}
+
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
   if (origin && ORIGINS.has(origin)) {
@@ -124,12 +155,16 @@ const server = http.createServer(async (req, res) => {
     const devices = (await listDevices());
     const ready = devices.filter(device => device.state === 'device');
     if (url.pathname === '/devices') return send(200, {devices});
-    if (url.pathname !== '/device-detect') return send(404, {error: 'Not found'});
+    if (url.pathname !== '/device-detect' && url.pathname !== '/device-location') return send(404, {error: 'Not found'});
     if (!ready.length) return send(404, {error: devices.length ? `Device is ${devices[0].state}. Unlock the phone and accept the USB debugging prompt.` : 'No phone detected. Connect by USB and turn on USB debugging.'});
     const wanted = url.searchParams.get('serial') || process.env.USB_AGENT_SERIAL || '';
     if (wanted && !SERIAL.test(wanted)) return send(400, {error: 'Invalid serial'});
     const chosen = wanted ? ready.find(device => device.serial === wanted) : ready[0];
     if (!chosen) return send(404, {error: 'That device is not connected'});
+    if (url.pathname === '/device-location') {
+      const result = await lastFix(chosen.serial);
+      return result.fix ? send(200, result.fix) : send(409, {error: result.error, ageMs: result.ageMs});
+    }
     return send(200, {...(await describe(chosen.serial)), devices: ready.map(device => ({serial: device.serial, model: device.model}))});
   } catch (error) {
     return send(503, {error: /ENOENT/.test(String(error.message)) ? 'adb was not found. Install Android platform-tools or set ADB_PATH.' : 'Could not read the device.'});

@@ -1,0 +1,74 @@
+'use strict';
+// R8.3 registration location routes (see services/registration-location.js). Mounted on the device router, ahead of its generic /devices/:id routes.
+//   POST   /devices/registration-location          record (once, with consent). R6 signature enforced in index.js for a device that has a key
+//   GET    /devices/registration-locations         every device of the caller with its registration marker or First Known Location
+//   GET    /devices/:deviceId/registration-location
+//   DELETE /devices/:deviceId/registration-location  owner only, recent authentication, blocked by legal hold, audited
+const { Router } = require('express');
+const { pool } = require('../db');
+const { requireAuth } = require('../middleware/auth');
+const { requireRecentAuthentication } = require('../lib/recent-auth');
+const { recordSecurityEvent } = require('../lib/security-audit');
+const service = require('../services/registration-location');
+const { loadTrust } = require('../security/command-policy');
+
+const router = Router();
+const respond = (res, error) => {
+  if (error instanceof service.RegistrationLocationError) return res.status(error.status).json({ code: error.code, error: error.message });
+  console.error(`[registration-location] ${String(error?.message || error).slice(0, 200)}`);
+  return res.status(503).json({ code: 'REGISTRATION_LOCATION_UNAVAILABLE', error: 'The registration location could not be processed.' });
+};
+
+router.post('/devices/registration-location', requireAuth, async (req, res) => {
+  const userId = String(req.auth.userId);
+  const deviceId = String(req.body?.deviceId || '').trim();
+  if (!deviceId) return res.status(400).json({ code: 'DEVICE_REQUIRED', error: 'deviceId is required' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const trust = await loadTrust(client, deviceId).catch(() => null);
+    const row = await service.recordRegistrationLocation(client, { userId, deviceId, body: req.body, r6Device: req.r6Device || null, trust });
+    // Coordinates stay out of the audit trail (it is read by more people than the map is); the row itself holds them.
+    await recordSecurityEvent(client, {
+      userId, deviceId, action: 'REGISTRATION_LOCATION_RECORDED', severity: 'INFO',
+      metadata: { source: row.source, method: row.method, attestation: row.attestation, accuracyM: row.accuracy_m, trustState: row.trust_state, consent: row.consent_version },
+    }, { strict: true });
+    await client.query('COMMIT');
+    return res.status(201).json(service.present(row));
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (error instanceof service.RegistrationLocationError) {
+      await recordSecurityEvent(pool, { userId, deviceId, action: `REGISTRATION_LOCATION_REFUSED:${error.code}`, severity: 'WARNING', metadata: { status: error.status } });
+    }
+    return respond(res, error);
+  } finally { client.release(); }
+});
+
+router.get('/devices/registration-locations', requireAuth, async (req, res) => {
+  try { return res.json(await service.markersForUser(pool, String(req.auth.userId))); } catch (error) { return respond(res, error); }
+});
+
+router.get('/devices/:deviceId/registration-location', requireAuth, async (req, res) => {
+  try {
+    const userId = String(req.auth.userId);
+    const all = await service.markersForUser(pool, userId);
+    const found = all.find((item) => item.deviceId === req.params.deviceId);
+    if (!found) return res.status(404).json({ code: 'DEVICE_NOT_FOUND', error: 'Device not found' });
+    return res.json(found);
+  } catch (error) { return respond(res, error); }
+});
+
+router.delete('/devices/:deviceId/registration-location', requireAuth, requireRecentAuthentication, async (req, res) => {
+  const userId = String(req.auth.userId);
+  try {
+    const removed = await service.deleteRegistrationLocation(pool, { userId, deviceId: req.params.deviceId });
+    if (!removed) return res.status(404).json({ code: 'NOT_FOUND', error: 'No registration location for this device' });
+    await recordSecurityEvent(pool, { userId, deviceId: req.params.deviceId, action: 'REGISTRATION_LOCATION_DELETED', severity: 'INFO', metadata: {} });
+    return res.json({ success: true });
+  } catch (error) {
+    if (error.code === 'LEGAL_HOLD') await recordSecurityEvent(pool, { userId, deviceId: req.params.deviceId, action: 'REGISTRATION_LOCATION_DELETE_BLOCKED_LEGAL_HOLD', severity: 'WARNING', metadata: {} });
+    return respond(res, error);
+  }
+});
+
+module.exports = router;

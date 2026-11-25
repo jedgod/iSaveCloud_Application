@@ -8,6 +8,7 @@ import {Button} from '@/components/ui/button';
 import {recoveryApi} from '@/features/recovery/services/recovery.api';
 import {downloadPoliceReport} from '@/lib/police-report-api';
 import {useI18n} from '@/components/i18n-provider';
+import {drawRegistrationMarkers, loadRegistrationMarkers} from '@/lib/registration-markers';
 import {accuracyMeters, freshnessOf, isValidCoordinate, OSM_ATTRIBUTION, OSM_TILE_URL} from '@/lib/map-utils';
 
 type WorkflowStep = {title: string; status: string; state: 'done' | 'active' | 'pending'};
@@ -184,6 +185,7 @@ function LastKnownLocation({
   const leafletRef = useRef<typeof import('leaflet') | null>(null);
   const mapRef = useRef<any>(null);
   const layerRef = useRef<any>(null);
+  const registrationLayerRef = useRef<any>(null); // R8.3: where the case's device was registered; its own layer so live updates never redraw or move it
   const [locationPoints, setLocationPoints] = useState<any[]>([]);
   const [lastUpdateAt, setLastUpdateAt] = useState<string>(
     new Date().toISOString(),
@@ -282,6 +284,7 @@ function LastKnownLocation({
     }).addTo(map);
 
     layerRef.current = L.layerGroup().addTo(map);
+    registrationLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
     const resizeObserver =
       typeof ResizeObserver === 'undefined'
@@ -294,8 +297,19 @@ function LastKnownLocation({
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
+      registrationLayerRef.current = null;
     };
   }, [fallbackPoint.lat, fallbackPoint.lng]);
+
+  // R8.3: the Registration Location (or First Known Location) of the device this case is about.
+  useEffect(() => {
+    const L = leafletRef.current;
+    const layer = registrationLayerRef.current;
+    if (!L || !layer || !activeDeviceId) return;
+    let cancelled = false;
+    void loadRegistrationMarkers().then(items => { if (!cancelled && registrationLayerRef.current === layer) drawRegistrationMarkers(L, layer, items, activeDeviceId); });
+    return () => { cancelled = true; };
+  }, [activeDeviceId, fallbackPoint.lat, fallbackPoint.lng]);
 
   useEffect(() => {
     let cancelled = false;

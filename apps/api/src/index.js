@@ -5,7 +5,7 @@ const path = require('path');
 dotenv.config();
 dotenv.config({
   path: path.resolve(__dirname, '../.env'),
-  override: process.env.NODE_ENV !== 'production',
+  override: !['production', 'test'].includes(process.env.NODE_ENV),
 });
 dotenv.config({
   path: path.resolve(__dirname, '../../../.env'),
@@ -63,6 +63,8 @@ const secureCommandRoutes = require('./routes/secure-commands');
 deviceRoutes.stack.unshift(...secureCommandRoutes.stack);
 const productionReadinessRoutes = require('./routes/production-readiness');
 deviceRoutes.stack.unshift(...productionReadinessRoutes.stack);
+const registrationLocationRoutes = require('./routes/registration-locations');
+deviceRoutes.stack.unshift(...registrationLocationRoutes.stack);
 const {serveSecureFileContent, serveSecureFilePreview} = secureFilesRoutes;
 const {createRevenueCatWebhookRouter} = require('./routes/revenuecat-webhook');
 const {initializeDatabase} = require('./db');
@@ -291,7 +293,7 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   }
   // Older reporting routes that sit outside /device-agent must not be a way around device signatures: for a device with an active R6
   // key (mode enrolled) or any device (mode required), a bare user session is no longer enough to post a position for it.
-  for (const path of ['/api/v1/devices/locations', '/api/devices/locations', '/api/v1/recovery/locations', '/api/recovery/locations']) {
+  for (const path of ['/api/v1/devices/locations', '/api/devices/locations', '/api/v1/recovery/locations', '/api/recovery/locations', '/api/v1/devices/registration-location', '/api/devices/registration-location']) {
     app.post(path, r6.enforceAgentSignature);
   }
   app.use(['/api/v1/device-agent/policies', '/api/device-agent/policies'], r6.requireSignedAgent);

@@ -14,6 +14,7 @@ import type {OwnershipDocumentDraft} from './receipt.types';
 import {normalizePurchaseDate, validateOwnershipDocuments} from './receipt.validation';
 import {useI18n} from '../../i18n/I18nProvider';
 import {setOfflineDeviceId} from '../../offline/syncQueue';
+import {recordRegistrationLocation, REGISTRATION_CONSENT_TEXT} from './registrationLocation.service';
 
 type Props = {onRegistered?: (device?: RegisteredDevice) => void; scrollable?: boolean; token?: string};
 type Step = 'detect' | 'manual' | 'proof' | 'review' | 'submitting' | 'complete';
@@ -127,6 +128,9 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
   const [fieldChecks, setFieldChecks] = useState<Partial<Record<TextFieldKey, FieldCheck>>>({});
   const [loading, setLoading] = useState(true);
   const [registered, setRegistered] = useState<RegisteredDevice | null>(null);
+  // R8.3: optional, off by default; registration never depends on it.
+  const [recordLocation, setRecordLocation] = useState(false);
+  const [locationNote, setLocationNote] = useState('');
 
   function setField(key: TextFieldKey) {
     return (value: string) => {
@@ -230,12 +234,6 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
       Alert.alert(t('m.registerDeviceScreen.registrationUnavailable'), error);
       return;
     }
-    if (!payload.ownershipConfirmed) {
-      const error = t('m.ConfirmDeviceScreen.confirmThatYouOwnOr');
-      setMessage(error);
-      Alert.alert(t('m.registerDeviceScreen.confirmationRequired'), error);
-      return;
-    }
     if (!draft && !hasOwnershipProof(payload)) {
       const error = t('m.registerDeviceScreen.addOwnershipProofOrChoose');
       setMessage(error);
@@ -246,12 +244,18 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
     setStep('submitting');
     setMessage('');
     try {
-      const result = await registerDevice(token, payload);
+      // The explicitly labelled submit action is an ownership declaration, never a verification shortcut.
+      const result = await registerDevice(token, {...payload, ownershipConfirmed: true});
       // The command agent, hardware-key enrollment and signed requests all read "this phone's device id" from this store. Registration is the
       // moment that id becomes known; it used to be written only by the Backup screens, so a freshly registered phone had no id (or kept a stale
       // one from an earlier account or backend, and then polled and signed for a device that does not exist).
       if (result?.id) await setOfflineDeviceId(result.id).catch(() => undefined);
       setRegistered(result);
+      setLocationNote('');
+      if (recordLocation && result?.id) {
+        const outcome = await recordRegistrationLocation(result.id, 'AUTO_DETECT');
+        setLocationNote(outcome.message);
+      }
       setStep('complete');
     } catch (error) {
       setStep('review');
@@ -302,12 +306,13 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
           <Heading eyebrow={t('web.devices.review')} title={t('m.registerDeviceScreen.submitOwnershipEvidence')} body={`This registration will be ${hasOwnershipProof(payload) ? 'placed under review' : 'saved pending ownership evidence'}. Uploads and identifiers do not verify ownership automatically.`} />
           <DetectedSummary payload={payload} />
           <CompletionRow label={t('m.registerDeviceScreen.ownershipDocuments')} value={`${payload.ownershipDocuments.length} attached`} />
-          <Pressable style={styles.checkboxRow} onPress={() => setPayload(current => ({...current, ownershipConfirmed: !current.ownershipConfirmed}))}>
-            <View style={[styles.checkbox, payload.ownershipConfirmed && styles.checkboxActive]}>{payload.ownershipConfirmed ? <Ionicons name="checkmark" size={17} color="#fff" /> : null}</View>
-            <Text style={styles.checkboxText}>{t('m.registerDeviceScreen.iConfirmThatIOwn')}</Text>
+          <Text style={styles.body}>Submitting declares that you own this device or are authorized to register it. Ownership and device protection remain unverified until their separate checks complete.</Text>
+          <Pressable accessibilityRole="checkbox" accessibilityState={{checked: recordLocation}} onPress={() => setRecordLocation(value => !value)} style={{flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 8}}>
+            <Ionicons name={recordLocation ? 'checkbox' : 'square-outline'} size={22} color="#2563ff" />
+            <Text style={[styles.body, {flex: 1}]}>{REGISTRATION_CONSENT_TEXT}</Text>
           </Pressable>
-          <ActionButton label={t('m.registerDeviceScreen.completeRegistration')} icon="shield-checkmark-outline" onPress={() => void save(false)} />
-          {!hasOwnershipProof(payload) ? <ActionButton label={t('m.registerDeviceScreen.saveAsDraft')} icon="save-outline" variant="outline" onPress={() => void save(true)} /> : null}
+          <ActionButton label="Declare ownership and submit for review" icon="shield-checkmark-outline" onPress={() => void save(false)} />
+          {!hasOwnershipProof(payload) ? <ActionButton label="Declare ownership and save pending evidence" icon="save-outline" variant="outline" onPress={() => void save(true)} /> : null}
           <BackButton onPress={() => setStep('proof')} />
         </>
       ) : null}
@@ -320,6 +325,7 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
           <CompletionRow label={t('m.registerDeviceScreen.isavecloudDeviceId')} value={registered?.uniqueDeviceId || 'Generated'} />
           <CompletionRow label={t('m.registerDeviceScreen.registrationStatus')} value={registered?.registrationStatus || 'PENDING_OWNERSHIP_VERIFICATION'} />
           <CompletionRow label={t('m.registerDeviceScreen.registeredDate')} value={registered?.registeredAt || new Date().toISOString()} />
+          {locationNote ? <CompletionRow label="Registration location" value={locationNote} /> : null}
           <ActionButton label={t('web.advanced.continue')} icon="grid-outline" onPress={() => onRegistered?.(registered || undefined)} />
           <ActionButton label="Review this phone again" icon="add-circle-outline" variant="outline" onPress={reset} />
         </View>

@@ -39,6 +39,15 @@ const {
 const {requireRecentAuthentication} = require('../lib/recent-auth');
 const router = Router();
 router.use(requireAuth);
+// Finish single-flight schema work before a handler occupies a transaction connection.
+// Otherwise a burst can fill the pool with handlers waiting for schema setup that itself needs a pool slot.
+router.use(async (req, _res, next) => {
+  try {
+    await ensureCompatibility();
+    if (req.method === 'POST' && req.path === '/devices/register-mobile') await ensureOwnershipDocumentSchema();
+    next();
+  } catch (error) {next(error);}
+});
 
 // Per-account limits on the endpoints that create records, run CPU-heavy file inspection, or write on every call.
 // In memory per process, like the other limiters in this API; keyed by the authenticated user, not the IP.
@@ -90,6 +99,7 @@ const mobileProofUpload = multer({
 
 // In-memory pub/sub for SSE location updates
 const locations = require('../services/location-records');
+const registrationLocations = require('../services/registration-location');
 const { validateIdentifierQuality } = require('../lib/device-identifier-quality');
 const locationEmitter = locations.emitter;
 const { acquireStreamSlot, watchStreamSession } = require('../lib/stream-guard');
@@ -1706,6 +1716,11 @@ router.delete('/devices/:deviceId/remove', requireRecentAuthentication,  async (
       return;
     }
 
+    if (await registrationLocations.hasHeldRegistration(client, device.id)) {
+      await client.query('ROLLBACK');
+      res.status(423).json({ code: 'LEGAL_HOLD', error: 'This device has a registration location under legal hold and cannot be removed until the hold is released.' });
+      return;
+    }
     await client.query('DELETE FROM devices WHERE id = $1', [device.id]);
     await insertAuditLog(client, {
       userId: device.userId,
@@ -1745,6 +1760,11 @@ router.delete('/devices/:deviceId/delete-permanently', requireRecentAuthenticati
       return;
     }
 
+    if (await registrationLocations.hasHeldRegistration(client, device.id)) {
+      await client.query('ROLLBACK');
+      res.status(423).json({ code: 'LEGAL_HOLD', error: 'This device has a registration location under legal hold and cannot be removed until the hold is released.' });
+      return;
+    }
     await client.query('DELETE FROM devices WHERE id = $1', [device.id]);
     await insertAuditLog(client, {
       userId: device.userId,
@@ -1768,6 +1788,11 @@ router.delete('/devices/:deviceId', requireRecentAuthentication,  async (req, re
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    if (await registrationLocations.hasHeldRegistration(client, req.params.deviceId)) {
+      await client.query('ROLLBACK');
+      res.status(423).json({ code: 'LEGAL_HOLD', error: 'This device has a registration location under legal hold and cannot be removed until the hold is released.' });
+      return;
+    }
     const result = await client.query('DELETE FROM devices WHERE id = $1 AND "userId" = $2 RETURNING id', [
       req.params.deviceId,
       getUserId(req),

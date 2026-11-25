@@ -3,6 +3,7 @@
 import React, {useEffect, useMemo, useRef} from 'react';
 import L from 'leaflet';
 import {useI18n} from '@/components/i18n-provider';
+import {drawRegistrationMarkers, loadRegistrationMarkers} from '@/lib/registration-markers';
 import {escapeHtml, FRESHNESS_LABEL, freshnessOf, isValidCoordinate, OSM_ATTRIBUTION, OSM_TILE_URL} from '@/lib/map-utils';
 
 type MapDevice = {
@@ -111,6 +112,9 @@ export function DeviceMap({
     ).addTo(map);
 
     const markers = L.layerGroup().addTo(map);
+    // R8.3: the registration marker (where each device was registered) is a separate layer with its own distinct marker.
+    const registrationLayer = L.layerGroup().addTo(map);
+    void loadRegistrationMarkers().then(items => { if (mapRef.current === map) drawRegistrationMarkers(L, registrationLayer, items); });
     mapRef.current = map;
     markersRef.current = markers;
     window.setTimeout(() => map.invalidateSize(), 150);

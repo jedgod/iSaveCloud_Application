@@ -1,0 +1,168 @@
+'use strict';
+/**
+ * R8.3 Device Registration Location and Origin Tracking (DRLOT).
+ *
+ * The position a device reported when it was registered, kept apart from routine location history (device_locations) so that history
+ * retention never removes it. Design rules (docs/r8.3-registration-location-evidence.md):
+ *  - consent first: no consent, no record. Registration itself never depends on location permission
+ *  - validated by the shared location service (validateLocationReport): the same coordinate, range and capture-time rules as every report
+ *  - nothing is invented: no geocoding, no default coordinates, accuracy stays NULL when the device gave none
+ *  - written once and immutable (database trigger); a later GPS report never fills or replaces it
+ *  - R6: a verified device signature marks it SIGNED (key id kept); a device with no key yet is UNATTESTED, labelled as such everywhere
+ *  - R7: the device's trust state and risk at that moment are stored with it
+ *  - ownership, audit and legal hold are enforced here, in the route and in the database
+ */
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const locations = require('./location-records');
+
+const CONSENT_VERSION = 'drlot-2026-11';
+const SOURCES = new Set(['DEVICE_GPS', 'DEVICE_USB', 'BROWSER_GEOLOCATION']);
+const METHODS = new Set(['AUTO_DETECT', 'USB', 'QR', 'NFC', 'MANUAL']);
+const MAX_CAPTURE_AGE_MS = 10 * 60 * 1000; // a registration fix must be taken around the time of registration
+const MAX_FUTURE_MS = 60 * 1000;
+
+class RegistrationLocationError extends Error {
+  constructor(status, code, message) { super(message || code); this.status = status; this.code = code; }
+}
+const fail = (status, code, message) => new RegistrationLocationError(status, code, message);
+
+let schemaReady;
+/** The table is defined once, in the migration; the same file creates it lazily on a database that has not had the migration applied. */
+function ensureRegistrationLocationSchema(db) {
+  if (!schemaReady) {
+    const sql = fs.readFileSync(path.join(__dirname, '../../db/migrations/20261125_registration_location.sql'), 'utf8');
+    schemaReady = db.query(sql).catch((error) => { schemaReady = null; throw error; });
+  }
+  return schemaReady;
+}
+const resetSchemaCacheForTests = () => { schemaReady = null; };
+
+/** Public shape of a stored row. Never includes the owner id or key material. */
+function present(row) {
+  if (!row) return null;
+  return {
+    deviceId: row.deviceId,
+    label: 'Registration Location',
+    lat: row.lat,
+    lng: row.lng,
+    accuracy: row.accuracy_m ?? null,
+    capturedAt: new Date(row.capturedAt).toISOString(),
+    recordedAt: new Date(row.recordedAt).toISOString(),
+    source: row.source,
+    method: row.method,
+    attestation: row.attestation,
+    trust: row.trust_state ? { state: row.trust_state, risk: row.trust_risk ?? null } : null,
+    consentVersion: row.consent_version,
+    legalHold: row.legal_hold === true,
+  };
+}
+
+/**
+ * Validates and stores the registration location. `trust` is the R7 record (or null), `r6Device` is req.r6Device when the request carried a
+ * verified R6 signature. Throws RegistrationLocationError.
+ */
+async function recordRegistrationLocation(db, { userId, deviceId, body = {}, r6Device = null, trust = null, now = new Date(), createId = () => crypto.randomUUID() }) {
+  const consent = body.consent;
+  if (!consent || consent.granted !== true) throw fail(400, 'CONSENT_REQUIRED', 'Consent is required to record a registration location. Registration does not need it.');
+  if (consent.version !== CONSENT_VERSION) throw fail(400, 'CONSENT_VERSION_MISMATCH', 'The consent text has changed; ask again.');
+  const source = String(body.source || '');
+  const method = String(body.method || '');
+  if (!SOURCES.has(source)) throw fail(400, 'SOURCE_INVALID', 'source must be DEVICE_GPS, DEVICE_USB or BROWSER_GEOLOCATION');
+  if (!METHODS.has(method)) throw fail(400, 'METHOD_INVALID', 'method must be AUTO_DETECT, USB, QR, NFC or MANUAL');
+  if (method === 'MANUAL' && source !== 'DEVICE_GPS') throw fail(400, 'METHOD_SOURCE_MISMATCH', 'A manually registered device can only add a location from its own GPS');
+
+  // The shared location service decides what a valid position is (numbers, ranges, capture time). 0,0 is a real place and is accepted.
+  const checked = locations.validateLocationReport({ latitude: body.latitude, longitude: body.longitude, accuracy: body.accuracy, capturedAt: body.capturedAt }, now);
+  if (!checked.ok) throw fail(400, checked.code, checked.error);
+  const { report } = checked;
+  if (!body.capturedAt) throw fail(400, 'CAPTURE_TIME_REQUIRED', 'capturedAt is required: the time the device took the fix');
+  const age = now.getTime() - report.recordedAt.getTime();
+  if (checked.report.clockSkew || age < -MAX_FUTURE_MS) throw fail(400, 'CAPTURE_TIME_IN_FUTURE', 'capturedAt is in the future');
+  if (age > MAX_CAPTURE_AGE_MS) throw fail(400, 'LOCATION_STALE', 'The fix is too old to be the registration location. Take a new one.');
+
+  await ensureRegistrationLocationSchema(db);
+  const device = (await db.query('SELECT id FROM devices WHERE id = $1 AND "userId" = $2', [deviceId, userId])).rows[0];
+  if (!device) throw fail(404, 'DEVICE_NOT_FOUND', 'Device not found');
+
+  try {
+    const row = (await db.query(
+      `INSERT INTO device_registration_locations
+         (id, "deviceId", "userId", lat, lng, accuracy_m, "capturedAt", source, method, consent_version, consent_at, attestation, r6_key_id, trust_state, trust_risk)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),$11,$12,$13,$14) RETURNING *`,
+      [createId(), deviceId, String(userId), report.lat, report.lng, report.accuracy, report.recordedAt, source, method, CONSENT_VERSION,
+        r6Device ? 'SIGNED' : 'UNATTESTED', r6Device?.keyId ?? null, trust?.state ?? null, Number.isFinite(Number(trust?.risk_score)) ? Number(trust.risk_score) : null],
+    )).rows[0];
+    return row;
+  } catch (error) {
+    if (error.code === '23505') throw fail(409, 'REGISTRATION_LOCATION_EXISTS', 'This device already has a registration location. It is never replaced.');
+    throw error;
+  }
+}
+
+/** The earliest ROUTINE report for a device, shown only as "First Known Location" when there is no registration location. Never stored. */
+async function firstKnownLocation(db, { userId, deviceId }) {
+  const row = (await db.query(
+    `SELECT lat::double precision AS lat, lng::double precision AS lng, accuracy, source, "recordedAt" FROM device_locations
+      WHERE "deviceId" = $1 AND "userId" = $2 ORDER BY "recordedAt" ASC LIMIT 1`, [deviceId, userId])).rows[0];
+  if (!row) return null;
+  return { deviceId, label: 'First Known Location', lat: row.lat, lng: row.lng, accuracy: row.accuracy ?? null, recordedAt: new Date(row.recordedAt).toISOString(), source: row.source };
+}
+
+/** Every device of the owner with its registration marker, or (when it has none) its first known location. Same payload for all three maps. */
+async function markersForUser(db, userId) {
+  await ensureRegistrationLocationSchema(db);
+  await locations.ensureLocationSchema(db);
+  const devices = (await db.query('SELECT id, name FROM devices WHERE "userId" = $1 ORDER BY name ASC', [userId])).rows;
+  const stored = new Map((await db.query('SELECT * FROM device_registration_locations WHERE "userId" = $1', [userId])).rows.map((row) => [row.deviceId, row]));
+  const out = [];
+  for (const device of devices) {
+    const registration = present(stored.get(device.id));
+    out.push({ deviceId: device.id, deviceName: device.name, registration, firstKnown: registration ? null : await firstKnownLocation(db, { userId, deviceId: device.id }) });
+  }
+  return out;
+}
+
+async function deleteRegistrationLocation(db, { userId, deviceId }) {
+  await ensureRegistrationLocationSchema(db);
+  try {
+    const result = await db.query('DELETE FROM device_registration_locations WHERE "deviceId" = $1 AND "userId" = $2 RETURNING id', [deviceId, userId]);
+    return result.rowCount > 0;
+  } catch (error) {
+    if (error.code === 'LH001') throw fail(423, 'LEGAL_HOLD', 'This registration location is under legal hold and cannot be deleted.');
+    throw error;
+  }
+}
+
+/** Placing or releasing a hold is an operations action; callers must have authorised and audited it. */
+async function setLegalHold(db, { deviceId, hold, reason = null }) {
+  await ensureRegistrationLocationSchema(db);
+  const result = await db.query(
+    `UPDATE device_registration_locations SET legal_hold = $2, legal_hold_reason = $3, legal_hold_at = CASE WHEN $2 THEN NOW() ELSE NULL END WHERE "deviceId" = $1 RETURNING id`,
+    [deviceId, hold === true, hold === true ? reason : null]);
+  return result.rowCount > 0;
+}
+
+/** Privacy erase for one account: removes every registration location that is not under legal hold; held ones stay and are counted. */
+async function eraseForUser(db, userId) {
+  const exists = (await db.query("SELECT to_regclass('device_registration_locations') AS t")).rows[0]?.t;
+  if (!exists) return { erased: 0, held: 0 };
+  const erased = await db.query('DELETE FROM device_registration_locations WHERE "userId" = $1 AND legal_hold = FALSE', [userId]);
+  const held = await db.query('SELECT count(*)::int AS n FROM device_registration_locations WHERE "userId" = $1 AND legal_hold = TRUE', [userId]);
+  return { erased: erased.rowCount, held: held.rows[0].n };
+}
+
+/** True when any of these devices has a held registration location (used before removing a device). */
+async function hasHeldRegistration(db, deviceIds) {
+  const exists = (await db.query("SELECT to_regclass('device_registration_locations') AS t")).rows[0]?.t;
+  if (!exists) return false;
+  const ids = Array.isArray(deviceIds) ? deviceIds : [deviceIds];
+  return (await db.query('SELECT 1 FROM device_registration_locations WHERE "deviceId" = ANY($1::text[]) AND legal_hold LIMIT 1', [ids])).rowCount > 0;
+}
+
+module.exports = {
+  CONSENT_VERSION, SOURCES, METHODS, MAX_CAPTURE_AGE_MS, RegistrationLocationError,
+  ensureRegistrationLocationSchema, resetSchemaCacheForTests, recordRegistrationLocation, markersForUser, firstKnownLocation,
+  deleteRegistrationLocation, setLegalHold, hasHeldRegistration, eraseForUser, present,
+};

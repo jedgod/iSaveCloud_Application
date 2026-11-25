@@ -13,6 +13,7 @@ import {onPushMfaApprovalTapped} from './notifications/notificationHandlers';
 import {startOfflineSyncMonitor} from './offline/networkMonitor';
 import {verifyMobileRuntime} from './services/runtime.service';
 import {startDeviceCommandAgent} from './services/deviceCommandAgent';
+import {startRegistrationLocationLinkHandler} from './features/devices/registrationLocation.service';
 import {restoreCookieSession} from './services/api';
 import {requireBiometric} from './security/biometric';
 import {sessionGuard} from './security/sessionGuard';
@@ -121,7 +122,13 @@ function AppContent(): React.JSX.Element {
 		if (!session?.accessToken) {
 			return;
 		}
-		return startDeviceCommandAgent();
+		const stopCommands = startDeviceCommandAgent();
+		// R8.3: the QR on the web registration page opens the app to record this phone's own registration location (with consent).
+		const stopLink = startRegistrationLocationLinkHandler();
+		return () => {
+			stopLink();
+			if (typeof stopCommands === 'function') stopCommands();
+		};
 	}, [session?.accessToken]);
 
 	async function authenticated(next: AuthSession) {
