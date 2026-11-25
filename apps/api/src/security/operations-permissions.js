@@ -1,5 +1,5 @@
 'use strict';
-const PERMISSIONS = Object.freeze(['support', 'storage', 'sharing', 'security', 'billing', 'platform', 'communications', 'directory', 'audit']);
+const PERMISSIONS = Object.freeze(['support', 'storage', 'sharing', 'security', 'billing', 'platform', 'communications', 'directory', 'audit', 'catalog']);
 function permissionForPath(path) {
   const name = String(path).replace(/^\/(operations\/)?/, '').split('/')[0];
   if (/^(files|files-overview|storage|storage-overview|storage-assist|quota-requests|retention-preview)$/.test(name)) return 'storage';

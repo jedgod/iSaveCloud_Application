@@ -1,3 +1,4 @@
+import {DeviceImage} from '../../components/DeviceImage';
 import React, {useEffect, useMemo, useState} from 'react';
 import {
   Alert,
@@ -773,6 +774,7 @@ function RecoveryScreen({
       <View style={styles.statusCard}>
         <View style={styles.rowBetween}>
           <View style={styles.statusTextWrap}>
+            {activeCase?.deviceId ? <DeviceImage deviceId={activeCase.deviceId} size={44} /> : null}
             <Text style={styles.statusSmallLabel}>{t('m.activeCaseSummary.activeCase')}</Text>
             <Text style={styles.statusCaseTitle}>
               {activeCase?.caseNumber || t('m.activeCaseSummary.noActiveCase')}

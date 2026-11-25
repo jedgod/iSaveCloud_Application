@@ -1439,6 +1439,8 @@ router.delete('/account', requireAuth, requireSensitiveAction('account.delete'),
     );
     // R8.3: registration locations are erased with the account, except any under legal hold (kept until the hold is released).
     await require('../services/registration-location').eraseForUser(client, String(userId));
+    // R8.4: the account's owner photos are erased with it (those under an open case/dispute hold stay until the hold ends).
+    await require('../idrims/photo-policy').cleanupOwnerPhotos(client, String(userId));
     await client.query('COMMIT');
     res.json({ok: true, deleted: true});
   } catch (error) {

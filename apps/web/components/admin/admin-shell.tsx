@@ -48,6 +48,7 @@ const navigation = [
     href: '/admin/devices',
   },
   {key: 'billing', label: 'Billing', icon: CreditCard, href: '/admin/billing'},
+  {key: 'catalog', label: 'Device Catalog', icon: Monitor, href: '/admin/catalog'},
   {
     key: 'support',
     label: 'Support Tickets',

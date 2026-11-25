@@ -8,6 +8,7 @@ import {Button} from '@/components/ui/button';
 import {recoveryApi} from '@/features/recovery/services/recovery.api';
 import {downloadPoliceReport} from '@/lib/police-report-api';
 import {useI18n} from '@/components/i18n-provider';
+import {DeviceImage} from '@/components/device-image';
 import {drawRegistrationMarkers, loadRegistrationMarkers} from '@/lib/registration-markers';
 import {accuracyMeters, freshnessOf, isValidCoordinate, OSM_ATTRIBUTION, OSM_TILE_URL} from '@/lib/map-utils';
 
@@ -104,7 +105,7 @@ export default function RecoveryTopSection({
 
         <div className="mb-5 flex gap-4 rounded-xl border border-slate-800 bg-slate-950/30 p-4 xl:mb-2 xl:gap-3 xl:p-2">
           <div className="flex h-24 w-20 shrink-0 items-center justify-center rounded-lg border border-slate-800 bg-slate-900/80 text-slate-200 xl:h-12 xl:w-10">
-            <Smartphone className="h-8 w-8 xl:h-5 xl:w-5" />
+            {activeCase?.device?.id ? <DeviceImage deviceId={String(activeCase.device.id)} className="h-full w-full object-contain p-1" /> : <Smartphone className="h-8 w-8 xl:h-5 xl:w-5" />}
           </div>
 
           <div className="min-w-0">

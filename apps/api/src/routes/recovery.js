@@ -830,6 +830,13 @@ async function buildPoliceReport(client, recoveryCase, userId, dto = {}) {
 
   const owner = ownerRows[0] || null;
   const device = deviceRows[0] || null;
+  // R8.4 IDRIMS: which representative illustration this report used (asset hash only, no bytes, never an owner's private photos).
+  let deviceImage = null;
+  try {
+    if (device && (await client.query("SELECT to_regclass('idrims.images') AS t")).rows[0]?.t) {
+      deviceImage = await require('../idrims/evidence').imageEvidence(client, require('../idrims/integration').deviceIdentity(device));
+    }
+  } catch { deviceImage = null; }
   const lostMode = lostModeRows[0] || null;
   const latestHeartbeat = heartbeatRows[0] || null;
   const evidence = evidenceRows.map(mapEvidenceForTimeline);
@@ -1104,6 +1111,7 @@ async function buildPoliceReport(client, recoveryCase, userId, dto = {}) {
       activationLock: Boolean(device?.activation_lock ?? device?.activationLock ?? device?.factory_reset_protection_enabled ?? device?.wipe_protection_enabled ?? false),
       findMyEnabled: Boolean(device?.find_my_enabled ?? device?.findMyEnabled ?? device?.monitoring_enabled ?? device?.remote_lock_enabled ?? false),
     },
+    deviceImage,
     evidence,
     locations,
     commands,
@@ -2290,6 +2298,7 @@ async function buildPoliceReportPdf(report) {
       ['OS Version', report.device.osVersion],
       ['Color', report.device.color],
       ['Storage Capacity', report.device.storage],
+      ...(report.deviceImage ? [['Illustration', 'Representative catalog image, not proof of ownership']] : []),
       ['SIM / Carrier', report.device.carrier],
       ['Find My', report.device.findMyEnabled ? 'ENABLED' : 'DISABLED', { badge: true, enabled: report.device.findMyEnabled }],
       ['Activation Lock', report.device.activationLock ? 'ENABLED' : 'DISABLED', { badge: true, enabled: report.device.activationLock }],

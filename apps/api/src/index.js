@@ -222,7 +222,13 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   const uploadJsonLimitBytes = Number(process.env.UPLOAD_JSON_BODY_BYTES || 21 * 1024 * 1024);
   const uploadJson = express.json({limit: uploadJsonLimitBytes});
   const uploadPath = /\/(registration-uploads|secure-files\/upload|ocr\/extract-id)\/?$/i;
+  // R8.4: device photos and catalog images are base64 in JSON, capped near 7 MiB, only on those two routes and only for POST.
+  const idrims = require('./idrims/integration');
+  const idrimsJson = express.json({limit: idrims.UPLOAD_JSON_BYTES});
   app.use((req, res, next) => {
+    if (req.method === 'POST' && idrims.UPLOAD_PATH.test(req.path)) {
+      return requireContentLengthWithin(idrims.UPLOAD_JSON_BYTES + 4096)(req, res, err => (err ? next(err) : idrimsJson(req, res, next)));
+    }
     if (uploadPath.test(req.path)) {
       return requireContentLengthWithin(uploadJsonLimitBytes)(req, res, err => (err ? next(err) : uploadJson(req, res, next)));
     }
@@ -315,6 +321,9 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   app.use('/api/v1', formatProtectionRoutes);
   app.use('/api/v1', dbRoutes);
   app.use('/api/v1', meRoutes);
+  // R8.4 IDRIMS: device images, the staff catalog and owner photos (one router, both prefixes, before the generic device routes).
+  const idrimsRouter = idrims.createIdrimsRouter();
+  app.use(['/api/v1', '/api'], idrimsRouter);
   app.use('/api/v1', deviceRoutes);
   app.use('/api/v1', onboardingRoutes);
   app.use('/api/v1', dashboardRoutes);
@@ -392,6 +401,18 @@ async function start() {
       .catch(error => console.warn(`[locations] retention purge failed: ${error.message}`));
     setInterval(purge, 24 * 60 * 60 * 1000).unref();
     setTimeout(purge, 60_000).unref();
+  }
+  if (process.env.IDRIMS_ORPHAN_RETENTION_DAYS) {
+    const days = Number(process.env.IDRIMS_ORPHAN_RETENTION_DAYS);
+    const sweep = async () => {
+      const pool = require('./db').pool;
+      const removedCatalog = await require('./idrims/router').purgeOrphanedCatalogMedia(pool, {days});
+      const removedPhotos = await require('./idrims/photo-policy').reconcileOwnershipPhotos(pool);
+      if (removedCatalog || removedPhotos) console.log(`[idrims] retention removed ${removedCatalog} replaced catalog image(s) and ${removedPhotos} orphaned photo(s)`);
+    };
+    const run = () => sweep().catch(error => console.warn(`[idrims] retention sweep failed: ${error.message}`));
+    setInterval(run, 24 * 60 * 60 * 1000).unref();
+    setTimeout(run, 90_000).unref();
   }
   if (process.env.R7_CHECKPOINT_INTERVAL_MINUTES) r7Checkpoints.startCheckpointSchedule(require('./db').pool, checkpointKey, {intervalMinutes: Number(process.env.R7_CHECKPOINT_INTERVAL_MINUTES)});
   const r6Problems = r6ConfigProblems();

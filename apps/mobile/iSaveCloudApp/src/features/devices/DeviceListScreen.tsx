@@ -1,3 +1,4 @@
+import {DeviceImage} from '../../components/DeviceImage';
 import React, {useCallback, useEffect, useState} from 'react';
 import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
 import {
@@ -270,7 +271,7 @@ function DeviceCard({
     <View style={styles.deviceCard}>
       <View style={styles.deviceMain}>
         <View style={styles.deviceIcon}>
-          <View style={[styles.deviceIconScreen, isComputer && styles.computerIcon]} />
+          <DeviceImage deviceId={String(device.id)} size={52} computer={isComputer} />
         </View>
         <View style={styles.deviceText}>
           <View style={styles.deviceTitleRow}>

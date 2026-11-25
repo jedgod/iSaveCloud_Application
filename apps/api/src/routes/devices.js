@@ -100,6 +100,16 @@ const mobileProofUpload = multer({
 // In-memory pub/sub for SSE location updates
 const locations = require('../services/location-records');
 const registrationLocations = require('../services/registration-location');
+// R8.4 IDRIMS: the model catalog (unrecognized-model reports) and the cleanup of owner photos when a device is removed.
+const idrimsCatalog = require('../idrims/router');
+const idrimsPhotos = require('../idrims/photo-policy');
+const {deviceIdentity: idrimsIdentity} = require('../idrims/integration');
+/** Once per successful registration, best effort, model metadata only (manufacturer, model, category), never a serial or IMEI. */
+function recordCatalogReport(row) {
+  const identity = idrimsIdentity(row);
+  if (!identity) return;
+  idrimsCatalog.recordUnrecognized(pool, {manufacturer: identity.manufacturer, model: identity.model, category: identity.category}).catch(error => console.warn(`[idrims] unrecognized-model report failed: ${String(error?.message || error).slice(0, 160)}`));
+}
 const { validateIdentifierQuality } = require('../lib/device-identifier-quality');
 const locationEmitter = locations.emitter;
 const { acquireStreamSlot, watchStreamSession } = require('../lib/stream-guard');
@@ -800,6 +810,7 @@ router.post('/devices', async (req, res) => {
     });
 
     await client.query('COMMIT');
+    recordCatalogReport(created.rows[0]);
     res.status(201).json(mapDevice(created.rows[0]));
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
@@ -1075,6 +1086,7 @@ async function registerMobileDevice(req, res) {
     });
     await client.query('COMMIT');
     publishUserEvent(userId, 'device.created', {deviceId});
+    recordCatalogReport(created.rows[0]);
     res.status(201).json({
       ...mapDevice(created.rows[0]),
       uniqueDeviceId: `ISC-D-${new Date().toISOString().slice(0, 7).replace('-', '')}-${deviceId.replace(/-/g, '').slice(-6).toUpperCase()}`,
@@ -1721,6 +1733,7 @@ router.delete('/devices/:deviceId/remove', requireRecentAuthentication,  async (
       res.status(423).json({ code: 'LEGAL_HOLD', error: 'This device has a registration location under legal hold and cannot be removed until the hold is released.' });
       return;
     }
+    await idrimsPhotos.cleanupDevicePhotos(client, device.id); // owner photos go with the device unless an open case/dispute holds them
     await client.query('DELETE FROM devices WHERE id = $1', [device.id]);
     await insertAuditLog(client, {
       userId: device.userId,
@@ -1765,6 +1778,7 @@ router.delete('/devices/:deviceId/delete-permanently', requireRecentAuthenticati
       res.status(423).json({ code: 'LEGAL_HOLD', error: 'This device has a registration location under legal hold and cannot be removed until the hold is released.' });
       return;
     }
+    await idrimsPhotos.cleanupDevicePhotos(client, device.id); // owner photos go with the device unless an open case/dispute holds them
     await client.query('DELETE FROM devices WHERE id = $1', [device.id]);
     await insertAuditLog(client, {
       userId: device.userId,
@@ -1793,6 +1807,9 @@ router.delete('/devices/:deviceId', requireRecentAuthentication,  async (req, re
       res.status(423).json({ code: 'LEGAL_HOLD', error: 'This device has a registration location under legal hold and cannot be removed until the hold is released.' });
       return;
     }
+    // Only the owner's own device: photo cleanup must never run for an id the caller does not own.
+    const ownedForCleanup = await client.query('SELECT 1 FROM devices WHERE id = $1 AND "userId" = $2', [req.params.deviceId, getUserId(req)]);
+    if (ownedForCleanup.rowCount) await idrimsPhotos.cleanupDevicePhotos(client, req.params.deviceId);
     const result = await client.query('DELETE FROM devices WHERE id = $1 AND "userId" = $2 RETURNING id', [
       req.params.deviceId,
       getUserId(req),

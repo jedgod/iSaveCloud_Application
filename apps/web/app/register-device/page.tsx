@@ -24,6 +24,7 @@ import {
 import {AppShell} from '../../components/app-shell';
 import {createRegistrationReference} from '@/lib/registration-reference';
 import {liveRequest} from '@/lib/live-api-client';
+import {DeviceImage, deviceCategory} from '@/components/device-image';
 import {PhoneLocationQr, RegistrationLocationConsent, captureRegistrationLocation} from './registration-location-panel';
 import {getCurrentUser} from '@/lib/current-user';
 import {getEntitlements} from '@/lib/entitlements';
@@ -2368,6 +2369,10 @@ export default function RegisterDevicePage(): React.JSX.Element {
                       <CheckCircle2 className="mr-1 inline h-5 w-5" />
                       {tx('Inventory record saved; ownership and protection require verification')}
                     </p>
+                    <div className="mt-2 flex items-center gap-3">
+                      <DeviceImage deviceId={registeredDevice.id} category={deviceCategory(deviceInfo.deviceType, deviceInfo.osFamily)} className="h-16 w-16 object-contain" />
+                      <p className="text-[11px] text-slate-500">Representative illustration for this model. It is not proof of ownership.</p>
+                    </div>
                     <p className="mt-1 text-slate-600">
                       {t('web.registerDevice.serverDeviceId')} {registeredDevice.id}
                     </p>
