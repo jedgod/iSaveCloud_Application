@@ -44,6 +44,12 @@
     },
     "plugins": [
       [
+        "react-native-nfc-manager",
+        {
+          "nfcPermission": "iSaveCloud reads and writes a short-lived pairing tag so you can register another device. Nothing about you or the device is stored on the tag."
+        }
+      ],
+      [
         "expo-location",
         {
           "locationWhenInUsePermission": "iSaveCloud uses your location to show this device on the Recovery Center map and sync recovery heartbeats.",

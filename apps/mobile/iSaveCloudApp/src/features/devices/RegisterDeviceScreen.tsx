@@ -14,8 +14,8 @@ import type {OwnershipDocumentDraft} from './receipt.types';
 import {normalizePurchaseDate, validateOwnershipDocuments} from './receipt.validation';
 import {useI18n} from '../../i18n/I18nProvider';
 import {setOfflineDeviceId} from '../../offline/syncQueue';
-import {createRegistrationPairing, handleRegistrationLink, parseRegistrationLink, recordRegistrationLocation, REGISTRATION_CONSENT_TEXT} from './registrationLocation.service';
-import {nfcModuleAvailable, readRegistrationTag, writeRegistrationTag} from '../../services/nfc.service';
+import {createRegistrationPairing, handleRegistrationLink, parseNfcPairingLink, recordRegistrationLocation, REGISTRATION_CONSENT_TEXT} from './registrationLocation.service';
+import {nfcState, nfcStateMessage, openNfcSettings, readPairingTag, writePairingTag, type NfcState} from '../../services/nfc.service';
 
 type Props = {onRegistered?: (device?: RegisteredDevice) => void; scrollable?: boolean; token?: string};
 type Step = 'detect' | 'manual' | 'proof' | 'review' | 'submitting' | 'complete';
@@ -132,18 +132,29 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
   // R8.3: optional, off by default; registration never depends on it.
   const [recordLocation, setRecordLocation] = useState(false);
   const [locationNote, setLocationNote] = useState('');
-  const nfcAvailable = nfcModuleAvailable();
+  // R8.6: NFC is an optional transport. 'ready' shows the buttons; a phone without NFC (or an app build without the module) hides them and says QR is the way.
+  const [nfc, setNfc] = useState<NfcState>('no-module');
+  useEffect(() => { void nfcState().then(setNfc).catch(() => setNfc('error')); }, []);
+  async function explainNfc(state: NfcState) {
+    if (state === 'disabled') Alert.alert('NFC is off', nfcStateMessage(state), [{text: 'Not now', style: 'cancel'}, {text: 'Open settings', onPress: () => void openNfcSettings()}]);
+    else Alert.alert('NFC', nfcStateMessage(state));
+  }
   async function writeTag(deviceId: string) {
+    const state = await nfcState(); setNfc(state);
+    if (state !== 'ready') { await explainNfc(state); return; }
     try {
-      const pairing = await createRegistrationPairing(deviceId);
-      const result = await writeRegistrationTag(pairing.link);
+      // The tag holds only a short-lived, single-use opaque token for this device; the person confirms location consent on the phone that taps it.
+      const pairing = await createRegistrationPairing(deviceId, 'NFC');
+      const result = await writePairingTag(pairing.link);
       Alert.alert('NFC tag', result.message);
     } catch (error) { Alert.alert('NFC tag', error instanceof Error ? error.message : 'The tag could not be prepared.'); }
   }
   async function scanTag() {
-    const result = await readRegistrationTag();
-    const link = parseRegistrationLink(result.link);
-    if (link) await handleRegistrationLink(link, 'NFC'); else Alert.alert('NFC tag', result.ok ? 'That tag does not hold a registration link.' : result.message);
+    const state = await nfcState(); setNfc(state);
+    if (state !== 'ready') { await explainNfc(state); return; }
+    const result = await readPairingTag();
+    const link = parseNfcPairingLink(result.uri);
+    if (link) await handleRegistrationLink(link, 'NFC'); else Alert.alert('NFC tag', result.message);
   }
 
   function setField(key: TextFieldKey) {
@@ -342,12 +353,13 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
           <CompletionRow label={t('m.registerDeviceScreen.registrationStatus')} value={String(registered?.registrationStatus || 'PENDING_OWNERSHIP_VERIFICATION').replace(/_/g, ' ')} />
           <CompletionRow label={t('m.registerDeviceScreen.registeredDate')} value={registered?.registeredAt || new Date().toISOString()} />
           {locationNote ? <CompletionRow label="Registration location" value={locationNote} /> : null}
-          {nfcAvailable && registered?.id ? (
+          {nfc !== 'no-module' && nfc !== 'no-hardware' && registered?.id ? (
             <>
               <ActionButton label="Write NFC tag for another phone" icon="radio-outline" variant="outline" onPress={() => void writeTag(registered.id)} />
               <ActionButton label="Scan an NFC tag" icon="scan-outline" variant="outline" onPress={() => void scanTag()} />
             </>
           ) : null}
+          {nfc === 'no-hardware' && registered?.id ? <CompletionRow label="NFC" value={nfcStateMessage('no-hardware')} /> : null}
           <ActionButton label={t('web.advanced.continue')} icon="grid-outline" onPress={() => onRegistered?.(registered || undefined)} />
           <ActionButton label="Review this phone again" icon="add-circle-outline" variant="outline" onPress={reset} />
         </View>

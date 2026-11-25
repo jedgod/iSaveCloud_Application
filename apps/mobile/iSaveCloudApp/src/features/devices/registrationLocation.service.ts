@@ -71,7 +71,8 @@ export async function recordPairedRegistrationLocation(deviceId: string, pairing
     // Not a signed path on purpose: the scanning phone proves the account and the code, not that it is this device.
     await apiRequest('/devices/registration-location/paired', {
       method: 'POST',
-      body: {deviceId, pairingCode, ...fix, source: 'DEVICE_GPS', method, consent: {granted: true, version: REGISTRATION_CONSENT_VERSION}},
+      // an NFC tag carries only the opaque code: the server resolves which of this account's devices it belongs to
+      body: {...(deviceId ? {deviceId} : {}), pairingCode, ...fix, source: 'DEVICE_GPS', method, consent: {granted: true, version: REGISTRATION_CONSENT_VERSION}},
     });
     return {recorded: true, message: 'Registration location recorded from the phone you scanned with.'};
   } catch (error) {
@@ -80,11 +81,17 @@ export async function recordPairedRegistrationLocation(deviceId: string, pairing
 }
 
 /** A one-time code and link for the registration screen of a device this account owns (used to write an NFC tag from the phone). */
-export async function createRegistrationPairing(deviceId: string): Promise<{code: string; link: string; expiresAt: string}> {
-  return apiRequest('/devices/registration-location/pairing', {method: 'POST', body: {deviceId}});
+export async function createRegistrationPairing(deviceId: string, transport: 'QR' | 'NFC' = 'QR'): Promise<{code: string; link: string; expiresAt: string}> {
+  return apiRequest('/devices/registration-location/pairing', {method: 'POST', body: {deviceId, transport}});
 }
 
 export type RegistrationLink = {deviceId: string; code: string | null};
+
+/** An NFC tag's opaque pairing link (isavecloud://pair?t=...): no device id; the code alone identifies the pairing. */
+export function parseNfcPairingLink(url: string | null | undefined): RegistrationLink | null {
+  const match = /^isavecloud:\/\/pair\?t=([A-Za-z0-9_-]{20,64})$/.exec(String(url || ''));
+  return match && match[1] ? {deviceId: '', code: match[1]} : null;
+}
 
 export function parseRegistrationLink(url: string | null | undefined): RegistrationLink | null {
   const match = /^isavecloud:\/\/register-location\?(.*)$/i.exec(String(url || ''));
@@ -103,7 +110,7 @@ export function parseRegistrationLink(url: string | null | undefined): Registrat
  */
 export async function handleRegistrationLink(link: RegistrationLink, method: 'QR' | 'NFC' = 'QR'): Promise<void> {
   const mine = await thisDeviceId().catch(() => '');
-  const isThisDevice = Boolean(mine) && mine === link.deviceId;
+  const isThisDevice = Boolean(link.deviceId) && Boolean(mine) && mine === link.deviceId;
   if (!isThisDevice && !link.code) {
     Alert.alert('Registration location', 'This QR code does not include a pairing code. Show a new one on the registration screen and scan it again.');
     return;

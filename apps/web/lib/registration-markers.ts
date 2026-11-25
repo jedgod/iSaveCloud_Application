@@ -8,7 +8,7 @@ import {escapeHtml, isValidCoordinate} from '@/lib/map-utils';
 
 export type RegistrationPoint = {
   deviceId: string;
-  label: 'Registration Location' | 'Registration QR Scan Location' | 'First Known Location';
+  label: 'Registration Location' | 'Registration QR Scan Location' | 'Registration NFC Scan Location' | 'First Known Location';
   lat: number;
   lng: number;
   accuracy: number | null;
@@ -24,7 +24,7 @@ export type RegistrationPoint = {
 export type RegistrationMarker = {
   deviceId: string;
   deviceName: string;
-  registration: (RegistrationPoint & {label: 'Registration Location' | 'Registration QR Scan Location'}) | null;
+  registration: (RegistrationPoint & {label: 'Registration Location' | 'Registration QR Scan Location' | 'Registration NFC Scan Location'}) | null;
   firstKnown: (RegistrationPoint & {label: 'First Known Location'}) | null;
 };
 
@@ -50,7 +50,7 @@ const SOURCE_LABEL: Record<string, string> = {
 
 function popup(name: string, point: RegistrationPoint): string {
   const when = point.capturedAt || point.recordedAt;
-  const paired = point.label === 'Registration QR Scan Location' || point.pairedScan === true;
+  const paired = point.label === 'Registration QR Scan Location' || point.label === 'Registration NFC Scan Location' || point.pairedScan === true;
   const verified = paired
     ? (point.note || 'Registration QR scan location \u2014 reported by the scanning phone; not confirmed as the registered device\u2019s location.')
     : point.label === 'Registration Location'
@@ -68,7 +68,7 @@ function popup(name: string, point: RegistrationPoint): string {
 function icon(L: typeof Leaflet, kind: RegistrationPoint['label']) {
   const registration = kind !== 'First Known Location';
   // A rotated square with an "R" (registration) or "F" (first known): a different shape from every live-position dot.
-  const html = `<div style="width:24px;height:24px;transform:rotate(45deg);background:${registration ? '#1d4ed8' : '#fff'};border:3px solid ${registration ? '#fff' : '#1d4ed8'};box-shadow:0 0 0 2px #1d4ed8,0 2px 6px rgba(0,0,0,.45);display:grid;place-items:center;border-radius:4px"><span style="transform:rotate(-45deg);font:700 11px/1 system-ui;color:${registration ? '#fff' : '#1d4ed8'}">${kind === 'Registration QR Scan Location' ? 'Q' : registration ? 'R' : 'F'}</span></div>`;
+  const html = `<div style="width:24px;height:24px;transform:rotate(45deg);background:${registration ? '#1d4ed8' : '#fff'};border:3px solid ${registration ? '#fff' : '#1d4ed8'};box-shadow:0 0 0 2px #1d4ed8,0 2px 6px rgba(0,0,0,.45);display:grid;place-items:center;border-radius:4px"><span style="transform:rotate(-45deg);font:700 11px/1 system-ui;color:${registration ? '#fff' : '#1d4ed8'}">${kind === 'Registration QR Scan Location' ? 'Q' : kind === 'Registration NFC Scan Location' ? 'N' : registration ? 'R' : 'F'}</span></div>`;
   return L.divIcon({html, className: 'isave-registration-marker', iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -14]});
 }
 
