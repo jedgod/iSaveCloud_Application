@@ -36,6 +36,8 @@ config.resolver.blockList = [
   // root copy) is nested there, and Metro must be able to resolve its empty-module.js when bundling.
   /node_modules[\\/]@expo[\\/][^\\/]+[\\/]node_modules[\\/](?!metro-runtime[\\/])/,
   /node_modules[\\/]\.pnpm[\\/]/,
+  // sharp is an API/web image library the app never bundles; its nested folders hold OneDrive placeholders that break the crawl (EINVAL readlink).
+  /node_modules[\\/]sharp[\\/]/,
   // Native Gradle/Xcode sources and build output are never bundled by Metro.
   /node_modules[\\/].*[\\/](android|ios|expo-module-gradle-plugin)[\\/]/,
 ];
@@ -43,6 +45,8 @@ config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
   path.resolve(workspaceRoot, 'node_modules'),
   path.resolve(workspaceRoot, 'node_modules/expo/node_modules'),
+  // An install that has not been refreshed since expo moved to the workspace root still keeps expo's own dependencies (expo-font, ...) here.
+  path.resolve(projectRoot, 'node_modules/expo/node_modules'),
 ];
 config.resolver.disableHierarchicalLookup = true;
 // extraNodeModules is only a fallback: a nested React copy otherwise wins.

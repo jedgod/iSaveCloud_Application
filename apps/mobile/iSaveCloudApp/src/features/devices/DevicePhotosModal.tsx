@@ -4,6 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import {Ionicons} from '@expo/vector-icons';
 import {deleteDevicePhoto, listDevicePhotos, loadDevicePhoto, photoErrorMessage, uploadDevicePhoto, type DevicePhoto} from '../../services/devicePhotos.service';
 import {sessionGuard} from '../../security/sessionGuard';
+import {tokenVault} from '../../security/tokenVault';
 import {useStepUp} from '../auth/useStepUp';
 import {StepUpPasswordModal} from '../auth/components/StepUpPasswordModal';
 
@@ -20,7 +21,9 @@ export default function DevicePhotosModal({visible, deviceId, deviceName, token,
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [consent, setConsent] = useState(false);
-  const {runWithStepUp, stepUpModalProps} = useStepUp(token || '');
+  const [sessionToken, setSessionToken] = useState(token || '');
+  useEffect(() => { if (visible && !token) void tokenVault.load().then(session => setSessionToken(session?.accessToken || '')).catch(() => undefined); }, [visible, token]);
+  const {runWithStepUp, stepUpModalProps} = useStepUp(token || sessionToken);
 
   const load = useCallback(async () => {
     setBusy(true); setMessage('');

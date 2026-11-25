@@ -36,7 +36,7 @@ export function OnboardingShell({step, totalSteps = 7, title, subtitle, icon, ch
 
       <SafeAreaView style={styles.safe}>
         <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <ScrollView contentContainerStyle={[styles.scroll, {paddingTop: (Platform.OS === 'android' ? StatusBar.currentHeight ?? 24 : 0) + 8}]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={styles.logoWrap}>
               <Image
                 accessibilityLabel={t('m.registerDeviceScreen.isavecloudSecureTrustedRecovered')}
@@ -49,7 +49,7 @@ export function OnboardingShell({step, totalSteps = 7, title, subtitle, icon, ch
 
             <View style={styles.heading}>
               <LinearGradient colors={['#2878FF', '#41C7FF']} style={styles.iconWrap}>
-                <Ionicons name={icon} size={32} color="#FFFFFF" />
+                <Ionicons name={icon} size={22} color="#FFFFFF" />
               </LinearGradient>
 
               <Text style={styles.title}>{title}</Text>
@@ -68,9 +68,9 @@ const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: '#020B18'},
   safe: {flex: 1},
   flex: {flex: 1},
-  scroll: {flexGrow: 1, paddingHorizontal: 20, paddingTop: 18, paddingBottom: 32},
-  logoWrap: {alignItems: 'center', marginBottom: 16},
-  logo: {width: 300, height: 100, borderRadius: 14},
+  scroll: {flexGrow: 1, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 20},
+  logoWrap: {alignItems: 'center', marginBottom: 6},
+  logo: {width: 168, height: 56, borderRadius: 10},
   decorTop: {
     position: 'absolute',
     top: -95,
@@ -89,13 +89,13 @@ const styles = StyleSheet.create({
     borderRadius: 140,
     backgroundColor: 'rgba(15, 151, 180, 0.12)',
   },
-  heading: {alignItems: 'center', marginTop: 28, marginBottom: 22},
-  iconWrap: {width: 68, height: 68, borderRadius: 34, alignItems: 'center', justifyContent: 'center'},
-  title: {marginTop: 16, color: '#FFFFFF', fontSize: 25, lineHeight: 30, fontWeight: '900', textAlign: 'center'},
-  subtitle: {marginTop: 9, maxWidth: 340, color: '#B9C7DA', fontSize: 14, lineHeight: 21, textAlign: 'center'},
+  heading: {alignItems: 'center', marginTop: 12, marginBottom: 12},
+  iconWrap: {width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center'},
+  title: {marginTop: 8, color: '#FFFFFF', fontSize: 20, lineHeight: 25, fontWeight: '900', textAlign: 'center'},
+  subtitle: {marginTop: 4, maxWidth: 340, color: '#B9C7DA', fontSize: 13, lineHeight: 18, textAlign: 'center'},
   card: {
-    padding: 22,
-    borderRadius: 30,
+    padding: 16,
+    borderRadius: 22,
     backgroundColor: '#FFFFFF',
     shadowColor: '#000000',
     shadowOpacity: 0.26,

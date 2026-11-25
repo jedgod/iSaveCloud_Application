@@ -614,33 +614,33 @@ const styles = StyleSheet.create({
   },
 
   heading: {
-    marginTop: 14,
+    marginTop: 4,
     color:
       devicesTheme.colors.textPrimary,
-    fontSize: 38,
+    fontSize: 26,
     fontWeight: "900",
-    letterSpacing: -1,
+    letterSpacing: -0.5,
   },
 
   subtitle: {
-    marginTop: -8,
+    marginTop: -6,
     color:
       devicesTheme.colors.textSecondary,
-    fontSize: 17,
-    lineHeight: 25,
+    fontSize: 14,
+    lineHeight: 19,
   },
 
   summaryRow: {
     flexDirection: "row",
-    gap: 10,
+    gap: 6,
   },
 
   list: {
-    gap: 16,
+    gap: 10,
   },
 
   emptyState: {
-    minHeight: 270,
+    minHeight: 170,
     alignItems: "center",
     justifyContent: "center",
     borderRadius:
@@ -671,8 +671,8 @@ const styles = StyleSheet.create({
   },
 
   addPanel: {
-    minHeight: 112,
-    paddingHorizontal: 20,
+    minHeight: 72,
+    paddingHorizontal: 14,
     flexDirection: "row",
     alignItems: "center",
     borderRadius:
@@ -686,9 +686,9 @@ const styles = StyleSheet.create({
   },
 
   addIcon: {
-    width: 62,
-    height: 62,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor:
@@ -704,7 +704,7 @@ const styles = StyleSheet.create({
   addTitle: {
     color:
       devicesTheme.colors.primaryBright,
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: "900",
   },
 

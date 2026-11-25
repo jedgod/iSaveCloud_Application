@@ -131,8 +131,8 @@ const styles = StyleSheet.create({
 
   tile: {
     flex: 1,
-    minHeight: 102,
-    padding: 16,
+    minHeight: 70,
+    padding: 10,
     borderRadius:
       devicesTheme.radius.medium,
     borderWidth: 1,
@@ -160,7 +160,7 @@ const styles = StyleSheet.create({
     flex: 1,
     color:
       devicesTheme.colors.textPrimary,
-    fontSize: 27,
+    fontSize: 22,
     fontWeight: "900",
   },
 
@@ -173,11 +173,11 @@ const styles = StyleSheet.create({
 
   actionTile: {
     flex: 1,
-    minHeight: 102,
+    minHeight: 70,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 2,
-    paddingVertical: 16,
+    paddingVertical: 10,
     borderRadius:
       devicesTheme.radius.medium,
     borderWidth: 1,

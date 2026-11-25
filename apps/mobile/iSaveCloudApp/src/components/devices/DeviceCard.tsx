@@ -1,5 +1,8 @@
+import DevicePhotosModal from "../../features/devices/DevicePhotosModal";
+import {DeviceImage} from "../DeviceImage";
 import React, {
   useMemo,
+  useState,
 } from "react";
 import {
   Image,
@@ -38,6 +41,7 @@ export function DeviceCard({
   onAction,
 }: Props) {
   const {t} = useI18n();
+  const [photosOpen, setPhotosOpen] = useState(false); // R8.4 owner photos
   const remoteControlsDisabled =
     device.isCurrentInstallation;
 
@@ -194,6 +198,19 @@ export function DeviceCard({
             "#26153A",
           disabled: false,
         },
+        {
+          id:
+            "PHOTOS" as const,
+          icon:
+            "images" as const,
+          label:
+            "Photos",
+          iconColor:
+            devicesTheme.colors.cyan,
+          iconBackground:
+            "#07303A",
+          disabled: false,
+        },
       ],
       [
         device,
@@ -213,9 +230,12 @@ export function DeviceCard({
 
   return (
     <View style={styles.card}>
+      <DevicePhotosModal visible={photosOpen} deviceId={String(device.id)} deviceName={device.displayName} onClose={() => setPhotosOpen(false)} />
       <View style={styles.deviceTop}>
         <View style={styles.imageWrap}>
-          {device.imageUrl ? (
+          {/* A stored image URL is used only when this app can actually load it: the phone's own registration saves a relative web path to an SVG
+              (/devices/generic-phone.svg), which rendered as a blank box. */}
+          {device.imageUrl && /^https:\/\/[^\s]+\.(png|jpe?g|webp)(\?[^\s]*)?$/i.test(device.imageUrl) ? (
             <Image
               source={{
                 uri: device.imageUrl,
@@ -223,12 +243,20 @@ export function DeviceCard({
               style={styles.deviceImage}
             />
           ) : (
-            <Ionicons
-              name="phone-portrait"
-              size={52}
-              color={
-                devicesTheme.colors
-                  .primaryBright
+            // R8.4: the approved representative illustration for this model (authenticated, held in memory), or the drawn phone.
+            <DeviceImage
+              deviceId={String(device.id)}
+              width={52}
+              height={80}
+              fallback={
+                <Ionicons
+                  name="phone-portrait"
+                  size={40}
+                  color={
+                    devicesTheme.colors
+                      .primaryBright
+                  }
+                />
               }
             />
           )}
@@ -345,10 +373,12 @@ export function DeviceCard({
                   action.disabled
                 }
                 onPress={() =>
-                  onAction(
-                    action.id,
-                    device,
-                  )
+                  action.id === "PHOTOS"
+                    ? setPhotosOpen(true)
+                    : onAction(
+                        action.id,
+                        device,
+                      )
                 }
               />
             ))}
@@ -415,7 +445,7 @@ function formatLastSeen(
 
 const styles = StyleSheet.create({
   card: {
-    padding: 18,
+    padding: 12,
     borderRadius:
       devicesTheme.radius.large,
     borderWidth: 1,
@@ -431,9 +461,9 @@ const styles = StyleSheet.create({
   },
 
   imageWrap: {
-    width: 82,
-    height: 118,
-    borderRadius: 17,
+    width: 64,
+    height: 92,
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor:
@@ -445,9 +475,9 @@ const styles = StyleSheet.create({
   },
 
   deviceImage: {
-    width: 66,
-    height: 106,
-    borderRadius: 12,
+    width: 52,
+    height: 80,
+    borderRadius: 10,
     resizeMode: "cover",
   },
 
@@ -465,25 +495,25 @@ const styles = StyleSheet.create({
 
   deviceCopy: {
     flex: 1,
-    marginLeft: 16,
+    marginLeft: 12,
   },
 
   name: {
     color:
       devicesTheme.colors.textPrimary,
-    fontSize: 21,
+    fontSize: 18,
     fontWeight: "900",
   },
 
   meta: {
-    marginTop: 7,
+    marginTop: 3,
     color:
       devicesTheme.colors.textSecondary,
-    fontSize: 14,
+    fontSize: 13,
   },
 
   lastSeen: {
-    marginTop: 10,
+    marginTop: 4,
     color:
       devicesTheme.colors.success,
     fontSize: 13,
@@ -502,8 +532,8 @@ const styles = StyleSheet.create({
   },
 
   notice: {
-    marginTop: 16,
-    padding: 13,
+    marginTop: 10,
+    padding: 9,
     flexDirection: "row",
     alignItems: "flex-start",
     borderRadius: 15,
@@ -521,12 +551,12 @@ const styles = StyleSheet.create({
   },
 
   actionsGrid: {
-    marginTop: 18,
-    gap: 8,
+    marginTop: 10,
+    gap: 6,
   },
 
   actionsRow: {
     flexDirection: "row",
-    gap: 8,
+    gap: 6,
   },
 });

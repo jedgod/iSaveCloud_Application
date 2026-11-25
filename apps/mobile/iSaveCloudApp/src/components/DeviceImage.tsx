@@ -6,7 +6,7 @@ import {loadDeviceImage} from '../services/deviceImage.service';
  * A representative illustration for one of the signed-in user's devices (an approved catalog image for the model, otherwise a drawn generic phone).
  * It is an illustration, not proof of ownership, and says so to screen readers. The catalog bytes are held in memory only (see deviceImage.service).
  */
-export function DeviceImage({deviceId, size = 56, computer = false}: {deviceId: string; size?: number; computer?: boolean}): React.JSX.Element {
+export function DeviceImage({deviceId, size = 56, computer = false, width, height, fallback}: {deviceId: string; size?: number; computer?: boolean; width?: number; height?: number; fallback?: React.ReactNode}): React.JSX.Element {
   const [uri, setUri] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
@@ -17,8 +17,9 @@ export function DeviceImage({deviceId, size = 56, computer = false}: {deviceId: 
     return () => { alive = false; };
   }, [deviceId]);
   if (uri) {
-    return <Image accessibilityLabel="Representative device illustration" source={{uri}} style={{width: size, height: size}} resizeMode="contain" onError={() => setUri(null)} />;
+    return <Image accessibilityLabel="Representative device illustration" source={{uri}} style={{width: width ?? size, height: height ?? size}} resizeMode="contain" onError={() => setUri(null)} />;
   }
+  if (fallback) return <>{fallback}</>;
   return (
     <View accessibilityLabel="Representative device illustration" style={[styles.generic, computer ? styles.computer : styles.phone, {height: size, width: computer ? size : Math.round(size * 0.58)}]} />
   );
