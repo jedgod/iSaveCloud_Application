@@ -288,6 +288,9 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
     hooks: {
       onKeyEvent: r7Trust.onKeyEvent,
       onSignedRequest: r7Trust.onSignedRequest,
+      // R8.5 ownership transfer: the accepted recipient may enroll the device, and that enrollment completes the transfer atomically.
+      authorizeEnrollee: (db, args) => require('./services/device-transfer').authorizeEnrollee(db, args),
+      onEnrollInTransaction: (client, args) => require('./services/device-transfer').completeOnEnrollment(client, args),
       onReplay: ({deviceId}) => r7Trust.reportServerSignal(dbPool, {deviceId, signals: {agentReplay: true}, eventType: 'AGENT_REPLAY'}),
     },
   });
@@ -324,6 +327,7 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   // R8.4 IDRIMS: device images, the staff catalog and owner photos (one router, both prefixes, before the generic device routes).
   const idrimsRouter = idrims.createIdrimsRouter();
   app.use(['/api/v1', '/api'], idrimsRouter);
+  app.use(['/api/v1', '/api'], require('./routes/device-transfers')); // R8.5 secure ownership transfer
   app.use('/api/v1', deviceRoutes);
   app.use('/api/v1', onboardingRoutes);
   app.use('/api/v1', dashboardRoutes);

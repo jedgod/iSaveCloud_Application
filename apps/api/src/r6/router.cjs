@@ -39,9 +39,13 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
   const audit = (client, userId, deviceId, action, outcome, details = {}) =>
     client.query('INSERT INTO r6_audit(user_id,device_id,action,outcome,details) VALUES($1,$2,$3,$4,$5::jsonb)', [userId, deviceId, action, outcome, JSON.stringify(details)]);
 
-  async function ownsDevice(userId, deviceId) {
+  // allowIncomingTransfer: the accepted recipient of an ownership transfer may start an enrollment for the device before it is theirs; that enrollment (the
+  // proof of possession) is what completes the transfer. Nothing else is opened up by it.
+  async function ownsDevice(userId, deviceId, { allowIncomingTransfer = false } = {}) {
     const r = await pool.query('SELECT 1 FROM devices WHERE id=$1 AND "userId"=$2', [deviceId, userId]);
-    if (r.rowCount !== 1) throw fail(404, 'DEVICE_NOT_FOUND', 'Device not found');
+    if (r.rowCount === 1) return;
+    if (allowIncomingTransfer && hooks.authorizeEnrollee && await hooks.authorizeEnrollee(pool, { userId, deviceId })) return;
+    throw fail(404, 'DEVICE_NOT_FOUND', 'Device not found');
   }
   const activeKey = async (deviceId) => (await pool.query(`SELECT * FROM r6_device_keys WHERE device_id=$1 AND status='active'`, [deviceId])).rows[0];
 
@@ -51,7 +55,7 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
   router.post('/device-agent/attestation/challenge', limitIp('r6-challenge-ip', 120), requireAuth, limitEnrollment('r6-challenge', 20), json({ limit: '8kb' }), safe(async (req, res) => {
     const deviceId = req.body?.deviceId;
     if (typeof deviceId !== 'string' || !deviceId || deviceId.length > 128) throw fail(400, 'BAD_DEVICE');
-    await ownsDevice(userOf(req), deviceId);
+    await ownsDevice(userOf(req), deviceId, { allowIncomingTransfer: true });
     const purpose = (await activeKey(deviceId)) ? 'rotate' : 'enroll';
     const challenge = crypto.randomBytes(32).toString('base64url');
     await pool.query(`INSERT INTO r6_challenges(nonce_hash,user_id,device_id,purpose,expires_at) VALUES($1,$2,$3,$4,now()+($5||' seconds')::interval)`, [hash(challenge), userOf(req), deviceId, purpose, String(CHALLENGE_TTL_SECONDS)]);
@@ -67,7 +71,7 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
       || (b.platform === 'android' && (typeof b.publicKeyPem !== 'string' || b.publicKeyPem.length > 4096))
       || (b.platform === 'ios' && b.publicKeyPem !== undefined)) throw fail(400, 'BAD_ENROLLMENT');
     const userId = userOf(req);
-    await ownsDevice(userId, b.deviceId);
+    await ownsDevice(userId, b.deviceId, { allowIncomingTransfer: true });
     let fingerprint;
     if (b.platform === 'android') { try { fingerprint = spkiFingerprint(b.publicKeyPem); } catch { throw fail(400, 'BAD_KEY'); } }
 
@@ -99,6 +103,8 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
       if (existing.rowCount && purpose !== 'rotate') throw fail(409, 'KEY_ALREADY_ENROLLED');
       if (!existing.rowCount && purpose === 'rotate') throw fail(409, 'KEY_STATE_CHANGED');
       if (existing.rowCount) await client.query(`UPDATE r6_device_keys SET status='revoked', revoked_at=now(), revoked_reason='rotated' WHERE id=$1`, [existing.rows[0].id]);
+      // Ownership transfer (R8.5): the verified key just proved possession. If this account is the accepted recipient, ownership moves now, in this same transaction.
+      if (hooks.onEnrollInTransaction) await hooks.onEnrollInTransaction(client, { userId, deviceId: b.deviceId });
       const inserted = await client.query(
         `INSERT INTO r6_device_keys(user_id,device_id,platform,public_key_pem,key_fingerprint,provider_key_id,attestation_evidence_hash) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
         [userId, b.deviceId, b.platform, b.publicKeyPem, fingerprint, verified.providerKeyId || null, verified.evidenceHash]);
@@ -270,7 +276,7 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
 
   const errorHandler = (error, req, res, next) => {
     if (!error || !error.code || !error.status) return next(error);
-    if (!/^(DEVICE_|BAD_|CHALLENGE_|KEY_|REPLAY_|ATTESTATION_|APPLE_|INTEGRITY_|MALFORMED_)/.test(error.code)) return next(error);
+    if (!/^(DEVICE_|BAD_|CHALLENGE_|KEY_|REPLAY_|ATTESTATION_|APPLE_|INTEGRITY_|MALFORMED_|TRANSFER_|RECIPIENT_)/.test(error.code)) return next(error);
     res.status(error.status).json({ code: error.code, error: error.message });
   };
 
