@@ -35,9 +35,9 @@
     "typescript": "^5.6.3"
   },
   "scripts": {
-    "dev": "node scripts/predev-port-guard.cjs && node scripts/pre-next-fs-guard.cjs && next dev -p 3810",
-    "build": "node scripts/pre-next-fs-guard.cjs && next build",
-    "start": "node scripts/pre-next-fs-guard.cjs && next start",
+    "dev": "node scripts/copy-ocr-assets.cjs && node scripts/predev-port-guard.cjs && node scripts/pre-next-fs-guard.cjs && next dev -p 3810",
+    "build": "node scripts/copy-ocr-assets.cjs && node scripts/pre-next-fs-guard.cjs && next build",
+    "start": "node scripts/copy-ocr-assets.cjs && node scripts/pre-next-fs-guard.cjs && next start",
     "typecheck": "tsc --noEmit"
   }
 }

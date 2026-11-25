@@ -15,8 +15,8 @@ function createNextConfig(phase: string): NextConfig {
   outputFileTracingRoot: path.join(__dirname, '../../'),
   async headers() {
     const scriptSource = isDevServer
-      ? "script-src 'self' 'unsafe-inline' 'unsafe-eval';"
-      : "script-src 'self' 'unsafe-inline';";
+      ? "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval';"
+      : "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';";
 
     return [
       {
@@ -41,7 +41,7 @@ function createNextConfig(phase: string): NextConfig {
           {
             key: 'Content-Security-Policy',
             value:
-              `default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data: blob: https:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; ${scriptSource} connect-src 'self' https: wss:;`,
+              `default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data: blob: https:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; ${scriptSource} worker-src 'self' blob:; connect-src 'self' https: wss: http://localhost:4555 http://127.0.0.1:4555;`,
           },
         ],
       },

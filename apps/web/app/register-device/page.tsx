@@ -712,6 +712,10 @@ const MONTH_LOOKUP: Record<string, string> = {
   december: '12',
 };
 
+// The browser OCR engine is served from this site (public/tesseract, see scripts/copy-ocr-assets.cjs). Its CDN defaults are blocked by the
+// page's Content-Security-Policy, which used to make every scan fail.
+const OCR_ENGINE_OPTIONS = {workerPath: '/tesseract/worker.min.js', corePath: '/tesseract', langPath: '/tesseract/lang', gzip: false};
+
 function cleanOcrLines(text: string): string[] {
   return text
     .split(/\r?\n/)
@@ -973,6 +977,8 @@ export default function RegisterDevicePage(): React.JSX.Element {
   const [deviceLookupStatus, setDeviceLookupStatus] = useState(
     t('web.registerDevice.manualEntryReadyUseLookup'),
   );
+  // Phones the local USB agent can see. With more than one, the person picks which to register first.
+  const [usbChoices, setUsbChoices] = useState<{serial: string; model: string}[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [resumeReady, setResumeReady] = useState(false);
   const [createdDeviceId, setCreatedDeviceId] = useState('');
@@ -1304,6 +1310,62 @@ export default function RegisterDevicePage(): React.JSX.Element {
     }
   }
 
+  // Reads the phone plugged into this computer through the local USB agent (scripts/usb-device-agent.cjs). Several phones: list them first
+  // and let the person choose; only what the phone really exposes is filled in, the rest stays blank for manual entry.
+  async function detectUsbDevice(serial?: string) {
+    const method: RegistrationMethod = 'usb_detected';
+    const agent = 'http://localhost:4555';
+    setDeviceLookupStatus(t('web.registerDevice.checkingLocalDesktopAgentOn'));
+    try {
+      if (!serial) {
+        const list = await fetch(`${agent}/devices`);
+        if (!list.ok) throw new Error(`Agent returned ${list.status}`);
+        const ready = ((await list.json()).devices || []).filter((item: any) => item.state === 'device');
+        if (ready.length > 1) {
+          setUsbChoices(ready.map((item: any) => ({serial: String(item.serial), model: String(item.model || item.serial)})));
+          setDeviceLookupStatus(`${ready.length} phones are connected. Choose which one to register first.`);
+          return;
+        }
+      }
+      const response = await fetch(`${agent}/device-detect${serial ? `?serial=${encodeURIComponent(serial)}` : ''}`);
+      const detected = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setDeviceLookupStatus(String(detected.error || `The USB agent answered ${response.status}.`));
+        return;
+      }
+      const brand = String(detected.brand || '');
+      const model = String(detected.model || detected.modelName || '');
+      const nextDeviceInfo: DeviceInfo = {
+        ...deviceInfo,
+        registrationSource: method,
+        deviceType: String(detected.deviceType || 'phone'),
+        deviceName: String(detected.deviceName || composeBrandModel(brand, model) || 'USB Device'),
+        brand,
+        model,
+        brandModel: composeBrandModel(brand, model),
+        modelNumber: String(detected.modelNumber || detected.modelId || ''),
+        osFamily: String(detected.osFamily || detected.platform || ''),
+        osVersion: String(detected.osVersion || ''),
+        imei: String(detected.imei || ''),
+        esn: String(detected.esn || detected.meid || ''),
+        serial: String(detected.serial || detected.serialNumber || ''),
+        storageCapacity: String(detected.storageCapacity || deviceInfo.storageCapacity),
+        color: String(detected.color || deviceInfo.color),
+        deviceImageUrl: '/devices/generic-phone.svg',
+      };
+      setDeviceInfo(nextDeviceInfo);
+      setUsbChoices([]);
+      setDeviceLookupStatus(
+        nextDeviceInfo.imei
+          ? t('web.registerDevice.usbDesktopAgentDetectedA')
+          : 'Phone detected over USB. Its IMEI is not readable from the computer: dial *#06# on the phone and enter it.',
+      );
+      await lookupDevice(nextDeviceInfo);
+    } catch {
+      setDeviceLookupStatus(t('web.registerDevice.usbDetectionRequiresTheIsavecloud'));
+    }
+  }
+
   async function chooseRegistrationMethod(method: RegistrationMethod) {
     setDeviceInfo(previous => ({...previous, registrationSource: method}));
     setMessage('');
@@ -1349,39 +1411,8 @@ export default function RegisterDevicePage(): React.JSX.Element {
     }
 
     if (method === 'usb_detected') {
-      setDeviceLookupStatus(t('web.registerDevice.checkingLocalDesktopAgentOn'));
-      try {
-        const response = await fetch('http://localhost:4555/device-detect');
-        if (!response.ok) throw new Error(`Agent returned ${response.status}`);
-        const detected = await response.json();
-        const brand = String(detected.brand || '');
-        const model = String(detected.model || detected.modelName || '');
-        const nextDeviceInfo: DeviceInfo = {
-          ...deviceInfo,
-          registrationSource: method,
-          deviceType: String(detected.deviceType || 'phone'),
-          deviceName: String(detected.deviceName || composeBrandModel(brand, model) || 'USB Device'),
-          brand,
-          model,
-          brandModel: composeBrandModel(brand, model),
-          modelNumber: String(detected.modelNumber || detected.modelId || ''),
-          osFamily: String(detected.osFamily || detected.platform || ''),
-          osVersion: String(detected.osVersion || ''),
-          imei: String(detected.imei || ''),
-          esn: String(detected.esn || detected.meid || ''),
-          serial: String(detected.serial || detected.serialNumber || ''),
-          storageCapacity: String(detected.storageCapacity || deviceInfo.storageCapacity),
-          color: String(detected.color || deviceInfo.color),
-          deviceImageUrl: '/devices/generic-phone.svg',
-        };
-        setDeviceInfo(nextDeviceInfo);
-        setDeviceLookupStatus(t('web.registerDevice.usbDesktopAgentDetectedA'));
-        await lookupDevice(nextDeviceInfo);
-      } catch {
-        setDeviceLookupStatus(
-          t('web.registerDevice.usbDetectionRequiresTheIsavecloud'),
-        );
-      }
+      setUsbChoices([]);
+      await detectUsbDevice();
       return;
     }
 
@@ -1688,10 +1719,10 @@ export default function RegisterDevicePage(): React.JSX.Element {
       }
 
       const {recognize} = await import('tesseract.js');
-      const result = await recognize(file, 'eng');
+      const result = await recognize(file, 'eng', OCR_ENGINE_OPTIONS);
       const enhancedImage = await createEnhancedOcrImage(file);
       const enhancedResult = enhancedImage
-        ? await recognize(enhancedImage, 'eng')
+        ? await recognize(enhancedImage, 'eng', OCR_ENGINE_OPTIONS)
         : null;
       const text = [result.data.text || '', enhancedResult?.data.text || '']
         .filter(Boolean)
@@ -1986,6 +2017,23 @@ export default function RegisterDevicePage(): React.JSX.Element {
                     />
                   </div>
                 </div>
+
+                {usbChoices.length > 1 ? (
+                  <label className="block text-xs font-semibold text-slate-600">
+                    Connected phones
+                    <select
+                      defaultValue=""
+                      onChange={event => event.target.value && void detectUsbDevice(event.target.value)}
+                      className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900">
+                      <option value="">Select which phone to register first…</option>
+                      {usbChoices.map(choice => (
+                        <option key={choice.serial} value={choice.serial}>
+                          {choice.model} ({choice.serial})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
 
                 <p className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800">
                   {deviceLookupStatus}
