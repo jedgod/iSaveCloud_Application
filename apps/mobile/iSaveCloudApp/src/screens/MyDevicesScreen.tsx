@@ -6,6 +6,7 @@ import React, {
 import {
   ActivityIndicator,
   Alert,
+  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -52,6 +53,8 @@ import {
   type DevicesTab,
 } from "../components/devices/DevicesBottomNavigation";
 import {useI18n} from '../i18n/I18nProvider';
+import DeviceTransferModal from "../features/devices/DeviceTransferModal";
+import {secretFromInvitation} from "../services/deviceTransfer.service";
 
 type ScreenName =
   | "DASHBOARD"
@@ -141,6 +144,18 @@ export function MyDevicesScreen({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // R8.5: receiving a device. The invitation arrives as isavecloud://accept-transfer?secret=... (or is pasted into the modal); it is only kept in state.
+  const [receiveOpen, setReceiveOpen] = useState(false);
+  const [invitation, setInvitation] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    const open = (url: string | null) => {
+      if (url && /^isavecloud:\/\/accept-transfer\?/.test(url) && secretFromInvitation(url)) { setInvitation(url); setReceiveOpen(true); }
+    };
+    void Linking.getInitialURL().then(open).catch(() => undefined);
+    const subscription = Linking.addEventListener('url', event => open(event.url));
+    return () => subscription.remove();
+  }, []);
 
   const handleAction =
     async (
@@ -492,7 +507,16 @@ export function MyDevicesScreen({
               </Text>
             </View>
           </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => { setInvitation(undefined); setReceiveOpen(true); }}
+            style={{alignSelf: 'center', paddingVertical: 14}}
+          >
+            <Text style={{color: devicesTheme.colors.primaryBright, fontWeight: '700'}}>Have a transfer invitation?</Text>
+          </Pressable>
         </ScrollView>
+        <DeviceTransferModal visible={receiveOpen} mode="receive" invitation={invitation} onClose={() => { setReceiveOpen(false); setInvitation(undefined); }} />
 
         <Pressable
           onPress={() =>

@@ -1,4 +1,5 @@
 import DevicePhotosModal from "../../features/devices/DevicePhotosModal";
+import DeviceTransferModal from "../../features/devices/DeviceTransferModal";
 import {DeviceImage} from "../DeviceImage";
 import React, {
   useMemo,
@@ -42,6 +43,7 @@ export function DeviceCard({
 }: Props) {
   const {t} = useI18n();
   const [photosOpen, setPhotosOpen] = useState(false); // R8.4 owner photos
+  const [transferOpen, setTransferOpen] = useState(false); // R8.5 ownership transfer
   const remoteControlsDisabled =
     device.isCurrentInstallation;
 
@@ -200,6 +202,19 @@ export function DeviceCard({
         },
         {
           id:
+            "TRANSFER" as const,
+          icon:
+            "swap-horizontal" as const,
+          label:
+            "Transfer",
+          iconColor:
+            devicesTheme.colors.warning,
+          iconBackground:
+            devicesTheme.colors.warningSoft,
+          disabled: false,
+        },
+        {
+          id:
             "PHOTOS" as const,
           icon:
             "images" as const,
@@ -218,7 +233,7 @@ export function DeviceCard({
       ],
     );
 
-  // 11 controls lay out as 4 + 4 + 3.
+  // 12 controls lay out as 4 + 4 + 4.
   const rows: Array<typeof actions> = [];
   for (let i = 0; i < actions.length; i += ACTIONS_PER_ROW) {
     rows.push(actions.slice(i, i + ACTIONS_PER_ROW));
@@ -230,6 +245,7 @@ export function DeviceCard({
 
   return (
     <View style={styles.card}>
+      <DeviceTransferModal visible={transferOpen} mode="send" deviceId={String(device.id)} deviceName={device.displayName} onClose={() => setTransferOpen(false)} />
       <DevicePhotosModal visible={photosOpen} deviceId={String(device.id)} deviceName={device.displayName} onClose={() => setPhotosOpen(false)} />
       <View style={styles.deviceTop}>
         <View style={styles.imageWrap}>
@@ -364,6 +380,8 @@ export function DeviceCard({
                 onPress={() =>
                   action.id === "PHOTOS"
                     ? setPhotosOpen(true)
+                    : action.id === "TRANSFER"
+                    ? setTransferOpen(true)
                     : onAction(
                         action.id,
                         device,
