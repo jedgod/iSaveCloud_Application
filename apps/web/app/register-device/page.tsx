@@ -25,6 +25,7 @@ import {AppShell} from '../../components/app-shell';
 import {createRegistrationReference} from '@/lib/registration-reference';
 import {liveRequest} from '@/lib/live-api-client';
 import {DeviceImage, deviceCategory} from '@/components/device-image';
+import {safeDeviceImageSrc} from '@/lib/device-image-src';
 import {PhoneLocationQr, RegistrationLocationConsent, captureRegistrationLocation} from './registration-location-panel';
 import {getCurrentUser} from '@/lib/current-user';
 import {getEntitlements} from '@/lib/entitlements';
@@ -1932,7 +1933,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
                     <div className="grid h-28 w-28 place-items-center overflow-hidden rounded-lg bg-slate-100">
                       {deviceInfo.customImageUrl || deviceInfo.deviceImageUrl ? (
                         <img
-                          src={deviceInfo.customImageUrl || deviceInfo.deviceImageUrl}
+                          src={safeDeviceImageSrc(deviceInfo.customImageUrl || deviceInfo.deviceImageUrl)}
                           alt={deviceInfo.deviceName || t('web.dashboard.device')}
                           className="h-full w-full object-contain"
                         />
@@ -2553,7 +2554,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
             <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-slate-100">
               {deviceInfo.customImageUrl || deviceInfo.deviceImageUrl ? (
                 <img
-                  src={deviceInfo.customImageUrl || deviceInfo.deviceImageUrl}
+                  src={safeDeviceImageSrc(deviceInfo.customImageUrl || deviceInfo.deviceImageUrl)}
                   alt={deviceInfo.deviceName || t('web.dashboard.device')}
                   className="h-full w-full object-contain"
                 />

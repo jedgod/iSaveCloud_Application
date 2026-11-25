@@ -100,6 +100,7 @@ const mobileProofUpload = multer({
 // In-memory pub/sub for SSE location updates
 const locations = require('../services/location-records');
 const registrationLocations = require('../services/registration-location');
+const {safeImageReference} = require('../lib/image-reference');
 // R8.4 IDRIMS: the model catalog (unrecognized-model reports) and the cleanup of owner photos when a device is removed.
 const idrimsCatalog = require('../idrims/router');
 const idrimsPhotos = require('../idrims/photo-policy');
@@ -246,8 +247,9 @@ function mapDevice(row) {
       registrationCertificateAvailable: Boolean(metadata.registrationCertificateAvailable),
     },
     secureDeviceId: `ISC-${String(row.id).replace(/-/g, '').slice(-8).toUpperCase()}`,
-    deviceImageUrl: row.device_image_url || undefined,
-    customImageUrl: row.custom_image_url || undefined,
+    // Only the app's own bundled illustrations are ever returned (older rows may hold external URLs); the picture itself comes from GET /devices/:id/image.
+    deviceImageUrl: safeImageReference(row.device_image_url) || undefined,
+    customImageUrl: safeImageReference(row.custom_image_url) || undefined,
     trustStatus: row.trust_status || undefined,
     status: row.status,
     storageUsedGb: row.storageUsedGb,
@@ -630,8 +632,8 @@ router.post('/devices', async (req, res) => {
   const osVersion = emptyToNull(req.body?.osVersion);
   const storageCapacity = emptyToNull(req.body?.storageCapacity);
   const color = emptyToNull(req.body?.color);
-  const deviceImageUrl = emptyToNull(req.body?.deviceImageUrl);
-  const customImageUrl = emptyToNull(req.body?.customImageUrl);
+  const deviceImageUrl = safeImageReference(req.body?.deviceImageUrl); // external URLs are dropped, never stored
+  const customImageUrl = safeImageReference(req.body?.customImageUrl);
   const isIosAutoManual = registrationSource === 'ios_auto_manual';
   const receiptUrl = emptyToNull(req.body?.receiptUrl);
   const ownershipConfirmed = req.body?.ownershipConfirmed === true;
@@ -1042,7 +1044,7 @@ async function registerMobileDevice(req, res) {
         protectedIds.serial.encrypted, protectedIds.imei1.encrypted,
         protectedIds.imei1.hash, emptyToNull(metadata.osFamily), emptyToNull(metadata.osVersion),
         emptyToNull(metadata.purchasedCapacity || metadata.storageCapacity), emptyToNull(metadata.color),
-        emptyToNull(metadata.deviceImageUrl), 'pending_verification',
+        safeImageReference(metadata.deviceImageUrl), 'pending_verification',
         JSON.stringify(registrationMetadata),
       ],
     );

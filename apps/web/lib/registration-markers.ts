@@ -8,7 +8,7 @@ import {escapeHtml, isValidCoordinate} from '@/lib/map-utils';
 
 export type RegistrationPoint = {
   deviceId: string;
-  label: 'Registration Location' | 'First Known Location';
+  label: 'Registration Location' | 'Registration QR Scan Location' | 'First Known Location';
   lat: number;
   lng: number;
   accuracy: number | null;
@@ -18,11 +18,13 @@ export type RegistrationPoint = {
   method?: string;
   attestation?: 'SIGNED' | 'UNATTESTED';
   legalHold?: boolean;
+  pairedScan?: boolean;
+  note?: string;
 };
 export type RegistrationMarker = {
   deviceId: string;
   deviceName: string;
-  registration: (RegistrationPoint & {label: 'Registration Location'}) | null;
+  registration: (RegistrationPoint & {label: 'Registration Location' | 'Registration QR Scan Location'}) | null;
   firstKnown: (RegistrationPoint & {label: 'First Known Location'}) | null;
 };
 
@@ -48,22 +50,25 @@ const SOURCE_LABEL: Record<string, string> = {
 
 function popup(name: string, point: RegistrationPoint): string {
   const when = point.capturedAt || point.recordedAt;
-  const verified = point.label === 'Registration Location'
-    ? point.attestation === 'SIGNED' ? 'Reported with a verified device signature' : 'Not hardware-verified: the device had no signing key yet'
-    : 'Earliest routine report. Registration location was not recorded.';
+  const paired = point.label === 'Registration QR Scan Location' || point.pairedScan === true;
+  const verified = paired
+    ? (point.note || 'Registration QR scan location \u2014 reported by the scanning phone; not confirmed as the registered device\u2019s location.')
+    : point.label === 'Registration Location'
+      ? point.attestation === 'SIGNED' ? 'Reported with a verified device signature' : 'Not hardware-verified: the device had no signing key yet'
+      : 'Earliest routine report. Registration location was not recorded.';
   return `<div style="font-size:12px;line-height:1.35;">
     <strong>${escapeHtml(point.label)}</strong><br/>${escapeHtml(name)}<br/>
     ${when ? `${point.label === 'Registration Location' ? 'Captured' : 'Reported'}: ${escapeHtml(new Date(when).toLocaleString())}<br/>` : ''}
     ${typeof point.accuracy === 'number' ? `Accuracy: ±${Math.round(point.accuracy)} m<br/>` : 'Accuracy: not reported<br/>'}
-    Source: ${escapeHtml(SOURCE_LABEL[point.source] || point.source)}<br/>
+    ${paired ? '' : `Source: ${escapeHtml(SOURCE_LABEL[point.source] || point.source)}<br/>`}
     ${escapeHtml(verified)}${point.legalHold ? '<br/>Under legal hold' : ''}
   </div>`;
 }
 
 function icon(L: typeof Leaflet, kind: RegistrationPoint['label']) {
-  const registration = kind === 'Registration Location';
+  const registration = kind !== 'First Known Location';
   // A rotated square with an "R" (registration) or "F" (first known): a different shape from every live-position dot.
-  const html = `<div style="width:24px;height:24px;transform:rotate(45deg);background:${registration ? '#1d4ed8' : '#fff'};border:3px solid ${registration ? '#fff' : '#1d4ed8'};box-shadow:0 0 0 2px #1d4ed8,0 2px 6px rgba(0,0,0,.45);display:grid;place-items:center;border-radius:4px"><span style="transform:rotate(-45deg);font:700 11px/1 system-ui;color:${registration ? '#fff' : '#1d4ed8'}">${registration ? 'R' : 'F'}</span></div>`;
+  const html = `<div style="width:24px;height:24px;transform:rotate(45deg);background:${registration ? '#1d4ed8' : '#fff'};border:3px solid ${registration ? '#fff' : '#1d4ed8'};box-shadow:0 0 0 2px #1d4ed8,0 2px 6px rgba(0,0,0,.45);display:grid;place-items:center;border-radius:4px"><span style="transform:rotate(-45deg);font:700 11px/1 system-ui;color:${registration ? '#fff' : '#1d4ed8'}">${kind === 'Registration QR Scan Location' ? 'Q' : registration ? 'R' : 'F'}</span></div>`;
   return L.divIcon({html, className: 'isave-registration-marker', iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -14]});
 }
 

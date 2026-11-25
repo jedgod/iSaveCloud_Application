@@ -18,6 +18,7 @@ const path = require('node:path');
 const locations = require('./location-records');
 
 const CONSENT_VERSION = 'drlot-2026-11';
+const PAIRED_NOTE = 'Registration QR scan location \u2014 reported by the scanning phone; not confirmed as the registered device\u2019s location.';
 const SOURCES = new Set(['DEVICE_GPS', 'DEVICE_USB', 'BROWSER_GEOLOCATION']);
 const METHODS = new Set(['AUTO_DETECT', 'USB', 'QR', 'NFC', 'MANUAL']);
 const MAX_CAPTURE_AGE_MS = 10 * 60 * 1000; // a registration fix must be taken around the time of registration
@@ -42,9 +43,12 @@ const resetSchemaCacheForTests = () => { schemaReady = null; };
 /** Public shape of a stored row. Never includes the owner id or key material. */
 function present(row) {
   if (!row) return null;
+  const paired = row.paired_scan === true;
   return {
     deviceId: row.deviceId,
-    label: 'Registration Location',
+    // A paired scan is the scanning phone's position, not the registered device's: it never carries the plain "Registration Location" label.
+    label: paired ? 'Registration QR Scan Location' : 'Registration Location',
+    note: paired ? PAIRED_NOTE : undefined,
     lat: row.lat,
     lng: row.lng,
     accuracy: row.accuracy_m ?? null,

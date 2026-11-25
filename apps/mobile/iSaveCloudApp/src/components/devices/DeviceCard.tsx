@@ -233,18 +233,8 @@ export function DeviceCard({
       <DevicePhotosModal visible={photosOpen} deviceId={String(device.id)} deviceName={device.displayName} onClose={() => setPhotosOpen(false)} />
       <View style={styles.deviceTop}>
         <View style={styles.imageWrap}>
-          {/* A stored image URL is used only when this app can actually load it: the phone's own registration saves a relative web path to an SVG
-              (/devices/generic-phone.svg), which rendered as a blank box. */}
-          {device.imageUrl && /^https:\/\/[^\s]+\.(png|jpe?g|webp)(\?[^\s]*)?$/i.test(device.imageUrl) ? (
-            <Image
-              source={{
-                uri: device.imageUrl,
-              }}
-              style={styles.deviceImage}
-            />
-          ) : (
-            // R8.4: the approved representative illustration for this model (authenticated, held in memory), or the drawn phone.
-            <DeviceImage
+          {/* The picture is never a stored URL: it is the server-resolved catalog image for this model (authenticated, in memory) or the drawn phone. */}
+          {<DeviceImage
               deviceId={String(device.id)}
               width={52}
               height={80}
@@ -258,8 +248,7 @@ export function DeviceCard({
                   }
                 />
               }
-            />
-          )}
+            />}
 
           <View
             style={[
