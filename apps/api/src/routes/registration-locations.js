@@ -22,15 +22,20 @@ const respond = (res, error) => {
 // The same handler serves the signed route (the device's own request) and the paired route (a phone that scanned the registration QR).
 const recordHandler = (paired) => async (req, res) => {
   const userId = String(req.auth.userId);
-  const deviceId = String(req.body?.deviceId || '').trim();
-  if (!deviceId) return res.status(400).json({ code: 'DEVICE_REQUIRED', error: 'deviceId is required' });
+  let deviceId = String(req.body?.deviceId || '').trim();
+  const pairedMethod = paired && req.body?.method === 'NFC' ? 'NFC' : 'QR';
   if (paired && !req.body?.pairingCode) return res.status(400).json({ code: 'PAIRING_REQUIRED', error: 'pairingCode is required' });
+  // An NFC tag holds only an opaque code; the server resolves which of this account's devices it was issued for.
+  if (paired && !deviceId && pairedMethod === 'NFC') {
+    try { deviceId = await service.resolvePairingDevice(pool, { userId, code: String(req.body.pairingCode), transport: 'NFC' }); } catch (error) { return respond(res, error); }
+  }
+  if (!deviceId) return res.status(400).json({ code: 'DEVICE_REQUIRED', error: 'deviceId is required' });
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const trust = await loadTrust(client, deviceId).catch(() => null);
     // A paired scan is never treated as the device's own signature: the scanning phone proves the account and presence at the screen, not that it is this device.
-    const row = await service.recordRegistrationLocation(client, { userId, deviceId, body: paired ? { ...req.body, method: 'QR', source: 'DEVICE_GPS' } : req.body, r6Device: paired ? null : req.r6Device || null, trust });
+    const row = await service.recordRegistrationLocation(client, { userId, deviceId, body: paired ? { ...req.body, deviceId, method: pairedMethod, source: 'DEVICE_GPS' } : req.body, r6Device: paired ? null : req.r6Device || null, trust });
     // Coordinates stay out of the audit trail (it is read by more people than the map is); the row itself holds them.
     await recordSecurityEvent(client, {
       userId, deviceId, action: 'REGISTRATION_LOCATION_RECORDED', severity: 'INFO',
@@ -55,10 +60,15 @@ router.post('/devices/registration-location/pairing', requireAuth, async (req, r
   const deviceId = String(req.body?.deviceId || '').trim();
   if (!deviceId) return res.status(400).json({ code: 'DEVICE_REQUIRED', error: 'deviceId is required' });
   try {
-    const created = await service.createPairing(pool, { userId, deviceId });
-    await recordSecurityEvent(pool, { userId, deviceId, action: 'REGISTRATION_LOCATION_PAIRING_CREATED', severity: 'INFO', metadata: { expiresAt: created.expiresAt } });
+    const transport = req.body?.transport === 'NFC' ? 'NFC' : 'QR';
+    const created = await service.createPairing(pool, { userId, deviceId, transport });
+    await recordSecurityEvent(pool, { userId, deviceId, action: 'REGISTRATION_LOCATION_PAIRING_CREATED', severity: 'INFO', metadata: { expiresAt: created.expiresAt, transport } });
     res.set('Cache-Control', 'no-store');
-    return res.status(201).json({ ...created, link: `isavecloud://register-location?deviceId=${encodeURIComponent(deviceId)}&code=${encodeURIComponent(created.code)}` });
+    // NFC: the tag holds only an opaque, short-lived, single-use code (no device id, serial, IMEI, token or coordinates).
+    const link = transport === 'NFC'
+      ? `isavecloud://pair?t=${encodeURIComponent(created.code)}`
+      : `isavecloud://register-location?deviceId=${encodeURIComponent(deviceId)}&code=${encodeURIComponent(created.code)}`;
+    return res.status(201).json({ ...created, link });
   } catch (error) { return respond(res, error); }
 });
 
