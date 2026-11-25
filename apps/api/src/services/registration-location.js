@@ -32,7 +32,7 @@ let schemaReady;
 /** The table is defined once, in the migration; the same file creates it lazily on a database that has not had the migration applied. */
 function ensureRegistrationLocationSchema(db) {
   if (!schemaReady) {
-    const sql = fs.readFileSync(path.join(__dirname, '../../db/migrations/20261125_registration_location.sql'), 'utf8');
+    const sql = ['20261125_registration_location.sql', '20261126_registration_pairing.sql'].map((file) => fs.readFileSync(path.join(__dirname, '../../db/migrations', file), 'utf8')).join('\n');
     schemaReady = db.query(sql).catch((error) => { schemaReady = null; throw error; });
   }
   return schemaReady;
@@ -55,6 +55,7 @@ function present(row) {
     attestation: row.attestation,
     trust: row.trust_state ? { state: row.trust_state, risk: row.trust_risk ?? null } : null,
     consentVersion: row.consent_version,
+    pairedScan: row.paired_scan === true,
     legalHold: row.legal_hold === true,
   };
 }
@@ -72,6 +73,10 @@ async function recordRegistrationLocation(db, { userId, deviceId, body = {}, r6D
   if (!SOURCES.has(source)) throw fail(400, 'SOURCE_INVALID', 'source must be DEVICE_GPS, DEVICE_USB or BROWSER_GEOLOCATION');
   if (!METHODS.has(method)) throw fail(400, 'METHOD_INVALID', 'method must be AUTO_DETECT, USB, QR, NFC or MANUAL');
   if (method === 'MANUAL' && source !== 'DEVICE_GPS') throw fail(400, 'METHOD_SOURCE_MISMATCH', 'A manually registered device can only add a location from its own GPS');
+  const pairingCode = typeof body.pairingCode === 'string' && body.pairingCode ? body.pairingCode : null;
+  if (pairingCode && (method !== 'QR' || source !== 'DEVICE_GPS')) throw fail(400, 'METHOD_SOURCE_MISMATCH', 'A paired scan is a QR registration reported by the phone\'s own GPS');
+  // A QR claim must be backed by the code shown on the registration screen (or by the device's own verified signature).
+  if (method === 'QR' && !pairingCode && !r6Device) throw fail(400, 'PAIRING_REQUIRED', 'Scan the QR code shown on the registration screen to record the location this way.');
 
   // The shared location service decides what a valid position is (numbers, ranges, capture time). 0,0 is a real place and is accepted.
   const checked = locations.validateLocationReport({ latitude: body.latitude, longitude: body.longitude, accuracy: body.accuracy, capturedAt: body.capturedAt }, now);
@@ -86,19 +91,46 @@ async function recordRegistrationLocation(db, { userId, deviceId, body = {}, r6D
   const device = (await db.query('SELECT id FROM devices WHERE id = $1 AND "userId" = $2', [deviceId, userId])).rows[0];
   if (!device) throw fail(404, 'DEVICE_NOT_FOUND', 'Device not found');
 
+  if (pairingCode) await consumePairing(db, { userId, deviceId, code: pairingCode }); // same transaction as the insert: a failed insert un-spends the code
   try {
     const row = (await db.query(
       `INSERT INTO device_registration_locations
-         (id, "deviceId", "userId", lat, lng, accuracy_m, "capturedAt", source, method, consent_version, consent_at, attestation, r6_key_id, trust_state, trust_risk)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),$11,$12,$13,$14) RETURNING *`,
+         (id, "deviceId", "userId", lat, lng, accuracy_m, "capturedAt", source, method, consent_version, consent_at, attestation, r6_key_id, trust_state, trust_risk, paired_scan)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),$11,$12,$13,$14,$15) RETURNING *`,
       [createId(), deviceId, String(userId), report.lat, report.lng, report.accuracy, report.recordedAt, source, method, CONSENT_VERSION,
-        r6Device ? 'SIGNED' : 'UNATTESTED', r6Device?.keyId ?? null, trust?.state ?? null, Number.isFinite(Number(trust?.risk_score)) ? Number(trust.risk_score) : null],
+        r6Device ? 'SIGNED' : 'UNATTESTED', r6Device?.keyId ?? null, trust?.state ?? null, Number.isFinite(Number(trust?.risk_score)) ? Number(trust.risk_score) : null, Boolean(pairingCode)],
     )).rows[0];
     return row;
   } catch (error) {
     if (error.code === '23505') throw fail(409, 'REGISTRATION_LOCATION_EXISTS', 'This device already has a registration location. It is never replaced.');
     throw error;
   }
+}
+
+const PAIRING_TTL_MS = 10 * 60 * 1000;
+const hashCode = (code) => crypto.createHash('sha256').update(String(code)).digest('hex');
+
+/** A one-time code for the QR on the registration screen. Stored only as a hash; a newer code replaces any unused older one for the device. */
+async function createPairing(db, { userId, deviceId, createId = () => crypto.randomUUID() }) {
+  await ensureRegistrationLocationSchema(db);
+  const device = (await db.query('SELECT id FROM devices WHERE id = $1 AND "userId" = $2', [deviceId, userId])).rows[0];
+  if (!device) throw fail(404, 'DEVICE_NOT_FOUND', 'Device not found');
+  const existing = await db.query('SELECT 1 FROM device_registration_locations WHERE "deviceId" = $1', [deviceId]);
+  if (existing.rowCount) throw fail(409, 'REGISTRATION_LOCATION_EXISTS', 'This device already has a registration location. It is never replaced.');
+  await db.query('DELETE FROM device_registration_pairings WHERE "deviceId" = $1 AND used_at IS NULL', [deviceId]);
+  const code = crypto.randomBytes(24).toString('base64url');
+  const expiresAt = new Date(Date.now() + PAIRING_TTL_MS);
+  await db.query('INSERT INTO device_registration_pairings (id, "deviceId", "userId", code_hash, expires_at) VALUES ($1,$2,$3,$4,$5)', [createId(), deviceId, String(userId), hashCode(code), expiresAt]);
+  return { code, expiresAt: expiresAt.toISOString() };
+}
+
+/** Spends a code for this account and device. Wrong, expired, used and someone else's codes are all the same refusal. */
+async function consumePairing(db, { userId, deviceId, code }) {
+  const spent = await db.query(
+    `UPDATE device_registration_pairings SET used_at = NOW()
+      WHERE "deviceId" = $1 AND "userId" = $2 AND code_hash = $3 AND used_at IS NULL AND expires_at > NOW() RETURNING id`,
+    [deviceId, String(userId), hashCode(code)]);
+  if (!spent.rowCount) throw fail(403, 'PAIRING_INVALID', 'This QR code is not valid any more. Show a new one on the registration screen.');
 }
 
 /** The earliest ROUTINE report for a device, shown only as "First Known Location" when there is no registration location. Never stored. */
@@ -163,6 +195,6 @@ async function hasHeldRegistration(db, deviceIds) {
 
 module.exports = {
   CONSENT_VERSION, SOURCES, METHODS, MAX_CAPTURE_AGE_MS, RegistrationLocationError,
-  ensureRegistrationLocationSchema, resetSchemaCacheForTests, recordRegistrationLocation, markersForUser, firstKnownLocation,
+  ensureRegistrationLocationSchema, resetSchemaCacheForTests, recordRegistrationLocation, createPairing, consumePairing, markersForUser, firstKnownLocation,
   deleteRegistrationLocation, setLegalHold, hasHeldRegistration, eraseForUser, present,
 };

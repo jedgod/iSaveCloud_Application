@@ -14,7 +14,8 @@ import type {OwnershipDocumentDraft} from './receipt.types';
 import {normalizePurchaseDate, validateOwnershipDocuments} from './receipt.validation';
 import {useI18n} from '../../i18n/I18nProvider';
 import {setOfflineDeviceId} from '../../offline/syncQueue';
-import {recordRegistrationLocation, REGISTRATION_CONSENT_TEXT} from './registrationLocation.service';
+import {createRegistrationPairing, handleRegistrationLink, parseRegistrationLink, recordRegistrationLocation, REGISTRATION_CONSENT_TEXT} from './registrationLocation.service';
+import {nfcModuleAvailable, readRegistrationTag, writeRegistrationTag} from '../../services/nfc.service';
 
 type Props = {onRegistered?: (device?: RegisteredDevice) => void; scrollable?: boolean; token?: string};
 type Step = 'detect' | 'manual' | 'proof' | 'review' | 'submitting' | 'complete';
@@ -131,6 +132,19 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
   // R8.3: optional, off by default; registration never depends on it.
   const [recordLocation, setRecordLocation] = useState(false);
   const [locationNote, setLocationNote] = useState('');
+  const nfcAvailable = nfcModuleAvailable();
+  async function writeTag(deviceId: string) {
+    try {
+      const pairing = await createRegistrationPairing(deviceId);
+      const result = await writeRegistrationTag(pairing.link);
+      Alert.alert('NFC tag', result.message);
+    } catch (error) { Alert.alert('NFC tag', error instanceof Error ? error.message : 'The tag could not be prepared.'); }
+  }
+  async function scanTag() {
+    const result = await readRegistrationTag();
+    const link = parseRegistrationLink(result.link);
+    if (link) await handleRegistrationLink(link, 'NFC'); else Alert.alert('NFC tag', result.ok ? 'That tag does not hold a registration link.' : result.message);
+  }
 
   function setField(key: TextFieldKey) {
     return (value: string) => {
@@ -274,14 +288,16 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
 
   const content = (
     <>
-      <View style={styles.logoWrap}>
-        <Image
-          accessibilityLabel={t('m.registerDeviceScreen.isavecloudSecureTrustedRecovered')}
-          resizeMode="contain"
-          source={require('../../../assets/branding/isavecloud-logo.png')}
-          style={styles.logo}
-        />
-      </View>
+      {step === 'detect' ? (
+        <View style={styles.logoWrap}>
+          <Image
+            accessibilityLabel={t('m.registerDeviceScreen.isavecloudSecureTrustedRecovered')}
+            resizeMode="contain"
+            source={require('../../../assets/branding/isavecloud-logo.png')}
+            style={styles.logo}
+          />
+        </View>
+      ) : null}
       <Progress step={step} />
       {message ? <Text style={styles.message}>{tx(message)}</Text> : null}
       {step === 'detect' ? <DetectStep payload={payload} loading={loading} onContinue={() => setStep('manual')} onRetry={runDetection} /> : null}
@@ -306,10 +322,10 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
           <Heading eyebrow={t('web.devices.review')} title={t('m.registerDeviceScreen.submitOwnershipEvidence')} body={`This registration will be ${hasOwnershipProof(payload) ? 'placed under review' : 'saved pending ownership evidence'}. Uploads and identifiers do not verify ownership automatically.`} />
           <DetectedSummary payload={payload} />
           <CompletionRow label={t('m.registerDeviceScreen.ownershipDocuments')} value={`${payload.ownershipDocuments.length} attached`} />
-          <Text style={styles.body}>Submitting declares that you own this device or are authorized to register it. Ownership and device protection remain unverified until their separate checks complete.</Text>
-          <Pressable accessibilityRole="checkbox" accessibilityState={{checked: recordLocation}} onPress={() => setRecordLocation(value => !value)} style={{flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 8}}>
-            <Ionicons name={recordLocation ? 'checkbox' : 'square-outline'} size={22} color="#2563ff" />
-            <Text style={[styles.body, {flex: 1}]}>{REGISTRATION_CONSENT_TEXT}</Text>
+          <Text style={styles.fineprint}>Submitting declares that you own this device or may register it. Ownership and protection stay unverified until their separate checks complete.</Text>
+          <Pressable accessibilityRole="checkbox" accessibilityState={{checked: recordLocation}} onPress={() => setRecordLocation(value => !value)} style={styles.consentRow}>
+            <Ionicons name={recordLocation ? 'checkbox' : 'square-outline'} size={20} color="#2563ff" />
+            <Text style={[styles.fineprint, {flex: 1}]}>{REGISTRATION_CONSENT_TEXT}</Text>
           </Pressable>
           <ActionButton label="Declare ownership and submit for review" icon="shield-checkmark-outline" onPress={() => void save(false)} />
           {!hasOwnershipProof(payload) ? <ActionButton label="Declare ownership and save pending evidence" icon="save-outline" variant="outline" onPress={() => void save(true)} /> : null}
@@ -319,13 +335,19 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
       {step === 'submitting' ? <View style={styles.center}><ActivityIndicator size="large" color="#2563ff" /><Text style={styles.body}>{t('m.registerDeviceScreen.registeringDeviceSecurely')}</Text></View> : null}
       {step === 'complete' ? (
         <View style={styles.center}>
-          <Ionicons name="checkmark-circle" size={68} color="#0ca75b" />
+          <Ionicons name="checkmark-circle" size={48} color="#0ca75b" />
           <Text style={styles.title}>{t('m.registerDeviceScreen.deviceRegistrationComplete')}</Text>
           <CompletionRow label={t('web.caseOverview.deviceName')} value={registered?.name || payload.deviceName} />
           <CompletionRow label={t('m.registerDeviceScreen.isavecloudDeviceId')} value={registered?.uniqueDeviceId || 'Generated'} />
           <CompletionRow label={t('m.registerDeviceScreen.registrationStatus')} value={registered?.registrationStatus || 'PENDING_OWNERSHIP_VERIFICATION'} />
           <CompletionRow label={t('m.registerDeviceScreen.registeredDate')} value={registered?.registeredAt || new Date().toISOString()} />
           {locationNote ? <CompletionRow label="Registration location" value={locationNote} /> : null}
+          {nfcAvailable && registered?.id ? (
+            <>
+              <ActionButton label="Write NFC tag for another phone" icon="radio-outline" variant="outline" onPress={() => void writeTag(registered.id)} />
+              <ActionButton label="Scan an NFC tag" icon="scan-outline" variant="outline" onPress={() => void scanTag()} />
+            </>
+          ) : null}
           <ActionButton label={t('web.advanced.continue')} icon="grid-outline" onPress={() => onRegistered?.(registered || undefined)} />
           <ActionButton label="Review this phone again" icon="add-circle-outline" variant="outline" onPress={reset} />
         </View>
@@ -359,13 +381,13 @@ function DetectedSummary({compact = false, payload}: {compact?: boolean; payload
   const rows = compact
     ? [['Device Name', payload.deviceName], ['Manufacturer', payload.manufacturer], ['Model', payload.model], ['OS Version', payload.osVersion], ['App / Build', [payload.appVersion, payload.buildNumber].filter(Boolean).join(' / ')], ['Network', payload.networkType]]
     : [['Platform', payload.osFamily], ['Manufacturer', payload.manufacturer], ['Device Name', payload.deviceName], ['Model', payload.model], ['Model Identifier', payload.modelNumber], ['OS Version', payload.osVersion], ['API Level', payload.apiLevel?.toString()], ['Vendor Identifier', payload.vendorIdentifier], ['Application ID', payload.appIdentifier], ['App / Build', [payload.appVersion, payload.buildNumber].filter(Boolean).join(' / ')], [t('m.registerDeviceScreen.languageRegion'), [payload.language, payload.region].filter(Boolean).join(' / ')], ['Time Zone', payload.timeZone], ['Battery', battery], ['Storage', storage], ['Network', payload.networkType], ['Notifications', payload.notificationsEnabled ? 'Enabled' : 'Not enabled']];
-  return <View style={styles.summary}>{rows.map(([label, value]) => <View key={label} style={styles.summaryRow}><Text style={styles.summaryLabel}>{tx(label)}</Text><Text selectable style={styles.summaryValue}>{value || t('m.pushApprovalScreen.unavailable')}</Text></View>)}</View>;
+  return <View style={styles.summary}>{rows.map(([label, value]) => <View key={label} style={styles.summaryRow}><Text style={styles.summaryLabel}>{tx(label)}</Text><Text selectable numberOfLines={2} style={styles.summaryValue}>{value || t('m.pushApprovalScreen.unavailable')}</Text></View>)}</View>;
 }
 
 function Heading({body, eyebrow, title}: {body: string; eyebrow: string; title: string}) {
   const {tx} = useI18n(); return <><Text style={styles.eyebrow}>{eyebrow}</Text><Text style={styles.title}>{tx(title)}</Text><Text style={styles.body}>{body}</Text></>; }
 function IdentifierField({check, fieldKey: _fieldKey, keyboardType = 'default', label, onAutoDetect, onChangeText, placeholder, value}: ManualField & {check?: FieldCheck; onAutoDetect: () => void; onChangeText: (value: string) => void; value: string}) {
-  const {t, tx} = useI18n(); return <View style={styles.field}><Text style={styles.label}>{tx(label)}</Text><TextInput keyboardType={keyboardType} onChangeText={onChangeText} placeholder={tx(placeholder)} placeholderTextColor="#8593a8" style={[styles.input, check && (check.valid ? styles.inputValid : styles.inputInvalid)]} value={value} /><Pressable accessibilityRole="button" style={styles.scanButton} onPress={onAutoDetect}><Ionicons name="refresh-outline" size={17} color="#0f56ff" /><Text style={styles.scanText}>{t('m.registerDeviceScreen.autoDetect')}</Text></Pressable>{check ? <Text style={[styles.fieldCheck, check.valid ? styles.fieldCheckValid : styles.fieldCheckInvalid]}>{check.valid ? '✓ ' : ''}{tx(check.message)}</Text> : null}</View>; }
+  const {t, tx} = useI18n(); return <View style={styles.field}><View style={styles.fieldHead}><Text style={styles.label}>{tx(label)}</Text><Pressable accessibilityRole="button" style={styles.scanButton} onPress={onAutoDetect}><Ionicons name="refresh-outline" size={15} color="#0f56ff" /><Text style={styles.scanText}>{t('m.registerDeviceScreen.autoDetect')}</Text></Pressable></View><TextInput keyboardType={keyboardType} onChangeText={onChangeText} placeholder={tx(placeholder)} placeholderTextColor="#8593a8" style={[styles.input, check && (check.valid ? styles.inputValid : styles.inputInvalid)]} value={value} />{check ? <Text style={[styles.fieldCheck, check.valid ? styles.fieldCheckValid : styles.fieldCheckInvalid]}>{check.valid ? '✓ ' : ''}{tx(check.message)}</Text> : null}</View>; }
 function CompletionRow({label, value}: {label: string; value: string}) {
   const {tx} = useI18n(); return <View style={styles.completionRow}><Text style={styles.summaryLabel}>{tx(label)}</Text><Text selectable style={styles.summaryValue}>{value}</Text></View>; }
 function Progress({step}: {step: Step}) { const index = {detect: 0, manual: 1, proof: 2, review: 3, submitting: 4, complete: 5}[step]; return <View style={styles.progress}>{[0, 1, 2, 3, 4, 5].map(item => <View key={item} style={[styles.progressBar, item <= index && styles.progressActive]} />)}</View>; }
@@ -375,5 +397,5 @@ function BackButton({onPress}: {onPress: () => void}) {
   const {t} = useI18n(); return <Pressable onPress={onPress} style={styles.back}><Ionicons name="chevron-back" size={18} color="#526887" /><Text style={styles.backText}>{t('web.advanced.back')}</Text></Pressable>; }
 
 const styles = StyleSheet.create({
-  stack: {gap: 14}, scrollContent: {paddingHorizontal: 20, paddingTop: 18, paddingBottom: 48}, logoWrap: {alignItems: 'center', marginBottom: 2}, logo: {width: 300, height: 100, borderRadius: 14}, center: {alignItems: 'center', gap: 14, paddingVertical: 22}, progress: {flexDirection: 'row', gap: 5}, progressBar: {flex: 1, height: 5, borderRadius: 3, backgroundColor: '#dce5f2'}, progressActive: {backgroundColor: '#2563ff'}, eyebrow: {color: '#0f56ff', fontSize: 12, fontWeight: '900', textTransform: 'uppercase'}, title: {color: '#061b46', fontSize: 24, fontWeight: '900'}, body: {color: '#526887', fontSize: 14, lineHeight: 21}, summary: {borderWidth: 1, borderColor: '#d2def1', borderRadius: 8, overflow: 'hidden'}, summaryRow: {padding: 10, borderBottomWidth: 1, borderBottomColor: '#e6edf7'}, summaryLabel: {color: '#667995', fontSize: 11, fontWeight: '800', textTransform: 'uppercase'}, summaryValue: {marginTop: 3, color: '#102b55', fontSize: 14, fontWeight: '700'}, field: {gap: 6}, label: {color: '#243b62', fontSize: 13, fontWeight: '800'}, input: {borderColor: '#c9d8f0', borderRadius: 8, borderWidth: 1, color: '#071836', fontSize: 16, minHeight: 50, paddingHorizontal: 12}, inputValid: {borderColor: '#15945d', backgroundColor: '#f1fbf6'}, inputInvalid: {borderColor: '#c23b3b', backgroundColor: '#fff7f7'}, scanButton: {alignSelf: 'flex-end', flexDirection: 'row', gap: 5, alignItems: 'center', padding: 5}, scanText: {color: '#0f56ff', fontSize: 13, fontWeight: '800'}, fieldCheck: {fontSize: 12, lineHeight: 17, fontWeight: '700'}, fieldCheckValid: {color: '#087a4b'}, fieldCheckInvalid: {color: '#b42318'}, proofRow: {borderWidth: 1, borderColor: '#d2def1', borderRadius: 8, padding: 12, flexDirection: 'row', alignItems: 'center'}, proofCopy: {flex: 1}, proofStatus: {color: '#718198', fontSize: 12, marginTop: 4}, pickButton: {flexDirection: 'row', alignItems: 'center', gap: 5, padding: 8}, checkboxRow: {flexDirection: 'row', alignItems: 'center', paddingVertical: 6}, checkbox: {width: 24, height: 24, borderRadius: 6, borderWidth: 1.5, borderColor: '#9dafc7', alignItems: 'center', justifyContent: 'center'}, checkboxActive: {backgroundColor: '#2563ff', borderColor: '#2563ff'}, checkboxText: {flex: 1, marginLeft: 10, color: '#243b62', fontSize: 14, fontWeight: '700'}, button: {minHeight: 50, borderRadius: 8, backgroundColor: '#2563ff', flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center'}, buttonOutline: {backgroundColor: '#fff', borderWidth: 1, borderColor: '#b8cae5'}, buttonText: {color: '#fff', fontSize: 15, fontWeight: '800'}, buttonTextOutline: {color: '#0f56ff'}, disabled: {opacity: 0.55}, back: {alignSelf: 'center', flexDirection: 'row', alignItems: 'center', padding: 8}, backText: {color: '#526887', fontWeight: '700'}, message: {color: '#0c5eb8', fontSize: 13, fontWeight: '700', lineHeight: 19}, completionRow: {alignSelf: 'stretch', padding: 11, borderBottomWidth: 1, borderBottomColor: '#e6edf7'},
+  stack: {gap: 8}, scrollContent: {paddingHorizontal: 16, paddingTop: 8, paddingBottom: 28}, logoWrap: {alignItems: 'center'}, logo: {width: 168, height: 56, borderRadius: 10}, center: {alignItems: 'center', gap: 6, paddingVertical: 6}, progress: {flexDirection: 'row', gap: 4}, progressBar: {flex: 1, height: 4, borderRadius: 3, backgroundColor: '#dce5f2'}, progressActive: {backgroundColor: '#2563ff'}, eyebrow: {color: '#0f56ff', fontSize: 11, fontWeight: '900', textTransform: 'uppercase'}, title: {color: '#061b46', fontSize: 19, fontWeight: '900'}, body: {color: '#526887', fontSize: 13, lineHeight: 18}, fineprint: {color: '#526887', fontSize: 12, lineHeight: 16}, consentRow: {flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingVertical: 2}, fieldHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}, summary: {borderWidth: 1, borderColor: '#d2def1', borderRadius: 8, overflow: 'hidden'}, summaryRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, paddingVertical: 6, paddingHorizontal: 10, borderBottomWidth: 1, borderBottomColor: '#e6edf7'}, summaryLabel: {color: '#667995', fontSize: 10.5, fontWeight: '800', textTransform: 'uppercase'}, summaryValue: {flexShrink: 1, textAlign: 'right', color: '#102b55', fontSize: 13, fontWeight: '700'}, field: {gap: 3}, label: {color: '#243b62', fontSize: 12.5, fontWeight: '800'}, input: {borderColor: '#c9d8f0', borderRadius: 8, borderWidth: 1, color: '#071836', fontSize: 15, minHeight: 42, paddingHorizontal: 12, paddingVertical: 6}, inputValid: {borderColor: '#15945d', backgroundColor: '#f1fbf6'}, inputInvalid: {borderColor: '#c23b3b', backgroundColor: '#fff7f7'}, scanButton: {flexDirection: 'row', gap: 4, alignItems: 'center', paddingVertical: 2, paddingHorizontal: 4}, scanText: {color: '#0f56ff', fontSize: 12, fontWeight: '800'}, fieldCheck: {fontSize: 12, lineHeight: 17, fontWeight: '700'}, fieldCheckValid: {color: '#087a4b'}, fieldCheckInvalid: {color: '#b42318'}, proofRow: {borderWidth: 1, borderColor: '#d2def1', borderRadius: 8, padding: 12, flexDirection: 'row', alignItems: 'center'}, proofCopy: {flex: 1}, proofStatus: {color: '#718198', fontSize: 12, marginTop: 4}, pickButton: {flexDirection: 'row', alignItems: 'center', gap: 5, padding: 8}, checkboxRow: {flexDirection: 'row', alignItems: 'center', paddingVertical: 6}, checkbox: {width: 24, height: 24, borderRadius: 6, borderWidth: 1.5, borderColor: '#9dafc7', alignItems: 'center', justifyContent: 'center'}, checkboxActive: {backgroundColor: '#2563ff', borderColor: '#2563ff'}, checkboxText: {flex: 1, marginLeft: 10, color: '#243b62', fontSize: 14, fontWeight: '700'}, button: {minHeight: 44, borderRadius: 8, backgroundColor: '#2563ff', flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center'}, buttonOutline: {backgroundColor: '#fff', borderWidth: 1, borderColor: '#b8cae5'}, buttonText: {color: '#fff', fontSize: 14, fontWeight: '800'}, buttonTextOutline: {color: '#0f56ff'}, disabled: {opacity: 0.55}, back: {alignSelf: 'center', flexDirection: 'row', alignItems: 'center', padding: 4}, backText: {color: '#526887', fontWeight: '700'}, message: {color: '#0c5eb8', fontSize: 13, fontWeight: '700', lineHeight: 19}, completionRow: {alignSelf: 'stretch', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#e6edf7'},
 });

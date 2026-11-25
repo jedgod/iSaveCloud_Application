@@ -85,22 +85,51 @@ export function RegistrationLocationConsent({method, checked, onChange}: {method
   );
 }
 
-/** After registering: a QR for the phone's camera. It opens the iSaveCloud app, which takes the phone's own GPS fix and records it. */
+/**
+ * After registering: a QR for the phone's camera. The code inside is one-time, valid for ten minutes, and tied to this device and account. Scanning it opens
+ * the iSaveCloud app on a phone that is signed in to the same account; the app asks for consent and records that phone's own GPS fix. The record says it
+ * was a paired scan: it proves the account and presence at this screen, not that the scanning phone is this registered device.
+ */
 export function PhoneLocationQr({deviceId}: {deviceId: string}) {
   const [image, setImage] = useState('');
-  const link = `isavecloud://register-location?deviceId=${encodeURIComponent(deviceId)}`;
+  const [expiresAt, setExpiresAt] = useState<number | null>(null);
+  const [problem, setProblem] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+
   useEffect(() => {
     let cancelled = false;
-    QRCode.toDataURL(link, {margin: 1, width: 160}).then(url => { if (!cancelled) setImage(url); }).catch(() => { if (!cancelled) setImage(''); });
+    setImage(''); setProblem('');
+    liveRequest<{link: string; expiresAt: string}>('/devices/registration-location/pairing', {method: 'POST', body: JSON.stringify({deviceId})})
+      .then(created => QRCode.toDataURL(created.link, {margin: 1, width: 160}).then(url => { if (!cancelled) { setImage(url); setExpiresAt(new Date(created.expiresAt).getTime()); } }))
+      .catch(error => {
+        if (cancelled) return;
+        const text = error instanceof Error ? error.message : '';
+        setProblem(/already has a registration location/i.test(text) ? 'This device already has a registration location, so no code is needed.' : 'A pairing code could not be created. Try again in a moment.');
+      });
     return () => { cancelled = true; };
-  }, [link]);
+  }, [deviceId, attempt]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const expired = expiresAt !== null && now >= expiresAt;
   return (
     <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700">
-      {image ? <img src={image} alt="QR code that opens the iSaveCloud app to record this phone's registration location" className="h-24 w-24" /> : null}
-      <p className="leading-snug">
-        <strong>Add the phone's own location.</strong> Scan this QR code with the phone's camera. The iSaveCloud app asks for consent and records where the phone is,
-        using the phone's own GPS. Only the owner's signed-in app can do this, and only once per device.
-      </p>
+      {image && !expired ? <img src={image} alt="QR code that opens the iSaveCloud app to record this phone's registration location" className="h-24 w-24" /> : null}
+      <div className="leading-snug">
+        <p>
+          <strong>Add the phone's own location.</strong> Scan this QR code with the phone's camera. The iSaveCloud app, signed in to this account, asks for consent and records where the phone is using its own GPS.
+          The code works once and expires after ten minutes.
+        </p>
+        {problem ? <p className="mt-1 text-amber-700">{problem}</p> : null}
+        {expired ? <p className="mt-1 text-amber-700">This code has expired.</p> : null}
+        {(expired || (problem && !/already has/i.test(problem))) ? (
+          <button type="button" className="mt-1 rounded border border-slate-300 px-2 py-0.5 font-semibold" onClick={() => setAttempt(value => value + 1)}>Show a new code</button>
+        ) : null}
+      </div>
     </div>
   );
 }

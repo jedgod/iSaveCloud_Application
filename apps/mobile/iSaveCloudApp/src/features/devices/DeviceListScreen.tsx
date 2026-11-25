@@ -1,3 +1,4 @@
+import DevicePhotosModal from './DevicePhotosModal';
 import {DeviceImage} from '../../components/DeviceImage';
 import React, {useCallback, useEffect, useState} from 'react';
 import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
@@ -238,6 +239,7 @@ function DeviceCard({
   const [ownershipError, setOwnershipError] = useState('');
   const [ownershipOpen, setOwnershipOpen] = useState(false);
   const [ownershipLoading, setOwnershipLoading] = useState(false);
+  const [photosOpen, setPhotosOpen] = useState(false); // R8.4 owner photos
   const isComputer = /computer|desktop|laptop/i.test(
     [device.type, device.deviceType, device.osFamily].filter(Boolean).join(' '),
   );
@@ -269,6 +271,7 @@ function DeviceCard({
 
   return (
     <View style={styles.deviceCard}>
+      <DevicePhotosModal visible={photosOpen} deviceId={String(device.id)} deviceName={device.name || device.deviceName || 'Device'} token={token} onClose={() => setPhotosOpen(false)} />
       <View style={styles.deviceMain}>
         <View style={styles.deviceIcon}>
           <DeviceImage deviceId={String(device.id)} size={52} computer={isComputer} />
@@ -299,6 +302,7 @@ function DeviceCard({
           label={t('m.deviceCard.ownership')}
           onPress={() => void toggleOwnership()}
         />
+        <MiniButton label="Photos" onPress={() => setPhotosOpen(true)} />
         <MiniButton
           disabled={!actions.canViewMap}
           isBusy={busyAction === `${device.id}:Map`}

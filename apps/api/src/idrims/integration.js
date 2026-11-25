@@ -53,8 +53,10 @@ function csrf(req, res, next) {
 /** Maps a devices row to what matching needs. manufacturer/model come from registration (brand, model number); the colour is the owner's declaration. */
 function deviceIdentity(row) {
   if (!row) return null;
+  // Rows can arrive with snake_case or camelCase keys depending on which query layer produced them.
+  const modelNumber = row.model_number ?? row.modelNumber ?? null;
   const type = String(row.type || '').toLowerCase();
-  const os = String(row.os_family || '').toLowerCase();
+  const os = String(row.os_family ?? row.osFamily ?? '').toLowerCase();
   const brand = String(row.brand || '').toLowerCase();
   let category = 'unknown';
   if (type === 'tablet') category = 'tablet';
@@ -65,8 +67,8 @@ function deviceIdentity(row) {
   return {
     id: row.id,
     manufacturer: row.brand || null,
-    model: row.model_number || row.model || null,
-    alternateModel: row.model_number && row.model && row.model !== row.model_number ? row.model : null,
+    model: modelNumber || row.model || null,
+    alternateModel: modelNumber && row.model && row.model !== modelNumber ? row.model : null,
     confirmedColor: row.color || null,
     category,
   };

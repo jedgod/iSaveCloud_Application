@@ -4701,6 +4701,26 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
     res.json({permissions: grants});
   }, true));
 
+  // R8.3: legal hold on a device's registration location. While held it cannot be deleted by the owner, by removing the device, or by an erase request.
+  // Only a Super Admin can place or release a hold, with MFA verified in the last five minutes, a written reason, and an audit entry.
+  router.put('/operations/devices/:deviceId/registration-location/hold', ...route(async (req, res) => {
+    if (!isSuperAdmin(req)) throw fail('Only a Super Admin can place or release a legal hold.', 403);
+    if (typeof req.body?.hold !== 'boolean') throw fail('Say whether to place or release the hold.');
+    const reason = String(req.body?.reason || '').trim().slice(0, 500);
+    if (req.body.hold && reason.length < 5) throw fail('A written reason is required to place a legal hold.');
+    const session = (await database.query(`SELECT mfa_verified_at FROM auth_sessions WHERE id=$1 AND "userId"=$2 AND revoked_at IS NULL AND expires_at>NOW()`, [req.auth.sessionId, actor(req)])).rows[0];
+    const verifiedAt = new Date(session?.mfa_verified_at || 0).getTime();
+    if (!Number.isFinite(verifiedAt) || Date.now() - verifiedAt > 300000 || verifiedAt > Date.now()) throw fail('Verify MFA before changing a legal hold.', 403);
+    const holds = require('../services/registration-location');
+    const changed = await transaction(async db => {
+      const found = await holds.setLegalHold(db, {deviceId: req.params.deviceId, hold: req.body.hold, reason});
+      if (found) await audit(db, req, req.body.hold ? 'Registration location legal hold placed' : 'Registration location legal hold released', req.params.deviceId, {reason: req.body.hold ? reason : undefined});
+      return found;
+    });
+    if (!changed) throw fail('That device has no registration location.', 404);
+    res.json({deviceId: req.params.deviceId, legalHold: req.body.hold});
+  }, true));
+
   // Invitation acceptance intentionally permits an ordinary authenticated account.
   router.post(
     '/operations/invitations/accept',

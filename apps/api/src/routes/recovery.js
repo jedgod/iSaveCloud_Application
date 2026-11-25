@@ -800,6 +800,14 @@ function mapCustodyForReport(row) {
 }
 
 async function buildPoliceReport(client, recoveryCase, userId, dto = {}) {
+  const sink = {bytes: []};
+  const report = await buildPoliceReportCore(client, recoveryCase, userId, dto, sink);
+  // The owner photos' bytes are only for drawing the PDF: not enumerable, so they never appear in the JSON report.
+  Object.defineProperty(report, '_ownerPhotoBytes', {value: sink.bytes, enumerable: false});
+  return report;
+}
+
+async function buildPoliceReportCore(client, recoveryCase, userId, dto = {}, photoSink = null) {
   const [
     ownerRows,
     deviceRows,
@@ -833,10 +841,34 @@ async function buildPoliceReport(client, recoveryCase, userId, dto = {}) {
   // R8.4 IDRIMS: which representative illustration this report used (asset hash only, no bytes, never an owner's private photos).
   let deviceImage = null;
   try {
-    if (device && (await client.query("SELECT to_regclass('idrims.images') AS t")).rows[0]?.t) {
-      deviceImage = await require('../idrims/evidence').imageEvidence(client, require('../idrims/integration').deviceIdentity(device));
+    // The plain pool, not `client`: this file's client rewrites snake_case column names for the older tables, which the idrims tables do not use.
+    const rawPool = require('../db').pool;
+    if (device && (await rawPool.query("SELECT to_regclass('idrims.images') AS t")).rows[0]?.t) {
+      deviceImage = await require('../idrims/evidence').imageEvidence(rawPool, require('../idrims/integration').deviceIdentity(device));
     }
-  } catch { deviceImage = null; }
+  } catch (error) { console.warn(`[recovery] device illustration was not added to the report: ${String(error?.message || error).slice(0, 160)}`); deviceImage = null; }
+  // R8.4: the owner's own submitted photos (sanitized derivatives, NOT original forensic evidence), only when the owner asks for them in this export.
+  // Their hashes are frozen into the report; the bytes are kept off the JSON (non-enumerable) and used only to draw the PDF.
+  let ownerPhotos = [];
+  let ownerPhotoBytes = [];
+  const wantsPhotos = dto.includeOwnerPhotos === true || String(dto.includeOwnerPhotos) === 'true';
+  if (wantsPhotos && device) {
+    try {
+      // The plain pool, not `client`: this file's client rewrites snake_case column names for the older tables, which idrims.media does not use.
+      const rawPool = require('../db').pool;
+      if ((await rawPool.query("SELECT to_regclass('idrims.media') AS t")).rows[0]?.t) {
+        const rows = (await rawPool.query(
+          `SELECT id, sha256, bytes, created_at FROM idrims.media WHERE kind = 'ownership' AND device_id = $1 AND owner_id = $2 ORDER BY created_at ASC LIMIT 5`,
+          [String(device.id), String(recoveryCase.user_id || userId)])).rows;
+        ownerPhotos = rows.map(row => ({id: row.id, sha256: row.sha256, submittedAt: new Date(row.created_at).toISOString(), label: 'Owner-submitted photo (sanitized copy) \u2014 not original forensic evidence'}));
+        ownerPhotoBytes = rows.map(row => row.bytes);
+        if (photoSink) photoSink.bytes = ownerPhotoBytes;
+        if (rows.length) {
+          await require('../lib/security-audit').recordSecurityEvent(client, {userId: String(userId), deviceId: String(device.id), action: 'DEVICE_PHOTOS_EXPORTED', severity: 'INFO', metadata: {count: rows.length, hashes: ownerPhotos.map(photo => photo.sha256)}});
+        }
+      }
+    } catch (error) { console.warn(`[recovery] owner photos were not included in the export: ${String(error?.message || error).slice(0, 160)}`); ownerPhotos = []; ownerPhotoBytes = []; }
+  }
   const lostMode = lostModeRows[0] || null;
   const latestHeartbeat = heartbeatRows[0] || null;
   const evidence = evidenceRows.map(mapEvidenceForTimeline);
@@ -1112,6 +1144,7 @@ async function buildPoliceReport(client, recoveryCase, userId, dto = {}) {
       findMyEnabled: Boolean(device?.find_my_enabled ?? device?.findMyEnabled ?? device?.monitoring_enabled ?? device?.remote_lock_enabled ?? false),
     },
     deviceImage,
+    ownerPhotos,
     evidence,
     locations,
     commands,
@@ -1126,6 +1159,13 @@ async function buildPoliceReportPdf(report) {
   const QRCode = require('qrcode');
   const fs = require('fs');
   const path = require('path');
+
+  // R8.4: an optional third page with the owner's own photos, only when they were requested for this export.
+  const photoImages = [];
+  for (const bytes of report._ownerPhotoBytes || []) {
+    try { photoImages.push(await require('sharp')(bytes).png().toBuffer()); } catch { /* an unreadable copy is left out, never replaced */ }
+  }
+  const totalPages = photoImages.length ? 3 : 2;
 
   const verificationUrl = `https://isavecloud.com/verify/${report.verificationId}`;
   let qrBuffer = null;
@@ -2223,7 +2263,7 @@ async function buildPoliceReportPdf(report) {
     doc.fillColor(TEXT).font('Helvetica').fontSize(5.5)
       .text('This report contains digital evidence collected and verified by iSaveCloud.', 180, 804, { width: 240, align: 'center' })
       .text('This report is admissible as digital evidence in court.', 180, 813, { width: 240, align: 'center' });
-    doc.fillColor(BLUE).font('Helvetica-Bold').fontSize(8).text(`Page ${page} of 2`, 520, 808);
+    doc.fillColor(BLUE).font('Helvetica-Bold').fontSize(8).text(`Page ${page} of ${totalPages}`, 520, 808);
   }
 
   function drawImageAutoFit(buffer, box, options = {}) {
@@ -2471,9 +2511,29 @@ async function buildPoliceReportPdf(report) {
     drawFooter(2);
   }
 
+  function drawPhotosPage() {
+    drawHeader();
+    doc.fillColor(BLUE).font('Helvetica-Bold').fontSize(12).text('Owner-submitted device photos', 24, 150, {width: 547});
+    doc.fillColor(TEXT).font('Helvetica').fontSize(7.2).text(
+      'These are sanitized copies (re-encoded, metadata removed) that the owner chose to include in this export. They are not original forensic evidence and are not proof of ownership. '
+      + 'Each photo\'s SHA-256 below is the hash of the sanitized copy as exported.', 24, 168, {width: 547});
+    const boxW = 256; const boxH = 190;
+    photoImages.forEach((image, index) => {
+      const x = 24 + (index % 2) * (boxW + 35);
+      const y = 205 + Math.floor(index / 2) * (boxH + 52);
+      doc.roundedRect(x, y, boxW, boxH, 6).stroke('#9ca3af');
+      drawImageAutoFit(image, {x: x + 4, y: y + 4, w: boxW - 8, h: boxH - 8}, {hAlign: 'center', vAlign: 'center'});
+      const meta = (report.ownerPhotos || [])[index];
+      doc.fillColor(TEXT).font('Helvetica').fontSize(5.6).text(`Photo ${index + 1}${meta ? ` \u00b7 submitted ${meta.submittedAt}` : ''}`, x, y + boxH + 4, {width: boxW});
+      if (meta) doc.fillColor(TEXT).font('Helvetica').fontSize(5).text(`SHA-256 ${meta.sha256}`, x, y + boxH + 14, {width: boxW});
+    });
+    drawFooter(3);
+  }
+
   drawPageOne();
   doc.addPage();
   drawPageTwo();
+  if (photoImages.length) { doc.addPage(); drawPhotosPage(); }
   doc.end();
 
   return await new Promise((resolve, reject) => {

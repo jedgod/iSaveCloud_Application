@@ -19,19 +19,22 @@ const respond = (res, error) => {
   return res.status(503).json({ code: 'REGISTRATION_LOCATION_UNAVAILABLE', error: 'The registration location could not be processed.' });
 };
 
-router.post('/devices/registration-location', requireAuth, async (req, res) => {
+// The same handler serves the signed route (the device's own request) and the paired route (a phone that scanned the registration QR).
+const recordHandler = (paired) => async (req, res) => {
   const userId = String(req.auth.userId);
   const deviceId = String(req.body?.deviceId || '').trim();
   if (!deviceId) return res.status(400).json({ code: 'DEVICE_REQUIRED', error: 'deviceId is required' });
+  if (paired && !req.body?.pairingCode) return res.status(400).json({ code: 'PAIRING_REQUIRED', error: 'pairingCode is required' });
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const trust = await loadTrust(client, deviceId).catch(() => null);
-    const row = await service.recordRegistrationLocation(client, { userId, deviceId, body: req.body, r6Device: req.r6Device || null, trust });
+    // A paired scan is never treated as the device's own signature: the scanning phone proves the account and presence at the screen, not that it is this device.
+    const row = await service.recordRegistrationLocation(client, { userId, deviceId, body: paired ? { ...req.body, method: 'QR', source: 'DEVICE_GPS' } : req.body, r6Device: paired ? null : req.r6Device || null, trust });
     // Coordinates stay out of the audit trail (it is read by more people than the map is); the row itself holds them.
     await recordSecurityEvent(client, {
       userId, deviceId, action: 'REGISTRATION_LOCATION_RECORDED', severity: 'INFO',
-      metadata: { source: row.source, method: row.method, attestation: row.attestation, accuracyM: row.accuracy_m, trustState: row.trust_state, consent: row.consent_version },
+      metadata: { source: row.source, method: row.method, attestation: row.attestation, accuracyM: row.accuracy_m, trustState: row.trust_state, consent: row.consent_version, pairedScan: row.paired_scan },
     }, { strict: true });
     await client.query('COMMIT');
     return res.status(201).json(service.present(row));
@@ -42,6 +45,21 @@ router.post('/devices/registration-location', requireAuth, async (req, res) => {
     }
     return respond(res, error);
   } finally { client.release(); }
+};
+router.post('/devices/registration-location', requireAuth, recordHandler(false));
+router.post('/devices/registration-location/paired', requireAuth, recordHandler(true));
+
+// A one-time code for the QR on the web registration screen (owner only, one live code per device).
+router.post('/devices/registration-location/pairing', requireAuth, async (req, res) => {
+  const userId = String(req.auth.userId);
+  const deviceId = String(req.body?.deviceId || '').trim();
+  if (!deviceId) return res.status(400).json({ code: 'DEVICE_REQUIRED', error: 'deviceId is required' });
+  try {
+    const created = await service.createPairing(pool, { userId, deviceId });
+    await recordSecurityEvent(pool, { userId, deviceId, action: 'REGISTRATION_LOCATION_PAIRING_CREATED', severity: 'INFO', metadata: { expiresAt: created.expiresAt } });
+    res.set('Cache-Control', 'no-store');
+    return res.status(201).json({ ...created, link: `isavecloud://register-location?deviceId=${encodeURIComponent(deviceId)}&code=${encodeURIComponent(created.code)}` });
+  } catch (error) { return respond(res, error); }
 });
 
 router.get('/devices/registration-locations', requireAuth, async (req, res) => {
