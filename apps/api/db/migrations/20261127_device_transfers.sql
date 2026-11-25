@@ -31,6 +31,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS device_transfers_one_open ON device_transfers 
 CREATE INDEX IF NOT EXISTS device_transfers_from ON device_transfers (from_user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS device_transfers_to ON device_transfers (to_user_id) WHERE to_user_id IS NOT NULL;
 
+-- Durable notifications (outbox): written in the same transaction as the state change, delivered afterwards and retryable. A delivery failure can never
+-- duplicate or undo a transfer. The body never contains a secret.
+CREATE TABLE IF NOT EXISTS device_transfer_notifications (
+  id            TEXT PRIMARY KEY,
+  transfer_id   TEXT NOT NULL REFERENCES device_transfers(id) ON DELETE CASCADE,
+  user_id       TEXT NOT NULL,
+  kind          TEXT NOT NULL,
+  device_label  TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  delivered_at  TIMESTAMPTZ,
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  last_error    TEXT
+);
+CREATE INDEX IF NOT EXISTS device_transfer_notifications_pending ON device_transfer_notifications (created_at) WHERE delivered_at IS NULL;
+CREATE INDEX IF NOT EXISTS device_transfer_notifications_user ON device_transfer_notifications (user_id, created_at DESC);
+
 -- Terminal rows are history: they can never be edited, so a finished transfer cannot be quietly reopened or reversed.
 CREATE OR REPLACE FUNCTION device_transfers_terminal() RETURNS trigger AS $$
 BEGIN

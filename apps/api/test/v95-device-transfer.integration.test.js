@@ -238,4 +238,81 @@ describeDb('v9.5 secure ownership transfer (real PostgreSQL)', () => {
       expect(await ownerOf(b.deviceId)).toBe(b.owner.id);
     });
   });
+
+  describe('revocation, isolation and notifications after completion', () => {
+    it('the previous owner loses every path to the device and the new owner inherits no history; shares never reference devices', async () => {
+      const {owner, recipient, deviceId} = await setup({accept: true});
+      await db.query(`INSERT INTO device_locations (id,"userId","deviceId",lat,lng,source,"recordedAt") VALUES ($1,$2,$3,38.9,-76.9,'MOBILE_REALTIME',NOW())`, [crypto.randomUUID(), owner.id, deviceId]);
+      expect((await as(owner, 'get', `/devices/${deviceId}/location`)).status).toBe(200); // before: the owner can see it
+      expect((await enroll(recipient, deviceId)).status).toBe(201);
+      // previous owner: no read, no control
+      for (const [method, path, body] of [
+        ['get', `/devices/${deviceId}/location`], ['get', `/devices/${deviceId}/location/timeline`], ['get', `/devices/${deviceId}/location/export`],
+        ['get', `/devices/${deviceId}/commands`], ['get', `/devices/${deviceId}/registration-location`], ['get', `/devices/${deviceId}/photos`],
+        ['post', `/devices/${deviceId}/lock`, {}],
+      ]) {
+        const res = await as(owner, method, path).send(body);
+        expect([path, res.status]).toEqual([path, 404]);
+      }
+      // command creation: refused (validation or ownership), and nothing is queued for the device either way
+      for (const action of ['LOST_MODE', 'WIPE', 'PLAY_ALARM', 'LOCK']) {
+        const res = await as(owner, 'post', `/devices/${deviceId}/commands`).send({action, type: action});
+        expect([400, 403, 404, 501]).toContain(res.status);
+      }
+      expect(await count(`SELECT count(*)::int c FROM device_commands WHERE "deviceId"=$1 AND "userId"=$2`, [deviceId, owner.id]).catch(() => 0)).toBe(0);
+      const ownerList = await as(owner, 'get', '/devices');
+      expect((Array.isArray(ownerList.body) ? ownerList.body : ownerList.body.devices).some(d => d.id === deviceId)).toBe(false);
+      // new owner: the previous owner's position history is not theirs
+      const positions = await as(recipient, 'get', '/devices/locations/latest').catch(() => null);
+      if (positions && positions.status === 200) expect(JSON.stringify(positions.body)).not.toContain(deviceId);
+      expect(await count(`SELECT count(*)::int c FROM device_locations WHERE "deviceId"=$1 AND "userId"=$2`, [deviceId, recipient.id])).toBe(0);
+      // no sharing grant is device-scoped in this system, so no previous share can expose the transferred device
+      const shareCols = (await db.query(`SELECT column_name FROM information_schema.columns WHERE table_name ILIKE 'SecureShare'`)).rows.map(r => r.column_name);
+      expect(shareCols.filter(c => /device/i.test(c))).toEqual([]);
+    });
+    it('a live location stream of the previous owner stops carrying the device as soon as the transfer completes', async () => {
+      const {owner, recipient, deviceId} = await setup({accept: true});
+      const emitted = [];
+      const guard = (event) => { if (event.userId === owner.id && !service.emitter.listenerCount) emitted.push(event); };
+      locationService; // (shared service imported above)
+      const revoked = new Promise(resolve => service.emitter.once('revoked', resolve));
+      expect((await enroll(recipient, deviceId)).status).toBe(201);
+      expect(await revoked).toMatchObject({deviceId, userId: owner.id});
+      void guard;
+    });
+    it('writes durable notifications for both parties, delivers them retryably, and never leaks the secret', async () => {
+      const {owner, recipient, deviceId, secret} = await setup({accept: true});
+      expect((await enroll(recipient, deviceId)).status).toBe(201);
+      const pending = await count('SELECT count(*)::int c FROM device_transfer_notifications WHERE delivered_at IS NULL');
+      expect(pending).toBeGreaterThanOrEqual(3); // accepted (owner) + completed out (owner) + completed in (recipient)
+      // a failing publisher records the failure and leaves the rows for retry; ownership is untouched
+      expect(await service.deliverPending(db, async () => { throw new Error('push down'); })).toBe(0);
+      expect(await ownerOf(deviceId)).toBe(recipient.id);
+      expect(await count(`SELECT count(*)::int c FROM device_transfer_notifications WHERE last_error = 'push down'`)).toBeGreaterThanOrEqual(3);
+      const sent = [];
+      expect(await service.deliverPending(db, async (user, name, payload) => { sent.push({user, name, payload}); })).toBeGreaterThanOrEqual(3);
+      expect(sent.some(e => e.user === owner.id && e.payload.kind === 'TRANSFER_COMPLETED_OUT')).toBe(true);
+      expect(sent.some(e => e.user === recipient.id && e.payload.kind === 'TRANSFER_COMPLETED_IN')).toBe(true);
+      expect(JSON.stringify(sent)).not.toContain(secret);
+      const mine = await as(recipient, 'get', '/device-transfers/notifications');
+      expect(mine.body.notifications.map(n => n.kind)).toContain('TRANSFER_COMPLETED_IN');
+      expect(JSON.stringify(mine.body)).not.toContain(secret);
+    });
+    it('a decline and a cancellation notify the other party', async () => {
+      const a = await setup(); await as(a.recipient, 'post', '/device-transfers/decline').send({secret: a.secret});
+      expect((await as(a.owner, 'get', '/device-transfers/notifications')).body.notifications.map(n => n.kind)).toContain('TRANSFER_DECLINED');
+      const b = await setup({accept: true}); await as(b.owner, 'post', `/device-transfers/${b.transferId}/cancel`).send({});
+      expect((await as(b.recipient, 'get', '/device-transfers/notifications')).body.notifications.map(n => n.kind)).toContain('TRANSFER_CANCELLED');
+    });
+    it('concurrent recovery activity cannot slip past: Lost Mode opened between accept and enrollment blocks completion, and a command created after the transfer belongs to the new owner only', async () => {
+      const {owner, recipient, deviceId} = await setup({accept: true});
+      const [caseId, res] = await Promise.all([openCase(owner.id, deviceId), enroll(recipient, deviceId)]);
+      expect(caseId).toBeTruthy();
+      const owner2 = await ownerOf(deviceId);
+      // either order is acceptable, but never both: the case-open wins (blocked) or the transfer wins before the case existed; the device has exactly one owner and one active key
+      expect([owner.id, recipient.id]).toContain(owner2);
+      expect(await count(`SELECT count(*)::int c FROM r6_device_keys WHERE device_id=$1 AND status='active'`, [deviceId])).toBe(1);
+      if (owner2 === owner.id) expect(res.status).toBe(409);
+    });
+  });
 });

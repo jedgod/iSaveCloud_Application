@@ -396,6 +396,7 @@ async function start() {
   const checkpointKey = (await loadKmsKey()) || r7Checkpoints.loadSigningKey();
   const app = buildApp({checkpointKey});
   app.locals.r6.startMaintenance();
+  require('./routes/device-transfers').startNotificationDelivery(); // R8.5 durable transfer notifications
   // Location history retention (opt-in): once a day, delete device positions older than LOCATION_RETENTION_DAYS, except those inside an
   // open recovery case (evidence). Nothing is deleted unless this variable is set; the policy text itself needs legal review.
   if (process.env.LOCATION_RETENTION_DAYS) {

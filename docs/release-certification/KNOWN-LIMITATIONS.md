@@ -8,3 +8,6 @@
 - An unverified recipient account gets an explicit EMAIL_NOT_VERIFIED on accept rather than a generic not-found.
 - R8.6: react-native-nfc-manager is not added; the Android native build and NFC tag tests are outstanding; iOS NFC is not addressed.
 - This workspace's mobile node_modules predate the R8.2 layout (needs NODE_PATH); a clean `npm ci` has not been run this session.
+- Observed 2026-11-25 after f4a2be8: v82 'attested owner receives a PDF' failed once in a combined 3-suite run under CPU load and passed 52/52 on an immediate isolated re-run. Treated as load flakiness; the final regression must run on a quiet machine.
+- R8.5 revocation scope as found in the code: sharing (secure_shares) and event/location streams are not device-scoped, so there is no device sharing grant to revoke; access is gated on devices.userId and on the user id stored with each location row. This is proven by tests, not by a revocation step. There are no device-bound auth sessions (auth_sessions has no device column); device credentials are the R6 keys, which are revoked.
+- R8.5 notifications: durable in-app records plus an SSE device.transfer event; no e-mail or mobile push is sent for transfers yet (not wired to an existing transactional sender).

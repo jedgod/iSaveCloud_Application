@@ -3095,6 +3095,7 @@ router.get('/devices/location/stream', async (req, res) => {
   // Forward real-time events to this client
   const onLocation = (event) => {
     if (event.userId !== userId) return;
+    if (typeof revokedDevices !== 'undefined' && revokedDevices.has(String(event.deviceId))) return;
     const payload = JSON.stringify({
       deviceId: event.deviceId,
       lat: event.lat,
@@ -3105,6 +3106,10 @@ router.get('/devices/location/stream', async (req, res) => {
   };
 
   locationEmitter.on('location', onLocation);
+  // R8.5: when a device changes owner, this stream (if it belongs to the previous owner) stops carrying it at once.
+  const revokedDevices = new Set();
+  const onRevoked = (event) => { if (String(event.userId) === String(userId)) revokedDevices.add(String(event.deviceId)); };
+  require('../services/device-transfer').emitter.on('revoked', onRevoked);
 
   // Keep-alive comment every 25 seconds (prevents proxy timeouts)
   const keepAlive = setInterval(() => {
@@ -3117,6 +3122,7 @@ router.get('/devices/location/stream', async (req, res) => {
     if (cleaned) return;
     cleaned = true;
     locationEmitter.off('location', onLocation);
+    require('../services/device-transfer').emitter.off('revoked', onRevoked);
     clearInterval(keepAlive);
     stopWatching();
     releaseSlot();

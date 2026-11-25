@@ -78,4 +78,18 @@ router.post('/device-transfers/:id/cancel', requireAuth, csrf, async (req, res) 
   try { return res.json({ transfer: await service.cancel(pool, { id: req.params.id, ownerId: String(req.auth.userId) }) }); } catch (error) { return respond(res, error); }
 });
 
+router.get('/device-transfers/notifications', requireAuth, async (req, res) => {
+  try { return res.json({ notifications: await service.listNotifications(pool, { userId: String(req.auth.userId) }) }); } catch (error) { return respond(res, error); }
+});
+
+// Deliver queued notifications now and then on a timer (retryable; a failure never changes ownership).
+function startNotificationDelivery(everyMs = 15000) {
+  const { publishUserEvent } = require('./events');
+  const timer = setInterval(() => { service.deliverPending(pool, (user, name, payload) => publishUserEvent(user, name, payload)).catch(() => undefined); }, everyMs);
+  timer.unref();
+  service.emitter.on('revoked', () => service.deliverPending(pool, (user, name, payload) => publishUserEvent(user, name, payload)).catch(() => undefined));
+  return timer;
+}
+router.startNotificationDelivery = startNotificationDelivery;
+
 module.exports = router;

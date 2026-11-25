@@ -66,6 +66,40 @@ function present(row) {
   };
 }
 
+const EventEmitter = require('events');
+/** In-process signal for live streams; the durable record is device_transfer_notifications. Other replicas converge through deliverPending/their next read, and
+ *  every read path is also gated on current ownership, so a missed signal never exposes data. */
+const emitter = new EventEmitter();
+emitter.setMaxListeners(0);
+
+async function notify(client, { transferId, userId, kind, deviceId }) {
+  const label = (await client.query('SELECT name FROM devices WHERE id = $1', [deviceId])).rows[0]?.name || null;
+  await client.query('INSERT INTO device_transfer_notifications (id, transfer_id, user_id, kind, device_label) VALUES ($1,$2,$3,$4,$5)', [crypto.randomUUID(), transferId, String(userId), kind, label]);
+}
+
+/** Deliver queued notifications (SSE event now; the row stays as the in-app notification). Retryable; a failure is recorded and never touches ownership. */
+async function deliverPending(db, publish, limit = 50) {
+  await ensureTransferSchema(db);
+  const rows = (await db.query('SELECT * FROM device_transfer_notifications WHERE delivered_at IS NULL AND attempts < 5 ORDER BY created_at LIMIT $1', [limit])).rows;
+  let delivered = 0;
+  for (const row of rows) {
+    try {
+      await publish(row.user_id, 'device.transfer', { kind: row.kind, transferId: row.transfer_id, device: row.device_label || undefined });
+      await db.query('UPDATE device_transfer_notifications SET delivered_at = NOW(), attempts = attempts + 1 WHERE id = $1', [row.id]);
+      delivered += 1;
+    } catch (error) {
+      await db.query('UPDATE device_transfer_notifications SET attempts = attempts + 1, last_error = $2 WHERE id = $1', [row.id, String(error?.message || error).slice(0, 200)]).catch(() => undefined);
+    }
+  }
+  return delivered;
+}
+
+async function listNotifications(db, { userId }) {
+  await ensureTransferSchema(db);
+  return (await db.query('SELECT id, transfer_id, kind, device_label, created_at FROM device_transfer_notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50', [String(userId)])).rows
+    .map((r) => ({ id: r.id, transferId: r.transfer_id, kind: r.kind, device: r.device_label || undefined, createdAt: new Date(r.created_at).toISOString() }));
+}
+
 async function audit(client, userId, deviceId, action, metadata = {}) {
   await recordSecurityEvent(client, { userId, deviceId, action, severity: 'INFO', metadata }, { strict: true });
 }
@@ -149,6 +183,7 @@ async function accept(pool, { userId, userEmail, secret }) {
       [row.id, String(userId), new Date(Date.now() + ENROLLMENT_WINDOW_MS)])).rows[0];
     await audit(client, userId, row.device_id, 'DEVICE_TRANSFER_ACCEPTED', { transferId: row.id });
     await audit(client, row.from_user_id, row.device_id, 'DEVICE_TRANSFER_ACCEPTED_BY_RECIPIENT', { transferId: row.id });
+    await notify(client, { transferId: row.id, userId: row.from_user_id, kind: 'TRANSFER_ACCEPTED', deviceId: row.device_id });
     await client.query('COMMIT');
     return present(updated);
   } catch (error) {
@@ -179,6 +214,9 @@ async function transition(pool, { id, actorId, role, to }) {
     if (!OPEN.includes(row.state)) throw fail(409, 'TRANSFER_CLOSED', 'This transfer is already finished.');
     const updated = (await client.query(`UPDATE device_transfers SET state = $2, state_reason = $3, updated_at = NOW() WHERE id = $1 RETURNING *`, [id, to, to.toLowerCase()])).rows[0];
     await audit(client, actorId, row.device_id, `DEVICE_TRANSFER_${to}`, { transferId: id });
+    // tell the other party (the owner learns of a decline; an accepted recipient learns of a cancellation)
+    const other = role === 'owner' ? row.to_user_id : row.from_user_id;
+    if (other) await notify(client, { transferId: id, userId: other, kind: `TRANSFER_${to}`, deviceId: row.device_id });
     await client.query('COMMIT');
     return present(updated);
   } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
@@ -243,10 +281,14 @@ async function completeOnEnrollment(client, { userId, deviceId, keyId = null }) 
   await client.query(`UPDATE device_transfers SET state = 'COMPLETED', state_reason = NULL, completed_at = NOW(), new_key_id = $2, updated_at = NOW() WHERE id = $1`, [row.id, keyId ? String(keyId) : null]);
   await audit(client, row.from_user_id, deviceId, 'DEVICE_TRANSFER_COMPLETED_FROM', { transferId: row.id });
   await audit(client, userId, deviceId, 'DEVICE_TRANSFER_COMPLETED_TO', { transferId: row.id });
+  await notify(client, { transferId: row.id, userId: row.from_user_id, kind: 'TRANSFER_COMPLETED_OUT', deviceId });
+  await notify(client, { transferId: row.id, userId, kind: 'TRANSFER_COMPLETED_IN', deviceId });
+  // live streams: the previous owner's connections stop carrying this device from this moment (signal fires after the surrounding transaction commits)
+  setImmediate(() => emitter.emit('revoked', { deviceId, userId: String(row.from_user_id) }));
   return true;
 }
 
 module.exports = {
   TransferError, INVITATION_TTL_MS, ENROLLMENT_WINDOW_MS, ensureTransferSchema, resetSchemaCacheForTests, blocker, initiate, accept, cancel, decline, listForDevice,
-  authorizeEnrollee, completeOnEnrollment, expireStale, present,
+  authorizeEnrollee, completeOnEnrollment, expireStale, present, emitter, deliverPending, listNotifications,
 };
