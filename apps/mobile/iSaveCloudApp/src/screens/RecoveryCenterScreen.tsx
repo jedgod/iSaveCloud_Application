@@ -49,6 +49,7 @@ import {
   type RecoveryTab,
 } from "../components/recovery/RecoveryBottomNavigation";
 import {useI18n} from '../i18n/I18nProvider';
+import {DeviceTriggersPanel} from "../components/recovery/DeviceTriggersPanel";
 
 type ScreenName =
   | "DASHBOARD"
@@ -58,7 +59,8 @@ type ScreenName =
   | "MORE"
   | "RECOVERY_CASE"
   | "ALL_CASES"
-  | "ACTIVITY";
+  | "ACTIVITY"
+  | "PROTECTION";
 
 type Props = {
   accessToken?: string | null;
@@ -263,6 +265,13 @@ export function RecoveryCenterScreen({
               data.currentDevice
                 .displayName
             }
+          />
+
+          <DeviceTriggersPanel
+            accessToken={accessToken}
+            activeCaseId={data.activeCase?.id}
+            onProtection={() => onNavigate?.("PROTECTION")}
+            onChanged={() => void load(true)}
           />
 
           <LiveLocationCard

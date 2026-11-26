@@ -49,7 +49,7 @@ export function DeviceCard({
   const remoteControlsDisabled =
     device.isCurrentInstallation;
 
-  const actions =
+  const allActions =
     useMemo(
       () => [
         {
@@ -248,7 +248,10 @@ export function DeviceCard({
       ],
     );
 
-  // 12 controls lay out as 4 + 4 + 4.
+  // Trigger actions (locate, lock, lost mode, alarm, backup, notify, case, protection, enrollment, ownership) live in Recovery > Device Triggers.
+  const actions = allActions.filter(action => action.id === "TRANSFER" || action.id === "DETAILS" || action.id === "PHOTOS");
+
+  // 3 controls lay out centred in one row.
   const rows: Array<typeof actions> = [];
   for (let i = 0; i < actions.length; i += ACTIONS_PER_ROW) {
     rows.push(actions.slice(i, i + ACTIONS_PER_ROW));
@@ -398,12 +401,7 @@ export function DeviceCard({
                     ? setPhotosOpen(true)
                     : action.id === "TRANSFER"
                     ? setTransferOpen(true)
-                    : action.id === "DETAILS"
-                    ? setDetailsOpen(true)
-                    : onAction(
-                        action.id,
-                        device,
-                      )
+                    : setDetailsOpen(true)
                 }
               />
             ))}
@@ -413,6 +411,9 @@ export function DeviceCard({
           </View>
         ))}
       </View>
+      <Text style={{color: devicesTheme.colors.textMuted, fontSize: 11, marginTop: 6}}>
+        Locate, lock, lost mode, backup and other triggers are in Recovery.
+      </Text>
     </View>
   );
 }

@@ -1,0 +1,133 @@
+// Recovery > Device Triggers. One place that knows what each trigger does, which real backend call performs it, and how the server's command history is
+// shown in the "Trigger Action Performed" table. Nothing here talks to the device directly: commands are queued by the server and the device acts on them.
+import {apiRequest} from '../../services/api';
+import {ApiError} from '../../services/api-errors';
+import {activateLostMode, playDeviceAlarm, requestDeviceBackup, requestDeviceLocation, requestRemoteLock} from '../../services/devices.service';
+import {loadDeviceDetails, type DeviceCommandRow} from '../../services/deviceDetails.service';
+import {enrollDeviceKey} from '../../services/deviceEnrollment';
+import {thisDeviceId} from '../../security/deviceKey';
+
+export type TriggerId = 'LOCATE' | 'LOCK' | 'LOST_MODE' | 'PLAY_ALARM' | 'BACKUP' | 'PROTECTION' | 'ENROLLMENT' | 'NOTIFY' | 'CASE' | 'OWNERSHIP';
+
+export type TriggerDef = {id: TriggerId; label: string; purpose: string; confirm?: string};
+/** The order is the order of the "Trigger Action" list. `purpose` is the short description shown in the table's third column. */
+export const TRIGGERS: TriggerDef[] = [
+  {id: 'LOCATE', label: 'Locate', purpose: 'Locate Phone'},
+  {id: 'LOCK', label: 'Lock', purpose: 'Lock Phone', confirm: 'Lock this device remotely?'},
+  {id: 'LOST_MODE', label: 'Lost Mode', purpose: 'Lost Mode', confirm: 'Put this device in lost mode?'},
+  {id: 'PLAY_ALARM', label: 'Play Alarm', purpose: 'Sound Alarm', confirm: 'Sound the alarm on this device?'},
+  {id: 'BACKUP', label: 'Backup', purpose: 'Data Backup', confirm: 'Start a backup of this device now?'},
+  {id: 'NOTIFY', label: 'Notify', purpose: 'Issue Notice', confirm: 'Send an alert e-mail to your trusted contacts about the open case?'},
+  {id: 'CASE', label: 'Case', purpose: 'Case lodged'},
+  {id: 'PROTECTION', label: 'Protection', purpose: 'Protection'},
+  {id: 'ENROLLMENT', label: 'Enrollment', purpose: 'Enrollment'},
+  {id: 'OWNERSHIP', label: 'Ownership', purpose: 'Ownership'},
+];
+
+export type TriggerStatus = 'Performed' | 'In-Queue' | 'Initiated' | 'Failed';
+export type TriggerRow = {key: string; type: string; action: TriggerStatus; purpose: string; at: string};
+export type TriggerOutcome = {message: string; local?: TriggerRow};
+export type CaseInput = {type: 'MISSING' | 'STOLEN'; description: string};
+
+const COMMAND_TRIGGER: Record<string, TriggerId> = {LOCATE_DEVICE: 'LOCATE', REMOTE_LOCK: 'LOCK', LOST_MODE: 'LOST_MODE', PLAY_ALARM: 'PLAY_ALARM', BACKUP_DEVICE: 'BACKUP'};
+const byId = (id: TriggerId) => TRIGGERS.find(item => item.id === id) as TriggerDef;
+
+export function statusOf(command: DeviceCommandRow): TriggerStatus {
+  const status = String(command.status || '').toUpperCase();
+  if (command.failedAt || /FAIL|REJECT|EXPIRE|CANCEL/.test(status)) return 'Failed';
+  if (command.completedAt || /COMPLET|ACK|DONE|SUCCE|PERFORM/.test(status)) return 'Performed';
+  return 'In-Queue';
+}
+
+/** Server command history -> table rows (newest first). */
+export function rowsFromCommands(commands: DeviceCommandRow[] | undefined): TriggerRow[] {
+  return (commands || []).map(command => {
+    const id = COMMAND_TRIGGER[String(command.command || '').toUpperCase()];
+    const def = id ? byId(id) : undefined;
+    const fallback = String(command.command || 'Command').replace(/_/g, ' ').toLowerCase();
+    return {
+      key: `cmd-${command.id}`,
+      type: def ? def.label : fallback.charAt(0).toUpperCase() + fallback.slice(1),
+      action: statusOf(command),
+      purpose: def ? def.purpose : '',
+      at: command.issuedAt,
+    };
+  });
+}
+
+export async function loadTriggerHistory(deviceId: string): Promise<TriggerRow[]> {
+  return rowsFromCommands((await loadDeviceDetails(deviceId)).commands);
+}
+
+/** The words shown for a refusal. OWNER_REQUIRED is also how the server describes a device that is not enrolled, so it is never worded as "you are not the owner". */
+const REFUSALS: Record<string, string> = {
+  OWNER_REQUIRED: 'This device is not enrolled for remote commands yet, so it cannot be located, locked or put in lost mode. It has to be enrolled and verified first.',
+  ATTESTATION_REQUIRED: 'This device has not been verified yet. It has to be enrolled and verified before remote commands work.',
+  ATTESTATION_STALE: 'This device has not checked in recently. Open iSaveCloud on it, then try again.',
+  SAME_DEVICE_RESTRICTED: 'A phone cannot lock itself. Use another device or the web app.',
+  OWNERSHIP_DISPUTED: 'This device has an ownership dispute, so remote commands are paused.',
+  HIGH_RISK_REVIEW: 'This device is under a security review, so remote commands are paused.',
+  ACCOUNT_RESTRICTED: 'Your account is restricted, so remote commands are not available.',
+  MFA_STEP_UP_REQUIRED: 'Verify your two-step code to run this. Turn on two-step verification in More → Settings → Security if it is off.',
+  COMMAND_DELIVERY_UNAVAILABLE: 'The alarm is not available yet: alarm delivery has not been certified, so it is switched off for every account.',
+  COMMAND_BLOCKED_SAME_DEVICE: 'A phone cannot run this on itself. Use another device or the web app.',
+};
+
+/** null when the person simply cancelled the password prompt (that is a choice, not a failure). */
+export function explainTriggerError(error: unknown): string | null {
+  if (error instanceof Error && /cancelled/i.test(error.message)) return null;
+  if (error instanceof ApiError && error.code && REFUSALS[error.code]) return REFUSALS[error.code] as string;
+  return error instanceof Error ? error.message : 'Please try again.';
+}
+
+type Run = {
+  token: string;
+  deviceId: string;
+  deviceName: string;
+  trigger: TriggerId;
+  activeCaseId?: string | null;
+  caseInput?: CaseInput;
+  runWithStepUp: <T>(action: () => Promise<T>) => Promise<T>;
+  openProtection: () => void;
+};
+
+const localRow = (trigger: TriggerId, action: TriggerStatus): TriggerRow => ({key: `local-${trigger}-${Date.now()}`, type: byId(trigger).label, action, purpose: byId(trigger).purpose, at: new Date().toISOString()});
+
+/** Performs one trigger. Throws on refusal (use explainTriggerError); returns a message and, for actions that are not server commands, a row for this session's table. */
+export async function runTrigger(run: Run): Promise<TriggerOutcome> {
+  const {token, deviceId, trigger} = run;
+  switch (trigger) {
+    case 'LOCATE': await run.runWithStepUp(() => requestDeviceLocation(token, deviceId)); return {message: 'Location requested. The device reports back when it next checks in.'};
+    case 'LOCK': await run.runWithStepUp(() => requestRemoteLock(token, deviceId)); return {message: 'Lock requested. It runs when the device next checks in.'};
+    case 'LOST_MODE': await run.runWithStepUp(() => activateLostMode(token, deviceId)); return {message: 'Lost mode requested.'};
+    case 'PLAY_ALARM': await run.runWithStepUp(() => playDeviceAlarm(token, deviceId)); return {message: 'Alarm requested.'};
+    case 'BACKUP': await run.runWithStepUp(() => requestDeviceBackup(token, deviceId)); return {message: 'Backup requested.'};
+    case 'PROTECTION':
+      run.openProtection();
+      return {message: 'Opening Security settings.', local: localRow('PROTECTION', 'Initiated')};
+    case 'NOTIFY': {
+      if (!run.activeCaseId) throw new Error('There is no open case to notify your trusted contacts about. Lodge a case first.');
+      await run.runWithStepUp(() => apiRequest(`/recovery/cases/${encodeURIComponent(run.activeCaseId as string)}/notify-trusted-contacts`, {method: 'POST', token, body: {channel: 'EMAIL'}}));
+      return {message: 'Your trusted contacts were notified by e-mail.', local: localRow('NOTIFY', 'Performed')};
+    }
+    case 'CASE': {
+      const input = run.caseInput;
+      if (!input || input.description.trim().length < 5) throw new Error('Say what happened (at least a few words).');
+      await run.runWithStepUp(() => apiRequest('/recovery/report', {method: 'POST', token, body: {deviceId, type: input.type, description: input.description.trim()}}));
+      return {message: 'Case lodged. The device is now treated as missing.', local: localRow('CASE', 'Initiated')};
+    }
+    case 'ENROLLMENT': {
+      const here = await thisDeviceId().catch(() => '');
+      if (!here || here !== deviceId) throw new Error('Enrollment is done on the device itself. Open iSaveCloud on that device and run it there.');
+      const outcome = await run.runWithStepUp(async () => {
+        const result = await enrollDeviceKey({rotate: false});
+        if (result.status === 'needs-step-up') throw new ApiError('Verify your two-step code to continue.', 403, 'MFA_STEP_UP_REQUIRED');
+        return result;
+      });
+      if (outcome.status === 'enrolled' || outcome.status === 'rotated' || outcome.status === 'already-enrolled') return {message: outcome.status === 'already-enrolled' ? 'This device is already enrolled.' : 'This device is enrolled.', local: localRow('ENROLLMENT', 'Performed')};
+      throw new Error(outcome.reason || 'The device could not be enrolled. It must be unlocked, online and on your account.');
+    }
+    case 'OWNERSHIP':
+      throw new Error('Ownership is not available in the mobile app yet. Use the web app to manage it.');
+  }
+}

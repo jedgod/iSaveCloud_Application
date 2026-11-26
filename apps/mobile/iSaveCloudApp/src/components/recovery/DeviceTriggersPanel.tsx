@@ -1,0 +1,225 @@
+import React, {useCallback, useEffect, useState} from 'react';
+import {ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Ionicons} from '@expo/vector-icons';
+import {listDevices} from '../../services/devices.service';
+import type {MobileDevice} from '../../types/devices.types';
+import {useStepUp} from '../../features/auth/useStepUp';
+import {StepUpPasswordModal} from '../../features/auth/components/StepUpPasswordModal';
+import {
+  explainTriggerError, loadTriggerHistory, runTrigger, TRIGGERS, type CaseInput, type TriggerDef, type TriggerId, type TriggerRow,
+} from '../../features/recovery/deviceTriggers.service';
+
+type Props = {
+  accessToken?: string | null;
+  activeCaseId?: string | null;
+  onProtection: () => void;
+  onChanged?: () => void;
+};
+
+const mmddyyyy = (iso: string) => {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const two = (value: number) => String(value).padStart(2, '0');
+  return `${two(date.getMonth() + 1)}/${two(date.getDate())}/${date.getFullYear()}`;
+};
+
+/**
+ * "Device Triggers": pick a device and an action, Save performs it, and the table below shows what has been issued. Commands are queued by the server (so "In-Queue"
+ * until the device acts on them); the rows for notices, cases, protection and enrollment are kept for this visit only.
+ */
+export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, onChanged}: Props) {
+  const token = accessToken ?? '';
+  const {runWithStepUp, stepUpModalProps} = useStepUp(token);
+  const [devices, setDevices] = useState<MobileDevice[]>([]);
+  const [device, setDevice] = useState<MobileDevice | null>(null);
+  const [trigger, setTrigger] = useState<TriggerDef>(TRIGGERS[0] as TriggerDef);
+  const [picker, setPicker] = useState<'device' | 'trigger' | null>(null);
+  const [rows, setRows] = useState<TriggerRow[]>([]);
+  const [local, setLocal] = useState<Record<string, TriggerRow[]>>({});
+  const [open, setOpen] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState('');
+  const [caseOpen, setCaseOpen] = useState(false);
+  const [caseKind, setCaseKind] = useState<CaseInput['type']>('MISSING');
+  const [caseText, setCaseText] = useState('');
+
+  useEffect(() => {
+    if (!token) return;
+    listDevices(token).then(result => { setDevices(result.devices); setDevice(current => current ?? result.devices[0] ?? null); }).catch(() => setMessage('Your devices could not be loaded.'));
+  }, [token]);
+
+  const refresh = useCallback(async () => {
+    if (!device) { setRows([]); return; }
+    setLoading(true);
+    try { setRows(await loadTriggerHistory(device.id)); } catch { setRows([]); } finally { setLoading(false); }
+  }, [device]);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const execute = useCallback(async (id: TriggerId, caseInput?: CaseInput) => {
+    if (!device || !token) return;
+    setBusy(true); setMessage('');
+    try {
+      const outcome = await runTrigger({token, deviceId: device.id, deviceName: device.displayName, trigger: id, activeCaseId, caseInput, runWithStepUp, openProtection: onProtection});
+      setMessage(outcome.message);
+      if (outcome.local) { const row = outcome.local; setLocal(current => ({...current, [device.id]: [row, ...(current[device.id] || [])]})); }
+      await refresh();
+      onChanged?.();
+    } catch (error) {
+      const text = explainTriggerError(error);
+      if (text) setMessage(text);
+    } finally { setBusy(false); }
+  }, [device, token, activeCaseId, runWithStepUp, onProtection, refresh, onChanged]);
+
+  function save() {
+    if (!device) { setMessage('Select a device first.'); return; }
+    if (trigger.id === 'CASE') { setCaseOpen(true); return; }
+    if (trigger.confirm) {
+      Alert.alert(`${trigger.label} · ${device.displayName}`, trigger.confirm, [{text: 'Cancel', style: 'cancel'}, {text: 'Confirm', onPress: () => void execute(trigger.id)}]);
+      return;
+    }
+    void execute(trigger.id);
+  }
+
+  const shown = [...(device ? local[device.id] || [] : []), ...rows].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 12);
+
+  return (
+    <View style={styles.panel}>
+      <Text style={styles.title}>Device Triggers</Text>
+
+      <View style={styles.formRow}>
+        <Text style={styles.label}>Select Device</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Select device" onPress={() => setPicker('device')} style={styles.select}>
+          <Text style={styles.selectText} numberOfLines={1}>{device ? device.displayName : (token ? 'No devices' : 'Sign in')}</Text>
+          <Ionicons name="chevron-down" size={16} color="#475569" />
+        </Pressable>
+      </View>
+      <View style={styles.formRow}>
+        <Text style={styles.label}>Trigger Action</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Trigger action" onPress={() => setPicker('trigger')} style={styles.select}>
+          <Text style={styles.selectText} numberOfLines={1}>{trigger.label}</Text>
+          <Ionicons name="chevron-down" size={16} color="#475569" />
+        </Pressable>
+      </View>
+
+      <View style={styles.saveRow}>
+        <Pressable accessibilityRole="button" disabled={busy || !device} onPress={save} style={[styles.save, (busy || !device) && styles.disabled]}>
+          {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveText}>Save</Text>}
+        </Pressable>
+      </View>
+      {message ? <Text style={styles.message}>{message}</Text> : null}
+
+      <Pressable accessibilityRole="button" accessibilityState={{expanded: open}} onPress={() => setOpen(value => !value)} style={styles.tableHead}>
+        <Text style={styles.tableTitle}>Trigger Action Performed</Text>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color="#fff" />
+      </Pressable>
+
+      {open ? (
+        <View>
+          <View style={styles.row}>
+            <Text style={[styles.th, styles.cType]}>Type</Text>
+            <Text style={[styles.th, styles.cAction]}>Action</Text>
+            <Text style={[styles.th, styles.cPurpose]}>File Transfer</Text>
+            <Text style={[styles.th, styles.cDate]}>Date</Text>
+          </View>
+          {loading && !shown.length ? <ActivityIndicator color="#fff" style={styles.pad} /> : null}
+          {shown.map(row => (
+            <View key={row.key} style={styles.row}>
+              <Text style={[styles.td, styles.cType]} numberOfLines={1}>{row.type}</Text>
+              <Text style={[styles.td, styles.cAction, row.action === 'Failed' && styles.bad]} numberOfLines={1}>{row.action}</Text>
+              <Text style={[styles.td, styles.cPurpose]} numberOfLines={1}>{row.purpose}</Text>
+              <Text style={[styles.td, styles.cDate]} numberOfLines={1}>{mmddyyyy(row.at)}</Text>
+            </View>
+          ))}
+          {!loading && !shown.length ? <Text style={styles.empty}>{device ? 'Nothing has been triggered on this device yet.' : 'Select a device to see its triggers.'}</Text> : null}
+        </View>
+      ) : null}
+
+      <Modal visible={picker !== null} transparent animationType="fade" onRequestClose={() => setPicker(null)}>
+        <Pressable style={styles.backdrop} onPress={() => setPicker(null)}>
+          <View style={styles.sheet}>
+            <Text style={styles.sheetTitle}>{picker === 'device' ? 'Select Device' : 'Trigger Action'}</Text>
+            <ScrollView>
+              {picker === 'device'
+                ? devices.map(item => (
+                    <Pressable key={item.id} accessibilityRole="button" onPress={() => { setDevice(item); setPicker(null); setMessage(''); }} style={styles.option}>
+                      <Text style={[styles.optionText, device?.id === item.id && styles.optionOn]}>{item.displayName}</Text>
+                    </Pressable>
+                  ))
+                : TRIGGERS.map(item => (
+                    <Pressable key={item.id} accessibilityRole="button" onPress={() => { setTrigger(item); setPicker(null); setMessage(''); }} style={styles.option}>
+                      <Text style={[styles.optionText, trigger.id === item.id && styles.optionOn]}>{item.label}</Text>
+                    </Pressable>
+                  ))}
+              {picker === 'device' && !devices.length ? <Text style={styles.optionText}>No devices registered.</Text> : null}
+            </ScrollView>
+          </View>
+        </Pressable>
+      </Modal>
+
+      <Modal visible={caseOpen} transparent animationType="slide" onRequestClose={() => setCaseOpen(false)}>
+        <View style={styles.backdrop}>
+          <View style={styles.sheet}>
+            <Text style={styles.sheetTitle}>Lodge a case · {device?.displayName}</Text>
+            <Text style={styles.hint}>Reporting a device missing or stolen locks it, starts a recovery case and blocks transferring it. You will be asked for your password.</Text>
+            <View style={styles.kindRow}>
+              {(['MISSING', 'STOLEN'] as const).map(kind => (
+                <Pressable key={kind} accessibilityRole="radio" accessibilityState={{selected: caseKind === kind}} onPress={() => setCaseKind(kind)} style={[styles.kind, caseKind === kind && styles.kindOn]}>
+                  <Text style={[styles.optionText, caseKind === kind && styles.optionOn]}>{kind === 'MISSING' ? 'Missing' : 'Stolen'}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <TextInput value={caseText} onChangeText={setCaseText} multiline maxLength={1000} placeholder="What happened?" placeholderTextColor="#7f91ab" style={styles.input} />
+            <View style={styles.kindRow}>
+              <Pressable accessibilityRole="button" onPress={() => setCaseOpen(false)} style={[styles.kind, styles.flex]}><Text style={styles.optionText}>Cancel</Text></Pressable>
+              <Pressable accessibilityRole="button" disabled={busy || caseText.trim().length < 5} onPress={() => { setCaseOpen(false); void execute('CASE', {type: caseKind, description: caseText}).then(() => setCaseText('')); }} style={[styles.kindPrimary, styles.flex, (busy || caseText.trim().length < 5) && styles.disabled]}>
+                <Text style={styles.saveText}>Lodge case</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <StepUpPasswordModal {...stepUpModalProps} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  panel: {backgroundColor: '#1F4573', borderRadius: 12, padding: 12, gap: 8},
+  title: {color: '#fff', fontSize: 15, fontWeight: '700'},
+  formRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 4},
+  label: {color: '#fff', fontSize: 13, fontWeight: '700', flexShrink: 0},
+  select: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#fff', borderRadius: 3, width: '58%', minHeight: 38, paddingHorizontal: 10},
+  selectText: {color: '#0f172a', fontSize: 13, flex: 1},
+  saveRow: {alignItems: 'flex-end', paddingRight: 36},
+  save: {minWidth: 84, minHeight: 36, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(255,255,255,0.55)'},
+  saveText: {color: '#fff', fontSize: 15, fontWeight: '800'},
+  disabled: {opacity: 0.45},
+  message: {color: '#dbeafe', fontSize: 12, lineHeight: 17},
+  tableHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, paddingVertical: 6},
+  tableTitle: {color: '#fff', fontSize: 13, fontWeight: '700'},
+  row: {flexDirection: 'row', alignItems: 'center', paddingVertical: 7, gap: 4, borderBottomColor: 'rgba(255,255,255,0.18)', borderBottomWidth: StyleSheet.hairlineWidth},
+  th: {color: '#fff', fontSize: 11, fontWeight: '700', textDecorationLine: 'underline'},
+  td: {color: '#fff', fontSize: 12, fontWeight: '600'},
+  bad: {color: '#fecaca'},
+  cType: {width: '22%'},
+  cAction: {width: '22%'},
+  cPurpose: {width: '32%'},
+  cDate: {width: '22%'},
+  empty: {color: '#dbeafe', fontSize: 12, paddingVertical: 8},
+  pad: {paddingVertical: 10},
+  backdrop: {flex: 1, backgroundColor: 'rgba(3,10,22,0.7)', justifyContent: 'center', padding: 24},
+  sheet: {backgroundColor: '#0b1a2d', borderRadius: 14, padding: 14, maxHeight: '80%', gap: 8},
+  sheetTitle: {color: '#fff', fontSize: 15, fontWeight: '800'},
+  option: {paddingVertical: 11, borderBottomColor: '#14283f', borderBottomWidth: 1},
+  optionText: {color: '#c7d4e6', fontSize: 14},
+  optionOn: {color: '#fff', fontWeight: '800'},
+  hint: {color: '#9db0c8', fontSize: 12, lineHeight: 17},
+  kindRow: {flexDirection: 'row', gap: 8},
+  kind: {flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: '#27476b'},
+  kindOn: {borderColor: '#3b7cff', backgroundColor: '#17376e'},
+  kindPrimary: {alignItems: 'center', paddingVertical: 10, borderRadius: 10, backgroundColor: '#2563eb'},
+  flex: {flex: 1},
+  input: {borderWidth: 1, borderColor: '#27476b', borderRadius: 10, color: '#fff', padding: 10, minHeight: 80, textAlignVertical: 'top', fontSize: 14},
+});
