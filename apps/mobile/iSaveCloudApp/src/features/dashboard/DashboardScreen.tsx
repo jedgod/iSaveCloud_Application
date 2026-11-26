@@ -141,9 +141,16 @@ export default function DashboardScreen({
   const [planOverride, setPlanOverride] = useState<string | null>(null);
 
   useEffect(() => {
-    apiRequest('/me/entitlements', {token: session.accessToken})
-      .then(setEntitlements)
-      .catch(() => setEntitlements(null));
+    // The plan on the server can change after sign-in (an upgrade on the website), so ask again regularly instead of trusting the sign-in snapshot.
+    let cancelled = false;
+    const load = () => {
+      apiRequest('/me/entitlements', {token: session.accessToken})
+        .then(next => { if (!cancelled) setEntitlements(next); })
+        .catch(() => undefined); // keep the last known plan on a network error
+    };
+    load();
+    const timer = setInterval(load, 30000);
+    return () => { cancelled = true; clearInterval(timer); };
   }, [session.accessToken]);
 
   useEffect(() => {
@@ -167,7 +174,9 @@ export default function DashboardScreen({
 
   const user = session.user;
   const limits = entitlements?.limits || user.limits || {};
-  const planName = planOverride || user.planName || entitlements?.plan?.tier || user.tier || 'Free';
+  const liveTier = entitlements?.plan?.tier ? String(entitlements.plan.tier) : '';
+  const livePlan = liveTier ? liveTier.charAt(0).toUpperCase() + liveTier.slice(1).toLowerCase() : '';
+  const planName = planOverride || livePlan || user.planName || user.tier || 'Free'; // the live plan from the server wins over the one saved at sign-in
   const trialDaysRemaining = Number(entitlements?.trial?.daysRemaining ?? 24);
   const activeBottomTab = getBottomTab(activeScreen);
 

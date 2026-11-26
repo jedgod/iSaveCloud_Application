@@ -84,6 +84,11 @@ export function DashboardScreen({
       },
     );
 
+  useEffect(() => {
+    // the plan is read from the server after the screen opens, and again after an upgrade elsewhere
+    if (initialPlanName) setData(current => (current.planName === initialPlanName ? current : {...current, planName: initialPlanName}));
+  }, [initialPlanName]);
+
   const [loading, setLoading] =
     useState(false);
 
