@@ -86,6 +86,11 @@ async function ensureMobileTables() {
       ADD COLUMN IF NOT EXISTS country TEXT DEFAULT 'United States',
       ADD COLUMN IF NOT EXISTS avatar_url TEXT,
       ADD COLUMN IF NOT EXISTS account_deleted_at TIMESTAMP;
+
+    -- A trigger result the phone moves into the Activity Log carries a key, so retrying the same one never adds it twice.
+    ALTER TABLE mobile_activity_logs ADD COLUMN IF NOT EXISTS client_key TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS mobile_activity_logs_client_key
+      ON mobile_activity_logs (user_id, client_key) WHERE client_key IS NOT NULL;
   `);
 }
 
@@ -937,6 +942,38 @@ router.get('/mobile/activity', requireAuth, async (req, res, next) => {
       [userId],
     );
     res.json({items: result.rows});
+  } catch (error) {
+    next(error);
+  }
+});
+
+// The phone moves a result out of Recovery > Device Triggers into the Activity Log (cleared after its countdown, or dismissed). Only this one entry type can be written
+// from the app, the text is length-limited, the entry is the caller's own, and a repeat of the same clientKey is a no-op.
+router.post('/mobile/activity', requireAuth, async (req, res, next) => {
+  try {
+    const userId = getUserId(req);
+    const title = String(req.body?.title || '').trim().slice(0, 120);
+    const description = String(req.body?.description || '').trim().slice(0, 1000);
+    const severity = req.body?.severity === 'warning' ? 'warning' : 'info';
+    const clientKey = String(req.body?.clientKey || '').trim().slice(0, 120);
+    if (!title || !description || !clientKey) {
+      return res.status(400).json({error: 'A title, a description and a clientKey are required.'});
+    }
+    // When it happened, not when it was filed: accepted only if it is a real time in the last 30 days and not in the future.
+    const asked = new Date(req.body?.occurredAt);
+    const now = Date.now();
+    const occurredAt = Number.isFinite(asked.getTime()) && asked.getTime() <= now + 60000 && asked.getTime() >= now - 30 * 86400000 ? asked : new Date(now);
+    await ensureMobileTables();
+    const result = await pool.query(
+      `
+        INSERT INTO mobile_activity_logs (user_id, type, title, description, severity, created_at, client_key)
+        VALUES ($1, 'trigger', $2, $3, $4, $5, $6)
+        ON CONFLICT (user_id, client_key) WHERE client_key IS NOT NULL DO NOTHING
+        RETURNING id
+      `,
+      [userId, title, description, severity, occurredAt, clientKey],
+    );
+    res.status(result.rowCount ? 201 : 200).json({recorded: result.rowCount > 0});
   } catch (error) {
     next(error);
   }
