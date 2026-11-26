@@ -28,3 +28,9 @@ Only what was actually observed is recorded. Nothing here is a PASS for NFC.
 - **QR-fallback and NFC-hidden check on the register-device screen: NOT RUN.** It needs a signed-in test account; none was used (the sign-in credentials file and any real account are off limits to the agent). To finish: sign in on the phone with a test account, then the agent drives the register-device screen.
 - Not tested on this device: ownership-proof cache removal on logout (needs a sign-in and an attached proof).
 
+## Galaxy A03s run 2, 2026-11-26 (signed in by the owner; JS from commit 5409fcf, debug APK from f4618a1)
+- Signed-in Dashboard rendered with the compacted layout (real screenshot; screenshots work while unlocked). Bottom navigation (Dashboard, Devices, Recovery, Family, More) renders with icons and labels. A dev-only LogBox toast ("Open debugger to view warnings") overlays the nav until dismissed; it is a debug-build artifact.
+- Quick Actions render as six separate tiles in a 3x2 grid with gaps; no overlap.
+- Register Device opens at step 1 of 6 (detected details for this Galaxy A03s). The NFC/QR registration-location controls are on a later step and need a registered device. **Not driven further**: continuing would create a device record on the dev backend and was not requested. **NFC-hidden / QR-fallback check: still NOT RUN.** NFC tag test: NOT APPLICABLE on this hardware (no NFC).
+- Not yet run signed in: logout cleanup of cached ownership-proof files.
+
