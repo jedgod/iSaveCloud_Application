@@ -23,8 +23,8 @@ type Props = {
 export default function FamilyScreen({token, onActivity}: Props): React.JSX.Element {
   const {t} = useI18n();
   const [members, setMembers] = useState<FamilyMember[]>([]);
-  const [name, setName] = useState('Michael Coffie');
-  const [email, setEmail] = useState('michael@example.com');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -47,14 +47,23 @@ export default function FamilyScreen({token, onActivity}: Props): React.JSX.Elem
   }, [token]);
 
   async function handleInvite() {
+    const cleanName = name.trim();
+    const cleanEmail = email.trim();
+    // Nothing is sent until there is a real name and a plausible e-mail address.
+    if (!cleanName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setMessage("Enter the contact's name and a valid e-mail address.");
+      return;
+    }
     setSaving(true);
     setMessage('');
     try {
       const member = await inviteFamilyMember(token, {
-        email,
-        name,
+        email: cleanEmail,
+        name: cleanName,
         role: 'trusted_contact',
       });
+      setName('');
+      setEmail('');
       setMembers(current => [member, ...current]);
       setMessage(t('m.familyScreen.secureInviteSentToTrusted'));
       onActivity?.(`Family invite sent to ${member.email}`);
@@ -101,6 +110,8 @@ export default function FamilyScreen({token, onActivity}: Props): React.JSX.Elem
 
       {loading ? <ActivityIndicator color="#2563ff" /> : null}
       {message ? <Text style={styles.message}>{message}</Text> : null}
+
+      {!loading && !members.length && !message ? <Text style={styles.body}>No trusted contacts yet. Invite someone above.</Text> : null}
 
       {members.map(member => (
         <View key={member.id} style={styles.memberCard}>
