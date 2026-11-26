@@ -1,3 +1,23 @@
-# DEVICE-TEST-MATRIX
+# Device test matrix (working draft, 2026-11-25)
 
-NOT RUN. No evidence recorded yet.
+Only what was actually observed is recorded. Nothing here is a PASS for NFC.
+
+## Build under test (debug, not a release build)
+- Source: worktree `C:/isc-r86` at commit f4618a1 (clean checkout, `npm ci` exit 0 on the second attempt; the first attempt failed with a transient ECONNRESET from the npm registry).
+- Command: `cd apps/mobile/iSaveCloudApp/android && ./gradlew.bat clean assembleDebug --no-daemon --stacktrace` (JDK 21.0.10, Gradle 9.3.1) -> BUILD SUCCESSFUL in 29m10s, 385 tasks, exit 0.
+- Artifact: `apps/mobile/iSaveCloudApp/android/app/build/outputs/apk/debug/app-debug.apk`, 162,866,967 bytes, SHA-256 `b6400eb2dbcd626d3f27c95b94176c69b89ec9c94aa10e01de34548e28ebfe4d`.
+- Package `com.isavecloud.mobile`, versionName 1.1.0, versionCode 1, compile/target SDK 36. Signed with the repository debug keystore (not a release signature; certificate fingerprint not recorded yet).
+- Manifest (aapt2): `uses-permission android.permission.NFC`; `uses-feature android.hardware.nfc` is **not required**, so phones without NFC can install and use QR.
+- Native module: react-native-nfc-manager 4.2.0 is in the build (autolinked; referenced in the gradle log).
+
+## Devices
+| Device | OS | NFC hardware as reported by Android | Install | NFC test |
+|---|---|---|---|---|
+| LG LM-X320 (serial LMX320969df2b0) | Android 10, SDK 29 | **No `android.hardware.nfc` feature and no NFC service registered**; only the legacy `android.sofware.nfc.beam` feature string and the `com.android.nfc` package exist | `adb install -r` Success; `android.permission.NFC` granted | **NOT RUN**: Android itself does not report NFC hardware on this unit, so no tag read/write is possible. The earlier assumption that this model is NFC-capable is not supported by this device. Needs a different NFC-capable phone, or the owner confirming NFC in system settings. |
+| Samsung SM-A037U (Galaxy A03s) | Android 13, SDK 33 | No NFC feature expected (not reported) | `adb install -r` started but had not completed at the time of writing (likely waiting on an on-device install prompt); package on the phone still showed the 2026-11-24 install | **NOT RUN** (QR-fallback check pending install) |
+| Android emulator | - | - | - | NOT RUN |
+| Physical iPhone | - | - | - | NOT RUN (iOS NFC not addressed) |
+
+## What is verified for R8.6 without a tag
+- Backend: v96 (6 tests) covers the opaque 5-minute single-use token, transport binding (QR code cannot be used as NFC and vice versa), replay/cloned tag, expired, wrong account, consent, no duplicate registration location, NFC paired-scan provenance across reloads.
+- Mobile: typecheck clean; NDEF validation, hardware/enabled-state detection and QR fallback are implemented but **not exercised on hardware**; no automated mobile unit tests exist for them.
