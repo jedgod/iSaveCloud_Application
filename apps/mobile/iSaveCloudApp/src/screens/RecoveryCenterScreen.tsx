@@ -98,6 +98,7 @@ export function RecoveryCenterScreen({
     useCallback(
       async (
         manual = false,
+        silent = false, // a background refresh (after a trigger) must not interrupt with a dialog
       ) => {
         if (!accessToken) {
           setData(
@@ -117,7 +118,7 @@ export function RecoveryCenterScreen({
             ),
           );
         } catch (error) {
-          Alert.alert(
+          if (!silent) Alert.alert(
             t('m.recoveryCenterScreen.unableToLoadRecoveryCenter'),
             error instanceof Error
               ? error.message
@@ -286,7 +287,7 @@ export function RecoveryCenterScreen({
             accessToken={accessToken}
             activeCaseId={data.activeCase?.id}
             onProtection={() => onNavigate?.("PROTECTION")}
-            onChanged={() => void load(true)}
+            onChanged={() => void load(true, true)}
           />
 
           <View style={styles.casesCard}>
