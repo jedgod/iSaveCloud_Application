@@ -59,6 +59,19 @@ import {useStepUp} from "../features/auth/useStepUp";
 import {StepUpPasswordModal} from "../features/auth/components/StepUpPasswordModal";
 import {ApiError} from "../services/api-errors";
 
+// Why the server refuses a remote command (R6/R7 zero-trust policy). OWNER_REQUIRED is also what an enrolment-less device looks like to the server,
+// so it is explained as "not enrolled", never as "you are not the owner".
+const COMMAND_REFUSALS: Record<string, string> = {
+  OWNER_REQUIRED: 'This device is not enrolled for remote commands yet, so it cannot be located, locked or put in lost mode. It has to be enrolled and verified first.',
+  ATTESTATION_REQUIRED: 'This device has not been verified yet. It has to be enrolled and verified before remote commands work.',
+  ATTESTATION_STALE: 'This device has not checked in recently. Open iSaveCloud on it, then try again.',
+  SAME_DEVICE_RESTRICTED: 'A phone cannot lock itself. Use another device or the web app.',
+  OWNERSHIP_DISPUTED: 'This device has an ownership dispute, so remote commands are paused.',
+  HIGH_RISK_REVIEW: 'This device is under a security review, so remote commands are paused.',
+  ACCOUNT_RESTRICTED: 'Your account is restricted, so remote commands are not available.',
+  MFA_STEP_UP_REQUIRED: 'Verify your two-step code to run this command. Turn on two-step verification in More → Settings → Security if it is off.',
+};
+
 type ScreenName =
   | "DASHBOARD"
   | "DEVICES"
@@ -252,7 +265,7 @@ export function MyDevicesScreen({
         let message = error instanceof Error ? error.message : t('m.createAccountScreen.pleaseTryAgain');
         if (error instanceof ApiError) {
           if (error.code === 'COMMAND_DELIVERY_UNAVAILABLE') message = 'The alarm is not available yet: alarm delivery has not been certified, so it is switched off for every account.';
-          else if (error.code === 'OWNER_REQUIRED') message = 'Only the owner of this device can do this.';
+          else if (error.code && COMMAND_REFUSALS[error.code]) message = COMMAND_REFUSALS[error.code] as string;
         }
         Alert.alert(t('m.myDevicesScreen.commandFailed'), message);
       }
