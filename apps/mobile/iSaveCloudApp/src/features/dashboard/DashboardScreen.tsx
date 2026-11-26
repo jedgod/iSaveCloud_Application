@@ -1859,6 +1859,7 @@ const styles = StyleSheet.create({
     paddingRight: 0,
     flexDirection: 'row',
     flexWrap: 'wrap',
+    justifyContent: 'center',
   },
   filterPill: {
     backgroundColor: '#ffffff',
@@ -1882,21 +1883,21 @@ const styles = StyleSheet.create({
   },
   timelineItem: {
     borderColor: '#d2def1',
-    borderRadius: 14,
+    borderRadius: 12,
     borderWidth: 1,
-    marginBottom: 8,
-    padding: 12,
+    marginBottom: 6,
+    padding: 9,
   },
   timelineTime: {
     color: '#64748b',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '900',
   },
   timelineTitle: {
     color: '#061b46',
-    fontSize: 15,
+    fontSize: 13,
     fontWeight: '900',
-    marginTop: 4,
+    marginTop: 2,
   },
   planOption: {
     alignItems: 'center',

@@ -67,10 +67,7 @@ export default function ActivityScreen({token, filter = 'All'}: Props): React.JS
   return (
     <View style={styles.stack}>
       <View style={styles.rowBetween}>
-        <View>
-          <Text style={styles.eyebrow}>{t('m.activityScreen.securityAudit')}</Text>
-          <Text style={styles.heading}>{t('web.files.activityLog')}</Text>
-        </View>
+        <Text style={styles.eyebrow}>{t('m.activityScreen.securityAudit')}</Text>
         <ActionLink label={t('web.advanced.refresh')} onPress={load} />
       </View>
       <Text style={styles.body}>
@@ -246,17 +243,17 @@ const styles = StyleSheet.create({
   cDate: {width: '21%'},
   cPlus: {width: '9%', alignItems: 'center', justifyContent: 'center'},
   stack: {
-    gap: 12,
+    gap: 8,
   },
   rowBetween: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 10,
+    gap: 8,
     justifyContent: 'space-between',
   },
   eyebrow: {
     color: '#0f56ff',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '900',
     textTransform: 'uppercase',
   },
@@ -267,8 +264,8 @@ const styles = StyleSheet.create({
   },
   body: {
     color: '#42577a',
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 12,
+    lineHeight: 16,
   },
   actionLink: {
     color: '#0f56ff',
@@ -279,32 +276,32 @@ const styles = StyleSheet.create({
   },
   summary: {
     borderColor: '#d2def1',
-    borderRadius: 16,
+    borderRadius: 12,
     borderWidth: 1,
     flexDirection: 'row',
-    padding: 14,
+    padding: 8,
   },
   summaryItem: {
     flex: 1,
   },
   summaryLabel: {
     color: '#64748b',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '900',
     textTransform: 'uppercase',
   },
   summaryValue: {
     color: '#061b46',
-    fontSize: 22,
+    fontSize: 18,
     fontWeight: '900',
-    marginTop: 4,
+    marginTop: 2,
   },
   message: {
     backgroundColor: '#eff6ff',
-    borderRadius: 12,
+    borderRadius: 10,
     color: '#0f3fb6',
     fontWeight: '800',
-    padding: 12,
+    padding: 8,
   },
   timelineRow: {
     alignItems: 'stretch',
@@ -312,22 +309,22 @@ const styles = StyleSheet.create({
   },
   timelineRail: {
     alignItems: 'center',
-    width: 38,
+    width: 30,
   },
   dot: {
     alignItems: 'center',
     backgroundColor: '#2563ff',
-    borderRadius: 16,
-    height: 32,
+    borderRadius: 12,
+    height: 24,
     justifyContent: 'center',
-    width: 32,
+    width: 24,
   },
   warningDot: {
     backgroundColor: '#f59e0b',
   },
   dotText: {
     color: '#ffffff',
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: '900',
   },
   line: {
@@ -337,27 +334,27 @@ const styles = StyleSheet.create({
   },
   eventCard: {
     borderColor: '#d2def1',
-    borderRadius: 16,
+    borderRadius: 12,
     borderWidth: 1,
     flex: 1,
-    marginBottom: 12,
-    padding: 14,
+    marginBottom: 8,
+    padding: 10,
   },
   eventTitle: {
     color: '#061b46',
     flex: 1,
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '900',
   },
   severity: {
     backgroundColor: '#dbeafe',
     borderRadius: 999,
     color: '#0f56ff',
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: '900',
     overflow: 'hidden',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
   },
   warningSeverity: {
     backgroundColor: '#fef3c7',
@@ -365,12 +362,13 @@ const styles = StyleSheet.create({
   },
   eventDesc: {
     color: '#42577a',
-    lineHeight: 20,
-    marginTop: 8,
+    lineHeight: 16,
+    marginTop: 4,
+    fontSize: 12,
   },
   time: {
     color: '#64748b',
-    fontSize: 12,
-    marginTop: 10,
+    fontSize: 11,
+    marginTop: 6,
   },
 });
