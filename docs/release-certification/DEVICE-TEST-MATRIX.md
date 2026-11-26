@@ -84,3 +84,8 @@ Known gaps: Locate/Lock/Lost Mode cannot succeed on this phone until it is enrol
 - Entries filed before the table columns were stored were shown by reading their titles (fallback path). NOT verified on a device: an entry filed WITH the stored columns end to end (covered by the server test), and a Failed/warning entry in the table.
 - The first load of the page failed once with a network error (the machine was at 100% CPU); Refresh loaded it. The server change that file entries is covered by 6 integration tests against PostgreSQL.
 
+## Activity Log filter pills incl. "Triggered Actions", Galaxy A03s, 2026-11-26 (commit b15edde)
+- The pill row is now All, Security, Recovery, Billing, Family, Triggered Actions, and the pills work (before, they were static labels and only "All" was drawn as selected).
+- Verified on the phone: **Triggered Actions** highlights, Events shows 9, and only the Triggered Actions table remains (no timeline, no Local Session panel); **Family** highlights, Events 0, "Nothing in this category yet.", table hidden.
+- NOT verified on a device: the Security, Recovery and Billing pills (category lists are code: Security = security/privacy/account/settings/warning/lock/auth or any non-info entry; Recovery = device/location/file/recovery/lock/evidence; Billing = billing/plan/subscription).
+
