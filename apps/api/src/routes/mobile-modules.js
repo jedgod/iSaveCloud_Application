@@ -89,6 +89,7 @@ async function ensureMobileTables() {
 
     -- A trigger result the phone moves into the Activity Log carries a key, so retrying the same one never adds it twice.
     ALTER TABLE mobile_activity_logs ADD COLUMN IF NOT EXISTS client_key TEXT;
+    ALTER TABLE mobile_activity_logs ADD COLUMN IF NOT EXISTS meta JSONB;
     CREATE UNIQUE INDEX IF NOT EXISTS mobile_activity_logs_client_key
       ON mobile_activity_logs (user_id, client_key) WHERE client_key IS NOT NULL;
   `);
@@ -933,7 +934,7 @@ router.get('/mobile/activity', requireAuth, async (req, res, next) => {
     await seedActivity(userId);
     const result = await pool.query(
       `
-        SELECT id, type, title, description, severity, created_at AS "createdAt"
+        SELECT id, type, title, description, severity, meta, created_at AS "createdAt"
         FROM mobile_activity_logs
         WHERE user_id = $1
         ORDER BY created_at DESC
@@ -959,6 +960,16 @@ router.post('/mobile/activity', requireAuth, async (req, res, next) => {
     if (!title || !description || !clientKey) {
       return res.status(400).json({error: 'A title, a description and a clientKey are required.'});
     }
+    // The columns of the "Triggered Actions" table (Type / Action / File Transfer), validated so the table can trust them.
+    let meta = null;
+    if (req.body?.trigger !== undefined) {
+      const trigger = req.body.trigger;
+      const clean = value => String(value ?? '').trim().slice(0, 80);
+      if (!trigger || typeof trigger !== 'object' || !clean(trigger.type) || !['Performed', 'In-Queue', 'Initiated', 'Failed'].includes(trigger.action)) {
+        return res.status(400).json({error: 'trigger needs a type and a valid action.'});
+      }
+      meta = {kind: 'trigger', type: clean(trigger.type), action: trigger.action, purpose: clean(trigger.purpose), device: clean(trigger.device)};
+    }
     // When it happened, not when it was filed: accepted only if it is a real time in the last 30 days and not in the future.
     const asked = new Date(req.body?.occurredAt);
     const now = Date.now();
@@ -966,12 +977,12 @@ router.post('/mobile/activity', requireAuth, async (req, res, next) => {
     await ensureMobileTables();
     const result = await pool.query(
       `
-        INSERT INTO mobile_activity_logs (user_id, type, title, description, severity, created_at, client_key)
-        VALUES ($1, 'trigger', $2, $3, $4, $5, $6)
+        INSERT INTO mobile_activity_logs (user_id, type, title, description, severity, created_at, client_key, meta)
+        VALUES ($1, 'trigger', $2, $3, $4, $5, $6, $7::jsonb)
         ON CONFLICT (user_id, client_key) WHERE client_key IS NOT NULL DO NOTHING
         RETURNING id
       `,
-      [userId, title, description, severity, occurredAt, clientKey],
+      [userId, title, description, severity, occurredAt, clientKey, meta ? JSON.stringify(meta) : null],
     );
     res.status(result.rowCount ? 201 : 200).json({recorded: result.rowCount > 0});
   } catch (error) {

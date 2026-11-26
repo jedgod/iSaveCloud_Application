@@ -206,6 +206,7 @@ export async function archiveToActivityLog(token: string, deviceId: string, devi
       description: `Cleared from Device Triggers. ${explainRow(row)}`.slice(0, 1000),
       severity: row.action === 'Failed' ? 'warning' : 'info',
       clientKey: `trigger:${deviceId}:${row.key}`,
+      trigger: {type: row.type, action: row.action, purpose: row.purpose, device: deviceName},
       occurredAt: row.doneAt || row.at,
     },
   });

@@ -17,6 +17,8 @@ export type ActivityLogItem = {
   description: string;
   severity: 'info' | 'warning' | 'critical' | string;
   createdAt: string;
+  /** For a Device Triggers result: the columns of the Triggered Actions table. */
+  meta?: {kind?: string; type?: string; action?: string; purpose?: string; device?: string} | null;
 };
 
 export type MobileSettings = {

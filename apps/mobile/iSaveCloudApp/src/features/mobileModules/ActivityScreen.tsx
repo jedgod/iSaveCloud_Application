@@ -1,5 +1,6 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
+import {Ionicons} from '@expo/vector-icons';
 import {getActivityLog, type ActivityLogItem} from './mobileModules.service';
 import {useI18n} from '../../i18n/I18nProvider';
 
@@ -30,6 +31,9 @@ export default function ActivityScreen({token}: Props): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
+  // Cleared Device Triggers results have their own table below the summary; the timeline keeps everything else.
+  const timeline = useMemo(() => items.filter(item => item.type !== 'trigger'), [items]);
+
   const warnings = useMemo(
     () => items.filter(item => item.severity !== 'info').length,
     [items],
@@ -57,13 +61,15 @@ export default function ActivityScreen({token}: Props): React.JSX.Element {
       {loading ? <ActivityIndicator color="#2563ff" /> : null}
       {message ? <Text style={styles.message}>{message}</Text> : null}
 
-      {items.map((item, index) => (
+      <TriggeredActions items={items.filter(item => item.type === 'trigger')} />
+
+      {timeline.map((item, index) => (
         <View key={item.id} style={styles.timelineRow}>
           <View style={styles.timelineRail}>
             <View style={[styles.dot, item.severity !== 'info' && styles.warningDot]}>
               <Text style={styles.dotText}>{labelFor(item.type)}</Text>
             </View>
-            {index < items.length - 1 ? <View style={styles.line} /> : null}
+            {index < timeline.length - 1 ? <View style={styles.line} /> : null}
           </View>
           <View style={styles.eventCard}>
             <View style={styles.rowBetween}>
@@ -81,6 +87,86 @@ export default function ActivityScreen({token}: Props): React.JSX.Element {
           </View>
         </View>
       ))}
+    </View>
+  );
+}
+
+const TRIGGER_TITLE = /^(.+?) (was performed|was not carried out|was queued|was started) \u00b7 (.+)$/;
+const FROM_STATE: Record<string, string> = {'was performed': 'Performed', 'was not carried out': 'Failed', 'was queued': 'In-Queue', 'was started': 'Initiated'};
+
+/** The table columns for one entry: stored with it, or (for an entry filed before they were stored) read from its title. */
+function columnsOf(item: ActivityLogItem): {type: string; action: string; purpose: string} {
+  const meta = item.meta;
+  if (meta && meta.kind === 'trigger') return {type: meta.type ?? '', action: meta.action ?? '', purpose: meta.purpose ?? ''};
+  const parsed = TRIGGER_TITLE.exec(item.title);
+  return parsed ? {type: parsed[1] ?? item.title, action: FROM_STATE[parsed[2] ?? ''] ?? '', purpose: ''} : {type: item.title, action: '', purpose: ''};
+}
+
+const dateOf = (iso: string) => {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const two = (value: number) => String(value).padStart(2, '0');
+  return `${two(date.getMonth() + 1)}/${two(date.getDate())}/${date.getFullYear()}`;
+};
+
+/** "Triggered Actions": the Device Triggers results that were cleared from Recovery, in the same table (Type, Action, File Transfer, Date) with a "+" for the explanation. */
+function TriggeredActions({items}: {items: ActivityLogItem[]}) {
+  const [open, setOpen] = useState(true);
+  const [showAll, setShowAll] = useState(false);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const shown = showAll ? items : items.slice(0, 15);
+  return (
+    <View style={styles.trigCard}>
+      <Pressable accessibilityRole="button" accessibilityState={{expanded: open}} onPress={() => setOpen(value => !value)} style={styles.trigHead}>
+        <View style={styles.trigHeadText}>
+          <Text style={styles.trigTitle}>Triggered Actions</Text>
+          <Text style={styles.trigSub}>{items.length ? `${items.length} result${items.length === 1 ? '' : 's'} cleared from Device Triggers` : 'Nothing cleared from Device Triggers yet'}</Text>
+        </View>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color="#fff" />
+      </Pressable>
+      {open && items.length ? (
+        <View>
+          <View style={styles.trigRow}>
+            <Text style={[styles.trigTh, styles.cType]}>Type</Text>
+            <Text style={[styles.trigTh, styles.cAction]}>Action</Text>
+            <Text style={[styles.trigTh, styles.cPurpose]}>File Transfer</Text>
+            <Text style={[styles.trigTh, styles.cDate]}>Date</Text>
+            <View style={styles.cPlus} />
+          </View>
+          {shown.map(item => {
+            const cols = columnsOf(item);
+            const isOpen = expanded[item.id] === true;
+            return (
+              <View key={item.id} style={styles.trigItem}>
+                <View style={styles.trigRow}>
+                  <Text style={[styles.trigTd, styles.cType]} numberOfLines={1}>{cols.type}</Text>
+                  <Text style={[styles.trigTd, styles.cAction, cols.action === 'Failed' && styles.trigBad]} numberOfLines={1}>{cols.action}</Text>
+                  <Text style={[styles.trigTd, styles.cPurpose]} numberOfLines={1}>{cols.purpose}</Text>
+                  <Text style={[styles.trigTd, styles.cDate]} numberOfLines={1}>{dateOf(item.createdAt)}</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={isOpen ? `Hide what ${cols.type} did` : `Show what ${cols.type} did`}
+                    accessibilityState={{expanded: isOpen}}
+                    hitSlop={10}
+                    onPress={() => setExpanded(current => ({...current, [item.id]: !isOpen}))}
+                    style={styles.cPlus}>
+                    <Text style={styles.trigPlus}>{isOpen ? '\u2212' : '+'}</Text>
+                  </Pressable>
+                </View>
+                {isOpen ? (
+                  <View>
+                    <Text style={styles.trigExplain}>{item.description}</Text>
+                    <Text style={styles.trigWhen}>{new Date(item.createdAt).toLocaleString()}</Text>
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
+          {items.length > shown.length ? (
+            <Pressable accessibilityRole="button" onPress={() => setShowAll(true)}><Text style={styles.trigMore}>Show all {items.length}</Text></Pressable>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -113,6 +199,25 @@ function labelFor(type: string) {
 }
 
 const styles = StyleSheet.create({
+  trigCard: {backgroundColor: '#1F4573', borderRadius: 14, padding: 10, gap: 4},
+  trigHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 2},
+  trigHeadText: {flex: 1},
+  trigTitle: {color: '#fff', fontSize: 15, fontWeight: '800'},
+  trigSub: {color: '#bfdbfe', fontSize: 11, marginTop: 1},
+  trigRow: {flexDirection: 'row', alignItems: 'center', paddingVertical: 5, gap: 4},
+  trigItem: {borderBottomColor: 'rgba(255,255,255,0.18)', borderBottomWidth: StyleSheet.hairlineWidth},
+  trigTh: {color: '#fff', fontSize: 10, fontWeight: '700', textDecorationLine: 'underline'},
+  trigTd: {color: '#fff', fontSize: 11, fontWeight: '600'},
+  trigBad: {color: '#fecaca'},
+  trigPlus: {color: '#fff', fontSize: 18, fontWeight: '800', textAlign: 'center'},
+  trigExplain: {color: '#dbeafe', fontSize: 11, lineHeight: 16, paddingBottom: 2, paddingRight: 6},
+  trigWhen: {color: '#9ec5ff', fontSize: 10, paddingBottom: 8},
+  trigMore: {color: '#fff', fontSize: 12, fontWeight: '800', textDecorationLine: 'underline', paddingTop: 8, textAlign: 'center'},
+  cType: {width: '20%'},
+  cAction: {width: '19%'},
+  cPurpose: {width: '29%'},
+  cDate: {width: '21%'},
+  cPlus: {width: '9%', alignItems: 'center', justifyContent: 'center'},
   stack: {
     gap: 12,
   },

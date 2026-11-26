@@ -90,6 +90,20 @@ describeDb('v9.7 trigger results in the Activity Log (real PostgreSQL)', () => {
     }
   });
 
+  it('stores the columns of the Triggered Actions table, and refuses columns it cannot trust', async () => {
+    const u = await createUser();
+    const body = entry({title: 'Locate was performed - Galaxy', trigger: {type: 'Locate', action: 'Performed', purpose: 'Located now', device: 'Galaxy A03s'}});
+    expect((await as(u, 'post', '/mobile/activity').send(body)).status).toBe(201);
+    const row = (await mine(u)).find(item => item.title === body.title);
+    expect(row.meta).toEqual({kind: 'trigger', type: 'Locate', action: 'Performed', purpose: 'Located now', device: 'Galaxy A03s'});
+    for (const bad of [{type: '', action: 'Performed'}, {type: 'Locate', action: 'Exploded'}, 'Locate', null]) {
+      expect((await as(u, 'post', '/mobile/activity').send(entry({trigger: bad}))).status).toBe(400);
+    }
+    const plain = entry({title: 'No columns'});
+    expect((await as(u, 'post', '/mobile/activity').send(plain)).status).toBe(201); // older callers without columns still work
+    expect((await mine(u)).find(item => item.title === 'No columns').meta).toBeNull();
+  });
+
   it('entries are private to their owner, and signing in is required', async () => {
     const u = await createUser(); const other = await createUser();
     const body = entry({title: 'Only mine'});
