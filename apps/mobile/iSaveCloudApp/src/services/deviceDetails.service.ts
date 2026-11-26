@@ -3,7 +3,7 @@
 // without a verified managed-device policy.
 import {apiRequest} from './api';
 
-export type DeviceCommandRow = {id: string; command: string; status: string; reason?: string; issuedAt: string; completedAt?: string; failedAt?: string; failureReason?: string};
+export type DeviceCommandRow = {id: string; command: string; status: string; reason?: string; issuedAt: string; acknowledgedAt?: string; completedAt?: string; failedAt?: string; failureReason?: string};
 export type DeviceBackupRow = {id: string; createdAt?: string; status?: string; sizeBytes?: number | string};
 export type DeviceDetails = {
   id: string;

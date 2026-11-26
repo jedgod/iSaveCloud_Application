@@ -6,9 +6,9 @@ import type {MobileDevice} from '../../types/devices.types';
 import {useStepUp} from '../../features/auth/useStepUp';
 import {StepUpPasswordModal} from '../../features/auth/components/StepUpPasswordModal';
 import {
-  explainRow, explainTriggerError, loadTriggerHistory, makeRow, runTrigger, SHEET_TRIGGERS, shortReason, TRIGGERS, type CaseInput, type DeviceFix, type TriggerDef, type TriggerId, type TriggerRow,
+  clearAtMs, explainRow, explainTriggerError, loadTriggerHistory, makeRow, runTrigger, SHEET_TRIGGERS, shortReason, TRIGGERS, type CaseInput, type DeviceFix, type TriggerDef, type TriggerId, type TriggerRow,
 } from '../../features/recovery/deviceTriggers.service';
-import {loadLocalHistory, recordLocalHistory} from '../../features/recovery/triggerHistory.service';
+import {dismissLocal, loadLocalState, recordLocalHistory} from '../../features/recovery/triggerHistory.service';
 import DeviceTransferModal from '../../features/devices/DeviceTransferModal';
 import DeviceDetailsModal from '../../features/devices/DeviceDetailsModal';
 import DevicePhotosModal from '../../features/devices/DevicePhotosModal';
@@ -21,6 +21,10 @@ type Props = {
   onProtection: () => void;
   onChanged?: () => void;
 };
+
+const NO_ROUTE: Array<{latitude: number; longitude: number}> = []; // a constant, so the map is not told to update every second
+
+const clock = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
 const timeAgo = (iso: string) => {
   const seconds = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
@@ -47,7 +51,7 @@ function FixBlock({fix, name}: {fix: DeviceFix; name: string}) {
         <Text style={styles.fixAge}>{fix.source === 'THIS_PHONE' ? 'GPS · ' : 'Last reported · '}{timeAgo(fix.at)}</Text>
       </View>
       <View style={styles.fixMap}>
-        <LocationMap point={{latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy}} route={[]} recenterToken={0} pin />
+        <LocationMap point={{latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy}} route={NO_ROUTE} recenterToken={0} pin />
       </View>
       <View style={styles.fixFoot}>
         <Text style={styles.fixCoords}>{fix.latitude.toFixed(5)}, {fix.longitude.toFixed(5)}{fix.accuracy != null ? `  ±${Math.round(fix.accuracy)} m` : ''}</Text>
@@ -79,6 +83,8 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
   const [picker, setPicker] = useState<'device' | 'trigger' | null>(null);
   const [rows, setRows] = useState<TriggerRow[]>([]);
   const [sheet, setSheet] = useState<TriggerId | null>(null);
+  const [dismissed, setDismissed] = useState<string[]>([]); // rows hidden by the person (display only)
+  const [now, setNow] = useState(() => Date.now());
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({}); // rows whose "+" explanation is showing
   const [open, setOpen] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -97,7 +103,10 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
     if (!device) { setRows([]); return; }
     setLoading(true);
     // The server's command history plus what this phone recorded (refused attempts, notices, cases, enrollment, sheets opened).
-    const [server, mine] = await Promise.all([loadTriggerHistory(device.id).catch(() => [] as TriggerRow[]), loadLocalHistory(device.id)]);
+    const [server, local] = await Promise.all([loadTriggerHistory(device.id).catch(() => [] as TriggerRow[]), loadLocalState(device.id)]);
+    const mine = local.rows;
+    setDismissed(local.dismissed);
+    setNow(Date.now());
     // A Locate the phone recorded with its map replaces the server's own row for the same press.
     const mineLocate = mine.filter(row => row.type === 'Locate');
     const seen = server.filter(row => !(row.type === 'Locate' && mineLocate.some(m => Math.abs(new Date(m.at).getTime() - new Date(row.at).getTime()) < 120000)));
@@ -143,7 +152,26 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
     void execute(trigger.id);
   }
 
-  const shown = [...rows].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 12);
+  // What is shown: not dismissed, and not past its clear time. Pending (In-Queue) and refused (Failed) rows have no clear time.
+  const hidden = new Set(dismissed);
+  const visible = rows.filter(row => {
+    if (hidden.has(row.key)) return false;
+    const clearAt = clearAtMs(row);
+    return clearAt === null || clearAt > now;
+  });
+  const shown = [...visible].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 12);
+  const counting = visible.some(row => clearAtMs(row) !== null);
+  useEffect(() => {
+    if (!counting) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [counting]);
+
+  function dismiss(row: TriggerRow) {
+    if (!device) return;
+    setDismissed(current => (current.includes(row.key) ? current : [...current, row.key]));
+    void dismissLocal(device.id, row.key);
+  }
 
   return (
     <View style={styles.panel}>
@@ -188,11 +216,16 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
           {loading && !shown.length ? <ActivityIndicator color="#fff" style={styles.pad} /> : null}
           {shown.map(row => {
             const expanded = openRows[row.key] === true;
+            const clearAt = clearAtMs(row);
+            const left = clearAt === null ? null : Math.max(0, clearAt - now);
             return (
               <View key={row.key} style={styles.item}>
                 <View style={styles.row}>
                   <Text style={[styles.td, styles.cType]} numberOfLines={1}>{row.type}</Text>
-                  <Text style={[styles.td, styles.cAction, row.action === 'Failed' && styles.bad]} numberOfLines={1}>{row.action}</Text>
+                  <View style={styles.cAction}>
+                    <Text style={[styles.td, row.action === 'Failed' && styles.bad]} numberOfLines={1}>{row.action}</Text>
+                    {left !== null ? <Text style={styles.clears} numberOfLines={1}>clears {clock(left)}</Text> : null}
+                  </View>
                   <Text style={[styles.td, styles.cPurpose]} numberOfLines={1}>{row.purpose}</Text>
                   <Text style={[styles.td, styles.cDate]} numberOfLines={1}>{mmddyyyy(row.at)}</Text>
                   <Pressable
@@ -209,12 +242,19 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
                   <View>
                     {row.fix ? <FixBlock fix={row.fix} name={device?.displayName ?? ''} /> : null}
                     <Text style={styles.explain}>{explainRow(row)}</Text>
+                    <View style={styles.footer}>
+                      <Text style={styles.footerText}>{left !== null ? `Clears in ${clock(left)}` : row.action === 'In-Queue' ? 'Stays until the device acts on it.' : 'Stays until you dismiss it.'}</Text>
+                      <Pressable accessibilityRole="button" accessibilityLabel={`Dismiss ${row.type}`} hitSlop={10} onPress={() => dismiss(row)}>
+                        <Text style={styles.dismiss}>Dismiss</Text>
+                      </Pressable>
+                    </View>
                   </View>
                 ) : null}
               </View>
             );
           })}
-          {!loading && !shown.length ? <Text style={styles.empty}>{device ? 'Nothing has been triggered on this device yet.' : 'Select a device to see its triggers.'}</Text> : null}
+          {!loading && !shown.length ? <Text style={styles.empty}>{device ? 'Nothing to show. Finished results clear themselves after a few minutes; commands stay in the device\'s Details > Commands.' : 'Select a device to see its triggers.'}</Text> : null}
+          {shown.length ? <Text style={styles.tableNote}>Finished results clear 10 minutes after they succeed (5 for a notice). Pending and refused ones stay until you dismiss them. Dismissing hides a line; it never deletes a record.</Text> : null}
         </View>
       ) : null}
 
@@ -300,6 +340,11 @@ const styles = StyleSheet.create({
   bad: {color: '#fecaca'},
   cType: {width: '20%'},
   cAction: {width: '19%'},
+  clears: {color: '#bfdbfe', fontSize: 9, marginTop: 1},
+  footer: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 8, paddingRight: 6},
+  footerText: {color: '#bfdbfe', fontSize: 10},
+  dismiss: {color: '#fff', fontSize: 11, fontWeight: '800', textDecorationLine: 'underline'},
+  tableNote: {color: '#bfdbfe', fontSize: 10, lineHeight: 14, paddingTop: 6},
   cPurpose: {width: '29%'},
   cDate: {width: '21%'},
   cPlus: {width: '9%', alignItems: 'center', justifyContent: 'center'},

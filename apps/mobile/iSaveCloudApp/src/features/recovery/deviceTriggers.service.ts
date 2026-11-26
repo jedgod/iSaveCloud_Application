@@ -31,7 +31,7 @@ export const TRIGGERS: TriggerDef[] = [
 ];
 
 export type TriggerStatus = 'Performed' | 'In-Queue' | 'Initiated' | 'Failed';
-export type TriggerRow = {key: string; type: string; action: TriggerStatus; purpose: string; at: string; detail?: string; fix?: DeviceFix};
+export type TriggerRow = {key: string; type: string; action: TriggerStatus; purpose: string; at: string; detail?: string; fix?: DeviceFix; doneAt?: string};
 /** Where a device is, and how we know. */
 export type DeviceFix = {latitude: number; longitude: number; accuracy: number | null; at: string; source: 'THIS_PHONE' | 'LAST_REPORTED'};
 export type TriggerOutcome = {message: string; local?: TriggerRow; fix?: DeviceFix};
@@ -50,15 +50,17 @@ export function statusOf(command: DeviceCommandRow): TriggerStatus {
 /** Server command history -> table rows (newest first). */
 export function rowsFromCommands(commands: DeviceCommandRow[] | undefined): TriggerRow[] {
   return (commands || []).map(command => {
+    const status = statusOf(command);
     const id = COMMAND_TRIGGER[String(command.command || '').toUpperCase()];
     const def = id ? byId(id) : undefined;
     const fallback = String(command.command || 'Command').replace(/_/g, ' ').toLowerCase();
     return {
       key: `cmd-${command.id}`,
       type: def ? def.label : fallback.charAt(0).toUpperCase() + fallback.slice(1),
-      action: statusOf(command),
+      action: status,
       purpose: def ? def.purpose : '',
       at: command.issuedAt,
+      ...(status === 'Performed' ? {doneAt: command.completedAt || command.acknowledgedAt || command.issuedAt} : {}),
     };
   });
 }
@@ -86,6 +88,20 @@ export function explainTriggerError(error: unknown): string | null {
   if (error instanceof Error && /cancelled/i.test(error.message)) return null;
   if (error instanceof ApiError && error.code && REFUSALS[error.code]) return REFUSALS[error.code] as string;
   return error instanceof Error ? error.message : 'Please try again.';
+}
+
+/**
+ * Display cleanup for the "Trigger Action Performed" table. A result that succeeded leaves the table 10 minutes later (a notice to contacts, 5). Anything still
+ * pending (In-Queue) or refused (Failed) stays until it is resolved or the person dismisses it. This only decides what is SHOWN: nothing is deleted, the server keeps
+ * its own command history and audit trail.
+ */
+export const AUTO_CLEAR_MINUTES = 10;
+const CLEAR_MINUTES: Record<string, number> = {Notify: 5};
+/** When this row stops being shown (epoch ms), or null if it stays until dismissed or resolved. */
+export function clearAtMs(row: TriggerRow): number | null {
+  if (row.action === 'In-Queue' || row.action === 'Failed') return null;
+  const base = new Date(row.doneAt || row.at).getTime();
+  return Number.isFinite(base) ? base + (CLEAR_MINUTES[row.type] ?? AUTO_CLEAR_MINUTES) * 60_000 : null;
 }
 
 const WHY: Record<string, string> = {
@@ -192,7 +208,7 @@ type Run = {
 };
 
 /** A row for the table. `purpose` defaults to the trigger's description; a refused attempt passes the short reason instead. */
-export const makeRow = (trigger: TriggerId, action: TriggerStatus, purpose?: string, detail?: string, fix?: DeviceFix): TriggerRow => ({key: `local-${trigger}-${Date.now()}-${Math.floor(Math.random() * 1000)}`, type: byId(trigger).label, action, purpose: purpose ?? byId(trigger).purpose, at: new Date().toISOString(), ...(detail ? {detail} : {}), ...(fix ? {fix} : {})});
+export const makeRow = (trigger: TriggerId, action: TriggerStatus, purpose?: string, detail?: string, fix?: DeviceFix): TriggerRow => ({key: `local-${trigger}-${Date.now()}-${Math.floor(Math.random() * 1000)}`, type: byId(trigger).label, action, purpose: purpose ?? byId(trigger).purpose, at: new Date().toISOString(), ...(action === 'Performed' || action === 'Initiated' ? {doneAt: new Date().toISOString()} : {}), ...(detail ? {detail} : {}), ...(fix ? {fix} : {})});
 const localRow = makeRow;
 
 const SHORT: Record<string, string> = {
