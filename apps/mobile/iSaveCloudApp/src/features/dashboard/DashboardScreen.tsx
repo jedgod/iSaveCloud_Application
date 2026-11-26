@@ -1855,7 +1855,7 @@ const styles = StyleSheet.create({
     color: '#b42318',
   },
   filters: {
-    gap: 5,
+    gap: 4,
     paddingRight: 0,
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -1865,7 +1865,7 @@ const styles = StyleSheet.create({
     borderColor: '#c9d8f0',
     borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: 7,
+    paddingHorizontal: 6,
     paddingVertical: 5,
   },
   filterPillActive: {
