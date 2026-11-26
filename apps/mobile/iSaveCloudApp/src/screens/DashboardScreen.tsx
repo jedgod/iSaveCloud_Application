@@ -357,7 +357,7 @@ export function DashboardScreen({
                             ? "checkmark-circle"
                             : "alert-circle-outline"
                         }
-                        size={20}
+                        size={16}
                         color={
                           item.complete
                             ? colors.success
@@ -1283,7 +1283,8 @@ const styles = StyleSheet.create({
     marginTop: 6,
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    gap: 10,
+    justifyContent: "space-between",
   },
 
   readinessDivider: {
@@ -1327,25 +1328,26 @@ const styles = StyleSheet.create({
   },
 
   checklist: {
-    flex: 1,
+    flex: 0,
+    flexShrink: 1,
   },
 
   checklistTitle: {
-    marginBottom: 4,
+    marginBottom: 2,
     color: colors.textSecondary,
-    fontSize: 12,
+    fontSize: 11,
   },
 
   checkRow: {
-    minHeight: 22,
+    minHeight: 18,
     flexDirection: "row",
     alignItems: "center",
   },
 
   checkText: {
-    marginLeft: 6,
+    marginLeft: 5,
     color: colors.textSecondary,
-    fontSize: 12,
+    fontSize: 11,
   },
 
   quickRow: {
