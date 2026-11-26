@@ -9,19 +9,29 @@ export const ACTIVITY_FILTERS = ['All', 'Security', 'Recovery', 'Billing', 'Fami
 export type ActivityFilter = (typeof ACTIVITY_FILTERS)[number];
 
 const SECURITY_TYPES = new Set(['security', 'privacy', 'account', 'settings', 'warning', 'lock', 'auth']);
-const RECOVERY_TYPES = new Set(['device', 'location', 'file', 'recovery', 'lock', 'evidence']);
+const RECOVERY_TYPES = new Set(['device', 'location', 'file', 'recovery', 'evidence']);
 const BILLING_TYPES = new Set(['billing', 'plan', 'subscription']);
 
-/** Which entries each pill shows. Device Triggers results belong to "Triggered Actions" (and All), not to the other categories. */
+export type ActivityCategory = 'Security' | 'Recovery' | 'Billing' | 'Family' | 'Other';
+/** The order of the sections under "All" is the order of the pills. "Other" only appears when something fits none of them. */
+const CATEGORY_ORDER: ActivityCategory[] = ['Security', 'Recovery', 'Billing', 'Family', 'Other'];
+
+/** Every entry sits under exactly one category (the first that fits): anything that is not plain info counts as Security. Device Triggers results are not categorised: they have their own table. */
+function categoryOf(item: ActivityLogItem): ActivityCategory | null {
+  const type = String(item.type || '').toLowerCase();
+  if (type === 'trigger') return null;
+  if (SECURITY_TYPES.has(type) || item.severity !== 'info') return 'Security';
+  if (RECOVERY_TYPES.has(type)) return 'Recovery';
+  if (BILLING_TYPES.has(type)) return 'Billing';
+  if (type === 'family') return 'Family';
+  return 'Other';
+}
+
+/** Which entries each pill shows. */
 function matchesFilter(item: ActivityLogItem, filter: ActivityFilter): boolean {
   if (filter === 'All') return true;
-  const type = String(item.type || '').toLowerCase();
-  if (filter === 'Triggers') return type === 'trigger';
-  if (type === 'trigger') return false;
-  if (filter === 'Security') return SECURITY_TYPES.has(type) || item.severity !== 'info';
-  if (filter === 'Recovery') return RECOVERY_TYPES.has(type);
-  if (filter === 'Billing') return BILLING_TYPES.has(type);
-  return type === 'family';
+  if (filter === 'Triggers') return String(item.type || '').toLowerCase() === 'trigger';
+  return categoryOf(item) === filter;
 }
 
 type Props = {
@@ -52,11 +62,18 @@ export default function ActivityScreen({token, filter = 'All'}: Props): React.JS
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
-  // Cleared Device Triggers results have their own table; the timeline keeps everything else. The pill above decides which of the two is shown.
+  // Cleared Device Triggers results have their own table; everything else is grouped by category. The pill above decides which parts are shown.
   const triggers = useMemo(() => items.filter(item => item.type === 'trigger'), [items]);
-  const timeline = useMemo(() => items.filter(item => item.type !== 'trigger' && matchesFilter(item, filter)), [items, filter]);
+  const groups = useMemo(() => {
+    const by: Record<ActivityCategory, ActivityLogItem[]> = {Security: [], Recovery: [], Billing: [], Family: [], Other: []};
+    for (const item of items) {
+      const category = categoryOf(item);
+      if (category) by[category].push(item);
+    }
+    return by;
+  }, [items]);
+  const shownCategories = CATEGORY_ORDER.filter(category => (filter === 'All' ? category !== 'Other' || groups.Other.length > 0 : category === filter));
   const showTable = filter === 'All' || filter === 'Triggers';
-  const showTimeline = filter !== 'Triggers';
   const counted = useMemo(() => items.filter(item => matchesFilter(item, filter)), [items, filter]);
 
   const warnings = useMemo(
@@ -83,34 +100,80 @@ export default function ActivityScreen({token, filter = 'All'}: Props): React.JS
       {loading ? <ActivityIndicator color="#2563ff" /> : null}
       {message ? <Text style={styles.message}>{message}</Text> : null}
 
+      {shownCategories.map(category => (
+        <ActivitySection key={category} title={category} items={groups[category]} loading={loading} failed={Boolean(message)} />
+      ))}
+
       {showTable ? <TriggeredActions items={triggers} /> : null}
+    </View>
+  );
+}
 
-      {showTimeline && !timeline.length && !loading && !message ? <Text style={styles.body}>Nothing in this category yet.</Text> : null}
+const ABOUT: Record<ActivityCategory, string> = {
+  Security: 'Security activity covers sign-ins, password and two-step changes, privacy and account settings, and anything that needs your attention.',
+  Recovery: 'Recovery activity covers registering devices, location reports, evidence, and lock or lost-mode actions.',
+  Billing: 'Billing activity covers your plan, subscription and payments.',
+  Family: 'Family activity covers the trusted contacts you invite and what they can do.',
+  Other: 'Other account activity that does not belong to a category above.',
+};
 
-      {showTimeline ? timeline.map((item, index) => (
-        <View key={item.id} style={styles.timelineRow}>
-          <View style={styles.timelineRail}>
-            <View style={[styles.dot, item.severity !== 'info' && styles.warningDot]}>
-              <Text style={styles.dotText}>{labelFor(item.type)}</Text>
+const meaningOf = (severity: string) => (severity === 'info' ? 'For your records. Nothing to do.' : severity === 'warning' ? 'Worth a look. Review it and change anything you do not recognise.' : 'Needs your attention now.');
+
+function InfoLine({label, text}: {label: string; text: string}) {
+  return (
+    <Text style={styles.infoLine}>
+      <Text style={styles.infoLabel}>{label}: </Text>
+      {text}
+    </Text>
+  );
+}
+
+/** One category: its heading, how many entries it holds, and the entries. The INFO tag on an entry opens an explanation of that part. */
+function ActivitySection({title, items, loading, failed}: {title: ActivityCategory; items: ActivityLogItem[]; loading: boolean; failed: boolean}) {
+  const [openInfo, setOpenInfo] = useState<Record<string, boolean>>({});
+  return (
+    <View style={styles.section}>
+      <View style={styles.sectionHead}>
+        <View style={styles.sectionBar} />
+        <Text style={styles.sectionTitle}>{title}</Text>
+        <Text style={styles.sectionCount}>{items.length}</Text>
+      </View>
+      {!items.length && !loading && !failed ? <Text style={styles.sectionEmpty}>No {title.toLowerCase()} activity yet.</Text> : null}
+      {items.map((item, index) => {
+        const isOpen = openInfo[item.id] === true;
+        return (
+          <View key={item.id} style={styles.timelineRow}>
+            <View style={styles.timelineRail}>
+              <View style={[styles.dot, item.severity !== 'info' && styles.warningDot]}>
+                <Text style={styles.dotText}>{labelFor(item.type)}</Text>
+              </View>
+              {index < items.length - 1 ? <View style={styles.line} /> : null}
             </View>
-            {index < timeline.length - 1 ? <View style={styles.line} /> : null}
-          </View>
-          <View style={styles.eventCard}>
-            <View style={styles.rowBetween}>
-              <Text style={styles.eventTitle}>{item.title}</Text>
-              <Text
-                style={[
-                  styles.severity,
-                  item.severity !== 'info' && styles.warningSeverity,
-                ]}>
-                {item.severity.toUpperCase()}
-              </Text>
+            <View style={styles.eventCard}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.eventTitle}>{item.title}</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={isOpen ? `Hide information about ${item.title}` : `Show information about ${item.title}`}
+                  accessibilityState={{expanded: isOpen}}
+                  hitSlop={8}
+                  onPress={() => setOpenInfo(current => ({...current, [item.id]: !isOpen}))}>
+                  <Text style={[styles.severity, item.severity !== 'info' && styles.warningSeverity]}>{item.severity.toUpperCase()} {isOpen ? '\u25b4' : '\u25be'}</Text>
+                </Pressable>
+              </View>
+              <Text style={styles.eventDesc}>{item.description}</Text>
+              <Text style={styles.time}>{new Date(item.createdAt).toLocaleString()}</Text>
+              {isOpen ? (
+                <View style={styles.infoBox}>
+                  <InfoLine label={`About ${title}`} text={ABOUT[title]} />
+                  <InfoLine label="What it means" text={meaningOf(String(item.severity))} />
+                  <InfoLine label="Entry type" text={String(item.type)} />
+                </View>
+              ) : null}
             </View>
-            <Text style={styles.eventDesc}>{item.description}</Text>
-            <Text style={styles.time}>{new Date(item.createdAt).toLocaleString()}</Text>
           </View>
-        </View>
-      )) : null}
+        );
+      })}
     </View>
   );
 }
@@ -223,6 +286,15 @@ function labelFor(type: string) {
 }
 
 const styles = StyleSheet.create({
+  section: {gap: 4},
+  sectionHead: {flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 4, paddingBottom: 2},
+  sectionBar: {width: 3, height: 16, borderRadius: 2, backgroundColor: '#2563ff'},
+  sectionTitle: {color: '#0f3fb6', fontSize: 15, fontWeight: '900'},
+  sectionCount: {color: '#42577a', backgroundColor: '#dbeafe', fontSize: 11, fontWeight: '800', borderRadius: 999, overflow: 'hidden', paddingHorizontal: 7, paddingVertical: 1},
+  sectionEmpty: {color: '#64748b', fontSize: 12, paddingBottom: 6},
+  infoBox: {marginTop: 8, padding: 8, borderRadius: 10, backgroundColor: '#eff6ff', gap: 4},
+  infoLine: {color: '#42577a', fontSize: 11, lineHeight: 16},
+  infoLabel: {color: '#0f3fb6', fontWeight: '800'},
   trigCard: {backgroundColor: '#1F4573', borderRadius: 14, padding: 10, gap: 4},
   trigHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 2},
   trigHeadText: {flex: 1},
