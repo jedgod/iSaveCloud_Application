@@ -101,7 +101,7 @@ export function ReadinessChart({score, label, items}: {score: number; label: str
 }
 
 const styles = StyleSheet.create({
-  chart: {height: SIZE, marginTop: 8},
+  chart: {height: SIZE, width: LINE_END + 6 + 96, alignSelf: 'center', marginTop: 8},
   disc: {position: 'absolute'},
   picked: {borderWidth: 2, borderColor: '#ffffff'},
   line: {position: 'absolute', height: 1, backgroundColor: colors.textSecondary},
@@ -109,7 +109,7 @@ const styles = StyleSheet.create({
   callout: {position: 'absolute', left: LINE_END + 6, right: 0},
   calloutTitle: {color: colors.text, fontSize: 14, fontWeight: '900'},
   calloutSub: {color: colors.textMuted, fontSize: 10, marginTop: 1},
-  hint: {color: colors.textMuted, fontSize: 10, marginTop: 6},
+  hint: {color: colors.textMuted, fontSize: 10, marginTop: 6, textAlign: 'center'},
   panel: {marginTop: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: colors.border, gap: 2},
   panelTitle: {color: colors.textSecondary, fontSize: 11, marginBottom: 2},
   row: {flexDirection: 'row', alignItems: 'center', minHeight: 18},
