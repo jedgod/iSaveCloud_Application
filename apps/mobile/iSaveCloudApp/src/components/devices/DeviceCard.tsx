@@ -1,5 +1,6 @@
 import DevicePhotosModal from "../../features/devices/DevicePhotosModal";
 import DeviceTransferModal from "../../features/devices/DeviceTransferModal";
+import DeviceDetailsModal from "../../features/devices/DeviceDetailsModal";
 import {DeviceImage} from "../DeviceImage";
 import React, {
   useMemo,
@@ -44,6 +45,7 @@ export function DeviceCard({
   const {t} = useI18n();
   const [photosOpen, setPhotosOpen] = useState(false); // R8.4 owner photos
   const [transferOpen, setTransferOpen] = useState(false); // R8.5 ownership transfer
+  const [detailsOpen, setDetailsOpen] = useState(false); // details, rename, activity, commands, settings
   const remoteControlsDisabled =
     device.isCurrentInstallation;
 
@@ -215,6 +217,19 @@ export function DeviceCard({
         },
         {
           id:
+            "DETAILS" as const,
+          icon:
+            "information-circle-outline" as const,
+          label:
+            "Details",
+          iconColor:
+            devicesTheme.colors.primaryBright,
+          iconBackground:
+            "#0E2A53",
+          disabled: false,
+        },
+        {
+          id:
             "PHOTOS" as const,
           icon:
             "images" as const,
@@ -246,6 +261,7 @@ export function DeviceCard({
   return (
     <View style={styles.card}>
       <DeviceTransferModal visible={transferOpen} mode="send" deviceId={String(device.id)} deviceName={device.displayName} onClose={() => setTransferOpen(false)} />
+      <DeviceDetailsModal visible={detailsOpen} deviceId={String(device.id)} deviceName={device.displayName} onClose={() => setDetailsOpen(false)} />
       <DevicePhotosModal visible={photosOpen} deviceId={String(device.id)} deviceName={device.displayName} onClose={() => setPhotosOpen(false)} />
       <View style={styles.deviceTop}>
         <View style={styles.imageWrap}>
@@ -382,6 +398,8 @@ export function DeviceCard({
                     ? setPhotosOpen(true)
                     : action.id === "TRANSFER"
                     ? setTransferOpen(true)
+                    : action.id === "DETAILS"
+                    ? setDetailsOpen(true)
                     : onAction(
                         action.id,
                         device,

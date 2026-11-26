@@ -1,0 +1,54 @@
+// Per-device panels that the web "More" menu has: details, rename, activity log, command history and the two safe settings. Same endpoints as the web;
+// the server enforces ownership, so a device that is not yours answers 404. Reset/wipe protection toggles are deliberately absent: the server refuses them
+// without a verified managed-device policy.
+import {apiRequest} from './api';
+
+export type DeviceCommandRow = {id: string; command: string; status: string; reason?: string; issuedAt: string; completedAt?: string; failedAt?: string; failureReason?: string};
+export type DeviceBackupRow = {id: string; createdAt?: string; status?: string; sizeBytes?: number | string};
+export type DeviceDetails = {
+  id: string;
+  name: string;
+  type?: string;
+  brand?: string;
+  model?: string;
+  modelNumber?: string;
+  osFamily?: string;
+  osVersion?: string;
+  storageCapacity?: string;
+  color?: string;
+  serialNumber?: string;
+  imei?: string;
+  secureDeviceId?: string;
+  trustStatus?: string;
+  status?: string;
+  lastSyncAt?: string;
+  createdAt?: string;
+  storageUsedGb?: number;
+  storageTotalGb?: number;
+  remoteLockEnabled?: boolean;
+  monitoringEnabled?: boolean;
+  registrationSource?: string;
+  commands?: DeviceCommandRow[];
+  backups?: DeviceBackupRow[];
+};
+export type DeviceAuditEntry = {id: string; action: string; severity?: string; createdAt: string};
+export type SafeSettings = {remoteLockEnabled?: boolean; monitoringEnabled?: boolean};
+
+const base = (deviceId: string) => `/devices/${encodeURIComponent(deviceId)}`;
+
+export const loadDeviceDetails = (deviceId: string) => apiRequest<DeviceDetails>(`${base(deviceId)}/details`);
+export const loadDeviceActivity = (deviceId: string) => apiRequest<DeviceAuditEntry[]>(`${base(deviceId)}/activity-log`);
+export const renameDevice = (deviceId: string, name: string) => apiRequest<DeviceDetails>(`${base(deviceId)}/rename`, {method: 'PATCH', body: {name: name.trim()}});
+export const updateDeviceSettings = (deviceId: string, settings: SafeSettings) => apiRequest<DeviceDetails>(`${base(deviceId)}/settings`, {method: 'PATCH', body: settings});
+
+/** "DEVICE_RENAMED" -> "Device renamed". */
+export function humanizeAction(value: string): string {
+  const text = String(value || '').replace(/_/g, ' ').trim().toLowerCase();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+}
+
+export function formatWhen(value?: string): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
+}
