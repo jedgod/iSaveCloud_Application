@@ -55,6 +55,9 @@ import {
 import {useI18n} from '../i18n/I18nProvider';
 import DeviceTransferModal from "../features/devices/DeviceTransferModal";
 import {secretFromInvitation} from "../services/deviceTransfer.service";
+import {useStepUp} from "../features/auth/useStepUp";
+import {StepUpPasswordModal} from "../features/auth/components/StepUpPasswordModal";
+import {ApiError} from "../services/api-errors";
 
 type ScreenName =
   | "DASHBOARD"
@@ -148,6 +151,8 @@ export function MyDevicesScreen({
   // R8.5: receiving a device. The invitation arrives as isavecloud://accept-transfer?secret=... (or is pasted into the modal); it is only kept in state.
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [invitation, setInvitation] = useState<string | undefined>(undefined);
+  // Device commands need a recent password check; on 403 STEP_UP_REQUIRED the person is asked once and the command is retried once.
+  const {runWithStepUp, stepUpModalProps} = useStepUp(accessToken ?? "");
   useEffect(() => {
     const open = (url: string | null) => {
       if (url && /^isavecloud:\/\/accept-transfer\?/.test(url) && secretFromInvitation(url)) { setInvitation(url); setReceiveOpen(true); }
@@ -186,13 +191,12 @@ export function MyDevicesScreen({
         return;
       }
 
+      const token: string = accessToken;
+
       try {
         switch (action) {
           case "LOCATE":
-            await requestDeviceLocation(
-              accessToken,
-              device.id,
-            );
+            await runWithStepUp(() => requestDeviceLocation(token, device.id));
 
             Alert.alert(
               t('m.myDevicesScreen.locationRequested'),
@@ -201,10 +205,7 @@ export function MyDevicesScreen({
             return;
 
           case "LOCK":
-            await requestRemoteLock(
-              accessToken,
-              device.id,
-            );
+            await runWithStepUp(() => requestRemoteLock(token, device.id));
 
             Alert.alert(
               t('m.myDevicesScreen.lockRequested'),
@@ -213,10 +214,7 @@ export function MyDevicesScreen({
             return;
 
           case "LOST_MODE":
-            await activateLostMode(
-              accessToken,
-              device.id,
-            );
+            await runWithStepUp(() => activateLostMode(token, device.id));
 
             Alert.alert(
               t('m.myDevicesScreen.lostModeActivated'),
@@ -225,10 +223,7 @@ export function MyDevicesScreen({
             return;
 
           case "PLAY_ALARM":
-            await playDeviceAlarm(
-              accessToken,
-              device.id,
-            );
+            await runWithStepUp(() => playDeviceAlarm(token, device.id));
 
             Alert.alert(
               t('m.myDevicesScreen.alarmRequested'),
@@ -237,10 +232,7 @@ export function MyDevicesScreen({
             return;
 
           case "BACKUP":
-            await requestDeviceBackup(
-              accessToken,
-              device.id,
-            );
+            await runWithStepUp(() => requestDeviceBackup(token, device.id));
 
             Alert.alert(
               t('m.myDevicesScreen.backupRequested'),
@@ -255,12 +247,14 @@ export function MyDevicesScreen({
             );
         }
       } catch (error) {
-        Alert.alert(
-          t('m.myDevicesScreen.commandFailed'),
-          error instanceof Error
-            ? error.message
-            : t('m.createAccountScreen.pleaseTryAgain'),
-        );
+        // Cancelling the password prompt is a choice, not a failure.
+        if (error instanceof Error && /cancelled/i.test(error.message)) return;
+        let message = error instanceof Error ? error.message : t('m.createAccountScreen.pleaseTryAgain');
+        if (error instanceof ApiError) {
+          if (error.code === 'COMMAND_DELIVERY_UNAVAILABLE') message = 'The alarm is not available yet: alarm delivery has not been certified, so it is switched off for every account.';
+          else if (error.code === 'OWNER_REQUIRED') message = 'Only the owner of this device can do this.';
+        }
+        Alert.alert(t('m.myDevicesScreen.commandFailed'), message);
       }
     };
 
@@ -269,6 +263,15 @@ export function MyDevicesScreen({
       action: DeviceAction,
       device: MobileDevice,
     ) => {
+      // These three tiles have no screen in the app yet; say so instead of silently doing nothing.
+      if (action === "OWNERSHIP" || action === "ENROLLMENT" || action === "NOTIFY") {
+        Alert.alert(
+          action === "OWNERSHIP" ? "Ownership" : action === "ENROLLMENT" ? "Enrollment" : "Notify",
+          "This is not available in the mobile app yet. Use the web app to manage it.",
+        );
+        return;
+      }
+
       const map: Partial<
         Record<
           DeviceAction,
@@ -517,6 +520,7 @@ export function MyDevicesScreen({
           </Pressable>
         </ScrollView>
         <DeviceTransferModal visible={receiveOpen} mode="receive" invitation={invitation} onClose={() => { setReceiveOpen(false); setInvitation(undefined); }} />
+        <StepUpPasswordModal {...stepUpModalProps} />
 
         <Pressable
           onPress={() =>
