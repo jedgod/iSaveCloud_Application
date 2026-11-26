@@ -85,6 +85,46 @@ export function explainTriggerError(error: unknown): string | null {
   return error instanceof Error ? error.message : 'Please try again.';
 }
 
+const WHY: Record<string, string> = {
+  'Not enrolled': 'This device is not enrolled and verified yet, so the server will not send it remote commands. Enroll it on the device itself first.',
+  'Not verified': 'This device has not been verified yet, so remote commands are refused.',
+  'Not checked in': 'The device has not checked in recently, so the command could not be trusted to reach it. Open iSaveCloud on it and try again.',
+  'Same device': 'A phone cannot run this command on itself. Use another device or the web app.',
+  'Disputed': 'This device has an ownership dispute, so remote commands are paused.',
+  'Under review': 'This device is under a security review, so remote commands are paused.',
+  'Restricted': 'Your account is restricted, so this was refused.',
+  'Needs 2-step': 'Two-step verification is required for this action. Turn it on in More > Settings > Security.',
+  'Sign-in needed': 'A recent sign-in is needed for this action.',
+  'Not certified': 'Alarm delivery has not been certified, so the alarm is switched off for every account.',
+  'Not allowed': 'The server did not allow this action for this device.',
+  'Network error': 'The request did not reach the server. Check the connection and try again.',
+};
+
+/** What an entry in the "Trigger Action Performed" table means, in plain words (shown when the "+" is opened). */
+export function explainRow(row: TriggerRow): string {
+  if (row.action === 'Failed') {
+    const why = WHY[row.purpose] || 'The request was refused. Nothing was changed on the device.';
+    return `${row.type} was not carried out. ${why}`;
+  }
+  const queued = row.action === 'In-Queue' ? ' It is waiting for the device to pick it up the next time it checks in.' : '';
+  switch (row.type) {
+    case 'Locate': return `A location request was sent to the device.${queued || ' The device reports its position when it next checks in.'}`;
+    case 'Lock': return `A remote lock was requested for the device.${queued || ' It locks when the device picks the command up.'}`;
+    case 'Lost Mode': return `Lost mode was requested for the device.${queued || ' Tracking and protection start when the device picks the command up.'}`;
+    case 'Play Alarm': return `An alarm was requested on the device.${queued}`;
+    case 'Backup': return `An encrypted backup of the device was requested. You can download it to a registered device any time from your backups.${queued}`;
+    case 'Notify': return 'Your trusted contacts were notified by e-mail about the open recovery case.';
+    case 'Case': return 'A missing or stolen report was lodged for this device. It is now treated as missing, a recovery case is open, and the device cannot be transferred while the case is open.';
+    case 'Protection': return 'Security settings were opened so you can review how this device and your account are protected.';
+    case 'Enrollment': return 'This device was enrolled, so the server can verify it and send it remote commands.';
+    case 'Ownership': return 'The ownership sheet was opened. It shows how well this device is documented and can create a proof code to show a buyer or the police.';
+    case 'Transfer': return 'The transfer sheet was opened. A transfer only completes after the recipient accepts and enrolls the device themselves, and it needs two-step verification.';
+    case 'Details': return 'The device details were opened: status, trust, model, secure ID, rename, activity log, commands and settings.';
+    case 'Photos': return 'The photos sheet was opened. A photo you add is stored without its location and camera details and stays with this device until you delete it. It is never shown to another account.';
+    default: return `${row.type}: ${row.action}.`;
+  }
+}
+
 type Run = {
   token: string;
   deviceId: string;

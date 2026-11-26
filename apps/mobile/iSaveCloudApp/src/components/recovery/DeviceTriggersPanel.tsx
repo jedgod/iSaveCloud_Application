@@ -6,7 +6,7 @@ import type {MobileDevice} from '../../types/devices.types';
 import {useStepUp} from '../../features/auth/useStepUp';
 import {StepUpPasswordModal} from '../../features/auth/components/StepUpPasswordModal';
 import {
-  explainTriggerError, loadTriggerHistory, makeRow, runTrigger, SHEET_TRIGGERS, shortReason, TRIGGERS, type CaseInput, type TriggerDef, type TriggerId, type TriggerRow,
+  explainRow, explainTriggerError, loadTriggerHistory, makeRow, runTrigger, SHEET_TRIGGERS, shortReason, TRIGGERS, type CaseInput, type TriggerDef, type TriggerId, type TriggerRow,
 } from '../../features/recovery/deviceTriggers.service';
 import {loadLocalHistory, recordLocalHistory} from '../../features/recovery/triggerHistory.service';
 import DeviceTransferModal from '../../features/devices/DeviceTransferModal';
@@ -41,6 +41,7 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
   const [picker, setPicker] = useState<'device' | 'trigger' | null>(null);
   const [rows, setRows] = useState<TriggerRow[]>([]);
   const [sheet, setSheet] = useState<TriggerId | null>(null);
+  const [openRows, setOpenRows] = useState<Record<string, boolean>>({}); // rows whose "+" explanation is showing
   const [open, setOpen] = useState(true);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -138,16 +139,32 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
             <Text style={[styles.th, styles.cAction]}>Action</Text>
             <Text style={[styles.th, styles.cPurpose]}>File Transfer</Text>
             <Text style={[styles.th, styles.cDate]}>Date</Text>
+            <View style={styles.cPlus} />
           </View>
           {loading && !shown.length ? <ActivityIndicator color="#fff" style={styles.pad} /> : null}
-          {shown.map(row => (
-            <View key={row.key} style={styles.row}>
-              <Text style={[styles.td, styles.cType]} numberOfLines={1}>{row.type}</Text>
-              <Text style={[styles.td, styles.cAction, row.action === 'Failed' && styles.bad]} numberOfLines={1}>{row.action}</Text>
-              <Text style={[styles.td, styles.cPurpose]} numberOfLines={1}>{row.purpose}</Text>
-              <Text style={[styles.td, styles.cDate]} numberOfLines={1}>{mmddyyyy(row.at)}</Text>
-            </View>
-          ))}
+          {shown.map(row => {
+            const expanded = openRows[row.key] === true;
+            return (
+              <View key={row.key} style={styles.item}>
+                <View style={styles.row}>
+                  <Text style={[styles.td, styles.cType]} numberOfLines={1}>{row.type}</Text>
+                  <Text style={[styles.td, styles.cAction, row.action === 'Failed' && styles.bad]} numberOfLines={1}>{row.action}</Text>
+                  <Text style={[styles.td, styles.cPurpose]} numberOfLines={1}>{row.purpose}</Text>
+                  <Text style={[styles.td, styles.cDate]} numberOfLines={1}>{mmddyyyy(row.at)}</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={expanded ? `Hide what ${row.type} did` : `Show what ${row.type} did`}
+                    accessibilityState={{expanded}}
+                    hitSlop={10}
+                    onPress={() => setOpenRows(current => ({...current, [row.key]: !expanded}))}
+                    style={styles.cPlus}>
+                    <Text style={styles.plus}>{expanded ? '−' : '+'}</Text>
+                  </Pressable>
+                </View>
+                {expanded ? <Text style={styles.explain}>{explainRow(row)}</Text> : null}
+              </View>
+            );
+          })}
           {!loading && !shown.length ? <Text style={styles.empty}>{device ? 'Nothing has been triggered on this device yet.' : 'Select a device to see its triggers.'}</Text> : null}
         </View>
       ) : null}
@@ -225,14 +242,18 @@ const styles = StyleSheet.create({
   message: {color: '#dbeafe', fontSize: 11, lineHeight: 15},
   tableHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2, paddingVertical: 4},
   tableTitle: {color: '#fff', fontSize: 12, fontWeight: '700'},
-  row: {flexDirection: 'row', alignItems: 'center', paddingVertical: 5, gap: 4, borderBottomColor: 'rgba(255,255,255,0.18)', borderBottomWidth: StyleSheet.hairlineWidth},
+  item: {borderBottomColor: 'rgba(255,255,255,0.18)', borderBottomWidth: StyleSheet.hairlineWidth},
+  row: {flexDirection: 'row', alignItems: 'center', paddingVertical: 5, gap: 4},
+  plus: {color: '#fff', fontSize: 18, fontWeight: '800', textAlign: 'center'},
+  explain: {color: '#dbeafe', fontSize: 11, lineHeight: 16, paddingBottom: 8, paddingRight: 6},
   th: {color: '#fff', fontSize: 10, fontWeight: '700', textDecorationLine: 'underline'},
   td: {color: '#fff', fontSize: 11, fontWeight: '600'},
   bad: {color: '#fecaca'},
-  cType: {width: '22%'},
-  cAction: {width: '22%'},
-  cPurpose: {width: '32%'},
-  cDate: {width: '22%'},
+  cType: {width: '20%'},
+  cAction: {width: '19%'},
+  cPurpose: {width: '29%'},
+  cDate: {width: '21%'},
+  cPlus: {width: '9%', alignItems: 'center', justifyContent: 'center'},
   empty: {color: '#dbeafe', fontSize: 11, paddingVertical: 6},
   pad: {paddingVertical: 10},
   backdrop: {flex: 1, backgroundColor: 'rgba(3,10,22,0.7)', justifyContent: 'center', padding: 24},
