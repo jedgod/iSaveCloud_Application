@@ -37,6 +37,7 @@ import type {
   DashboardDevice,
   DashboardTab,
 } from "../types/dashboard.types";
+import {ReadinessChart} from "../components/dashboard/ReadinessChart";
 import {AppBottomNavigation} from "../components/navigation/AppBottomNavigation";
 import {useI18n} from '../i18n/I18nProvider';
 
@@ -319,60 +320,11 @@ export function DashboardScreen({
               />
             </View>
 
-            <View
-              style={[
-                styles.readinessBody,
-                compact &&
-                  styles.readinessCompact,
-              ]}
-            >
-              <CircularProgress
-                value={
-                  data.recoveryReadiness
-                    .score
-                }
-                label={
-                  data.recoveryReadiness
-                    .label
-                }
-                size={compact ? 96 : 112}
-              />
-
-              <View style={styles.readinessDivider} />
-
-              <View style={styles.checklist}>
-                <Text style={styles.checklistTitle}>
-                  {t('m.recoveryScoreCard.addMoreProtectionLayers')}
-                </Text>
-
-                {data.recoveryReadiness.items.map(
-                  (item) => (
-                    <View
-                      key={item.id}
-                      style={styles.checkRow}
-                    >
-                      <Ionicons
-                        name={
-                          item.complete
-                            ? "checkmark-circle"
-                            : "alert-circle-outline"
-                        }
-                        size={16}
-                        color={
-                          item.complete
-                            ? colors.success
-                            : colors.warning
-                        }
-                      />
-
-                      <Text style={styles.checkText}>
-                        {item.label}
-                      </Text>
-                    </View>
-                  ),
-                )}
-              </View>
-            </View>
+            <ReadinessChart
+              score={data.recoveryReadiness.score}
+              label={data.recoveryReadiness.label}
+              items={data.recoveryReadiness.items}
+            />
           </Card>
 
           <Card>
