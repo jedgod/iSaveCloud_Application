@@ -7,7 +7,9 @@ import {loadDeviceDetails, type DeviceCommandRow} from '../../services/deviceDet
 import {enrollDeviceKey} from '../../services/deviceEnrollment';
 import {thisDeviceId} from '../../security/deviceKey';
 
-export type TriggerId = 'LOCATE' | 'LOCK' | 'LOST_MODE' | 'PLAY_ALARM' | 'BACKUP' | 'PROTECTION' | 'ENROLLMENT' | 'NOTIFY' | 'CASE' | 'OWNERSHIP';
+export type TriggerId = 'LOCATE' | 'LOCK' | 'LOST_MODE' | 'PLAY_ALARM' | 'BACKUP' | 'PROTECTION' | 'ENROLLMENT' | 'NOTIFY' | 'CASE' | 'OWNERSHIP' | 'TRANSFER' | 'DETAILS' | 'PHOTOS';
+/** Triggers that open a sheet on the phone (the panel owns those) instead of calling the server straight away. */
+export const SHEET_TRIGGERS: ReadonlySet<TriggerId> = new Set<TriggerId>(['OWNERSHIP', 'TRANSFER', 'DETAILS', 'PHOTOS']);
 
 export type TriggerDef = {id: TriggerId; label: string; purpose: string; confirm?: string};
 /** The order is the order of the "Trigger Action" list. `purpose` is the short description shown in the table's third column. */
@@ -21,7 +23,10 @@ export const TRIGGERS: TriggerDef[] = [
   {id: 'CASE', label: 'Case', purpose: 'Case lodged'},
   {id: 'PROTECTION', label: 'Protection', purpose: 'Protection'},
   {id: 'ENROLLMENT', label: 'Enrollment', purpose: 'Enrollment'},
-  {id: 'OWNERSHIP', label: 'Ownership', purpose: 'Ownership'},
+  {id: 'OWNERSHIP', label: 'Ownership', purpose: 'Ownership Proof'},
+  {id: 'TRANSFER', label: 'Transfer', purpose: 'Ownership Transfer'},
+  {id: 'DETAILS', label: 'Details', purpose: 'Device Details'},
+  {id: 'PHOTOS', label: 'Photos', purpose: 'Device Photos'},
 ];
 
 export type TriggerStatus = 'Performed' | 'In-Queue' | 'Initiated' | 'Failed';
@@ -91,7 +96,22 @@ type Run = {
   openProtection: () => void;
 };
 
-const localRow = (trigger: TriggerId, action: TriggerStatus): TriggerRow => ({key: `local-${trigger}-${Date.now()}`, type: byId(trigger).label, action, purpose: byId(trigger).purpose, at: new Date().toISOString()});
+/** A row for the table. `purpose` defaults to the trigger's description; a refused attempt passes the short reason instead. */
+export const makeRow = (trigger: TriggerId, action: TriggerStatus, purpose?: string): TriggerRow => ({key: `local-${trigger}-${Date.now()}-${Math.floor(Math.random() * 1000)}`, type: byId(trigger).label, action, purpose: purpose ?? byId(trigger).purpose, at: new Date().toISOString()});
+const localRow = makeRow;
+
+const SHORT: Record<string, string> = {
+  OWNER_REQUIRED: 'Not enrolled', ATTESTATION_REQUIRED: 'Not verified', ATTESTATION_STALE: 'Not checked in', SAME_DEVICE_RESTRICTED: 'Same device',
+  OWNERSHIP_DISPUTED: 'Disputed', HIGH_RISK_REVIEW: 'Under review', ACCOUNT_RESTRICTED: 'Restricted', MFA_STEP_UP_REQUIRED: 'Needs 2-step',
+  MFA_ENROLLMENT_REQUIRED: 'Needs 2-step', STEP_UP_REQUIRED: 'Sign-in needed', COMMAND_DELIVERY_UNAVAILABLE: 'Not certified', COMMAND_BLOCKED_SAME_DEVICE: 'Same device',
+};
+/** A few words for the table's third column when an attempt is refused. */
+export function shortReason(error: unknown): string {
+  if (error instanceof ApiError && error.code && SHORT[error.code]) return SHORT[error.code] as string;
+  if (error instanceof ApiError && error.status === 403) return 'Not allowed';
+  if (error instanceof ApiError && error.status === 0) return 'Network error';
+  return 'Refused';
+}
 
 /** Performs one trigger. Throws on refusal (use explainTriggerError); returns a message and, for actions that are not server commands, a row for this session's table. */
 export async function runTrigger(run: Run): Promise<TriggerOutcome> {
@@ -128,6 +148,9 @@ export async function runTrigger(run: Run): Promise<TriggerOutcome> {
       throw new Error(outcome.reason || 'The device could not be enrolled. It must be unlocked, online and on your account.');
     }
     case 'OWNERSHIP':
-      throw new Error('Ownership is not available in the mobile app yet. Use the web app to manage it.');
+    case 'TRANSFER':
+    case 'DETAILS':
+    case 'PHOTOS':
+      return {message: ''}; // these open a sheet; the panel handles them
   }
 }

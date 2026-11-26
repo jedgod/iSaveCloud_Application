@@ -28,6 +28,7 @@ export type DeviceDetails = {
   remoteLockEnabled?: boolean;
   monitoringEnabled?: boolean;
   registrationSource?: string;
+  registrationMetadata?: {registrationStatus?: string; ownershipScore?: number | null; ownershipType?: string | null; purchaseDate?: string | null; purchaseCountry?: string | null; carrier?: string | null; serialNumberMasked?: string | null; imei1Masked?: string | null; ownershipVerifiedAt?: string | null};
   commands?: DeviceCommandRow[];
   backups?: DeviceBackupRow[];
 };
@@ -37,6 +38,8 @@ export type SafeSettings = {remoteLockEnabled?: boolean; monitoringEnabled?: boo
 const base = (deviceId: string) => `/devices/${encodeURIComponent(deviceId)}`;
 
 export const loadDeviceDetails = (deviceId: string) => apiRequest<DeviceDetails>(`${base(deviceId)}/details`);
+/** A proof code the owner can show a buyer or the police; the server keeps a record of every code it issues. */
+export const generateOwnershipProof = (deviceId: string) => apiRequest<{proofCode: string}>(`${base(deviceId)}/ownership-proof`, {method: 'POST', body: {}});
 export const loadDeviceActivity = (deviceId: string) => apiRequest<DeviceAuditEntry[]>(`${base(deviceId)}/activity-log`);
 export const renameDevice = (deviceId: string, name: string) => apiRequest<DeviceDetails>(`${base(deviceId)}/rename`, {method: 'PATCH', body: {name: name.trim()}});
 export const updateDeviceSettings = (deviceId: string, settings: SafeSettings) => apiRequest<DeviceDetails>(`${base(deviceId)}/settings`, {method: 'PATCH', body: settings});

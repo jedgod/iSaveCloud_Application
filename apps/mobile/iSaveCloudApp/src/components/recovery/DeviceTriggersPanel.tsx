@@ -6,8 +6,13 @@ import type {MobileDevice} from '../../types/devices.types';
 import {useStepUp} from '../../features/auth/useStepUp';
 import {StepUpPasswordModal} from '../../features/auth/components/StepUpPasswordModal';
 import {
-  explainTriggerError, loadTriggerHistory, runTrigger, TRIGGERS, type CaseInput, type TriggerDef, type TriggerId, type TriggerRow,
+  explainTriggerError, loadTriggerHistory, makeRow, runTrigger, SHEET_TRIGGERS, shortReason, TRIGGERS, type CaseInput, type TriggerDef, type TriggerId, type TriggerRow,
 } from '../../features/recovery/deviceTriggers.service';
+import {loadLocalHistory, recordLocalHistory} from '../../features/recovery/triggerHistory.service';
+import DeviceTransferModal from '../../features/devices/DeviceTransferModal';
+import DeviceDetailsModal from '../../features/devices/DeviceDetailsModal';
+import DevicePhotosModal from '../../features/devices/DevicePhotosModal';
+import DeviceOwnershipModal from '../../features/devices/DeviceOwnershipModal';
 
 type Props = {
   accessToken?: string | null;
@@ -35,7 +40,7 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
   const [trigger, setTrigger] = useState<TriggerDef>(TRIGGERS[0] as TriggerDef);
   const [picker, setPicker] = useState<'device' | 'trigger' | null>(null);
   const [rows, setRows] = useState<TriggerRow[]>([]);
-  const [local, setLocal] = useState<Record<string, TriggerRow[]>>({});
+  const [sheet, setSheet] = useState<TriggerId | null>(null);
   const [open, setOpen] = useState(true);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -52,7 +57,10 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
   const refresh = useCallback(async () => {
     if (!device) { setRows([]); return; }
     setLoading(true);
-    try { setRows(await loadTriggerHistory(device.id)); } catch { setRows([]); } finally { setLoading(false); }
+    // The server's command history plus what this phone recorded (refused attempts, notices, cases, enrollment, sheets opened).
+    const [server, mine] = await Promise.all([loadTriggerHistory(device.id).catch(() => [] as TriggerRow[]), loadLocalHistory(device.id)]);
+    setRows([...server, ...mine]);
+    setLoading(false);
   }, [device]);
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -62,17 +70,26 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
     try {
       const outcome = await runTrigger({token, deviceId: device.id, deviceName: device.displayName, trigger: id, activeCaseId, caseInput, runWithStepUp, openProtection: onProtection});
       setMessage(outcome.message);
-      if (outcome.local) { const row = outcome.local; setLocal(current => ({...current, [device.id]: [row, ...(current[device.id] || [])]})); }
+      if (outcome.local) await recordLocalHistory(device.id, outcome.local);
       await refresh();
       onChanged?.();
     } catch (error) {
       const text = explainTriggerError(error);
-      if (text) setMessage(text);
+      if (text) { // a cancelled password prompt is not an attempt; anything the server or the rules refused is recorded
+        setMessage(text);
+        await recordLocalHistory(device.id, makeRow(id, 'Failed', shortReason(error)));
+        await refresh();
+      }
     } finally { setBusy(false); }
   }, [device, token, activeCaseId, runWithStepUp, onProtection, refresh, onChanged]);
 
   function save() {
     if (!device) { setMessage('Select a device first.'); return; }
+    if (SHEET_TRIGGERS.has(trigger.id)) {
+      void recordLocalHistory(device.id, makeRow(trigger.id, 'Initiated')).then(refresh);
+      setSheet(trigger.id);
+      return;
+    }
     if (trigger.id === 'CASE') { setCaseOpen(true); return; }
     if (trigger.confirm) {
       Alert.alert(`${trigger.label} · ${device.displayName}`, trigger.confirm, [{text: 'Cancel', style: 'cancel'}, {text: 'Confirm', onPress: () => void execute(trigger.id)}]);
@@ -81,7 +98,7 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
     void execute(trigger.id);
   }
 
-  const shown = [...(device ? local[device.id] || [] : []), ...rows].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 12);
+  const shown = [...rows].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 12);
 
   return (
     <View style={styles.panel}>
@@ -181,6 +198,15 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
       </Modal>
 
       <StepUpPasswordModal {...stepUpModalProps} />
+
+      {device ? (
+        <>
+          <DeviceOwnershipModal visible={sheet === 'OWNERSHIP'} deviceId={device.id} deviceName={device.displayName} onClose={() => setSheet(null)} />
+          <DeviceTransferModal visible={sheet === 'TRANSFER'} mode="send" deviceId={device.id} deviceName={device.displayName} onClose={() => { setSheet(null); void refresh(); }} />
+          <DeviceDetailsModal visible={sheet === 'DETAILS'} deviceId={device.id} deviceName={device.displayName} onClose={() => setSheet(null)} onChanged={() => void refresh()} />
+          <DevicePhotosModal visible={sheet === 'PHOTOS'} deviceId={device.id} deviceName={device.displayName} token={token} onClose={() => setSheet(null)} />
+        </>
+      ) : null}
     </View>
   );
 }
