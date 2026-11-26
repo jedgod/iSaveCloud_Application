@@ -263,7 +263,7 @@ export default function DashboardScreen({
   return (
     <View style={styles.shell}>
       <StatusBar barStyle="dark-content" />
-      <ScrollView contentContainerStyle={[styles.content, {paddingTop: insets.top + 20}]} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.content, {paddingTop: insets.top + 8}]} showsVerticalScrollIndicator={false}>
         <AppContent
           activeScreen={activeScreen}
           activity={activity}
@@ -1307,9 +1307,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   content: {
-    gap: 16,
-    padding: 20,
-    paddingBottom: 24,
+    gap: 10,
+    padding: 12,
+    paddingBottom: 16,
   },
   hero: {
     alignItems: 'center',
@@ -1350,15 +1350,15 @@ const styles = StyleSheet.create({
   panel: {
     backgroundColor: '#ffffff',
     borderColor: '#c9d8f0',
-    borderRadius: 20,
+    borderRadius: 14,
     borderWidth: 1,
-    padding: 18,
+    padding: 12,
   },
   panelTitle: {
     color: '#0f3fb6',
-    fontSize: 20,
+    fontSize: 16,
     fontWeight: '900',
-    marginBottom: 12,
+    marginBottom: 8,
   },
   planRow: {
     alignItems: 'center',
@@ -1380,9 +1380,9 @@ const styles = StyleSheet.create({
   },
   body: {
     color: '#42577a',
-    fontSize: 15,
-    lineHeight: 22,
-    marginTop: 5,
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 3,
   },
   smallButton: {
     alignItems: 'center',
@@ -1460,26 +1460,26 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
   },
   screenHeader: {
-    gap: 6,
+    gap: 2,
   },
   screenTitle: {
     color: '#071836',
-    fontSize: 30,
+    fontSize: 22,
     fontWeight: '900',
   },
   screenSubtitle: {
     color: '#42577a',
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 12,
+    lineHeight: 16,
   },
   backButton: {
     alignSelf: 'flex-start',
     borderColor: '#c9d8f0',
-    borderRadius: 12,
+    borderRadius: 10,
     borderWidth: 1,
-    marginBottom: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    marginBottom: 2,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
   },
   backButtonText: {
     color: '#0f56ff',
@@ -1778,15 +1778,15 @@ const styles = StyleSheet.create({
   profileRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 12,
+    gap: 10,
   },
   profileAvatar: {
     alignItems: 'center',
     backgroundColor: '#2563ff',
-    borderRadius: 24,
-    height: 48,
+    borderRadius: 18,
+    height: 36,
     justifyContent: 'center',
-    width: 48,
+    width: 36,
   },
   profileAvatarText: {
     color: '#ffffff',
@@ -1797,7 +1797,7 @@ const styles = StyleSheet.create({
   },
   profileName: {
     color: '#061b46',
-    fontSize: 17,
+    fontSize: 15,
     fontWeight: '900',
   },
   planPill: {
@@ -1807,37 +1807,37 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '900',
     overflow: 'hidden',
-    paddingHorizontal: 9,
-    paddingVertical: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
   menuItem: {
     alignItems: 'center',
     backgroundColor: '#ffffff',
     borderColor: '#d2def1',
-    borderRadius: 18,
+    borderRadius: 12,
     borderWidth: 1,
     flexDirection: 'row',
-    gap: 12,
-    minHeight: 76,
-    padding: 16,
+    gap: 10,
+    minHeight: 52,
+    padding: 10,
   },
   menuText: {
     flex: 1,
   },
   menuLabel: {
     color: '#061b46',
-    fontSize: 17,
+    fontSize: 15,
     fontWeight: '900',
   },
   menuDetail: {
     color: '#64748b',
-    fontSize: 13,
-    lineHeight: 19,
-    marginTop: 3,
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: 1,
   },
   menuChevron: {
     color: '#0f56ff',
-    fontSize: 20,
+    fontSize: 16,
     fontWeight: '900',
   },
   dangerText: {
@@ -1935,16 +1935,16 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     flexDirection: 'row',
     justifyContent: 'space-around',
-    paddingHorizontal: 8,
-    paddingTop: 8,
+    paddingHorizontal: 6,
+    paddingTop: 4,
   },
   navItem: {
     alignItems: 'center',
-    borderRadius: 16,
+    borderRadius: 12,
     flex: 1,
-    gap: 3,
+    gap: 1,
     justifyContent: 'center',
-    minHeight: 58,
+    minHeight: 46,
   },
   navItemActive: {
     backgroundColor: '#eaf1ff',
@@ -2048,7 +2048,7 @@ const styles = StyleSheet.create({
   },
   navLabel: {
     color: '#64748b',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '900',
   },
   navLabelActive: {
