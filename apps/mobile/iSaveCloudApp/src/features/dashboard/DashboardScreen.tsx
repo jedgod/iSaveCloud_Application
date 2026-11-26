@@ -1262,6 +1262,7 @@ function FilterPills({active, labels, onSelect}: {active: string; labels: readon
             accessibilityRole="button"
             accessibilityState={{selected}}
             key={label}
+            hitSlop={{top: 6, bottom: 6, left: 2, right: 2}}
             onPress={() => onSelect(label)}
             style={({pressed}) => [styles.filterPill, selected && styles.filterPillActive, pressed && styles.pressed]}>
             <Text style={[styles.filterText, selected && styles.filterTextActive]}>{tx(label)}</Text>
@@ -1866,7 +1867,7 @@ const styles = StyleSheet.create({
     borderColor: '#c9d8f0',
     borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: 8,
+    paddingHorizontal: 5,
     paddingVertical: 6,
   },
   filterPillActive: {
