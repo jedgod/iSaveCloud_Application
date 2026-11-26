@@ -335,8 +335,10 @@ export function DashboardScreen({
                   data.recoveryReadiness
                     .label
                 }
-                size={compact ? 68 : 76}
+                size={compact ? 96 : 112}
               />
+
+              <View style={styles.readinessDivider} />
 
               <View style={styles.checklist}>
                 <Text style={styles.checklistTitle}>
@@ -1284,6 +1286,13 @@ const styles = StyleSheet.create({
     gap: 12,
   },
 
+  readinessDivider: {
+    alignSelf: "stretch",
+    width: 1,
+    marginVertical: 2,
+    backgroundColor: colors.border,
+  },
+
   readinessCompact: {
     flexDirection: "row",
     alignItems: "center",
@@ -1297,23 +1306,23 @@ const styles = StyleSheet.create({
 
   progressRing: {
     borderColor: colors.warning,
-    borderWidth: 6,
+    borderWidth: 8,
     position: "absolute",
     shadowColor: colors.warning,
     shadowOpacity: 0.55,
-    shadowRadius: 6,
+    shadowRadius: 8,
   },
 
   progressValue: {
     color: colors.text,
-    fontSize: 17,
+    fontSize: 26,
     fontWeight: "900",
   },
 
   progressLabel: {
     marginTop: 0,
     color: colors.warning,
-    fontSize: 9,
+    fontSize: 11,
     fontWeight: "800",
   },
 
@@ -1322,13 +1331,13 @@ const styles = StyleSheet.create({
   },
 
   checklistTitle: {
-    marginBottom: 2,
+    marginBottom: 4,
     color: colors.textSecondary,
-    fontSize: 11,
+    fontSize: 12,
   },
 
   checkRow: {
-    minHeight: 20,
+    minHeight: 22,
     flexDirection: "row",
     alignItems: "center",
   },
@@ -1336,7 +1345,7 @@ const styles = StyleSheet.create({
   checkText: {
     marginLeft: 6,
     color: colors.textSecondary,
-    fontSize: 11,
+    fontSize: 12,
   },
 
   quickRow: {
