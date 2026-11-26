@@ -1254,7 +1254,7 @@ function MenuItem({
 function FilterPills({active, labels, onSelect}: {active: string; labels: readonly string[]; onSelect: (label: string) => void}) {
   const {tx} = useI18n();
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
+    <View style={styles.filters}>
       {labels.map(label => {
         const selected = label === active;
         return (
@@ -1268,7 +1268,7 @@ function FilterPills({active, labels, onSelect}: {active: string; labels: readon
           </Pressable>
         );
       })}
-    </ScrollView>
+    </View>
   );
 }
 
@@ -1855,16 +1855,18 @@ const styles = StyleSheet.create({
     color: '#b42318',
   },
   filters: {
-    gap: 8,
-    paddingRight: 12,
+    gap: 5,
+    paddingRight: 0,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
   },
   filterPill: {
     backgroundColor: '#ffffff',
     borderColor: '#c9d8f0',
     borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
   },
   filterPillActive: {
     backgroundColor: '#2563ff',
@@ -1872,7 +1874,7 @@ const styles = StyleSheet.create({
   },
   filterText: {
     color: '#234264',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '900',
   },
   filterTextActive: {
