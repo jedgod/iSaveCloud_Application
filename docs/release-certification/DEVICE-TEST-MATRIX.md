@@ -89,3 +89,8 @@ Known gaps: Locate/Lock/Lost Mode cannot succeed on this phone until it is enrol
 - Verified on the phone: **Triggered Actions** highlights, Events shows 9, and only the Triggered Actions table remains (no timeline, no Local Session panel); **Family** highlights, Events 0, "Nothing in this category yet.", table hidden.
 - NOT verified on a device: the Security, Recovery and Billing pills (category lists are code: Security = security/privacy/account/settings/warning/lock/auth or any non-info entry; Recovery = device/location/file/recovery/lock/evidence; Billing = billing/plan/subscription).
 
+## Activity Log: category headings and INFO details, Galaxy A03s, 2026-11-26 (commit 1bbab69)
+- Under "All" the page now has a heading per category in pill order: Security (with a count), Recovery, Billing, Family, then the Triggered Actions table, then Local Session. Each entry sits under exactly one category (first fit; anything not plain "info" counts as Security); empty categories say "No <category> activity yet.".
+- The INFO tag on each entry is tappable (shows a small arrow). Verified on the phone: opening it on a Security entry shows "About Security: ...", "What it means: For your records. Nothing to do." and "Entry type: settings".
+- NOT verified on a device: the INFO panel on Recovery, Billing and Family entries (this account has none), and a WARNING entry (explains "Worth a look...").
+

@@ -16,3 +16,7 @@ NOT RUN. No evidence recorded yet.
 - Verified on the Galaxy A03s: Activity Log shows 16 events, 0 warnings (before: 20 and 1); the Recovery category is empty.
 - Still present in the dev database, not touched (not part of the log): 4 demo `family_contacts` rows ("Michael Coffie", "Mom").
 
+## Demo family contacts removed, 2026-11-26 (commit f813eb5)
+- Migration `20261129_remove_demo_family_contacts.sql` deletes exactly the two seeded contacts (name, e-mail, role and status must all match: "Michael Coffie"/michael@example.com and "Mom"/mom@example.com) and nothing else; safe to run twice. Test in `v97-trigger-activity.integration.test.js` (real contacts that share a name or an address survive). It must be in the production migration set (NOT RUN in production).
+- Local DEVELOPMENT database: 4 demo contacts across 2 accounts (the table's only rows). Table backup first (`pg_dump -t family_contacts`, 2,334 bytes, outside the repo), then the migration in one transaction: 0 rows remain.
+
