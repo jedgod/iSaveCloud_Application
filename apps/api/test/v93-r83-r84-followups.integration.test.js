@@ -149,6 +149,30 @@ describeDb('v9.3 R8.3/R8.4 follow-ups (real PostgreSQL)', () => {
       expect([released.status, released.body.legalHold]).toEqual([200, false]);
       expect((await as(owner, 'delete', `/devices/${d}/registration-location`)).status).toBe(200);
     });
+
+    it('the admin screen\'s calls: a stale MFA answers with the step-up code, and the read endpoints are Super Admin only and never return coordinates', async () => {
+      const {owner, d} = await located();
+      const admin = await createUser({role: 'SUPER_ADMIN'}); const plain = await createUser({role: 'ADMIN'});
+      await db.query(`UPDATE auth_sessions SET mfa_verified_at = NOW() - interval '10 minutes' WHERE id=$1`, [admin.sid]);
+      const stale = await hold(admin, d, {hold: true, reason: 'court order 77'});
+      expect([stale.status, stale.body.code]).toEqual([403, 'MFA_STEP_UP_REQUIRED']);
+      expect((await as(owner, 'get', `/devices/${d}/registration-location`)).body.registration.legalHold).toBe(false); // nothing changed
+      await db.query(`UPDATE auth_sessions SET mfa_verified_at = NOW() WHERE id=$1`, [admin.sid]);
+      expect((await hold(admin, d, {hold: true, reason: 'court order 77'})).status).toBe(200);
+      for (const user of [plain, owner]) {
+        expect((await as(user, 'get', '/operations/registration-location-holds')).status).toBe(403);
+        expect((await as(user, 'get', `/operations/devices/${d}/registration-location/hold`)).status).toBe(403);
+      }
+      const list = await as(admin, 'get', '/operations/registration-location-holds');
+      const mine = list.body.holds.find(row => row.deviceId === d);
+      expect(mine).toMatchObject({reason: 'court order 77'});
+      const one = await as(admin, 'get', `/operations/devices/${d}/registration-location/hold`);
+      expect([one.status, one.body.legalHold, one.body.reason]).toEqual([200, true, 'court order 77']);
+      expect(JSON.stringify([list.body, one.body])).not.toMatch(/latitude|longitude|38\.9896|-76\.9378/);
+      expect((await as(admin, 'get', `/operations/devices/${crypto.randomUUID()}/registration-location/hold`)).status).toBe(404);
+      const audited = (await db.query(`SELECT count(*)::int c FROM operations_audit WHERE action = 'Registration location legal hold placed' AND target = $1`, [d])).rows[0].c;
+      expect(audited).toBeGreaterThanOrEqual(1);
+    });
   });
 
   describe('legacy catalog asset reconciliation', () => {

@@ -18,6 +18,7 @@ import {
   Monitor,
   Search,
   Settings,
+  Scale,
   ShieldCheck,
   Users,
 } from 'lucide-react';
@@ -56,6 +57,7 @@ const navigation = [
     href: '/admin/support',
   },
   {key: 'audit', label: 'Audit Logs', icon: FileText, href: '/admin/audit'},
+  {key: 'legal-holds', label: 'Legal Holds', icon: Scale, href: '/admin/legal-holds'},
   {
     key: 'integrations',
     label: 'Integrations',

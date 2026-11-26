@@ -255,6 +255,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
         await fn(req, res);
       } catch (error) {
         res.status(error.status || (error.code === '23505' ? 409 : 503)).json({
+          ...(error.status && typeof error.responseCode === 'string' ? {code: error.responseCode} : {}),
           error: error.status
             ? error.message
             : error.code === '23505'
@@ -4710,7 +4711,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
     if (req.body.hold && reason.length < 5) throw fail('A written reason is required to place a legal hold.');
     const session = (await database.query(`SELECT mfa_verified_at FROM auth_sessions WHERE id=$1 AND "userId"=$2 AND revoked_at IS NULL AND expires_at>NOW()`, [req.auth.sessionId, actor(req)])).rows[0];
     const verifiedAt = new Date(session?.mfa_verified_at || 0).getTime();
-    if (!Number.isFinite(verifiedAt) || Date.now() - verifiedAt > 300000 || verifiedAt > Date.now()) throw fail('Verify MFA before changing a legal hold.', 403);
+    if (!Number.isFinite(verifiedAt) || Date.now() - verifiedAt > 300000 || verifiedAt > Date.now()) throw Object.assign(fail('Verify MFA before changing a legal hold.', 403), {responseCode: 'MFA_STEP_UP_REQUIRED'});
     const holds = require('../services/registration-location');
     const changed = await transaction(async db => {
       const found = await holds.setLegalHold(db, {deviceId: req.params.deviceId, hold: req.body.hold, reason});
@@ -4719,6 +4720,25 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
     });
     if (!changed) throw fail('That device has no registration location.', 404);
     res.json({deviceId: req.params.deviceId, legalHold: req.body.hold});
+  }, true));
+
+  // Legal-hold administration (read side). Super Admin only; lists the holds currently in force, or looks one device up by id so a hold can be placed.
+  // Coordinates are never returned: staff manage the hold, they do not read the location here.
+  router.get('/operations/registration-location-holds', ...route(async (req, res) => {
+    if (!isSuperAdmin(req)) throw fail('Only a Super Admin can manage legal holds.', 403);
+    const rows = (await database.query(`SELECT l."deviceId" AS device_id, d.name AS device_name, u.email AS owner_email, l.legal_hold_reason AS reason, l.legal_hold_at AS since
+        FROM device_registration_locations l LEFT JOIN devices d ON d.id::text = l."deviceId"::text LEFT JOIN users u ON u.id::text = l."userId"::text
+        WHERE l.legal_hold = TRUE ORDER BY l.legal_hold_at DESC NULLS LAST LIMIT 200`)).rows;
+    res.json({holds: rows.map(row => ({deviceId: row.device_id, deviceName: row.device_name || null, ownerEmail: row.owner_email || null, reason: row.reason || '', since: row.since}))});
+  }, true));
+
+  router.get('/operations/devices/:deviceId/registration-location/hold', ...route(async (req, res) => {
+    if (!isSuperAdmin(req)) throw fail('Only a Super Admin can manage legal holds.', 403);
+    const row = (await database.query(`SELECT l.legal_hold, l.legal_hold_reason, l.legal_hold_at, d.name AS device_name, u.email AS owner_email
+        FROM device_registration_locations l LEFT JOIN devices d ON d.id::text = l."deviceId"::text LEFT JOIN users u ON u.id::text = l."userId"::text
+        WHERE l."deviceId"::text = $1 LIMIT 1`, [String(req.params.deviceId).slice(0, 64)])).rows[0];
+    if (!row) throw fail('That device has no registration location.', 404);
+    res.json({deviceId: req.params.deviceId, deviceName: row.device_name || null, ownerEmail: row.owner_email || null, legalHold: row.legal_hold === true, reason: row.legal_hold ? row.legal_hold_reason || '' : '', since: row.legal_hold ? row.legal_hold_at : null});
   }, true));
 
   // Invitation acceptance intentionally permits an ordinary authenticated account.
