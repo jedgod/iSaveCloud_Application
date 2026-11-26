@@ -38,6 +38,34 @@ const mmddyyyy = (iso: string) => {
   return `${two(date.getMonth() + 1)}/${two(date.getDate())}/${date.getFullYear()}`;
 };
 
+/** The position a Locate found: map, coordinates, how it was obtained and how old it is. Lives inside the row's "+", above the description. */
+function FixBlock({fix, name}: {fix: DeviceFix; name: string}) {
+  return (
+    <View style={styles.fixCard}>
+      <View style={styles.fixHead}>
+        <Text style={styles.fixTitle}>Location · {name}</Text>
+        <Text style={styles.fixAge}>{fix.source === 'THIS_PHONE' ? 'GPS · ' : 'Last reported · '}{timeAgo(fix.at)}</Text>
+      </View>
+      <View style={styles.fixMap}>
+        <LocationMap point={{latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy}} route={[]} recenterToken={0} />
+      </View>
+      <View style={styles.fixFoot}>
+        <Text style={styles.fixCoords}>{fix.latitude.toFixed(5)}, {fix.longitude.toFixed(5)}{fix.accuracy != null ? `  ±${Math.round(fix.accuracy)} m` : ''}</Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            const label = encodeURIComponent(name || 'Device');
+            void Linking.openURL(Platform.OS === 'ios' ? `http://maps.apple.com/?ll=${fix.latitude},${fix.longitude}&q=${label}` : `geo:${fix.latitude},${fix.longitude}?q=${fix.latitude},${fix.longitude}(${label})`).catch(() => undefined);
+          }}
+          style={styles.fixButton}>
+          <Ionicons name="navigate" size={14} color="#fff" />
+          <Text style={styles.fixButtonText}>Open in Maps</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 /**
  * "Device Triggers": pick a device and an action, Save performs it, and the table below shows what has been issued. Commands are queued by the server (so "In-Queue"
  * until the device acts on them); the rows for notices, cases, protection and enrollment are kept for this visit only.
@@ -51,8 +79,6 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
   const [picker, setPicker] = useState<'device' | 'trigger' | null>(null);
   const [rows, setRows] = useState<TriggerRow[]>([]);
   const [sheet, setSheet] = useState<TriggerId | null>(null);
-  const [fix, setFix] = useState<DeviceFix | null>(null); // the position shown by the latest Locate
-  const [recenter, setRecenter] = useState(0);
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({}); // rows whose "+" explanation is showing
   const [open, setOpen] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -72,7 +98,10 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
     setLoading(true);
     // The server's command history plus what this phone recorded (refused attempts, notices, cases, enrollment, sheets opened).
     const [server, mine] = await Promise.all([loadTriggerHistory(device.id).catch(() => [] as TriggerRow[]), loadLocalHistory(device.id)]);
-    setRows([...server, ...mine]);
+    // A Locate the phone recorded with its map replaces the server's own row for the same press.
+    const mineLocate = mine.filter(row => row.type === 'Locate');
+    const seen = server.filter(row => !(row.type === 'Locate' && mineLocate.some(m => Math.abs(new Date(m.at).getTime() - new Date(row.at).getTime()) < 120000)));
+    setRows([...seen, ...mine]);
     setLoading(false);
   }, [device]);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -83,14 +112,15 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
     try {
       const outcome = await runTrigger({token, deviceId: device.id, deviceName: device.displayName, trigger: id, activeCaseId, caseInput, runWithStepUp, openProtection: onProtection, isThisPhone: device.isCurrentInstallation});
       setMessage(outcome.message);
-      if (id === 'LOCATE') { setFix(outcome.fix ?? null); setRecenter(value => value + 1); } // a fresh answer every time
-      if (outcome.local) await recordLocalHistory(device.id, outcome.local);
+      if (outcome.local) {
+        await recordLocalHistory(device.id, outcome.local);
+        if (outcome.local.fix) { const key = outcome.local.key; setOpenRows(current => ({...current, [key]: true})); } // the new Locate row opens by itself, map first
+      }
       await refresh();
       onChanged?.();
     } catch (error) {
       const text = explainTriggerError(error);
       if (text) { // a cancelled password prompt is not an attempt; anything the server or the rules refused is recorded
-        if (id === 'LOCATE') setFix(null);
         setMessage(text);
         await recordLocalHistory(device.id, makeRow(id, 'Failed', shortReason(error)));
         await refresh();
@@ -141,31 +171,6 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
       </View>
       {message ? <Text style={styles.message}>{message}</Text> : null}
 
-      {fix && device ? (
-        <View style={styles.fixCard}>
-          <View style={styles.fixHead}>
-            <Text style={styles.fixTitle}>Current location · {device.displayName}</Text>
-            <Text style={styles.fixAge}>{fix.source === 'THIS_PHONE' ? 'GPS · ' : 'Last reported · '}{timeAgo(fix.at)}</Text>
-          </View>
-          <View style={styles.fixMap}>
-            <LocationMap point={{latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy}} route={[]} recenterToken={recenter} />
-          </View>
-          <View style={styles.fixFoot}>
-            <Text style={styles.fixCoords}>{fix.latitude.toFixed(5)}, {fix.longitude.toFixed(5)}{fix.accuracy != null ? `  ±${Math.round(fix.accuracy)} m` : ''}</Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                const label = encodeURIComponent(device.displayName);
-                void Linking.openURL(Platform.OS === 'ios' ? `http://maps.apple.com/?ll=${fix.latitude},${fix.longitude}&q=${label}` : `geo:${fix.latitude},${fix.longitude}?q=${fix.latitude},${fix.longitude}(${label})`).catch(() => undefined);
-              }}
-              style={styles.fixButton}>
-              <Ionicons name="navigate" size={14} color="#fff" />
-              <Text style={styles.fixButtonText}>Open in Maps</Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
-
       <Pressable accessibilityRole="button" accessibilityState={{expanded: open}} onPress={() => setOpen(value => !value)} style={styles.tableHead}>
         <Text style={styles.tableTitle}>Trigger Action Performed</Text>
         <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color="#fff" />
@@ -200,7 +205,12 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
                     <Text style={styles.plus}>{expanded ? '−' : '+'}</Text>
                   </Pressable>
                 </View>
-                {expanded ? <Text style={styles.explain}>{explainRow(row)}</Text> : null}
+                {expanded ? (
+                  <View>
+                    {row.fix ? <FixBlock fix={row.fix} name={device?.displayName ?? ''} /> : null}
+                    <Text style={styles.explain}>{explainRow(row)}</Text>
+                  </View>
+                ) : null}
               </View>
             );
           })}
@@ -215,7 +225,7 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
             <ScrollView>
               {picker === 'device'
                 ? devices.map(item => (
-                    <Pressable key={item.id} accessibilityRole="button" onPress={() => { setDevice(item); setPicker(null); setMessage(''); setFix(null); }} style={styles.option}>
+                    <Pressable key={item.id} accessibilityRole="button" onPress={() => { setDevice(item); setPicker(null); setMessage(''); }} style={styles.option}>
                       <Text style={[styles.optionText, device?.id === item.id && styles.optionOn]}>{item.displayName}</Text>
                     </Pressable>
                   ))
@@ -294,7 +304,7 @@ const styles = StyleSheet.create({
   cDate: {width: '21%'},
   cPlus: {width: '9%', alignItems: 'center', justifyContent: 'center'},
   empty: {color: '#dbeafe', fontSize: 11, paddingVertical: 6},
-  fixCard: {borderRadius: 10, overflow: 'hidden', backgroundColor: '#0b1a2d', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)'},
+  fixCard: {marginTop: 6, marginBottom: 6, borderRadius: 10, overflow: 'hidden', backgroundColor: '#0b1a2d', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)'},
   fixHead: {paddingHorizontal: 10, paddingTop: 8, paddingBottom: 6},
   fixTitle: {color: '#fff', fontSize: 13, fontWeight: '800'},
   fixAge: {color: '#9ed0ff', fontSize: 11, marginTop: 1},

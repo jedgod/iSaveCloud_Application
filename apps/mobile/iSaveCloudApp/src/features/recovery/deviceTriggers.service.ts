@@ -31,7 +31,7 @@ export const TRIGGERS: TriggerDef[] = [
 ];
 
 export type TriggerStatus = 'Performed' | 'In-Queue' | 'Initiated' | 'Failed';
-export type TriggerRow = {key: string; type: string; action: TriggerStatus; purpose: string; at: string; detail?: string};
+export type TriggerRow = {key: string; type: string; action: TriggerStatus; purpose: string; at: string; detail?: string; fix?: DeviceFix};
 /** Where a device is, and how we know. */
 export type DeviceFix = {latitude: number; longitude: number; accuracy: number | null; at: string; source: 'THIS_PHONE' | 'LAST_REPORTED'};
 export type TriggerOutcome = {message: string; local?: TriggerRow; fix?: DeviceFix};
@@ -150,7 +150,7 @@ async function locate(run: Run): Promise<TriggerOutcome> {
         const position = await Location.getCurrentPositionAsync({accuracy: Location.Accuracy.Balanced});
         const fix: DeviceFix = {latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy: position.coords.accuracy ?? null, at: new Date(position.timestamp || Date.now()).toISOString(), source: 'THIS_PHONE'};
         await apiRequest('/mobile/location/heartbeat', {method: 'POST', token, body: {deviceId, latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy ?? undefined}}).catch(() => undefined);
-        return {message: 'Located this phone just now.', fix, local: makeRow('LOCATE', 'Performed', 'Located now', `This phone was located just now at ${describeFix(fix)}. The position was reported to your account.`)};
+        return {message: 'Located this phone just now.', fix, local: makeRow('LOCATE', 'Performed', 'Located now', `This phone was located just now at ${describeFix(fix)}. The position was reported to your account.`, fix)};
       }
       commandError = new Error('Location permission is off for iSaveCloud. Turn it on in the phone settings to locate this phone.');
     } catch (error) {
@@ -170,9 +170,9 @@ async function locate(run: Run): Promise<TriggerOutcome> {
   const longitude = last ? Number(last.lng) : NaN;
   if (last && Number.isFinite(latitude) && Number.isFinite(longitude)) {
     const fix: DeviceFix = {latitude, longitude, accuracy: last.accuracy == null ? null : Number(last.accuracy), at: last.recordedAt || new Date().toISOString(), source: 'LAST_REPORTED'};
-    if (queued) return {message: 'Asked the device to report its location. This is the latest position it reported.', fix};
+    if (queued) return {message: 'Asked the device to report its location. This is the latest position it reported.', fix, local: makeRow('LOCATE', 'In-Queue', 'Locate Phone', `The device was asked to report its location; it answers when it next checks in. Until then this is the latest position it reported, ${describeFix(fix)}, from ${new Date(fix.at).toLocaleString()}.`, fix)};
     const why = commandError ? ` The device could not be asked to report now (${explainTriggerError(commandError) ?? 'cancelled'}).` : '';
-    return {message: `Showing the latest position the device reported.${why}`, fix, local: makeRow('LOCATE', 'Performed', 'Last reported', `Showed the latest position this device reported, ${describeFix(fix)}, from ${new Date(fix.at).toLocaleString()}.${why}`)};
+    return {message: `Showing the latest position the device reported.${why}`, fix, local: makeRow('LOCATE', 'Performed', 'Last reported', `Showed the latest position this device reported, ${describeFix(fix)}, from ${new Date(fix.at).toLocaleString()}.${why}`, fix)};
   }
   if (commandError) throw commandError;
   if (queued) return {message: 'Asked the device to report its location. It has not reported a position yet; it will appear here when it does.'};
@@ -192,7 +192,7 @@ type Run = {
 };
 
 /** A row for the table. `purpose` defaults to the trigger's description; a refused attempt passes the short reason instead. */
-export const makeRow = (trigger: TriggerId, action: TriggerStatus, purpose?: string, detail?: string): TriggerRow => ({key: `local-${trigger}-${Date.now()}-${Math.floor(Math.random() * 1000)}`, type: byId(trigger).label, action, purpose: purpose ?? byId(trigger).purpose, at: new Date().toISOString(), ...(detail ? {detail} : {})});
+export const makeRow = (trigger: TriggerId, action: TriggerStatus, purpose?: string, detail?: string, fix?: DeviceFix): TriggerRow => ({key: `local-${trigger}-${Date.now()}-${Math.floor(Math.random() * 1000)}`, type: byId(trigger).label, action, purpose: purpose ?? byId(trigger).purpose, at: new Date().toISOString(), ...(detail ? {detail} : {}), ...(fix ? {fix} : {})});
 const localRow = makeRow;
 
 const SHORT: Record<string, string> = {
