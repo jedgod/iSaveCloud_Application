@@ -1865,7 +1865,7 @@ const styles = StyleSheet.create({
     borderColor: '#c9d8f0',
     borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: 9,
+    paddingHorizontal: 7,
     paddingVertical: 5,
   },
   filterPillActive: {
@@ -1874,7 +1874,7 @@ const styles = StyleSheet.create({
   },
   filterText: {
     color: '#234264',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '900',
   },
   filterTextActive: {
