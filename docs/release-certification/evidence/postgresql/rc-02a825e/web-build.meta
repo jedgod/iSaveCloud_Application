@@ -1,0 +1,6 @@
+sha=02a825ec1e4f05a69b7cddb58c1a414ec95aff8c tree=0 cwd=/c/isc-r86/apps/web node=v22.18.0 npm=10.9.3
+cmd=npx tsc --noEmit -p . ; npx next build
+start=2026-11-26T02:28:09Z
+tsc_exit=0
+build_exit=0
+finish=2026-11-26T02:34:07Z duration_s=358
