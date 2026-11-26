@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {
   formatWhen, humanizeAction, loadDeviceActivity, loadDeviceDetails, renameDevice, updateDeviceSettings,
   type DeviceAuditEntry, type DeviceDetails, type SafeSettings,
@@ -18,6 +19,7 @@ type Props = {visible: boolean; deviceId: string; deviceName: string; onClose: (
 
 /** Device details, rename, activity log, command history and safe settings: the phone's version of the web "More" menu panels. */
 export default function DeviceDetailsModal({visible, deviceId, deviceName, onClose, onChanged}: Props) {
+  const insets = useSafeAreaInsets(); // the sheet is drawn under the system navigation bar: keep its content clear of it
   const [tab, setTab] = useState<Tab>('OVERVIEW');
   const [details, setDetails] = useState<DeviceDetails | null>(null);
   const [activity, setActivity] = useState<DeviceAuditEntry[] | null>(null);
@@ -72,7 +74,7 @@ export default function DeviceDetailsModal({visible, deviceId, deviceName, onClo
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, {paddingBottom: Math.max(insets.bottom, 0) + 56}]}>
           <View style={styles.header}>
             <Text style={styles.title} numberOfLines={1}>{details?.name || deviceName}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose}><Ionicons name="close" size={22} color="#fff" /></Pressable>
@@ -141,7 +143,7 @@ export default function DeviceDetailsModal({visible, deviceId, deviceName, onClo
 
 const styles = StyleSheet.create({
   backdrop: {flex: 1, backgroundColor: 'rgba(3,10,22,0.7)', justifyContent: 'flex-end'},
-  sheet: {backgroundColor: '#0b1a2d', borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: '88%', paddingBottom: 10},
+  sheet: {backgroundColor: '#0b1a2d', borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: '88%', minHeight: '50%'},
   header: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10, borderBottomColor: '#1b3350', borderBottomWidth: 1},
   title: {color: '#fff', fontSize: 15, fontWeight: '800', flex: 1, marginRight: 10},
   tabs: {flexDirection: 'row', gap: 6, paddingHorizontal: 12, paddingVertical: 8},
