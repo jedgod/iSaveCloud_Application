@@ -1153,7 +1153,7 @@ function BottomNavigation({
           >
             <Ionicons
               name={tab.icon}
-              size={25}
+              size={22}
               color={
                 selected
                   ? colors.primaryBright
@@ -1187,9 +1187,9 @@ const styles = StyleSheet.create({
   },
 
   content: {
-    paddingHorizontal: 18,
-    paddingTop: 8,
-    gap: 16,
+    paddingHorizontal: 14,
+    paddingTop: 4,
+    gap: 12,
   },
 
   pressed: {
@@ -1722,15 +1722,15 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
     borderTopWidth: 1,
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 4,
   },
 
   nav: {
     flexDirection: "row",
-    paddingHorizontal: 10,
-    paddingTop: 8,
-    paddingBottom: 10,
-    borderRadius: 24,
+    paddingHorizontal: 6,
+    paddingTop: 4,
+    paddingBottom: 4,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
@@ -1738,10 +1738,10 @@ const styles = StyleSheet.create({
 
   navItem: {
     flex: 1,
-    minHeight: 66,
+    minHeight: 50,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 16,
+    borderRadius: 12,
   },
 
   navItemActive: {
@@ -1750,7 +1750,7 @@ const styles = StyleSheet.create({
   },
 
   navLabel: {
-    marginTop: 5,
+    marginTop: 2,
     color: colors.textMuted,
     fontSize: 10,
     fontWeight: "700",

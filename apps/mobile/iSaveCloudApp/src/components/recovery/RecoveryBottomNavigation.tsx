@@ -86,7 +86,7 @@ export function RecoveryBottomNavigation({
           >
             <Ionicons
               name={tab.icon}
-              size={25}
+              size={22}
               color={
                 selected
                   ? recoveryTheme.colors
@@ -115,9 +115,9 @@ export function RecoveryBottomNavigation({
 const styles = StyleSheet.create({
   nav: {
     flexDirection: "row",
-    paddingHorizontal: 10,
-    paddingTop: 8,
-    paddingBottom: 10,
+    paddingHorizontal: 6,
+    paddingTop: 4,
+    paddingBottom: 4,
     borderRadius:
       recoveryTheme.radius.large,
     borderWidth: 1,
@@ -129,10 +129,10 @@ const styles = StyleSheet.create({
 
   item: {
     flex: 1,
-    minHeight: 66,
+    minHeight: 50,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 16,
+    borderRadius: 12,
   },
 
   itemActive: {
@@ -142,7 +142,7 @@ const styles = StyleSheet.create({
   },
 
   label: {
-    marginTop: 5,
+    marginTop: 2,
     color:
       recoveryTheme.colors
         .textMuted,

@@ -592,9 +592,9 @@ const styles = StyleSheet.create({
   },
 
   content: {
-    paddingHorizontal: 18,
-    paddingTop: 8,
-    gap: 18,
+    paddingHorizontal: 14,
+    paddingTop: 4,
+    gap: 12,
   },
 
   headerRow: {
@@ -776,7 +776,7 @@ const styles = StyleSheet.create({
     borderTopColor: devicesTheme.colors.border,
     borderTopWidth: 1,
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 4,
   },
 
   loading: {

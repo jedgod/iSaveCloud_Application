@@ -570,7 +570,7 @@ function BottomNavigation({
             style={[styles.navItem, selected && styles.navItemActive]}>
             <Ionicons
               name={tab.icon}
-              size={24}
+              size={22}
               color={selected ? colors.primaryBright : colors.textMuted}
             />
             <Text style={[styles.navLabel, selected && styles.navLabelActive]}>{tab.label}</Text>
@@ -678,10 +678,10 @@ const styles = StyleSheet.create({
   statusMessage: {alignItems: 'center', backgroundColor: colors.primaryMuted, borderRadius: 14, flexDirection: 'row', padding: 13},
   warningMessage: {backgroundColor: colors.warningSoft},
   statusMessageText: {color: colors.textSecondary, flex: 1, fontSize: 12, fontWeight: '700', lineHeight: 18, marginLeft: 9},
-  nav: {backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 18, borderWidth: 1, bottom: 8, flexDirection: 'row', left: 12, padding: 7, position: 'absolute', right: 12},
-  navItem: {alignItems: 'center', borderRadius: 14, flex: 1, justifyContent: 'center', minHeight: 62},
+  nav: {backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 16, borderWidth: 1, bottom: 6, flexDirection: 'row', left: 12, padding: 4, position: 'absolute', right: 12},
+  navItem: {alignItems: 'center', borderRadius: 14, flex: 1, justifyContent: 'center', minHeight: 50},
   navItemActive: {backgroundColor: colors.primaryMuted},
-  navLabel: {color: colors.textMuted, fontSize: 9, fontWeight: '700', marginTop: 4},
+  navLabel: {color: colors.textMuted, fontSize: 9, fontWeight: '700', marginTop: 2},
   navLabelActive: {color: colors.primaryBright},
   loading: {alignItems: 'center', backgroundColor: 'rgba(1,7,18,0.62)', bottom: 0, justifyContent: 'center', left: 0, position: 'absolute', right: 0, top: 0},
 });
