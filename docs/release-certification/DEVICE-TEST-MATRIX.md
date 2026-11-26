@@ -94,3 +94,8 @@ Known gaps: Locate/Lock/Lost Mode cannot succeed on this phone until it is enrol
 - The INFO tag on each entry is tappable (shows a small arrow). Verified on the phone: opening it on a Security entry shows "About Security: ...", "What it means: For your records. Nothing to do." and "Entry type: settings".
 - NOT verified on a device: the INFO panel on Recovery, Billing and Family entries (this account has none), and a WARNING entry (explains "Worth a look...").
 
+## Consistent bottom navigation, Galaxy A03s, 2026-11-26 (commit 3b82c89)
+- One shared bar (`components/navigation/AppBottomNavigation.tsx`) is used on Dashboard, Devices, Recovery, Family, More and the Storage & Backup page: same five tabs, icons, labels, sizes, colours and dock; the selected tab shows a filled icon. Before, Family and More used a separate light bar with hand-drawn icons, and Dashboard/Devices/Recovery each had their own copy.
+- Verified on the phone (screenshots of all five screens): the bar is identical on each; only the highlighted tab changes.
+- NOT verified on a device: the Storage & Backup page (it now uses the same dock in place of its floating bar; typechecked only), and the other More sub-pages (Billing, Settings, Support, ...), which sit under the More tab.
+
