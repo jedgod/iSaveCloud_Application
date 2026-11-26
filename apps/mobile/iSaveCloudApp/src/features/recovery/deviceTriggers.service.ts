@@ -6,6 +6,7 @@ import {activateLostMode, playDeviceAlarm, requestDeviceBackup, requestDeviceLoc
 import {loadDeviceDetails, type DeviceCommandRow} from '../../services/deviceDetails.service';
 import {enrollDeviceKey} from '../../services/deviceEnrollment';
 import {thisDeviceId} from '../../security/deviceKey';
+import * as Location from 'expo-location';
 
 export type TriggerId = 'LOCATE' | 'LOCK' | 'LOST_MODE' | 'PLAY_ALARM' | 'BACKUP' | 'PROTECTION' | 'ENROLLMENT' | 'NOTIFY' | 'CASE' | 'OWNERSHIP' | 'TRANSFER' | 'DETAILS' | 'PHOTOS';
 /** Triggers that open a sheet on the phone (the panel owns those) instead of calling the server straight away. */
@@ -30,8 +31,10 @@ export const TRIGGERS: TriggerDef[] = [
 ];
 
 export type TriggerStatus = 'Performed' | 'In-Queue' | 'Initiated' | 'Failed';
-export type TriggerRow = {key: string; type: string; action: TriggerStatus; purpose: string; at: string};
-export type TriggerOutcome = {message: string; local?: TriggerRow};
+export type TriggerRow = {key: string; type: string; action: TriggerStatus; purpose: string; at: string; detail?: string};
+/** Where a device is, and how we know. */
+export type DeviceFix = {latitude: number; longitude: number; accuracy: number | null; at: string; source: 'THIS_PHONE' | 'LAST_REPORTED'};
+export type TriggerOutcome = {message: string; local?: TriggerRow; fix?: DeviceFix};
 export type CaseInput = {type: 'MISSING' | 'STOLEN'; description: string};
 
 const COMMAND_TRIGGER: Record<string, TriggerId> = {LOCATE_DEVICE: 'LOCATE', REMOTE_LOCK: 'LOCK', LOST_MODE: 'LOST_MODE', PLAY_ALARM: 'PLAY_ALARM', BACKUP_DEVICE: 'BACKUP'};
@@ -102,6 +105,7 @@ const WHY: Record<string, string> = {
 
 /** What an entry in the "Trigger Action Performed" table means, in plain words (shown when the "+" is opened). */
 export function explainRow(row: TriggerRow): string {
+  if (row.detail) return row.detail;
   if (row.action === 'Failed') {
     const why = WHY[row.purpose] || 'The request was refused. Nothing was changed on the device.';
     return `${row.type} was not carried out. ${why}`;
@@ -125,6 +129,56 @@ export function explainRow(row: TriggerRow): string {
   }
 }
 
+const fmt = (value: number) => value.toFixed(5);
+const describeFix = (fix: DeviceFix) => `${fmt(fix.latitude)}, ${fmt(fix.longitude)}${fix.accuracy != null ? ` (within about ${Math.round(fix.accuracy)} m)` : ''}`;
+
+/**
+ * Locate, every time it is pressed. This phone: read its GPS now and report it to the server. Another device: ask it to report (the server queues the request and
+ * may refuse it, e.g. when the device is not enrolled) and show the latest position the server has, with its age. Nothing is cached between presses.
+ */
+async function locate(run: Run): Promise<TriggerOutcome> {
+  const {token, deviceId} = run;
+  const here = await thisDeviceId().catch(() => '');
+  const thisPhone = run.isThisPhone === true || (Boolean(here) && here === deviceId);
+  let commandError: unknown = null;
+  let queued = false;
+
+  if (thisPhone) {
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status === 'granted') {
+        const position = await Location.getCurrentPositionAsync({accuracy: Location.Accuracy.Balanced});
+        const fix: DeviceFix = {latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy: position.coords.accuracy ?? null, at: new Date(position.timestamp || Date.now()).toISOString(), source: 'THIS_PHONE'};
+        await apiRequest('/mobile/location/heartbeat', {method: 'POST', token, body: {deviceId, latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy ?? undefined}}).catch(() => undefined);
+        return {message: 'Located this phone just now.', fix, local: makeRow('LOCATE', 'Performed', 'Located now', `This phone was located just now at ${describeFix(fix)}. The position was reported to your account.`)};
+      }
+      commandError = new Error('Location permission is off for iSaveCloud. Turn it on in the phone settings to locate this phone.');
+    } catch (error) {
+      commandError = error;
+    }
+  } else {
+    try {
+      await run.runWithStepUp(() => requestDeviceLocation(token, deviceId));
+      queued = true;
+    } catch (error) {
+      commandError = error;
+    }
+  }
+
+  const last = await apiRequest<{lat?: number | string; lng?: number | string; accuracy?: number | string | null; recordedAt?: string} | null>(`/devices/${encodeURIComponent(deviceId)}/location`, {token}).catch(() => null);
+  const latitude = last ? Number(last.lat) : NaN;
+  const longitude = last ? Number(last.lng) : NaN;
+  if (last && Number.isFinite(latitude) && Number.isFinite(longitude)) {
+    const fix: DeviceFix = {latitude, longitude, accuracy: last.accuracy == null ? null : Number(last.accuracy), at: last.recordedAt || new Date().toISOString(), source: 'LAST_REPORTED'};
+    if (queued) return {message: 'Asked the device to report its location. This is the latest position it reported.', fix};
+    const why = commandError ? ` The device could not be asked to report now (${explainTriggerError(commandError) ?? 'cancelled'}).` : '';
+    return {message: `Showing the latest position the device reported.${why}`, fix, local: makeRow('LOCATE', 'Performed', 'Last reported', `Showed the latest position this device reported, ${describeFix(fix)}, from ${new Date(fix.at).toLocaleString()}.${why}`)};
+  }
+  if (commandError) throw commandError;
+  if (queued) return {message: 'Asked the device to report its location. It has not reported a position yet; it will appear here when it does.'};
+  throw new Error('No location has been reported for this device yet.');
+}
+
 type Run = {
   token: string;
   deviceId: string;
@@ -134,10 +188,11 @@ type Run = {
   caseInput?: CaseInput;
   runWithStepUp: <T>(action: () => Promise<T>) => Promise<T>;
   openProtection: () => void;
+  isThisPhone?: boolean;
 };
 
 /** A row for the table. `purpose` defaults to the trigger's description; a refused attempt passes the short reason instead. */
-export const makeRow = (trigger: TriggerId, action: TriggerStatus, purpose?: string): TriggerRow => ({key: `local-${trigger}-${Date.now()}-${Math.floor(Math.random() * 1000)}`, type: byId(trigger).label, action, purpose: purpose ?? byId(trigger).purpose, at: new Date().toISOString()});
+export const makeRow = (trigger: TriggerId, action: TriggerStatus, purpose?: string, detail?: string): TriggerRow => ({key: `local-${trigger}-${Date.now()}-${Math.floor(Math.random() * 1000)}`, type: byId(trigger).label, action, purpose: purpose ?? byId(trigger).purpose, at: new Date().toISOString(), ...(detail ? {detail} : {})});
 const localRow = makeRow;
 
 const SHORT: Record<string, string> = {
@@ -157,7 +212,7 @@ export function shortReason(error: unknown): string {
 export async function runTrigger(run: Run): Promise<TriggerOutcome> {
   const {token, deviceId, trigger} = run;
   switch (trigger) {
-    case 'LOCATE': await run.runWithStepUp(() => requestDeviceLocation(token, deviceId)); return {message: 'Location requested. The device reports back when it next checks in.'};
+    case 'LOCATE': return locate(run);
     case 'LOCK': await run.runWithStepUp(() => requestRemoteLock(token, deviceId)); return {message: 'Lock requested. It runs when the device next checks in.'};
     case 'LOST_MODE': await run.runWithStepUp(() => activateLostMode(token, deviceId)); return {message: 'Lost mode requested.'};
     case 'PLAY_ALARM': await run.runWithStepUp(() => playDeviceAlarm(token, deviceId)); return {message: 'Alarm requested.'};

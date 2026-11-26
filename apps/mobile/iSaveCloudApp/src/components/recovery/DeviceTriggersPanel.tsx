@@ -1,24 +1,34 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, Alert, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
 import {listDevices} from '../../services/devices.service';
 import type {MobileDevice} from '../../types/devices.types';
 import {useStepUp} from '../../features/auth/useStepUp';
 import {StepUpPasswordModal} from '../../features/auth/components/StepUpPasswordModal';
 import {
-  explainRow, explainTriggerError, loadTriggerHistory, makeRow, runTrigger, SHEET_TRIGGERS, shortReason, TRIGGERS, type CaseInput, type TriggerDef, type TriggerId, type TriggerRow,
+  explainRow, explainTriggerError, loadTriggerHistory, makeRow, runTrigger, SHEET_TRIGGERS, shortReason, TRIGGERS, type CaseInput, type DeviceFix, type TriggerDef, type TriggerId, type TriggerRow,
 } from '../../features/recovery/deviceTriggers.service';
 import {loadLocalHistory, recordLocalHistory} from '../../features/recovery/triggerHistory.service';
 import DeviceTransferModal from '../../features/devices/DeviceTransferModal';
 import DeviceDetailsModal from '../../features/devices/DeviceDetailsModal';
 import DevicePhotosModal from '../../features/devices/DevicePhotosModal';
 import DeviceOwnershipModal from '../../features/devices/DeviceOwnershipModal';
+import {LocationMap} from './LocationMap';
 
 type Props = {
   accessToken?: string | null;
   activeCaseId?: string | null;
   onProtection: () => void;
   onChanged?: () => void;
+};
+
+const timeAgo = (iso: string) => {
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (!Number.isFinite(seconds)) return '';
+  if (seconds < 60) return 'just now';
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+  return `${Math.floor(seconds / 86400)} d ago`;
 };
 
 const mmddyyyy = (iso: string) => {
@@ -41,6 +51,8 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
   const [picker, setPicker] = useState<'device' | 'trigger' | null>(null);
   const [rows, setRows] = useState<TriggerRow[]>([]);
   const [sheet, setSheet] = useState<TriggerId | null>(null);
+  const [fix, setFix] = useState<DeviceFix | null>(null); // the position shown by the latest Locate
+  const [recenter, setRecenter] = useState(0);
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({}); // rows whose "+" explanation is showing
   const [open, setOpen] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -69,14 +81,16 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
     if (!device || !token) return;
     setBusy(true); setMessage('');
     try {
-      const outcome = await runTrigger({token, deviceId: device.id, deviceName: device.displayName, trigger: id, activeCaseId, caseInput, runWithStepUp, openProtection: onProtection});
+      const outcome = await runTrigger({token, deviceId: device.id, deviceName: device.displayName, trigger: id, activeCaseId, caseInput, runWithStepUp, openProtection: onProtection, isThisPhone: device.isCurrentInstallation});
       setMessage(outcome.message);
+      if (id === 'LOCATE') { setFix(outcome.fix ?? null); setRecenter(value => value + 1); } // a fresh answer every time
       if (outcome.local) await recordLocalHistory(device.id, outcome.local);
       await refresh();
       onChanged?.();
     } catch (error) {
       const text = explainTriggerError(error);
       if (text) { // a cancelled password prompt is not an attempt; anything the server or the rules refused is recorded
+        if (id === 'LOCATE') setFix(null);
         setMessage(text);
         await recordLocalHistory(device.id, makeRow(id, 'Failed', shortReason(error)));
         await refresh();
@@ -127,6 +141,31 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
       </View>
       {message ? <Text style={styles.message}>{message}</Text> : null}
 
+      {fix && device ? (
+        <View style={styles.fixCard}>
+          <View style={styles.fixHead}>
+            <Text style={styles.fixTitle}>Current location · {device.displayName}</Text>
+            <Text style={styles.fixAge}>{fix.source === 'THIS_PHONE' ? 'GPS · ' : 'Last reported · '}{timeAgo(fix.at)}</Text>
+          </View>
+          <View style={styles.fixMap}>
+            <LocationMap point={{latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy}} route={[]} recenterToken={recenter} />
+          </View>
+          <View style={styles.fixFoot}>
+            <Text style={styles.fixCoords}>{fix.latitude.toFixed(5)}, {fix.longitude.toFixed(5)}{fix.accuracy != null ? `  ±${Math.round(fix.accuracy)} m` : ''}</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                const label = encodeURIComponent(device.displayName);
+                void Linking.openURL(Platform.OS === 'ios' ? `http://maps.apple.com/?ll=${fix.latitude},${fix.longitude}&q=${label}` : `geo:${fix.latitude},${fix.longitude}?q=${fix.latitude},${fix.longitude}(${label})`).catch(() => undefined);
+              }}
+              style={styles.fixButton}>
+              <Ionicons name="navigate" size={14} color="#fff" />
+              <Text style={styles.fixButtonText}>Open in Maps</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+
       <Pressable accessibilityRole="button" accessibilityState={{expanded: open}} onPress={() => setOpen(value => !value)} style={styles.tableHead}>
         <Text style={styles.tableTitle}>Trigger Action Performed</Text>
         <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color="#fff" />
@@ -176,7 +215,7 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
             <ScrollView>
               {picker === 'device'
                 ? devices.map(item => (
-                    <Pressable key={item.id} accessibilityRole="button" onPress={() => { setDevice(item); setPicker(null); setMessage(''); }} style={styles.option}>
+                    <Pressable key={item.id} accessibilityRole="button" onPress={() => { setDevice(item); setPicker(null); setMessage(''); setFix(null); }} style={styles.option}>
                       <Text style={[styles.optionText, device?.id === item.id && styles.optionOn]}>{item.displayName}</Text>
                     </Pressable>
                   ))
@@ -255,6 +294,15 @@ const styles = StyleSheet.create({
   cDate: {width: '21%'},
   cPlus: {width: '9%', alignItems: 'center', justifyContent: 'center'},
   empty: {color: '#dbeafe', fontSize: 11, paddingVertical: 6},
+  fixCard: {borderRadius: 10, overflow: 'hidden', backgroundColor: '#0b1a2d', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)'},
+  fixHead: {paddingHorizontal: 10, paddingTop: 8, paddingBottom: 6},
+  fixTitle: {color: '#fff', fontSize: 13, fontWeight: '800'},
+  fixAge: {color: '#9ed0ff', fontSize: 11, marginTop: 1},
+  fixMap: {height: 150, backgroundColor: '#020b16'},
+  fixFoot: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 10, paddingVertical: 8},
+  fixCoords: {color: '#dbeafe', fontSize: 11, flex: 1},
+  fixButton: {flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#2563eb', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6},
+  fixButtonText: {color: '#fff', fontSize: 12, fontWeight: '800'},
   pad: {paddingVertical: 10},
   backdrop: {flex: 1, backgroundColor: 'rgba(3,10,22,0.7)', justifyContent: 'center', padding: 24},
   sheet: {backgroundColor: '#0b1a2d', borderRadius: 14, padding: 14, maxHeight: '80%', gap: 8},
