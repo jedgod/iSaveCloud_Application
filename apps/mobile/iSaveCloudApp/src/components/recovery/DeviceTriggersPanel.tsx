@@ -47,7 +47,7 @@ function FixBlock({fix, name}: {fix: DeviceFix; name: string}) {
         <Text style={styles.fixAge}>{fix.source === 'THIS_PHONE' ? 'GPS · ' : 'Last reported · '}{timeAgo(fix.at)}</Text>
       </View>
       <View style={styles.fixMap}>
-        <LocationMap point={{latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy}} route={[]} recenterToken={0} />
+        <LocationMap point={{latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy}} route={[]} recenterToken={0} pin />
       </View>
       <View style={styles.fixFoot}>
         <Text style={styles.fixCoords}>{fix.latitude.toFixed(5)}, {fix.longitude.toFixed(5)}{fix.accuracy != null ? `  ±${Math.round(fix.accuracy)} m` : ''}</Text>
