@@ -4,12 +4,16 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {pool} = require('../db');
 const {requireAuth} = require('../middleware/auth');
+const {PublicError} = require('../middleware/error-boundary');
 const {requireSensitiveAction} = require('../security/session-risk');
 
 const router = Router();
 
 function getUserId(req) {
-  return String(req.user?.id || req.user?.user_id || 'local-demo-user');
+  const id = req.user?.id || req.user?.user_id;
+  // Never fall back to a shared "demo" user: a request with no signed-in user is refused.
+  if (!id) throw new PublicError('UNAUTHENTICATED');
+  return String(id);
 }
 
 async function ensureMobileTables() {
@@ -398,44 +402,6 @@ async function ensureMobileRecoveryTables() {
     ALTER TABLE recovery_cases
     ADD COLUMN IF NOT EXISTS police_report_ready BOOLEAN DEFAULT false
   `);
-}
-
-async function seedFamilyContacts(userId) {
-  const count = await pool.query(
-    'SELECT COUNT(*)::int AS count FROM family_contacts WHERE user_id = $1',
-    [userId],
-  );
-  if (count.rows[0]?.count > 0) return;
-
-  await pool.query(
-    `
-      INSERT INTO family_contacts (user_id, name, email, role, status, can_recover)
-      VALUES
-        ($1, 'Michael Coffie', 'michael@example.com', 'trusted_contact', 'active', true),
-        ($1, 'Mom', 'mom@example.com', 'viewer', 'pending', false)
-    `,
-    [userId],
-  );
-}
-
-async function seedActivity(userId) {
-  const count = await pool.query(
-    'SELECT COUNT(*)::int AS count FROM mobile_activity_logs WHERE user_id = $1',
-    [userId],
-  );
-  if (count.rows[0]?.count > 0) return;
-
-  await pool.query(
-    `
-      INSERT INTO mobile_activity_logs (user_id, type, title, description, severity)
-      VALUES
-        ($1, 'device', 'Device registered', 'Mom''s iPhone 14 was added to the vault.', 'info'),
-        ($1, 'location', 'Location heartbeat', 'Device location signal synchronized successfully.', 'info'),
-        ($1, 'warning', 'New SIM detected', 'Carrier/SIM metadata changed and was recorded for review.', 'warning'),
-        ($1, 'file', 'Evidence report exported', 'Basic evidence timeline PDF was generated.', 'info')
-    `,
-    [userId],
-  );
 }
 
 router.get('/mobile/recovery/active', requireAuth, async (req, res, next) => {
@@ -946,7 +912,6 @@ router.get('/mobile/activity', requireAuth, async (req, res, next) => {
     const userId = getUserId(req);
     await ensureMobileTables();
     await ensureActivitySchema();
-    await seedActivity(userId);
     const result = await pool.query(
       `
         SELECT id, type, title, description, severity, meta, created_at AS "createdAt"
@@ -1474,10 +1439,6 @@ router.delete('/account', requireAuth, requireSensitiveAction('account.delete'),
   const client = await pool.connect();
   try {
     const userId = getUserId(req);
-    if (userId === 'local-demo-user')
-      return res
-        .status(403)
-        .json({error: 'The demo account cannot be deleted'});
     if (String(req.body?.confirmation || '') !== 'DELETE') {
       return res
         .status(400)

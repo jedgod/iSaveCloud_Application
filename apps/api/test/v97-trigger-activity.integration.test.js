@@ -104,6 +104,35 @@ describeDb('v9.7 trigger results in the Activity Log (real PostgreSQL)', () => {
     expect((await mine(u)).find(item => item.title === 'No columns').meta).toBeNull();
   });
 
+  it('nothing is invented: a new account\'s Activity Log starts empty', async () => {
+    const u = await createUser();
+    const res = await as(u, 'get', '/mobile/activity');
+    expect([res.status, res.body.items]).toEqual([200, []]);
+    expect(await mine(u)).toEqual([]); // still empty on a second read: reading never writes
+  });
+
+  it('the cleanup migration removes the four old demo entries and nothing else', async () => {
+    const u = await createUser();
+    const demo = [
+      ['device', 'Device registered', "Mom's iPhone 14 was added to the vault.", 'info'],
+      ['location', 'Location heartbeat', 'Device location signal synchronized successfully.', 'info'],
+      ['warning', 'New SIM detected', 'Carrier/SIM metadata changed and was recorded for review.', 'warning'],
+      ['file', 'Evidence report exported', 'Basic evidence timeline PDF was generated.', 'info'],
+    ];
+    for (const [type, title, description, severity] of demo) {
+      await db.query('INSERT INTO mobile_activity_logs (user_id, type, title, description, severity) VALUES ($1,$2,$3,$4,$5)', [u.id, type, title, description, severity]);
+    }
+    // real entries that merely share a title or a type must survive
+    await db.query(`INSERT INTO mobile_activity_logs (user_id, type, title, description, severity) VALUES ($1,'device','Device registered','Galaxy A03s was registered.','info')`, [u.id]);
+    await db.query(`INSERT INTO mobile_activity_logs (user_id, type, title, description, severity) VALUES ($1,'warning','New SIM detected','SIM changed on Galaxy A03s.','warning')`, [u.id]);
+    expect((await as(u, 'post', '/mobile/activity').send(entry({title: 'Real trigger'}))).status).toBe(201);
+    const sql = require('fs').readFileSync(require('path').resolve(__dirname, '../db/migrations/20261129_remove_demo_activity_log.sql'), 'utf8');
+    await db.query(sql);
+    await db.query(sql); // safe to run twice
+    const titles = (await mine(u)).map(item => `${item.title}|${item.description}`).sort();
+    expect(titles).toEqual(['Device registered|Galaxy A03s was registered.', 'New SIM detected|SIM changed on Galaxy A03s.', expect.stringMatching(/^Real trigger\|/)].sort());
+  });
+
   it('entries are private to their owner, and signing in is required', async () => {
     const u = await createUser(); const other = await createUser();
     const body = entry({title: 'Only mine'});
