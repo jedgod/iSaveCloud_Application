@@ -56,3 +56,9 @@ Run by a harness that checks the app is in the foreground before every tap and c
 
 Known gaps: Locate/Lock/Lost Mode cannot succeed on this phone until it is enrolled and verified (R6 hardware attestation; real Google attestation is NOT RUN). Ownership, Enrollment and Notify have no mobile screen. An earlier harness bug sent about a dozen taps to YouTube/Play Store; nothing was installed.
 
+## Recovery > Device Triggers panel, Galaxy A03s, 2026-11-26 (commit 87856b0)
+- The panel renders on the Recovery screen (real screenshot): Select Device, Trigger Action, Save, and a collapsible "Trigger Action Performed" table (Type / Action / File Transfer / Date).
+- The ten trigger tiles are no longer on the Devices card (Transfer, Details and Photos remain). Dashboard Locate / Lost Mode shortcuts open Recovery.
+- Save with Locate: reached the server, which refused because this device is not enrolled/verified (R7 policy); the panel showed that reason inline; no command was sent. NOT YET VERIFIED on a device: a successful command appearing in the table as "In-Queue" (needs an enrolled, verified device or a seeded test database), and the Notify / Case / Enrollment / Backup paths.
+- Table data: server command history (Locate, Lock, Lost Mode, Play Alarm, Backup). Rows for Notify, Case, Protection and Enrollment are kept for the current visit only.
+
