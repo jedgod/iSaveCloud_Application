@@ -72,3 +72,10 @@ Known gaps: Locate/Lock/Lost Mode cannot succeed on this phone until it is enrol
 - NOT verified on a device: Locate for a different, enrolled device (queued request + "last reported" position from `/devices/:id/location`); only the code path exists.
 - An automated two-press script run earlier showed no result (taps landed while the phone slept / the layout had shifted); the manual presses above are the evidence.
 
+## Recovery Device Triggers: automatic display cleanup, Galaxy A03s, 2026-11-26 (commit 2c52b82)
+- Rule (unit-checked against the real function): successful results leave the table 10 minutes after they succeed (Notify 5); In-Queue and Failed never clear on their own; Dismiss hides a line only.
+- Verified on the phone: on opening Recovery, results that finished hours earlier were already gone and only the refused Locate remained; a new Locate row showed "Performed / clears 9:44", the countdown ticked (8:50 a minute later) and the "+" panel showed "Clears in 8:50"; Dismiss removed the line at once.
+- NOT verified on a device: the row actually disappearing when its countdown reaches 0:00 (it was dismissed first), the 5-minute Notify case, and a server command moving from In-Queue to Performed.
+- Display-only: rows stay in the phone's history file (cleared at sign-out) and the server keeps its own command history/audit.
+- Environment note: the dev API (PM2 `isavecloud-api`) and Metro had stopped between sessions; the API was restored with `pm2 resurrect` at the owner's request.
+
