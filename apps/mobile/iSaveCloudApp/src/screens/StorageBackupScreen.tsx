@@ -15,6 +15,7 @@ import {setOfflineDeviceId} from '../offline/syncQueue';
 import {apiRequest} from '../services/api';
 import {runBackup} from '../features/backup/backup.service';
 import {useI18n} from '../i18n/I18nProvider';
+import {AppBottomDock} from '../components/navigation/AppBottomNavigation';
 
 type Route = 'dashboard' | 'devices' | 'recovery' | 'family' | 'more';
 
@@ -278,7 +279,7 @@ export function StorageBackupScreen({
           <SnapshotsList backups={backups.slice(0, 5)} devices={devices} />
         </ScrollView>
 
-        <BottomNavigation active="more" onChange={onNavigate} />
+        <AppBottomDock activeTab="MORE" onChange={tab => onNavigate(tab.toLowerCase() as Route)} />
 
         {loading ? (
           <View style={styles.loading}>
@@ -539,44 +540,6 @@ function StatusMessage({
         color={tone === 'warning' ? colors.warning : colors.primaryBright}
       />
       <Text style={styles.statusMessageText}>{children}</Text>
-    </View>
-  );
-}
-
-function BottomNavigation({
-  active,
-  onChange,
-}: {
-  active: Route;
-  onChange: (route: Route) => void;
-}): React.JSX.Element {
-  const {t} = useI18n();
-  const tabs: Array<{id: Route; icon: keyof typeof Ionicons.glyphMap; label: string}> = [
-    {id: 'dashboard', icon: 'home-outline', label: t('nav.dashboard')},
-    {id: 'devices', icon: 'phone-portrait-outline', label: t('web.userProfileDropdown.devices')},
-    {id: 'recovery', icon: 'locate-outline', label: t('m.dashboardScreen.recovery')},
-    {id: 'family', icon: 'people-outline', label: t('nav.family')},
-    {id: 'more', icon: 'menu', label: t('web.deviceMoreMenu.more')},
-  ];
-  return (
-    <View style={styles.nav}>
-      {tabs.map(tab => {
-        const selected = tab.id === active;
-        return (
-          <Pressable
-            accessibilityRole="button"
-            key={tab.id}
-            onPress={() => onChange(tab.id)}
-            style={[styles.navItem, selected && styles.navItemActive]}>
-            <Ionicons
-              name={tab.icon}
-              size={22}
-              color={selected ? colors.primaryBright : colors.textMuted}
-            />
-            <Text style={[styles.navLabel, selected && styles.navLabelActive]}>{tab.label}</Text>
-          </Pressable>
-        );
-      })}
     </View>
   );
 }

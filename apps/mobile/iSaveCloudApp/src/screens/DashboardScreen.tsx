@@ -37,6 +37,7 @@ import type {
   DashboardDevice,
   DashboardTab,
 } from "../types/dashboard.types";
+import {AppBottomNavigation} from "../components/navigation/AppBottomNavigation";
 import {useI18n} from '../i18n/I18nProvider';
 
 type ScreenName =
@@ -1077,87 +1078,9 @@ function BottomNavigation({
   onChange,
 }: {
   active: DashboardTab;
-  onChange: (
-    tab: DashboardTab,
-  ) => void;
+  onChange: (tab: DashboardTab) => void;
 }) {
-  const {t} = useI18n();
-  const tabs: Array<{
-    id: DashboardTab;
-    icon:
-      keyof typeof Ionicons.glyphMap;
-    label: string;
-  }> = [
-    {
-      id: "DASHBOARD",
-      icon: "home",
-      label: t('nav.dashboard'),
-    },
-    {
-      id: "DEVICES",
-      icon:
-        "phone-portrait-outline",
-      label: t('web.userProfileDropdown.devices'),
-    },
-    {
-      id: "RECOVERY",
-      icon: "locate-outline",
-      label: t('m.dashboardScreen.recovery'),
-    },
-    {
-      id: "FAMILY",
-      icon: "people-outline",
-      label: t('nav.family'),
-    },
-    {
-      id: "MORE",
-      icon: "menu-outline",
-      label: t('web.deviceMoreMenu.more'),
-    },
-  ];
-
-  return (
-    <View style={styles.nav}>
-      {tabs.map((tab) => {
-        const selected =
-          tab.id === active;
-
-        return (
-          <Pressable
-            key={tab.id}
-            onPress={() =>
-              onChange(tab.id)
-            }
-            style={[
-              styles.navItem,
-              selected &&
-                styles.navItemActive,
-            ]}
-          >
-            <Ionicons
-              name={tab.icon}
-              size={22}
-              color={
-                selected
-                  ? colors.primaryBright
-                  : colors.textMuted
-              }
-            />
-
-            <Text
-              style={[
-                styles.navLabel,
-                selected &&
-                  styles.navLabelActive,
-              ]}
-            >
-              {tab.label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
+  return <AppBottomNavigation activeTab={active} onChange={onChange} />;
 }
 
 const styles = StyleSheet.create({

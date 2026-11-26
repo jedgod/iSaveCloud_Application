@@ -31,6 +31,7 @@ import {RecoveryCenterScreen as IndustrialRecoveryScreen} from '../../screens/Re
 import {StorageBackupScreen} from '../../screens/StorageBackupScreen';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useI18n} from '../../i18n/I18nProvider';
+import {AppBottomDock, type AppTab} from '../../components/navigation/AppBottomNavigation';
 
 type Props = {
   session: AuthSession;
@@ -85,13 +86,6 @@ type MobileRecoveryResponse = {
   route: DeviceLocation[];
 };
 
-const BOTTOM_TABS: Array<{id: BottomTab; label: string}> = [
-  {id: 'dashboard', label: 'Dashboard'},
-  {id: 'devices', label: 'Devices'},
-  {id: 'recovery', label: 'Recovery'},
-  {id: 'family', label: 'Family'},
-  {id: 'more', label: 'More'},
-];
 
 let cachedNativeMaps: null | {
   default: React.ComponentType<any>;
@@ -280,25 +274,7 @@ export default function DashboardScreen({
         />
       </ScrollView>
 
-      <View style={[styles.bottomNav, {paddingBottom: Math.max(insets.bottom, 8)}]}>
-        {BOTTOM_TABS.map(tab => {
-          const isActive = activeBottomTab === tab.id;
-          return (
-            <Pressable
-              accessibilityRole="button"
-              key={tab.id}
-              onPress={() => navigate(tab.id)}
-              style={({pressed}) => [
-                styles.navItem,
-                isActive && styles.navItemActive,
-                pressed && styles.pressed,
-              ]}>
-              <NavGlyph active={isActive} tab={tab.id} />
-              <Text style={[styles.navLabel, isActive && styles.navLabelActive]}>{tx(tab.label)}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <AppBottomDock activeTab={activeBottomTab.toUpperCase() as AppTab} onChange={tab => navigate(tab.toLowerCase() as ActiveScreen)} />
     </View>
   );
 }
@@ -323,59 +299,6 @@ function getBottomTab(screen: ActiveScreen): BottomTab {
     return 'more';
   }
   return 'dashboard';
-}
-
-function NavGlyph({active, tab}: {active: boolean; tab: BottomTab}) {
-  const colorStyle = active ? styles.glyphActive : styles.glyphIdle;
-
-  if (tab === 'dashboard') {
-    return (
-      <View style={styles.glyphBox}>
-        <View style={[styles.homeRoof, colorStyle]} />
-        <View style={[styles.homeBody, colorStyle]} />
-      </View>
-    );
-  }
-
-  if (tab === 'devices') {
-    return (
-      <View style={styles.glyphBox}>
-        <View style={[styles.phoneGlyph, colorStyle]}>
-          <View style={[styles.phoneGlyphDot, colorStyle]} />
-        </View>
-      </View>
-    );
-  }
-
-  if (tab === 'recovery') {
-    return (
-      <View style={styles.glyphBox}>
-        <View style={[styles.pinGlyph, colorStyle]}>
-          <View style={[styles.pinDot, colorStyle]} />
-        </View>
-        <View style={[styles.pinStem, colorStyle]} />
-      </View>
-    );
-  }
-
-  if (tab === 'family') {
-    return (
-      <View style={styles.glyphBox}>
-        <View style={[styles.familyHead, styles.familyHeadLeft, colorStyle]} />
-        <View style={[styles.familyHead, styles.familyHeadCenter, colorStyle]} />
-        <View style={[styles.familyHead, styles.familyHeadRight, colorStyle]} />
-        <View style={[styles.familyBase, colorStyle]} />
-      </View>
-    );
-  }
-
-  return (
-    <View style={styles.glyphBox}>
-      <View style={[styles.moreBar, colorStyle]} />
-      <View style={[styles.moreBar, colorStyle]} />
-      <View style={[styles.moreBar, colorStyle]} />
-    </View>
-  );
 }
 
 function AppContent({
