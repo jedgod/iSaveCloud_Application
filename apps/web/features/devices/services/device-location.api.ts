@@ -1,4 +1,5 @@
 import {buildDeviceApiUrl, deviceRequest} from './device-api-client';
+import {sendDeviceCommand} from './device-command.api';
 
 export type DeviceLocationPoint = {
   id: string;
@@ -13,18 +14,16 @@ export type DeviceLocationPoint = {
 };
 
 export const deviceLocationApi = {
-  locate: (deviceId: string) =>
-    deviceRequest<{
-      command: unknown;
-      lastLocation: DeviceLocationPoint | null;
-      message: string;
-    }>(`/devices/${deviceId}/locate`, {
-      method: 'POST',
-      body: JSON.stringify({
-        accuracyMode: 'HIGH',
-        reason: 'User requested device location refresh',
-      }),
-    }),
+  // Asks for a fresh fix through the shared command route; what comes back is the request plus the last location we already hold, not a new fix.
+  locate: async (deviceId: string): Promise<{
+    command: unknown;
+    lastLocation: DeviceLocationPoint | null;
+    message: string;
+  }> => {
+    const command = await sendDeviceCommand(deviceId, 'LOCATE_DEVICE', 'User requested device location refresh');
+    const lastLocation = await deviceRequest<DeviceLocationPoint | null>(`/devices/${deviceId}/location`).catch(() => null);
+    return {command, lastLocation, message: 'Location requested. The map updates when the device reports its position.'};
+  },
 
   lastKnown: (deviceId: string) =>
     deviceRequest<DeviceLocationPoint | null>(`/devices/${deviceId}/location`),

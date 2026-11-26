@@ -1,4 +1,5 @@
 import {buildDeviceApiUrl, deviceRequest} from './device-api-client';
+import {sendDeviceCommand} from './device-command.api';
 
 export type DeviceMoreTarget = {
   id: string;
@@ -10,11 +11,7 @@ export type OwnershipProofResponse = {
 };
 
 export const deviceMoreApi = {
-  lock: (id: string, payload = {}) =>
-    deviceRequest(`/devices/${id}/lock`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  lock: (id: string, _payload = {}) => sendDeviceCommand(id, 'REMOTE_LOCK', 'Lock requested from the web device menu'),
   details: (id: string) => deviceRequest(`/devices/${id}/details`),
   rename: (id: string, name: string) =>
     deviceRequest(`/devices/${id}/rename`, {
@@ -30,21 +27,13 @@ export const deviceMoreApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  backupNow: (id: string, payload = {}) =>
-    deviceRequest(`/devices/${id}/backup-now`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  backupNow: (id: string, _payload = {}) => sendDeviceCommand(id, 'BACKUP_DEVICE', 'Backup requested from the web device menu'),
   transferBackup: (id: string, payload: any) =>
     deviceRequest(`/devices/${id}/transfer-backup`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  playSiren: (id: string, payload = {}) =>
-    deviceRequest(`/devices/${id}/play-siren`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  playSiren: (id: string, _payload = {}) => sendDeviceCommand(id, 'PLAY_ALARM', 'Alarm requested from the web device menu'),
   securityScan: (id: string, scanMode = 'FULL') =>
     deviceRequest(`/devices/${id}/security-scan`, {
       method: 'POST',

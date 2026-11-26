@@ -1427,7 +1427,10 @@ router.get('/devices/:deviceId/activity-log', async (req, res) => {
   }
 });
 
-router.post('/devices/:deviceId/backup-now', async (req, res) => {
+// One backup request for the device, however it arrives (this route or POST /devices/:id/commands with BACKUP_DEVICE). Authorization has already been decided
+// by security/command-policy for both. A request is only ever QUEUED here: it is completed when the device reports back, never because it was dispatched.
+// While a backup request for the same device is still open, a repeat (same Idempotency-Key or a second tap) returns that request instead of queueing another.
+async function queueBackup(req, res, source) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -1438,11 +1441,22 @@ router.post('/devices/:deviceId/backup-now', async (req, res) => {
       return;
     }
 
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`backup:${device.id}`]);
+    const open = await client.query(
+      `SELECT * FROM device_commands WHERE "deviceId" = $1 AND command = 'SYNC_NOW' AND status IN ('QUEUED', 'SENT') AND "issuedAt" > NOW() - INTERVAL '15 minutes' ORDER BY "issuedAt" DESC LIMIT 1`,
+      [device.id]
+    );
+    if (open.rowCount) {
+      await client.query('COMMIT');
+      res.status(200).json({ ok: true, duplicate: true, command: mapCommand(open.rows[0]) });
+      return;
+    }
+
     const command = await enqueueDeviceCommand(client, {
       userId: device.userId,
       deviceId: device.id,
       command: 'SYNC_NOW',
-      reason: 'Manual backup requested from More menu',
+      reason: source === 'COMMANDS' ? 'Backup requested from a device command' : 'Manual backup requested from More menu',
     });
 
     await insertAuditLog(client, {
@@ -1450,7 +1464,7 @@ router.post('/devices/:deviceId/backup-now', async (req, res) => {
       deviceId: device.id,
       commandId: command.id,
       action: 'DEVICE_BACKUP_NOW_QUEUED',
-      metadata: { source: 'MORE_MENU' },
+      metadata: { source },
     });
 
     await client.query('COMMIT');
@@ -1461,7 +1475,9 @@ router.post('/devices/:deviceId/backup-now', async (req, res) => {
   } finally {
     client.release();
   }
-});
+}
+
+router.post('/devices/:deviceId/backup-now', (req, res) => queueBackup(req, res, 'MORE_MENU'));
 
 router.post('/devices/:deviceId/transfer-backup', async (req, res) => {
   const targetDeviceId = String(req.body?.targetDeviceId || '').trim();
@@ -2752,6 +2768,7 @@ router.post('/mobile/devices/:deviceId/store-data', async (req, res) => {
 });
 
 router.post('/devices/:deviceId/commands', async (req, res) => {
+  if (['BACKUP_DEVICE', 'SYNC_NOW', 'BACKUP', 'REQUEST_BACKUP'].includes(String(req.body?.commandType || req.body?.command || '').trim().toUpperCase())) return queueBackup(req, res, 'COMMANDS');
   return res.status(410).json({error:'Legacy command issuance is disabled. Use the verified secure-command route.'});
   /* istanbul ignore next -- retained temporarily for migration reference */
   const commandType = String(req.body?.commandType || req.body?.command || '').trim().toUpperCase();

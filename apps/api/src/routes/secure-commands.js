@@ -1,6 +1,8 @@
 const crypto=require('crypto');const {Router}=require('express');const {pool}=require('../db');const {requireAuth}=require('../middleware/auth');
 const router=Router();let schemaPromise;
 const TYPES=new Set(['REMOTE_LOCK','LOCK_DEVICE','LOST_MODE','PLAY_ALARM','LOCATE_DEVICE','REMOTE_LOCATE']);
+// Backup is authorized by the same policy layer (security/command-policy, which runs before this router) but is queued by the device routes, because the R7 command table has no backup action yet.
+const BACKUP_TYPES=new Set(['BACKUP_DEVICE','SYNC_NOW','BACKUP','REQUEST_BACKUP']);
 function secret(name){const value=process.env[name];if(!value||value.length<32)throw new Error(`${name} is not configured`);return value}
 function hmac(value,key){return crypto.createHmac('sha256',key).update(value).digest('hex')}
 function equal(a,b){const x=Buffer.from(String(a||''),'hex'),y=Buffer.from(String(b||''),'hex');return x.length===y.length&&x.length>0&&crypto.timingSafeEqual(x,y)}
@@ -21,9 +23,10 @@ const requireStepUpForSensitiveCommand=(req,res,next)=>{
   return STEP_UP_COMMANDS.has(type)?requireRecentAuthentication(req,res,next):next();
 };
 
-router.post('/devices/:deviceId/commands',requireAuth,requireStepUpForSensitiveCommand,require('../r7/router.cjs').createStepUpResolver(pool),async(req,res)=>{
+router.post('/devices/:deviceId/commands',requireAuth,requireStepUpForSensitiveCommand,require('../r7/router.cjs').createStepUpResolver(pool),async(req,res,next)=>{
   const type=String(req.body?.commandType||req.body?.command||'').toUpperCase();
   const key=String(req.header('idempotency-key')||'');
+  if(BACKUP_TYPES.has(type))return next();
   if(!TYPES.has(type))return res.status(400).json({error:'Unsupported secure command'});
   if(key.length<16||key.length>128)return res.status(409).json({error:'A valid Idempotency-Key is required'});
   const userId=String(req.auth.userId);

@@ -1,6 +1,7 @@
 'use strict';
 // Pure authorization policy for owner-issued device commands. No I/O, so every rule is unit-testable.
-const ACTIONS = new Set(['REQUEST_LOCATION', 'ENABLE_LOST_MODE', 'STOP_LOST_MODE', 'LOCK_DEVICE']);
+// REQUEST_BACKUP is an owner-issued command like the others (ownership, restriction, dispute, attestation and risk rules apply) but is not SENSITIVE: no step-up.
+const ACTIONS = new Set(['REQUEST_LOCATION', 'ENABLE_LOST_MODE', 'STOP_LOST_MODE', 'LOCK_DEVICE', 'REQUEST_BACKUP']);
 const SENSITIVE = new Set(['LOCK_DEVICE', 'ENABLE_LOST_MODE', 'STOP_LOST_MODE']);
 const ATTESTATION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const STEP_UP_MAX_AGE_MS = 5 * 60 * 1000;

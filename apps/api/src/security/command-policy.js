@@ -8,6 +8,7 @@ const aliases = {
   LOST_MODE: 'ENABLE_LOST_MODE', LOST_MODE_ACTIVATE: 'ENABLE_LOST_MODE', ENABLE_LOST_MODE: 'ENABLE_LOST_MODE',
   LOST_MODE_STOP: 'STOP_LOST_MODE', STOP_LOST_MODE: 'STOP_LOST_MODE',
   LOCATE_DEVICE: 'REQUEST_LOCATION', REMOTE_LOCATE: 'REQUEST_LOCATION', LOCATE: 'REQUEST_LOCATION', REQUEST_LOCATION: 'REQUEST_LOCATION',
+  BACKUP_DEVICE: 'REQUEST_BACKUP', SYNC_NOW: 'REQUEST_BACKUP', BACKUP: 'REQUEST_BACKUP', REQUEST_BACKUP: 'REQUEST_BACKUP',
 };
 
 // COMMAND_POLICY_REQUIRE_ATTESTATION=true refuses commands to any device without an R7 trust record (hardware-key attestation). It defaults to ON
@@ -35,12 +36,12 @@ function createCommandPolicy({pool, requireAuth, ensureDisputes = () => require(
   return async (req, res, next) => {
     if (!['POST', 'PATCH'].includes(req.method)) return next();
     const path = req.path.replace(/\/+$/, '');
-    const target = /^\/devices\/([^/]+)\/(commands|lock|locate|wipe|secure-freeze|play-siren)$/.exec(path);
+    const target = /^\/devices\/([^/]+)\/(commands|lock|locate|wipe|secure-freeze|play-siren|backup-now)$/.exec(path);
     const recovery = /^\/recovery\/cases\/([^/]+)\/(lost-mode(?:\/stop)?|recovered)$/.exec(path);
     const report = path === '/recovery/report';
     if (!target && !recovery && !report) return next();
     let type = target?.[2] === 'commands' ? String(req.body?.commandType || req.body?.command || '').toUpperCase()
-      : target ? ({lock: 'LOCK_DEVICE', locate: 'REQUEST_LOCATION', wipe: 'WIPE_DEVICE', 'secure-freeze': 'ENABLE_LOST_MODE', 'play-siren': 'PLAY_ALARM'})[target[2]]
+      : target ? ({lock: 'LOCK_DEVICE', locate: 'REQUEST_LOCATION', wipe: 'WIPE_DEVICE', 'secure-freeze': 'ENABLE_LOST_MODE', 'play-siren': 'PLAY_ALARM', 'backup-now': 'REQUEST_BACKUP'})[target[2]]
         : report ? 'ENABLE_LOST_MODE' : recovery[2] === 'lost-mode' ? 'ENABLE_LOST_MODE' : 'STOP_LOST_MODE';
     if (type === 'PLAY_ALARM') return requireAuth(req,res,()=>res.status(501).json({code:'COMMAND_DELIVERY_UNAVAILABLE',error:'Alarm delivery has not been certified and is disabled.'}));
     // Additional commands retain their own feature gates; control actions cannot use a weaker alias.

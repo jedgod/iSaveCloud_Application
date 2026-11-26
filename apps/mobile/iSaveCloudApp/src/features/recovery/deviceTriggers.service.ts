@@ -37,7 +37,7 @@ export type DeviceFix = {latitude: number; longitude: number; accuracy: number |
 export type TriggerOutcome = {message: string; local?: TriggerRow; fix?: DeviceFix};
 export type CaseInput = {type: 'MISSING' | 'STOLEN'; description: string};
 
-const COMMAND_TRIGGER: Record<string, TriggerId> = {LOCATE_DEVICE: 'LOCATE', REMOTE_LOCK: 'LOCK', LOST_MODE: 'LOST_MODE', PLAY_ALARM: 'PLAY_ALARM', BACKUP_DEVICE: 'BACKUP'};
+const COMMAND_TRIGGER: Record<string, TriggerId> = {LOCATE_DEVICE: 'LOCATE', REMOTE_LOCK: 'LOCK', LOST_MODE: 'LOST_MODE', PLAY_ALARM: 'PLAY_ALARM', BACKUP_DEVICE: 'BACKUP', SYNC_NOW: 'BACKUP'};
 const byId = (id: TriggerId) => TRIGGERS.find(item => item.id === id) as TriggerDef;
 
 export function statusOf(command: DeviceCommandRow): TriggerStatus {
