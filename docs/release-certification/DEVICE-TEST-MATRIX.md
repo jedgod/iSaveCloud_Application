@@ -62,3 +62,7 @@ Known gaps: Locate/Lock/Lost Mode cannot succeed on this phone until it is enrol
 - Save with Locate: reached the server, which refused because this device is not enrolled/verified (R7 policy); the panel showed that reason inline; no command was sent. NOT YET VERIFIED on a device: a successful command appearing in the table as "In-Queue" (needs an enrolled, verified device or a seeded test database), and the Notify / Case / Enrollment / Backup paths.
 - Table data: server command history (Locate, Lock, Lost Mode, Play Alarm, Backup). Rows for Notify, Case, Protection and Enrollment are kept for the current visit only.
 
+## Recovery Device Triggers: recording and sheets, Galaxy A03s, 2026-11-26 (commit 1a34b7e)
+- Verified on the phone (screenshot + screen text): a refused Locate is recorded as `Locate | Failed | Not enrolled`; Ownership, Transfer, Details and Photos open their sheets and are recorded as `Initiated`. The table is built from the server's command history plus a history kept on the phone (cleared at sign-out and before the next sign-in).
+- Still NOT verified on a device: a command the server accepts appearing as `In-Queue` (the Galaxy is not enrolled/verified, so Locate/Lock/Lost Mode are refused by the R7 policy; Play Alarm is disabled server-side), and the Notify, Case, Backup and Enrollment actions end to end. Enrollment needs the owner's password (and real attestation) on the phone.
+

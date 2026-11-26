@@ -24,7 +24,7 @@ export const TRIGGERS: TriggerDef[] = [
   {id: 'PROTECTION', label: 'Protection', purpose: 'Protection'},
   {id: 'ENROLLMENT', label: 'Enrollment', purpose: 'Enrollment'},
   {id: 'OWNERSHIP', label: 'Ownership', purpose: 'Ownership Proof'},
-  {id: 'TRANSFER', label: 'Transfer', purpose: 'Ownership Transfer'},
+  {id: 'TRANSFER', label: 'Transfer', purpose: 'Device Transfer'},
   {id: 'DETAILS', label: 'Details', purpose: 'Device Details'},
   {id: 'PHOTOS', label: 'Photos', purpose: 'Device Photos'},
 ];
