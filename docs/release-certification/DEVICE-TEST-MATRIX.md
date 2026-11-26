@@ -21,3 +21,10 @@ Only what was actually observed is recorded. Nothing here is a PASS for NFC.
 ## What is verified for R8.6 without a tag
 - Backend: v96 (6 tests) covers the opaque 5-minute single-use token, transport binding (QR code cannot be used as NFC and vice versa), replay/cloned tag, expired, wrong account, consent, no duplicate registration location, NFC paired-scan provenance across reloads.
 - Mobile: typecheck clean; NDEF validation, hardware/enabled-state detection and QR fallback are implemented but **not exercised on hardware**; no automated mobile unit tests exist for them.
+
+## Galaxy A03s run, 2026-11-26 (RC JavaScript from commit 02a825e served by Metro to the debug APK built from f4618a1)
+- Phone unlocked and awake; `pm list features` still shows **no `android.hardware.nfc`**, so no NFC tag test is possible on this model. **NFC tag test on this device: NOT APPLICABLE / NOT RUN.**
+- App launched, bundled (1347 modules) and reached the **Login** screen (read via `uiautomator dump`; screenshots are blank because the app uses a secure window).
+- **QR-fallback and NFC-hidden check on the register-device screen: NOT RUN.** It needs a signed-in test account; none was used (the sign-in credentials file and any real account are off limits to the agent). To finish: sign in on the phone with a test account, then the agent drives the register-device screen.
+- Not tested on this device: ownership-proof cache removal on logout (needs a sign-in and an attached proof).
+
