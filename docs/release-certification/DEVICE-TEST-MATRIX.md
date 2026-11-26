@@ -14,7 +14,7 @@ Only what was actually observed is recorded. Nothing here is a PASS for NFC.
 | Device | OS | NFC hardware as reported by Android | Install | NFC test |
 |---|---|---|---|---|
 | LG LM-X320 (serial LMX320969df2b0) | Android 10, SDK 29 | **No `android.hardware.nfc` feature and no NFC service registered**; only the legacy `android.sofware.nfc.beam` feature string and the `com.android.nfc` package exist | `adb install -r` Success; `android.permission.NFC` granted | **NOT RUN**: Android itself does not report NFC hardware on this unit, so no tag read/write is possible. The earlier assumption that this model is NFC-capable is not supported by this device. Needs a different NFC-capable phone, or the owner confirming NFC in system settings. |
-| Samsung SM-A037U (Galaxy A03s) | Android 13, SDK 33 | No NFC feature expected (not reported) | `adb install -r` started but had not completed at the time of writing (likely waiting on an on-device install prompt); package on the phone still showed the 2026-11-24 install | **NOT RUN** (QR-fallback check pending install) |
+| Samsung SM-A037U (Galaxy A03s, serial R9TT703HH0Y) | Android 13, SDK 33 | **No NFC feature reported** (`pm list features` has no `android.hardware.nfc`) | `adb install -r` Success (lastUpdateTime 2026-11-25 19:35:54); `android.permission.NFC` granted | **NOT RUN, and cannot be an NFC tag test on this model** (no NFC hardware). QR-fallback / NFC-hidden check: **NOT RUN**: Metro was started from C:/isc-r86 with `adb reverse tcp:8081`, the app was launched, but the phone was asleep behind a secure lock screen (keyguard showing, screenshots black); unlocking needs the owner. |
 | Android emulator | - | - | - | NOT RUN |
 | Physical iPhone | - | - | - | NOT RUN (iOS NFC not addressed) |
 
