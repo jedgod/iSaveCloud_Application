@@ -79,3 +79,8 @@ Known gaps: Locate/Lock/Lost Mode cannot succeed on this phone until it is enrol
 - Display-only: rows stay in the phone's history file (cleared at sign-out) and the server keeps its own command history/audit.
 - Environment note: the dev API (PM2 `isavecloud-api`) and Metro had stopped between sessions; the API was restored with `pm2 resurrect` at the owner's request.
 
+## More > Activity Log > "Triggered Actions", Galaxy A03s, 2026-11-26 (commit f621f40)
+- Verified on the phone (screenshots): the Activity Log page has a **Triggered Actions** table (Type / Action / File Transfer / Date, with "+") listing results cleared from Device Triggers: "9 results cleared from Device Triggers", rows such as `Locate | Performed | Located now`, `Photos | Initiated | Device Photos`, `Transfer | Initiated`. A row's "+" shows "Cleared from Device Triggers. This phone was located just now at 38.30854, -76.55563 (within about 67 m)..." stamped with the time the action happened (1:25:11 PM).
+- Entries filed before the table columns were stored were shown by reading their titles (fallback path). NOT verified on a device: an entry filed WITH the stored columns end to end (covered by the server test), and a Failed/warning entry in the table.
+- The first load of the page failed once with a network error (the machine was at 100% CPU); Refresh loaded it. The server change that file entries is covered by 6 integration tests against PostgreSQL.
+

@@ -86,13 +86,27 @@ async function ensureMobileTables() {
       ADD COLUMN IF NOT EXISTS country TEXT DEFAULT 'United States',
       ADD COLUMN IF NOT EXISTS avatar_url TEXT,
       ADD COLUMN IF NOT EXISTS account_deleted_at TIMESTAMP;
-
-    -- A trigger result the phone moves into the Activity Log carries a key, so retrying the same one never adds it twice.
-    ALTER TABLE mobile_activity_logs ADD COLUMN IF NOT EXISTS client_key TEXT;
-    ALTER TABLE mobile_activity_logs ADD COLUMN IF NOT EXISTS meta JSONB;
-    CREATE UNIQUE INDEX IF NOT EXISTS mobile_activity_logs_client_key
-      ON mobile_activity_logs (user_id, client_key) WHERE client_key IS NOT NULL;
   `);
+}
+
+// Columns for the Device Triggers results the phone files in the Activity Log (a key so a retry never adds one twice, and the table's columns). ALTER TABLE takes a brief
+// table lock even when the column exists, so this runs once per server start, not on every request.
+let activitySchemaReady = null;
+function ensureActivitySchema() {
+  if (!activitySchemaReady) {
+    activitySchemaReady = pool
+      .query(`
+        ALTER TABLE mobile_activity_logs ADD COLUMN IF NOT EXISTS client_key TEXT;
+        ALTER TABLE mobile_activity_logs ADD COLUMN IF NOT EXISTS meta JSONB;
+        CREATE UNIQUE INDEX IF NOT EXISTS mobile_activity_logs_client_key
+          ON mobile_activity_logs (user_id, client_key) WHERE client_key IS NOT NULL;
+      `)
+      .catch(error => {
+        activitySchemaReady = null; // try again on the next request
+        throw error;
+      });
+  }
+  return activitySchemaReady;
 }
 
 async function logMobileActivity(
@@ -931,6 +945,7 @@ router.get('/mobile/activity', requireAuth, async (req, res, next) => {
   try {
     const userId = getUserId(req);
     await ensureMobileTables();
+    await ensureActivitySchema();
     await seedActivity(userId);
     const result = await pool.query(
       `
@@ -975,6 +990,7 @@ router.post('/mobile/activity', requireAuth, async (req, res, next) => {
     const now = Date.now();
     const occurredAt = Number.isFinite(asked.getTime()) && asked.getTime() <= now + 60000 && asked.getTime() >= now - 30 * 86400000 ? asked : new Date(now);
     await ensureMobileTables();
+    await ensureActivitySchema();
     const result = await pool.query(
       `
         INSERT INTO mobile_activity_logs (user_id, type, title, description, severity, created_at, client_key, meta)
