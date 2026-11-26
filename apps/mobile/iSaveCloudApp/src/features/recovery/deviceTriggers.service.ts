@@ -195,6 +195,22 @@ async function locate(run: Run): Promise<TriggerOutcome> {
   throw new Error('No location has been reported for this device yet.');
 }
 
+/** Files a row that has left the Device Triggers table into More > Activity Log. Safe to repeat: the server ignores a clientKey it already has. */
+export async function archiveToActivityLog(token: string, deviceId: string, deviceName: string, row: TriggerRow): Promise<void> {
+  const state = row.action === 'Failed' ? 'was not carried out' : row.action === 'In-Queue' ? 'was queued' : row.action === 'Initiated' ? 'was started' : 'was performed';
+  await apiRequest('/mobile/activity', {
+    method: 'POST',
+    token,
+    body: {
+      title: `${row.type} ${state} · ${deviceName}`.slice(0, 120),
+      description: `Cleared from Device Triggers. ${explainRow(row)}`.slice(0, 1000),
+      severity: row.action === 'Failed' ? 'warning' : 'info',
+      clientKey: `trigger:${deviceId}:${row.key}`,
+      occurredAt: row.doneAt || row.at,
+    },
+  });
+}
+
 type Run = {
   token: string;
   deviceId: string;

@@ -9,21 +9,22 @@ const FILE_NAME = 'trigger-history.json';
 const MAX_ROWS = 100;
 const MAX_DISMISSED = 300;
 
-type Stored = {rows: Record<string, TriggerRow[]>; dismissed: Record<string, string[]>};
+type Stored = {rows: Record<string, TriggerRow[]>; dismissed: Record<string, string[]>; archived: Record<string, string[]>};
 const file = () => new File(Paths.document, FILE_NAME);
 
 async function read(): Promise<Stored> {
   try {
     const target = file();
-    if (!target.exists) return {rows: {}, dismissed: {}};
+    if (!target.exists) return {rows: {}, dismissed: {}, archived: {}};
     const parsed = JSON.parse(await target.text()) as unknown;
     if (parsed && typeof parsed === 'object' && 'rows' in (parsed as object)) {
       const value = parsed as Partial<Stored>;
-      return {rows: value.rows && typeof value.rows === 'object' ? value.rows : {}, dismissed: value.dismissed && typeof value.dismissed === 'object' ? value.dismissed : {}};
+      const map = <T,>(x: T | undefined) => (x && typeof x === 'object' ? x : ({} as T));
+      return {rows: map(value.rows), dismissed: map(value.dismissed), archived: map(value.archived)};
     }
-    return {rows: parsed && typeof parsed === 'object' ? (parsed as Stored['rows']) : {}, dismissed: {}}; // the first version stored rows only
+    return {rows: parsed && typeof parsed === 'object' ? (parsed as Stored['rows']) : {}, dismissed: {}, archived: {}}; // the first version stored rows only
   } catch {
-    return {rows: {}, dismissed: {}};
+    return {rows: {}, dismissed: {}, archived: {}};
   }
 }
 
@@ -37,9 +38,10 @@ function write(state: Stored): void {
   }
 }
 
-export async function loadLocalState(deviceId: string): Promise<{rows: TriggerRow[]; dismissed: string[]}> {
+export async function loadLocalState(deviceId: string): Promise<{rows: TriggerRow[]; dismissed: string[]; archived: string[]}> {
   const all = await read();
-  return {rows: Array.isArray(all.rows[deviceId]) ? all.rows[deviceId] : [], dismissed: Array.isArray(all.dismissed[deviceId]) ? all.dismissed[deviceId] : []};
+  const list = (x: unknown): string[] => (Array.isArray(x) ? (x as string[]) : []);
+  return {rows: Array.isArray(all.rows[deviceId]) ? all.rows[deviceId] : [], dismissed: list(all.dismissed[deviceId]), archived: list(all.archived[deviceId])};
 }
 
 export async function recordLocalHistory(deviceId: string, row: TriggerRow): Promise<void> {
@@ -53,6 +55,13 @@ export async function dismissLocal(deviceId: string, key: string): Promise<void>
   const all = await read();
   const list = all.dismissed[deviceId] || [];
   if (!list.includes(key)) all.dismissed[deviceId] = [...list, key].slice(-MAX_DISMISSED);
+  write(all);
+}
+
+/** Remember that these rows were filed in the Activity Log, so they are not sent again. (The server also ignores a repeat.) */
+export async function markArchived(deviceId: string, keys: string[]): Promise<void> {
+  const all = await read();
+  all.archived[deviceId] = [...new Set([...(all.archived[deviceId] || []), ...keys])].slice(-MAX_DISMISSED);
   write(all);
 }
 

@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {ActivityIndicator, Alert, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
 import {listDevices} from '../../services/devices.service';
@@ -6,9 +6,9 @@ import type {MobileDevice} from '../../types/devices.types';
 import {useStepUp} from '../../features/auth/useStepUp';
 import {StepUpPasswordModal} from '../../features/auth/components/StepUpPasswordModal';
 import {
-  clearAtMs, explainRow, explainTriggerError, loadTriggerHistory, makeRow, runTrigger, SHEET_TRIGGERS, shortReason, TRIGGERS, type CaseInput, type DeviceFix, type TriggerDef, type TriggerId, type TriggerRow,
+  archiveToActivityLog, clearAtMs, explainRow, explainTriggerError, loadTriggerHistory, makeRow, runTrigger, SHEET_TRIGGERS, shortReason, TRIGGERS, type CaseInput, type DeviceFix, type TriggerDef, type TriggerId, type TriggerRow,
 } from '../../features/recovery/deviceTriggers.service';
-import {dismissLocal, loadLocalState, recordLocalHistory} from '../../features/recovery/triggerHistory.service';
+import {dismissLocal, loadLocalState, markArchived, recordLocalHistory} from '../../features/recovery/triggerHistory.service';
 import DeviceTransferModal from '../../features/devices/DeviceTransferModal';
 import DeviceDetailsModal from '../../features/devices/DeviceDetailsModal';
 import DevicePhotosModal from '../../features/devices/DevicePhotosModal';
@@ -85,6 +85,8 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
   const [sheet, setSheet] = useState<TriggerId | null>(null);
   const [dismissed, setDismissed] = useState<string[]>([]); // rows hidden by the person (display only)
   const [now, setNow] = useState(() => Date.now());
+  const [archived, setArchived] = useState<string[]>([]); // rows already filed in More > Activity Log
+  const sending = useRef<Set<string>>(new Set());
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({}); // rows whose "+" explanation is showing
   const [open, setOpen] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -106,6 +108,7 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
     const [server, local] = await Promise.all([loadTriggerHistory(device.id).catch(() => [] as TriggerRow[]), loadLocalState(device.id)]);
     const mine = local.rows;
     setDismissed(local.dismissed);
+    setArchived(local.archived);
     setNow(Date.now());
     // A Locate the phone recorded with its map replaces the server's own row for the same press.
     const mineLocate = mine.filter(row => row.type === 'Locate');
@@ -166,6 +169,30 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [counting]);
+
+  // A row that has left the table (its countdown ended, or it was dismissed) is filed in More > Activity Log, once. Nothing is deleted by this.
+  const leaving = rows.filter(row => {
+    if (archived.includes(row.key)) return false;
+    const clearAt = clearAtMs(row);
+    return hidden.has(row.key) || (clearAt !== null && clearAt <= now);
+  });
+  const leavingKey = leaving.map(row => row.key).join('|');
+  useEffect(() => {
+    if (!device || !token || !leaving.length) return;
+    const batch = leaving.filter(row => !sending.current.has(row.key)).slice(0, 20);
+    if (!batch.length) return;
+    batch.forEach(row => sending.current.add(row.key));
+    const deviceId = device.id;
+    const name = device.displayName;
+    void (async () => {
+      const filed: string[] = [];
+      for (const row of batch) {
+        try { await archiveToActivityLog(token, deviceId, name, row); filed.push(row.key); } catch { /* stays un-filed; tried again next time the page opens */ } finally { sending.current.delete(row.key); }
+      }
+      if (filed.length) { setArchived(current => [...current, ...filed]); await markArchived(deviceId, filed); }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leavingKey, device?.id, token]);
 
   function dismiss(row: TriggerRow) {
     if (!device) return;
@@ -254,7 +281,7 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
             );
           })}
           {!loading && !shown.length ? <Text style={styles.empty}>{device ? 'Nothing to show. Finished results clear themselves after a few minutes; commands stay in the device\'s Details > Commands.' : 'Select a device to see its triggers.'}</Text> : null}
-          {shown.length ? <Text style={styles.tableNote}>Finished results clear 10 minutes after they succeed (5 for a notice). Pending and refused ones stay until you dismiss them. Dismissing hides a line; it never deletes a record.</Text> : null}
+          {shown.length ? <Text style={styles.tableNote}>Finished results clear 10 minutes after they succeed (5 for a notice). Pending and refused ones stay until you dismiss them. A cleared or dismissed result is filed in More → Activity Log; nothing is deleted.</Text> : null}
         </View>
       ) : null}
 

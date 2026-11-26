@@ -108,6 +108,7 @@ function labelFor(type: string) {
   if (type === 'lock') return 'LK';
   if (type === 'warning') return 'WA';
   if (type === 'file') return 'FL';
+  if (type === 'trigger') return 'TR';
   return 'OK';
 }
 
