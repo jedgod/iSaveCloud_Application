@@ -46,7 +46,7 @@ export function secretFromInvitation(value: string): string | null {
 export function transferErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.code) {
-      case 'MFA_ENROLLMENT_REQUIRED': return 'Turn on two-step verification in Settings to send or receive a device.';
+      case 'MFA_ENROLLMENT_REQUIRED': return 'Two-step verification is off on your account, and it is required to send or receive a device. Turn it on in More → Settings → Security, then try again.';
       case 'MFA_STEP_UP_REQUIRED': return 'Verify your two-step code to continue.';
       case 'TRANSFER_BLOCKED': return 'This device has an open lost/stolen case, an ownership dispute or a legal hold, so it cannot be transferred now.';
       case 'TRANSFER_ALREADY_OPEN': return 'A transfer for this device is already open. Cancel it to start a new one.';
