@@ -66,3 +66,9 @@ Known gaps: Locate/Lock/Lost Mode cannot succeed on this phone until it is enrol
 - Verified on the phone (screenshot + screen text): a refused Locate is recorded as `Locate | Failed | Not enrolled`; Ownership, Transfer, Details and Photos open their sheets and are recorded as `Initiated`. The table is built from the server's command history plus a history kept on the phone (cleared at sign-out and before the next sign-in).
 - Still NOT verified on a device: a command the server accepts appearing as `In-Queue` (the Galaxy is not enrolled/verified, so Locate/Lock/Lost Mode are refused by the R7 policy; Play Alarm is disabled server-side), and the Notify, Case, Backup and Enrollment actions end to end. Enrollment needs the owner's password (and real attestation) on the phone.
 
+## Recovery > Device Triggers > Locate, Galaxy A03s, 2026-11-26 (commit edaba30)
+- Pressing Save on Locate for this phone reads its GPS at that moment, reports it to the account (`/mobile/location/heartbeat`) and shows a "Current location" card (map, coordinates, accuracy, "GPS - just now", Open in Maps) plus a `Locate | Performed | Located now` row. Verified by screenshot on the phone.
+- Pressed twice: the second press returned a new fix (38.30856,-76.55570 +-100 m, then 38.30845,-76.55575 +-95 m) and reset the age to "just now": nothing is cached between presses.
+- NOT verified on a device: Locate for a different, enrolled device (queued request + "last reported" position from `/devices/:id/location`); only the code path exists.
+- An automated two-press script run earlier showed no result (taps landed while the phone slept / the layout had shifted); the manual presses above are the evidence.
+
