@@ -133,6 +133,21 @@ describeDb('v9.7 trigger results in the Activity Log (real PostgreSQL)', () => {
     expect(titles).toEqual(['Device registered|Galaxy A03s was registered.', 'New SIM detected|SIM changed on Galaxy A03s.', expect.stringMatching(/^Real trigger\|/)].sort());
   });
 
+  it('the cleanup migration removes the two demo family contacts and no real contact', async () => {
+    const u = await createUser();
+    await as(u, 'get', '/mobile/activity'); // makes sure the mobile tables exist
+    const add = (name, email, role, status) => db.query('INSERT INTO family_contacts (user_id, name, email, role, status) VALUES ($1,$2,$3,$4,$5)', [u.id, name, email, role, status]);
+    await add('Michael Coffie', 'michael@example.com', 'trusted_contact', 'active');
+    await add('Mom', 'mom@example.com', 'viewer', 'pending');
+    await add('Michael Coffie', 'michael@work.test', 'trusted_contact', 'active'); // a real person who happens to share a name
+    await add('Mom', 'mom@example.com', 'trusted_contact', 'active'); // same address but not the seeded role/status
+    const sql = require('fs').readFileSync(require('path').resolve(__dirname, '../db/migrations/20261129_remove_demo_family_contacts.sql'), 'utf8');
+    await db.query(sql);
+    await db.query(sql); // safe to run twice
+    const left = (await db.query('SELECT name, email, role FROM family_contacts WHERE user_id = $1 ORDER BY email, role', [u.id])).rows;
+    expect(left).toEqual([{name: 'Michael Coffie', email: 'michael@work.test', role: 'trusted_contact'}, {name: 'Mom', email: 'mom@example.com', role: 'trusted_contact'}]);
+  });
+
   it('entries are private to their owner, and signing in is required', async () => {
     const u = await createUser(); const other = await createUser();
     const body = entry({title: 'Only mine'});
