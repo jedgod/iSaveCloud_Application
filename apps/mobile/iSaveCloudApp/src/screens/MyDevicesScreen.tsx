@@ -225,11 +225,6 @@ export function MyDevicesScreen({
                 }
               />
 
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>
-                  3
-                </Text>
-              </View>
             </Pressable>
           </View>
 

@@ -72,7 +72,7 @@ export function ActiveCaseSummary({
 
       <Ionicons
         name="shield-checkmark-outline"
-        size={84}
+        size={52}
         color="rgba(46,107,255,0.08)"
         style={styles.watermark}
       />
@@ -82,12 +82,11 @@ export function ActiveCaseSummary({
 
 const styles = StyleSheet.create({
   card: {
-    minHeight: 120,
-    padding: 18,
+    minHeight: 70,
+    padding: 12,
     flexDirection: "row",
     alignItems: "flex-start",
-    borderRadius:
-      recoveryTheme.radius.large,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor:
       recoveryTheme.colors
@@ -105,30 +104,30 @@ const styles = StyleSheet.create({
     color:
       recoveryTheme.colors
         .primaryBright,
-    fontSize: 14,
+    fontSize: 11,
     fontWeight: "900",
   },
 
   title: {
-    marginTop: 8,
+    marginTop: 3,
     color:
       recoveryTheme.colors
         .textPrimary,
-    fontSize: 22,
+    fontSize: 16,
     fontWeight: "900",
   },
 
   subtitle: {
-    marginTop: 6,
+    marginTop: 2,
     color:
       recoveryTheme.colors
         .textSecondary,
-    fontSize: 15,
+    fontSize: 12,
   },
 
   badge: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: 999,
   },
 
@@ -136,14 +135,14 @@ const styles = StyleSheet.create({
     color:
       recoveryTheme.colors
         .textPrimary,
-    fontSize: 13,
+    fontSize: 11,
     fontWeight: "900",
   },
 
   watermark: {
     position: "absolute",
-    right: 34,
-    bottom: 8,
+    right: 24,
+    bottom: 4,
   },
 });
 

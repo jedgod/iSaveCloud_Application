@@ -128,7 +128,7 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
 
       <Pressable accessibilityRole="button" accessibilityState={{expanded: open}} onPress={() => setOpen(value => !value)} style={styles.tableHead}>
         <Text style={styles.tableTitle}>Trigger Action Performed</Text>
-        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color="#fff" />
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color="#fff" />
       </Pressable>
 
       {open ? (
@@ -212,28 +212,28 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
 }
 
 const styles = StyleSheet.create({
-  panel: {backgroundColor: '#1F4573', borderRadius: 12, padding: 12, gap: 8},
-  title: {color: '#fff', fontSize: 15, fontWeight: '700'},
-  formRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 4},
-  label: {color: '#fff', fontSize: 13, fontWeight: '700', flexShrink: 0},
-  select: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#fff', borderRadius: 3, width: '58%', minHeight: 38, paddingHorizontal: 10},
-  selectText: {color: '#0f172a', fontSize: 13, flex: 1},
-  saveRow: {alignItems: 'flex-end', paddingRight: 36},
-  save: {minWidth: 84, minHeight: 36, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(255,255,255,0.55)'},
-  saveText: {color: '#fff', fontSize: 15, fontWeight: '800'},
+  panel: {backgroundColor: '#1F4573', borderRadius: 14, padding: 10, gap: 6},
+  title: {color: '#fff', fontSize: 14, fontWeight: '700'},
+  formRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 2},
+  label: {color: '#fff', fontSize: 12, fontWeight: '700', flexShrink: 0},
+  select: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#fff', borderRadius: 3, width: '58%', minHeight: 34, paddingHorizontal: 8},
+  selectText: {color: '#0f172a', fontSize: 12, flex: 1},
+  saveRow: {alignItems: 'flex-end', paddingRight: 0},
+  save: {minWidth: 72, minHeight: 32, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(255,255,255,0.55)'},
+  saveText: {color: '#fff', fontSize: 14, fontWeight: '800'},
   disabled: {opacity: 0.45},
-  message: {color: '#dbeafe', fontSize: 12, lineHeight: 17},
-  tableHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, paddingVertical: 6},
-  tableTitle: {color: '#fff', fontSize: 13, fontWeight: '700'},
-  row: {flexDirection: 'row', alignItems: 'center', paddingVertical: 7, gap: 4, borderBottomColor: 'rgba(255,255,255,0.18)', borderBottomWidth: StyleSheet.hairlineWidth},
-  th: {color: '#fff', fontSize: 11, fontWeight: '700', textDecorationLine: 'underline'},
-  td: {color: '#fff', fontSize: 12, fontWeight: '600'},
+  message: {color: '#dbeafe', fontSize: 11, lineHeight: 15},
+  tableHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2, paddingVertical: 4},
+  tableTitle: {color: '#fff', fontSize: 12, fontWeight: '700'},
+  row: {flexDirection: 'row', alignItems: 'center', paddingVertical: 5, gap: 4, borderBottomColor: 'rgba(255,255,255,0.18)', borderBottomWidth: StyleSheet.hairlineWidth},
+  th: {color: '#fff', fontSize: 10, fontWeight: '700', textDecorationLine: 'underline'},
+  td: {color: '#fff', fontSize: 11, fontWeight: '600'},
   bad: {color: '#fecaca'},
   cType: {width: '22%'},
   cAction: {width: '22%'},
   cPurpose: {width: '32%'},
   cDate: {width: '22%'},
-  empty: {color: '#dbeafe', fontSize: 12, paddingVertical: 8},
+  empty: {color: '#dbeafe', fontSize: 11, paddingVertical: 6},
   pad: {paddingVertical: 10},
   backdrop: {flex: 1, backgroundColor: 'rgba(3,10,22,0.7)', justifyContent: 'center', padding: 24},
   sheet: {backgroundColor: '#0b1a2d', borderRadius: 14, padding: 14, maxHeight: '80%', gap: 8},

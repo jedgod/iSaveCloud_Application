@@ -198,7 +198,7 @@ export function LiveLocationCard({
           onPress={() => void refresh()}
           style={({pressed}) => [styles.iconButton, (pressed || busy) && styles.pressed]}
         >
-          <Ionicons name="refresh" size={20} color={colors.primaryBright} />
+          <Ionicons name="refresh" size={17} color={colors.primaryBright} />
         </Pressable>
       </View>
 
@@ -209,16 +209,16 @@ export function LiveLocationCard({
 
             <View style={styles.mapButtons}>
               <Pressable accessibilityLabel={tx("Center map")} onPress={recenter} style={styles.mapButton}>
-                <Ionicons name="locate" size={20} color={colors.textPrimary} />
+                <Ionicons name="locate" size={17} color={colors.textPrimary} />
               </Pressable>
               <Pressable accessibilityLabel={tx("Open in Maps")} onPress={openInMaps} style={styles.mapButton}>
-                <Ionicons name="navigate" size={20} color={colors.textPrimary} />
+                <Ionicons name="navigate" size={17} color={colors.textPrimary} />
               </Pressable>
             </View>
           </>
         ) : (
           <View style={styles.mapEmpty}>
-            <Ionicons name={permission === "denied" ? "location-outline" : "radio-outline"} size={44} color={colors.textMuted} />
+            <Ionicons name={permission === "denied" ? "location-outline" : "radio-outline"} size={32} color={colors.textMuted} />
             <Text style={styles.mapEmptyText}>
               {permission === "denied" ? tx("Allow location to see this device on the map") : t("m.liveLocationCard.noLocationSignalYet")}
             </Text>
@@ -263,7 +263,7 @@ function Stat({label, value}: {label: string; value: string}) {
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: recoveryTheme.radius.large,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
@@ -271,7 +271,7 @@ const styles = StyleSheet.create({
   },
 
   header: {
-    padding: 18,
+    padding: 12,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -282,12 +282,12 @@ const styles = StyleSheet.create({
 
   title: {
     color: colors.textPrimary,
-    fontSize: 20,
+    fontSize: 16,
     fontWeight: "900",
   },
 
   statusRow: {
-    marginTop: 6,
+    marginTop: 3,
     flexDirection: "row",
     alignItems: "center",
   },
@@ -300,15 +300,15 @@ const styles = StyleSheet.create({
 
   statusText: {
     flex: 1,
-    marginLeft: 8,
+    marginLeft: 6,
     color: colors.textSecondary,
-    fontSize: 13,
+    fontSize: 12,
   },
 
   iconButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
@@ -319,21 +319,21 @@ const styles = StyleSheet.create({
   pressed: {opacity: 0.6},
 
   mapFrame: {
-    height: 280,
+    height: 190,
     backgroundColor: colors.backgroundDeep,
   },
 
   mapButtons: {
     position: "absolute",
-    top: 12,
-    right: 12,
-    gap: 8,
+    top: 8,
+    right: 8,
+    gap: 6,
   },
 
   mapButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
@@ -351,7 +351,7 @@ const styles = StyleSheet.create({
 
   mapEmptyText: {
     color: colors.textSecondary,
-    fontSize: 15,
+    fontSize: 13,
     fontWeight: "700",
     textAlign: "center",
   },
@@ -364,8 +364,8 @@ const styles = StyleSheet.create({
 
   settingsButton: {
     marginTop: 4,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: 999,
     backgroundColor: colors.primary,
   },
@@ -384,27 +384,27 @@ const styles = StyleSheet.create({
 
   stat: {
     flex: 1,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
   },
 
   statLabel: {
     color: colors.textMuted,
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: "700",
     textTransform: "uppercase",
   },
 
   statValue: {
-    marginTop: 3,
+    marginTop: 2,
     color: colors.textPrimary,
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: "800",
   },
 
   note: {
-    paddingHorizontal: 18,
-    paddingVertical: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     backgroundColor: colors.surfaceElevated,
   },
 
@@ -416,7 +416,7 @@ const styles = StyleSheet.create({
 
   noteText: {
     color: colors.textSecondary,
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 11,
+    lineHeight: 15,
   },
 });

@@ -267,13 +267,6 @@ export function RecoveryCenterScreen({
             }
           />
 
-          <DeviceTriggersPanel
-            accessToken={accessToken}
-            activeCaseId={data.activeCase?.id}
-            onProtection={() => onNavigate?.("PROTECTION")}
-            onChanged={() => void load(true)}
-          />
-
           <LiveLocationCard
             liveLocation={
               data.liveLocation
@@ -287,6 +280,13 @@ export function RecoveryCenterScreen({
             onRefreshLocation={
               handleRefreshLocation
             }
+          />
+
+          <DeviceTriggersPanel
+            accessToken={accessToken}
+            activeCaseId={data.activeCase?.id}
+            onProtection={() => onNavigate?.("PROTECTION")}
+            onChanged={() => void load(true)}
           />
 
           <View style={styles.casesCard}>
@@ -312,7 +312,7 @@ export function RecoveryCenterScreen({
               <View style={styles.empty}>
                 <Ionicons
                   name="folder-open-outline"
-                  size={38}
+                  size={28}
                   color={
                     recoveryTheme.colors
                       .primaryBright
@@ -394,9 +394,9 @@ const styles = StyleSheet.create({
   },
 
   content: {
-    paddingHorizontal: 14,
-    paddingTop: 4,
-    gap: 10,
+    paddingHorizontal: 12,
+    paddingTop: 2,
+    gap: 8,
   },
 
   headerRow: {
@@ -407,9 +407,9 @@ const styles = StyleSheet.create({
   },
 
   bell: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
@@ -421,11 +421,11 @@ const styles = StyleSheet.create({
 
   badge: {
     position: "absolute",
-    right: -2,
-    top: -3,
-    minWidth: 22,
-    height: 22,
-    borderRadius: 11,
+    right: -3,
+    top: -4,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor:
@@ -436,35 +436,34 @@ const styles = StyleSheet.create({
     color:
       recoveryTheme.colors
         .textPrimary,
-    fontSize: 11,
+    fontSize: 9,
     fontWeight: "900",
   },
 
   heading: {
-    marginTop: 2,
+    marginTop: 0,
     color:
       recoveryTheme.colors
         .textPrimary,
-    fontSize: 30,
+    fontSize: 22,
     fontWeight: "900",
-    letterSpacing: -1,
+    letterSpacing: -0.4,
   },
 
   subtitle: {
-    marginTop: -10,
+    marginTop: -6,
     color:
       recoveryTheme.colors
         .textSecondary,
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 12,
+    lineHeight: 16,
   },
 
   casesCard: {
-    paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 8,
-    borderRadius:
-      recoveryTheme.radius.large,
+    paddingHorizontal: 12,
+    paddingTop: 12,
+    paddingBottom: 2,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor:
       recoveryTheme.colors.border,
@@ -483,7 +482,7 @@ const styles = StyleSheet.create({
     color:
       recoveryTheme.colors
         .textPrimary,
-    fontSize: 24,
+    fontSize: 16,
     fontWeight: "900",
   },
 
@@ -491,33 +490,33 @@ const styles = StyleSheet.create({
     color:
       recoveryTheme.colors
         .primaryBright,
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: "900",
   },
 
   empty: {
-    minHeight: 150,
+    minHeight: 84,
     alignItems: "center",
     justifyContent: "center",
   },
 
   emptyTitle: {
-    marginTop: 14,
+    marginTop: 6,
     color:
       recoveryTheme.colors
         .textPrimary,
-    fontSize: 19,
+    fontSize: 15,
     fontWeight: "900",
   },
 
   emptyText: {
-    maxWidth: 290,
-    marginTop: 8,
+    maxWidth: 260,
+    marginTop: 3,
     color:
       recoveryTheme.colors
         .textSecondary,
-    fontSize: 14,
-    lineHeight: 21,
+    fontSize: 12,
+    lineHeight: 17,
     textAlign: "center",
   },
 
