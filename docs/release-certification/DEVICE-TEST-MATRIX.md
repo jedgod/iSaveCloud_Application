@@ -34,3 +34,25 @@ Only what was actually observed is recorded. Nothing here is a PASS for NFC.
 - Register Device opens at step 1 of 6 (detected details for this Galaxy A03s). The NFC/QR registration-location controls are on a later step and need a registered device. **Not driven further**: continuing would create a device record on the dev backend and was not requested. **NFC-hidden / QR-fallback check: still NOT RUN.** NFC tag test: NOT APPLICABLE on this hardware (no NFC).
 - Not yet run signed in: logout cleanup of cached ownership-proof files.
 
+## Galaxy A03s device-card tile test, 2026-11-26 (signed in, dev API, JS from the commits shown)
+Run by a harness that checks the app is in the foreground before every tap and cancels any prompt, so no command was sent. BACKUP was not run (it starts a real backup request).
+
+| Tile | First run (before fixes) | After commit 93e7800 / next |
+|---|---|---|
+| Ownership | no destination (router sent it back to Devices) | shows "not available in the mobile app yet" |
+| Map | opens Recovery Center live map: works | n/a |
+| Locate | server 403 STEP_UP_REQUIRED shown as "no permission" | password prompt wired; then server OWNER_REQUIRED (device not enrolled/verified) with an accurate message |
+| Lock | same as Locate | "Confirm it's you" password prompt appears (cancelled) |
+| Lost Mode | same as Locate | server OWNER_REQUIRED (device not enrolled/verified), accurate message |
+| Play Alarm | server 501 (alarm disabled) shown as "unavailable" | accurate message: alarm delivery not certified |
+| Protection | opens Settings > Security: works | n/a |
+| Enrollment | no destination | "not available in the mobile app yet" |
+| Backup | NOT RUN | NOT RUN |
+| Notify | no destination | "not available in the mobile app yet" |
+| Case | opens Recovery Center (one run showed a network error: transient) | not re-run |
+| Transfer | opens the transfer sheet: works (needs two-step verification on the account) | n/a |
+| Details | opens Overview/Activity/Commands/Settings: works | n/a |
+| Photos | opens the photos sheet: works | n/a |
+
+Known gaps: Locate/Lock/Lost Mode cannot succeed on this phone until it is enrolled and verified (R6 hardware attestation; real Google attestation is NOT RUN). Ownership, Enrollment and Notify have no mobile screen. An earlier harness bug sent about a dozen taps to YouTube/Play Store; nothing was installed.
+
