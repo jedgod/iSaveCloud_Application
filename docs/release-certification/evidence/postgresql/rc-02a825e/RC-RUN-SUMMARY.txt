@@ -54,3 +54,9 @@ FAILED: v8.2 recovery and authorization (real PostgreSQL) authentication and fre
 Cause: committed test expects MFA_STEP_UP_REQUIRED for PLAY_ALARM; committed source answers 501 COMMAND_DELIVERY_UNAVAILABLE (alarm disabled). A corrected test line exists only as an uncommitted edit in the shared working tree and is NOT part of this RC. Verdict for this RC: NOT CERTIFIED until the test is committed and the suite re-run on a new RC.
 Setup notes: run 1 (all 49 exit=1) was a runner path-quoting fault, run 2 aborted because the clean checkout lacked "npx prisma generate" (now a recorded prerequisite, exit 0, 39 s). Neither is counted. Web: tsc exit 0 and next build exit 0 (358 s); next build rewrites apps/web/next-env.d.ts and tsconfig.json, which were restored before the suite run.
 Raw jest logs were kept outside the repository (they can contain environment detail) and are available on request after review.
+
+Static checks on the same RC (clean worktree; details in static-checks.meta, npm-audit-summary.json):
+- Secret scan (node scripts/check-no-secrets.cjs): exit 0, no credential-like values in tracked files.
+- Mobile typecheck (npx tsc --noEmit -p apps/mobile/iSaveCloudApp): exit 0, 48 s.
+- npm audit --omit=dev: exit 1, 9 moderate, 0 high, 0 critical (express/qs have a non-major fix; expo, archiver, exceljs chains need major changes). npm audit (all): 28 moderate, 0 high, 0 critical. Nothing was fixed.
+- Note: the suite run left an untracked data_upload_c-tainer/ folder in the clean worktree (test output), so the tree was not byte-clean after the run.

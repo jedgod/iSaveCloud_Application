@@ -1,0 +1,35 @@
+{
+  "rc": "02a825ec1e4f05a69b7cddb58c1a414ec95aff8c",
+  "note": "npm audit exit 1 = vulnerabilities found. No fix applied (would change the lockfile and need a new RC). No high or critical findings.",
+  "production": {
+    "counts": {
+      "info": 0,
+      "low": 0,
+      "moderate": 9,
+      "high": 0,
+      "critical": 0,
+      "total": 9
+    },
+    "packages": [
+      "@expo/fingerprint (moderate, direct=false, fix=expo@52.0.49 MAJOR)",
+      "archiver (moderate, direct=true, fix=archiver@7.0.1 MAJOR)",
+      "exceljs (moderate, direct=true, fix=exceljs@3.4.0 MAJOR)",
+      "expo (moderate, direct=true, fix=expo@52.0.49 MAJOR)",
+      "express (moderate, direct=true, fix=true)",
+      "minimatch (moderate, direct=false, fix=archiver@7.0.1 MAJOR)",
+      "qs (moderate, direct=false, fix=true)",
+      "readdir-glob (moderate, direct=false, fix=archiver@7.0.1 MAJOR)",
+      "uuid (moderate, direct=false, fix=exceljs@3.4.0 MAJOR)"
+    ]
+  },
+  "all": {
+    "counts": {
+      "info": 0,
+      "low": 0,
+      "moderate": 28,
+      "high": 0,
+      "critical": 0,
+      "total": 28
+    }
+  }
+}
