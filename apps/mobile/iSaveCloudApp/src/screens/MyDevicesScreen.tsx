@@ -23,18 +23,11 @@ import {
 } from "@expo/vector-icons";
 
 import type {
-  DeviceAction,
   DevicesResponse,
-  MobileDevice,
 } from "../types/devices.types";
 import {
-  activateLostMode,
   devicesFallback,
   listDevices,
-  playDeviceAlarm,
-  requestDeviceBackup,
-  requestDeviceLocation,
-  requestRemoteLock,
 } from "../services/devices.service";
 import {
   devicesTheme,
@@ -55,22 +48,6 @@ import {
 import {useI18n} from '../i18n/I18nProvider';
 import DeviceTransferModal from "../features/devices/DeviceTransferModal";
 import {secretFromInvitation} from "../services/deviceTransfer.service";
-import {useStepUp} from "../features/auth/useStepUp";
-import {StepUpPasswordModal} from "../features/auth/components/StepUpPasswordModal";
-import {ApiError} from "../services/api-errors";
-
-// Why the server refuses a remote command (R6/R7 zero-trust policy). OWNER_REQUIRED is also what an enrolment-less device looks like to the server,
-// so it is explained as "not enrolled", never as "you are not the owner".
-const COMMAND_REFUSALS: Record<string, string> = {
-  OWNER_REQUIRED: 'This device is not enrolled for remote commands yet, so it cannot be located, locked or put in lost mode. It has to be enrolled and verified first.',
-  ATTESTATION_REQUIRED: 'This device has not been verified yet. It has to be enrolled and verified before remote commands work.',
-  ATTESTATION_STALE: 'This device has not checked in recently. Open iSaveCloud on it, then try again.',
-  SAME_DEVICE_RESTRICTED: 'A phone cannot lock itself. Use another device or the web app.',
-  OWNERSHIP_DISPUTED: 'This device has an ownership dispute, so remote commands are paused.',
-  HIGH_RISK_REVIEW: 'This device is under a security review, so remote commands are paused.',
-  ACCOUNT_RESTRICTED: 'Your account is restricted, so remote commands are not available.',
-  MFA_STEP_UP_REQUIRED: 'Verify your two-step code to run this command. Turn on two-step verification in More → Settings → Security if it is off.',
-};
 
 type ScreenName =
   | "DASHBOARD"
@@ -164,8 +141,6 @@ export function MyDevicesScreen({
   // R8.5: receiving a device. The invitation arrives as isavecloud://accept-transfer?secret=... (or is pasted into the modal); it is only kept in state.
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [invitation, setInvitation] = useState<string | undefined>(undefined);
-  // Device commands need a recent password check; on 403 STEP_UP_REQUIRED the person is asked once and the command is retried once.
-  const {runWithStepUp, stepUpModalProps} = useStepUp(accessToken ?? "");
   useEffect(() => {
     const open = (url: string | null) => {
       if (url && /^isavecloud:\/\/accept-transfer\?/.test(url) && secretFromInvitation(url)) { setInvitation(url); setReceiveOpen(true); }
@@ -174,151 +149,6 @@ export function MyDevicesScreen({
     const subscription = Linking.addEventListener('url', event => open(event.url));
     return () => subscription.remove();
   }, []);
-
-  const handleAction =
-    async (
-      action: DeviceAction,
-      device: MobileDevice,
-    ) => {
-      const currentDeviceBlocked =
-        device.isCurrentInstallation &&
-        [
-          "LOCK",
-          "LOST_MODE",
-          "PLAY_ALARM",
-        ].includes(action);
-
-      if (currentDeviceBlocked) {
-        Alert.alert(
-          t('m.myDevicesScreen.actionUnavailable'),
-          t('m.myDevicesScreen.remoteLockLostModeAnd'),
-        );
-        return;
-      }
-
-      if (!accessToken) {
-        routeLocalAction(
-          action,
-          device,
-        );
-        return;
-      }
-
-      const token: string = accessToken;
-
-      try {
-        switch (action) {
-          case "LOCATE":
-            await runWithStepUp(() => requestDeviceLocation(token, device.id));
-
-            Alert.alert(
-              t('m.myDevicesScreen.locationRequested'),
-              t('m.myDevicesScreen.isavecloudSentASecureLocation'),
-            );
-            return;
-
-          case "LOCK":
-            await runWithStepUp(() => requestRemoteLock(token, device.id));
-
-            Alert.alert(
-              t('m.myDevicesScreen.lockRequested'),
-              t('m.myDevicesScreen.theCommandWasAcceptedAnd'),
-            );
-            return;
-
-          case "LOST_MODE":
-            await runWithStepUp(() => activateLostMode(token, device.id));
-
-            Alert.alert(
-              t('m.myDevicesScreen.lostModeActivated'),
-              t('m.myDevicesScreen.recoveryTrackingAndProtectionWorkflows'),
-            );
-            return;
-
-          case "PLAY_ALARM":
-            await runWithStepUp(() => playDeviceAlarm(token, device.id));
-
-            Alert.alert(
-              t('m.myDevicesScreen.alarmRequested'),
-              t('m.myDevicesScreen.theDeviceAlarmCommandWas'),
-            );
-            return;
-
-          case "BACKUP":
-            await runWithStepUp(() => requestDeviceBackup(token, device.id));
-
-            Alert.alert(
-              t('m.myDevicesScreen.backupRequested'),
-              t('m.myDevicesScreen.theEncryptedBackupRequestWas'),
-            );
-            return;
-
-          default:
-            routeLocalAction(
-              action,
-              device,
-            );
-        }
-      } catch (error) {
-        // Cancelling the password prompt is a choice, not a failure.
-        if (error instanceof Error && /cancelled/i.test(error.message)) return;
-        let message = error instanceof Error ? error.message : t('m.createAccountScreen.pleaseTryAgain');
-        if (error instanceof ApiError) {
-          if (error.code === 'COMMAND_DELIVERY_UNAVAILABLE') message = 'The alarm is not available yet: alarm delivery has not been certified, so it is switched off for every account.';
-          else if (error.code && COMMAND_REFUSALS[error.code]) message = COMMAND_REFUSALS[error.code] as string;
-        }
-        Alert.alert(t('m.myDevicesScreen.commandFailed'), message);
-      }
-    };
-
-  const routeLocalAction =
-    (
-      action: DeviceAction,
-      device: MobileDevice,
-    ) => {
-      // These three tiles have no screen in the app yet; say so instead of silently doing nothing.
-      if (action === "OWNERSHIP" || action === "ENROLLMENT" || action === "NOTIFY") {
-        Alert.alert(
-          action === "OWNERSHIP" ? "Ownership" : action === "ENROLLMENT" ? "Enrollment" : "Notify",
-          "This is not available in the mobile app yet. Use the web app to manage it.",
-        );
-        return;
-      }
-
-      const map: Partial<
-        Record<
-          DeviceAction,
-          ScreenName
-        >
-      > = {
-        OWNERSHIP:
-          "OWNERSHIP",
-        MAP:
-          "MAP",
-        LOCATE:
-          "LOCATE",
-        PROTECTION:
-          "PROTECTION",
-        ENROLLMENT:
-          "ENROLLMENT",
-        BACKUP:
-          "BACKUP",
-        NOTIFY:
-          "NOTIFY",
-        CASE:
-          "CASE",
-      };
-
-      const screen =
-        map[action];
-
-      if (screen) {
-        onNavigate?.(
-          screen,
-          device.id,
-        );
-      }
-    };
 
   const changeTab =
     (tab: DevicesTab) => {
@@ -481,9 +311,6 @@ export function MyDevicesScreen({
                   <DeviceCard
                     key={device.id}
                     device={device}
-                    onAction={
-                      handleAction
-                    }
                   />
                 ),
               )}
@@ -527,13 +354,12 @@ export function MyDevicesScreen({
           <Pressable
             accessibilityRole="button"
             onPress={() => { setInvitation(undefined); setReceiveOpen(true); }}
-            style={{alignSelf: 'center', paddingVertical: 14}}
+            style={{alignSelf: 'center', paddingVertical: 4}}
           >
             <Text style={{color: devicesTheme.colors.primaryBright, fontWeight: '700'}}>Have a transfer invitation?</Text>
           </Pressable>
         </ScrollView>
         <DeviceTransferModal visible={receiveOpen} mode="receive" invitation={invitation} onClose={() => { setReceiveOpen(false); setInvitation(undefined); }} />
-        <StepUpPasswordModal {...stepUpModalProps} />
 
         <Pressable
           onPress={() =>
@@ -548,7 +374,7 @@ export function MyDevicesScreen({
                 Math.max(
                   insets.bottom,
                   8,
-                ) + 92,
+                ) + 72,
             },
             pressed &&
               styles.pressed,
@@ -556,7 +382,7 @@ export function MyDevicesScreen({
         >
           <Ionicons
             name="add"
-            size={38}
+            size={28}
             color="#FFFFFF"
           />
         </Pressable>
@@ -609,9 +435,9 @@ const styles = StyleSheet.create({
   },
 
   content: {
-    paddingHorizontal: 14,
-    paddingTop: 4,
-    gap: 12,
+    paddingHorizontal: 12,
+    paddingTop: 2,
+    gap: 8,
   },
 
   headerRow: {
@@ -622,9 +448,9 @@ const styles = StyleSheet.create({
   },
 
   bell: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
@@ -636,11 +462,11 @@ const styles = StyleSheet.create({
 
   badge: {
     position: "absolute",
-    right: -2,
-    top: -3,
-    minWidth: 22,
-    height: 22,
-    borderRadius: 11,
+    right: -3,
+    top: -4,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor:
@@ -650,25 +476,25 @@ const styles = StyleSheet.create({
   badgeText: {
     color:
       devicesTheme.colors.textPrimary,
-    fontSize: 11,
+    fontSize: 9,
     fontWeight: "900",
   },
 
   heading: {
-    marginTop: 4,
+    marginTop: 0,
     color:
       devicesTheme.colors.textPrimary,
-    fontSize: 26,
+    fontSize: 20,
     fontWeight: "900",
-    letterSpacing: -0.5,
+    letterSpacing: -0.3,
   },
 
   subtitle: {
-    marginTop: -6,
+    marginTop: -4,
     color:
       devicesTheme.colors.textSecondary,
-    fontSize: 14,
-    lineHeight: 19,
+    fontSize: 12,
+    lineHeight: 16,
   },
 
   summaryRow: {
@@ -677,59 +503,57 @@ const styles = StyleSheet.create({
   },
 
   list: {
-    gap: 10,
+    gap: 8,
   },
 
   emptyState: {
-    minHeight: 170,
+    minHeight: 110,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius:
-      devicesTheme.radius.large,
     borderWidth: 1,
     borderColor:
       devicesTheme.colors.border,
     backgroundColor:
       devicesTheme.colors.surface,
+    borderRadius: 14,
   },
 
   emptyTitle: {
-    marginTop: 16,
+    marginTop: 8,
     color:
       devicesTheme.colors.textPrimary,
-    fontSize: 20,
+    fontSize: 16,
     fontWeight: "900",
   },
 
   emptyText: {
     maxWidth: 280,
-    marginTop: 8,
+    marginTop: 4,
     color:
       devicesTheme.colors.textSecondary,
-    fontSize: 14,
-    lineHeight: 21,
+    fontSize: 12,
+    lineHeight: 17,
     textAlign: "center",
   },
 
   addPanel: {
-    minHeight: 72,
-    paddingHorizontal: 14,
+    minHeight: 52,
+    paddingHorizontal: 10,
     flexDirection: "row",
     alignItems: "center",
-    borderRadius:
-      devicesTheme.radius.large,
     borderWidth: 1,
     borderStyle: "dashed",
     borderColor:
       devicesTheme.colors.primary,
     backgroundColor:
       devicesTheme.colors.surface,
+    borderRadius: 14,
   },
 
   addIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor:
@@ -739,29 +563,29 @@ const styles = StyleSheet.create({
 
   addCopy: {
     flex: 1,
-    marginLeft: 16,
+    marginLeft: 10,
   },
 
   addTitle: {
     color:
       devicesTheme.colors.primaryBright,
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: "900",
   },
 
   addSubtitle: {
-    marginTop: 6,
+    marginTop: 2,
     color:
       devicesTheme.colors.textSecondary,
-    fontSize: 13,
+    fontSize: 11,
   },
 
   floatingButton: {
     position: "absolute",
-    right: 26,
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+    right: 16,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor:
@@ -769,12 +593,12 @@ const styles = StyleSheet.create({
     shadowColor:
       devicesTheme.colors.primary,
     shadowOpacity: 0.5,
-    shadowRadius: 18,
+    shadowRadius: 8,
     shadowOffset: {
       width: 0,
       height: 9,
     },
-    elevation: 12,
+    elevation: 5,
   },
 
   pressed: {
