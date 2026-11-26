@@ -238,7 +238,7 @@ export function MyDevicesScreen({
           </Text>
 
           <Text style={styles.subtitle}>
-            {t('m.dashboardScreen.locateLockRecoverAndProtect')}
+            Register your devices and see their status. Locate, lock, backup and the rest are in Recovery.
           </Text>
 
           <View style={styles.summaryRow}>
