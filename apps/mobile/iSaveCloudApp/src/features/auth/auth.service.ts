@@ -1,4 +1,5 @@
 import {clearDeviceImageCache} from '../../services/deviceImage.service';
+import {clearOwnershipProofFiles} from '../../services/ownershipProofFiles.service';
 import {z} from 'zod';
 import {buildRegistrationPayload} from '@isavecloud/shared';
 import {tokenVault} from '../../security/tokenVault';
@@ -213,6 +214,7 @@ export async function logout(): Promise<void> {
   // Clear local credentials before network revocation so a delayed logout cannot erase a newer sign-in.
   csrf.clear();
   clearDeviceImageCache(); // R8.4: catalog images are held in memory only; they do not outlive the session
+  clearOwnershipProofFiles(); // R8.5: locally cached ownership-proof copies never outlive the session (server evidence is untouched)
   await tokenVault.clear();
   try {
     if (cookieRequest) {

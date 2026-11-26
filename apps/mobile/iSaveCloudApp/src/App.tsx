@@ -4,6 +4,7 @@ import {SafeAreaProvider} from 'react-native-safe-area-context';
 import {I18nProvider} from './i18n/I18nProvider';
 import AuthScreen from './features/auth/AuthScreen';
 import {logout} from './features/auth/auth.service';
+import {clearOwnershipProofFiles} from './services/ownershipProofFiles.service';
 import type {AuthSession} from './features/auth/types';
 import DashboardScreen from './features/dashboard/DashboardScreen';
 import OnboardingFlow from './features/onboarding/OnboardingFlow';
@@ -132,6 +133,7 @@ function AppContent(): React.JSX.Element {
 	}, [session?.accessToken]);
 
 	async function authenticated(next: AuthSession) {
+		clearOwnershipProofFiles(); // anything left from a previous account (e.g. the app was killed before sign-out) is removed before this one starts
 		await tokenVault.save(next);
 		sessionGuard.reset();
 		setSession(next);
