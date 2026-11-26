@@ -5,7 +5,7 @@ import {getActivityLog, type ActivityLogItem} from './mobileModules.service';
 import {useI18n} from '../../i18n/I18nProvider';
 
 /** The filter pills above the Activity Log. "Triggered Actions" is the table of results cleared from Recovery > Device Triggers. */
-export const ACTIVITY_FILTERS = ['All', 'Security', 'Recovery', 'Billing', 'Family', 'Triggered Actions'] as const;
+export const ACTIVITY_FILTERS = ['All', 'Security', 'Recovery', 'Billing', 'Family', 'Triggers'] as const;
 export type ActivityFilter = (typeof ACTIVITY_FILTERS)[number];
 
 const SECURITY_TYPES = new Set(['security', 'privacy', 'account', 'settings', 'warning', 'lock', 'auth']);
@@ -16,7 +16,7 @@ const BILLING_TYPES = new Set(['billing', 'plan', 'subscription']);
 function matchesFilter(item: ActivityLogItem, filter: ActivityFilter): boolean {
   if (filter === 'All') return true;
   const type = String(item.type || '').toLowerCase();
-  if (filter === 'Triggered Actions') return type === 'trigger';
+  if (filter === 'Triggers') return type === 'trigger';
   if (type === 'trigger') return false;
   if (filter === 'Security') return SECURITY_TYPES.has(type) || item.severity !== 'info';
   if (filter === 'Recovery') return RECOVERY_TYPES.has(type);
@@ -55,8 +55,8 @@ export default function ActivityScreen({token, filter = 'All'}: Props): React.JS
   // Cleared Device Triggers results have their own table; the timeline keeps everything else. The pill above decides which of the two is shown.
   const triggers = useMemo(() => items.filter(item => item.type === 'trigger'), [items]);
   const timeline = useMemo(() => items.filter(item => item.type !== 'trigger' && matchesFilter(item, filter)), [items, filter]);
-  const showTable = filter === 'All' || filter === 'Triggered Actions';
-  const showTimeline = filter !== 'Triggered Actions';
+  const showTable = filter === 'All' || filter === 'Triggers';
+  const showTimeline = filter !== 'Triggers';
   const counted = useMemo(() => items.filter(item => matchesFilter(item, filter)), [items, filter]);
 
   const warnings = useMemo(
