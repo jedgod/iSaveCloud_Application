@@ -4,11 +4,32 @@ import {Ionicons} from '@expo/vector-icons';
 import {getActivityLog, type ActivityLogItem} from './mobileModules.service';
 import {useI18n} from '../../i18n/I18nProvider';
 
+/** The filter pills above the Activity Log. "Triggered Actions" is the table of results cleared from Recovery > Device Triggers. */
+export const ACTIVITY_FILTERS = ['All', 'Security', 'Recovery', 'Billing', 'Family', 'Triggered Actions'] as const;
+export type ActivityFilter = (typeof ACTIVITY_FILTERS)[number];
+
+const SECURITY_TYPES = new Set(['security', 'privacy', 'account', 'settings', 'warning', 'lock', 'auth']);
+const RECOVERY_TYPES = new Set(['device', 'location', 'file', 'recovery', 'lock', 'evidence']);
+const BILLING_TYPES = new Set(['billing', 'plan', 'subscription']);
+
+/** Which entries each pill shows. Device Triggers results belong to "Triggered Actions" (and All), not to the other categories. */
+function matchesFilter(item: ActivityLogItem, filter: ActivityFilter): boolean {
+  if (filter === 'All') return true;
+  const type = String(item.type || '').toLowerCase();
+  if (filter === 'Triggered Actions') return type === 'trigger';
+  if (type === 'trigger') return false;
+  if (filter === 'Security') return SECURITY_TYPES.has(type) || item.severity !== 'info';
+  if (filter === 'Recovery') return RECOVERY_TYPES.has(type);
+  if (filter === 'Billing') return BILLING_TYPES.has(type);
+  return type === 'family';
+}
+
 type Props = {
   token: string;
+  filter?: ActivityFilter;
 };
 
-export default function ActivityScreen({token}: Props): React.JSX.Element {
+export default function ActivityScreen({token, filter = 'All'}: Props): React.JSX.Element {
   const {t} = useI18n();
   const [items, setItems] = useState<ActivityLogItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -31,12 +52,16 @@ export default function ActivityScreen({token}: Props): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
-  // Cleared Device Triggers results have their own table below the summary; the timeline keeps everything else.
-  const timeline = useMemo(() => items.filter(item => item.type !== 'trigger'), [items]);
+  // Cleared Device Triggers results have their own table; the timeline keeps everything else. The pill above decides which of the two is shown.
+  const triggers = useMemo(() => items.filter(item => item.type === 'trigger'), [items]);
+  const timeline = useMemo(() => items.filter(item => item.type !== 'trigger' && matchesFilter(item, filter)), [items, filter]);
+  const showTable = filter === 'All' || filter === 'Triggered Actions';
+  const showTimeline = filter !== 'Triggered Actions';
+  const counted = useMemo(() => items.filter(item => matchesFilter(item, filter)), [items, filter]);
 
   const warnings = useMemo(
-    () => items.filter(item => item.severity !== 'info').length,
-    [items],
+    () => counted.filter(item => item.severity !== 'info').length,
+    [counted],
   );
 
   return (
@@ -53,7 +78,7 @@ export default function ActivityScreen({token}: Props): React.JSX.Element {
       </Text>
 
       <View style={styles.summary}>
-        <Summary label={t('m.activityScreen.events')} value={items.length} />
+        <Summary label={t('m.activityScreen.events')} value={counted.length} />
         <Summary label={t('m.activityScreen.warnings')} value={warnings} />
         <Summary label={t('m.activityScreen.synced')} value="Live" />
       </View>
@@ -61,9 +86,11 @@ export default function ActivityScreen({token}: Props): React.JSX.Element {
       {loading ? <ActivityIndicator color="#2563ff" /> : null}
       {message ? <Text style={styles.message}>{message}</Text> : null}
 
-      <TriggeredActions items={items.filter(item => item.type === 'trigger')} />
+      {showTable ? <TriggeredActions items={triggers} /> : null}
 
-      {timeline.map((item, index) => (
+      {showTimeline && !timeline.length && !loading && !message ? <Text style={styles.body}>Nothing in this category yet.</Text> : null}
+
+      {showTimeline ? timeline.map((item, index) => (
         <View key={item.id} style={styles.timelineRow}>
           <View style={styles.timelineRail}>
             <View style={[styles.dot, item.severity !== 'info' && styles.warningDot]}>
@@ -86,7 +113,7 @@ export default function ActivityScreen({token}: Props): React.JSX.Element {
             <Text style={styles.time}>{new Date(item.createdAt).toLocaleString()}</Text>
           </View>
         </View>
-      ))}
+      )) : null}
     </View>
   );
 }

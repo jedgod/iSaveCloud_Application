@@ -18,7 +18,7 @@ import {RecoveryScoreCard} from './components/RecoveryScoreCard';
 import {SecurityAlertsCard} from './components/SecurityAlertsCard';
 import DeviceListScreen from '../devices/DeviceListScreen';
 import RegisterDeviceScreen from '../devices/RegisterDeviceScreen';
-import ActivityScreen from '../mobileModules/ActivityScreen';
+import ActivityScreen, {ACTIVITY_FILTERS, type ActivityFilter} from '../mobileModules/ActivityScreen';
 import FamilyScreen from '../mobileModules/FamilyScreen';
 import SecuritySettingsScreen from '../mobileModules/SecuritySettingsScreen';
 import MfaSettingsScreen from '../auth/screens/MfaSettingsScreen';
@@ -406,6 +406,7 @@ function AppContent({
   user: AuthSession['user'];
 }) {
   const {t} = useI18n();
+  const [activityFilter, setActivityFilter] = useState<ActivityFilter>('All');
   switch (activeScreen) {
     case 'register':
       return (
@@ -457,13 +458,15 @@ function AppContent({
     case 'activity':
       return (
         <ScreenFrame title={t('web.files.activityLog')} subtitle={t('m.dashboardScreen.securityRecoveryBillingFamilyAnd')} onBack={() => navigate('more')}>
-          <FilterPills labels={['All', 'Security', 'Recovery', 'Billing', 'Family']} />
-          <ActivityScreen token={session.accessToken} />
-          <Panel title={t('m.dashboardScreen.localSession')}>
-            {activity.map((item, index) => (
-              <TimelineItem key={`${item}-${index}`} title={item} time={index === 0 ? 'Now' : 'Earlier'} />
-            ))}
-          </Panel>
+          <FilterPills labels={ACTIVITY_FILTERS} active={activityFilter} onSelect={label => setActivityFilter(label as ActivityFilter)} />
+          <ActivityScreen token={session.accessToken} filter={activityFilter} />
+          {activityFilter === 'All' ? (
+            <Panel title={t('m.dashboardScreen.localSession')}>
+              {activity.map((item, index) => (
+                <TimelineItem key={`${item}-${index}`} title={item} time={index === 0 ? 'Now' : 'Earlier'} />
+              ))}
+            </Panel>
+          ) : null}
         </ScreenFrame>
       );
     case 'settings':
@@ -1248,15 +1251,23 @@ function MenuItem({
   );
 }
 
-function FilterPills({labels}: {labels: string[]}) {
+function FilterPills({active, labels, onSelect}: {active: string; labels: readonly string[]; onSelect: (label: string) => void}) {
   const {tx} = useI18n();
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
-      {labels.map((label, index) => (
-        <View key={label} style={[styles.filterPill, index === 0 && styles.filterPillActive]}>
-          <Text style={[styles.filterText, index === 0 && styles.filterTextActive]}>{tx(label)}</Text>
-        </View>
-      ))}
+      {labels.map(label => {
+        const selected = label === active;
+        return (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{selected}}
+            key={label}
+            onPress={() => onSelect(label)}
+            style={({pressed}) => [styles.filterPill, selected && styles.filterPillActive, pressed && styles.pressed]}>
+            <Text style={[styles.filterText, selected && styles.filterTextActive]}>{tx(label)}</Text>
+          </Pressable>
+        );
+      })}
     </ScrollView>
   );
 }
