@@ -48,19 +48,6 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
     finally { setBusy(false); }
   }
 
-  const Item = ({icon: Icon, label, capKey, onClick, danger}: {icon: any; label: string; capKey?: string; onClick: () => void; danger?: boolean}) => {
-    const c = capKey ? cap(capKey) : undefined;
-    const off = Boolean(c && !c.supported);
-    return (
-      <DropdownMenuItem onClick={onClick} disabled={off} title={off ? c?.reason || 'Not available' : undefined}
-        className={`gap-2 bg-transparent! hover:bg-white/10! disabled:cursor-not-allowed disabled:opacity-45 ${danger ? 'text-red-400!' : 'text-slate-100!'}`}>
-        <Icon className={`h-4 w-4 ${danger ? 'text-red-400' : 'text-blue-300'}`} />{label}
-      </DropdownMenuItem>
-    );
-  };
-  const Group = ({title}: {title: string}) => <DropdownMenuLabel className="flex items-center justify-between bg-transparent! px-2 pb-1 pt-2 text-xs! font-semibold uppercase tracking-wide text-slate-400!">{title}<ChevronUp className="h-3.5 w-3.5" /></DropdownMenuLabel>;
-  const Sep = () => <DropdownMenuSeparator className="bg-[#173752]!" />;
-
   return (
     <>
       <DropdownMenu>
@@ -70,33 +57,33 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
         <DropdownMenuContent align="end" className="w-64 border border-[#1c4262]! bg-[#071c31]! p-1 text-slate-100!">
           <DropdownMenuLabel className="bg-transparent! px-2 py-1.5 text-sm! text-white!">Device Actions<span className="block text-xs font-normal text-slate-400">{device.name}</span></DropdownMenuLabel>
           <Sep /><Group title="Device Management" />
-          <Item icon={Info} label="Device Details" onClick={() => onOpenDetails(device.id)} />
-          <Item icon={Pencil} label="Rename Device" onClick={() => setDialog('rename')} />
-          <Item icon={ScanLine} label="Run Security Scan" capKey="securityScan" onClick={() => setDialog('scan')} />
-          <Item icon={Stethoscope} label="Device Diagnostics" onClick={() => setSheet('diagnostics')} />
-          <Item icon={BadgeCheck} label="Device Trust Status" onClick={() => setSheet('trust')} />
-          <Item icon={History} label="Security Activity Log" onClick={() => setSheet('events')} />
+          <Item caps={caps} icon={Info} label="Device Details" onClick={() => onOpenDetails(device.id)} />
+          <Item caps={caps} icon={Pencil} label="Rename Device" onClick={() => setDialog('rename')} />
+          <Item caps={caps} icon={ScanLine} label="Run Security Scan" capKey="securityScan" onClick={() => setDialog('scan')} />
+          <Item caps={caps} icon={Stethoscope} label="Device Diagnostics" onClick={() => setSheet('diagnostics')} />
+          <Item caps={caps} icon={BadgeCheck} label="Device Trust Status" onClick={() => setSheet('trust')} />
+          <Item caps={caps} icon={History} label="Security Activity Log" onClick={() => setSheet('events')} />
           <Sep /><Group title="Protection & Recovery" />
-          <Item icon={LocateFixed} label="Locate Device" capKey="locate" onClick={() => setSheet('locate')} />
-          <Item icon={Lock} label="Lock Device" capKey="lock" onClick={() => setDialog('lock')} />
-          <Item icon={ShieldAlert} label="Activate Lost Mode" capKey="lostMode" onClick={() => router.push('/recovery')} />
-          <Item icon={Siren} label="Play Alarm" capKey="playAlarm" onClick={() => undefined} />
-          <Item icon={CloudUpload} label="Backup Now" capKey="backupNow" onClick={() => setDialog('backup')} />
-          <Item icon={RefreshCw} label="Refresh Device Status" onClick={() => { onChanged(); loadCaps(); toast.success('Showing the latest status the device has reported.'); }} />
+          <Item caps={caps} icon={LocateFixed} label="Locate Device" capKey="locate" onClick={() => setSheet('locate')} />
+          <Item caps={caps} icon={Lock} label="Lock Device" capKey="lock" onClick={() => setDialog('lock')} />
+          <Item caps={caps} icon={ShieldAlert} label="Activate Lost Mode" capKey="lostMode" onClick={() => router.push('/recovery')} />
+          <Item caps={caps} icon={Siren} label="Play Alarm" capKey="playAlarm" onClick={() => undefined} />
+          <Item caps={caps} icon={CloudUpload} label="Backup Now" capKey="backupNow" onClick={() => setDialog('backup')} />
+          <Item caps={caps} icon={RefreshCw} label="Refresh Device Status" onClick={() => { onChanged(); loadCaps(); toast.success('Showing the latest status the device has reported.'); }} />
           <Sep /><Group title="Ownership & Evidence" />
-          <Item icon={ImageIcon} label="Ownership Photos" onClick={() => setSheet('photos')} />
-          <Item icon={FileKey} label="Generate Ownership Proof" onClick={() => setDialog('proof')} />
-          <Item icon={Download} label="Export Security Report" onClick={() => void run(async () => {
+          <Item caps={caps} icon={ImageIcon} label="Ownership Photos" onClick={() => setSheet('photos')} />
+          <Item caps={caps} icon={FileKey} label="Generate Ownership Proof" onClick={() => setDialog('proof')} />
+          <Item caps={caps} icon={Download} label="Export Security Report" onClick={() => void run(async () => {
             const response = await fetch(buildLiveApiUrl(`/devices/${id}/security/report`), {credentials: 'same-origin'});
             if (!response.ok) throw new Error(await response.text());
             const blob = await response.blob(); const url = URL.createObjectURL(blob); const a = document.createElement('a');
             a.href = url; a.download = `${device.name.replace(/[^\w-]+/g, '-')}-security-report.json`; a.click(); URL.revokeObjectURL(url);
           }, 'Security report downloaded.')} />
-          <Item icon={Users} label="Manage Device Sharing" onClick={() => router.push('/sharing')} />
-          <Item icon={ArrowRightLeft} label="Transfer Ownership" capKey="transfer" onClick={() => setDialog('transfer')} />
+          <Item caps={caps} icon={Users} label="Manage Device Sharing" onClick={() => router.push('/sharing')} />
+          <Item caps={caps} icon={ArrowRightLeft} label="Transfer Ownership" capKey="transfer" onClick={() => setDialog('transfer')} />
           <Sep /><Group title="Danger Zone" />
-          <Item icon={Eraser} label="Remote Wipe" capKey="remoteWipe" danger onClick={() => undefined} />
-          <Item icon={Trash2} label="Remove Device" danger onClick={() => setDialog('remove')} />
+          <Item caps={caps} icon={Eraser} label="Remote Wipe" capKey="remoteWipe" danger onClick={() => undefined} />
+          <Item caps={caps} icon={Trash2} label="Remove Device" danger onClick={() => setDialog('remove')} />
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -149,6 +136,20 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
     </>
   );
 }
+
+// Defined at module level so the menu items keep their identity between renders (defining them inside the menu re-created them on every render).
+function Item({icon: Icon, label, capKey, onClick, danger, caps}: {icon: any; label: string; capKey?: string; onClick: () => void; danger?: boolean; caps: Caps | null}) {
+  const c = capKey ? caps?.[capKey] : undefined;
+  const off = Boolean(c && !c.supported);
+  return (
+    <DropdownMenuItem onClick={onClick} disabled={off} title={off ? c?.reason || 'Not available' : undefined}
+      className={`gap-2 bg-transparent! hover:bg-white/10! disabled:cursor-not-allowed disabled:opacity-45 ${danger ? 'text-red-400!' : 'text-slate-100!'}`}>
+      <Icon className={`h-4 w-4 ${danger ? 'text-red-400' : 'text-blue-300'}`} />{label}
+    </DropdownMenuItem>
+  );
+}
+function Group({title}: {title: string}) { return <DropdownMenuLabel className="flex items-center justify-between bg-transparent! px-2 pb-1 pt-2 text-xs! font-semibold uppercase tracking-wide text-slate-400!">{title}<ChevronUp className="h-3.5 w-3.5" /></DropdownMenuLabel>; }
+function Sep() { return <DropdownMenuSeparator className="bg-[#173752]!" />; }
 
 function Row({k, v}: {k: string; v: React.ReactNode}) { return <div className="flex justify-between gap-3"><dt className="text-slate-400">{k}</dt><dd className="text-right text-slate-100">{v}</dd></div>; }
 

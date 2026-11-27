@@ -92,29 +92,36 @@ export function DropdownMenuContent({
       );
 
       // Keep the whole menu on screen: open below the button, flip above it when there is more room there, and scroll inside the menu when neither fits.
+      // scrollHeight is the full content height whatever maxHeight is, so nothing is reset before measuring (resetting it made the menu jump).
       const gap = 8;
       const below = window.innerHeight - triggerRect.bottom - gap - viewportPadding;
       const above = triggerRect.top - gap - viewportPadding;
-      content.style.maxHeight = 'none';
       const wanted = content.scrollHeight;
       const openBelow = wanted <= below || below >= above;
-      const room = Math.max(120, openBelow ? below : above);
+      const room = Math.max(120, Math.floor(openBelow ? below : above));
       const height = Math.min(wanted, room);
-      content.style.maxHeight = `${room}px`;
-      content.style.overflowY = 'auto';
-      content.style.top = `${openBelow ? triggerRect.bottom + gap : Math.max(viewportPadding, triggerRect.top - gap - height)}px`;
-      content.style.left = `${left}px`;
+      const top = Math.round(openBelow ? triggerRect.bottom + gap : Math.max(viewportPadding, triggerRect.top - gap - height));
+      const set = (name: 'maxHeight' | 'overflowY' | 'top' | 'left', value: string) => { if (content.style[name] !== value) content.style[name] = value; };
+      set('maxHeight', `${room}px`);
+      set('overflowY', 'auto');
+      set('top', `${top}px`);
+      set('left', `${Math.round(left)}px`);
       content.style.zIndex = '9999';
     };
 
     updatePosition();
     window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', updatePosition, true);
+    const onScroll = (event: Event) => {
+      if (ctx.contentRef.current?.contains(event.target as Node)) return; // scrolling the menu itself must not reposition it
+      updatePosition();
+    };
+    window.addEventListener('scroll', onScroll, true);
     return () => {
       window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', updatePosition, true);
+      window.removeEventListener('scroll', onScroll, true);
     };
-  }, [ctx?.open, align, ctx]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctx?.open, align]);
 
   React.useEffect(() => {
     if (!ctx?.open) {
