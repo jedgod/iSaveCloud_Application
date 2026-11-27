@@ -33,6 +33,11 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
   const [dialog, setDialog] = useState<Dialogs>(null);
   const [sheet, setSheet] = useState<Sheets>(null);
   const [busy, setBusy] = useState(false);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const toggle = (group: string) => {
+    setCollapsed(current => ({...current, [group]: !current[group]}));
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize'))); // the menu changed height: let it re-fit the screen
+  };
   const id = encodeURIComponent(device.id);
 
   const loadCaps = useCallback(() => {
@@ -56,21 +61,31 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-64 border border-[#1c4262]! bg-[#071c31]! p-1 text-slate-100!">
           <DropdownMenuLabel className="bg-transparent! px-2 py-1.5 text-sm! text-white!">Device Actions<span className="block text-xs font-normal text-slate-400">{device.name}</span></DropdownMenuLabel>
-          <Sep /><Group title="Device Management" />
+          <Sep /><Group title="Device Management" open={!collapsed.device} onToggle={() => toggle('device')} />
+          {!collapsed.device ? (
+          <>
           <Item caps={caps} icon={Info} label="Device Details" onClick={() => onOpenDetails(device.id)} />
           <Item caps={caps} icon={Pencil} label="Rename Device" onClick={() => setDialog('rename')} />
           <Item caps={caps} icon={ScanLine} label="Run Security Scan" capKey="securityScan" onClick={() => setDialog('scan')} />
           <Item caps={caps} icon={Stethoscope} label="Device Diagnostics" onClick={() => setSheet('diagnostics')} />
           <Item caps={caps} icon={BadgeCheck} label="Device Trust Status" onClick={() => setSheet('trust')} />
           <Item caps={caps} icon={History} label="Security Activity Log" onClick={() => setSheet('events')} />
-          <Sep /><Group title="Protection & Recovery" />
+          </>
+          ) : null}
+          <Sep /><Group title="Protection & Recovery" open={!collapsed.protection} onToggle={() => toggle('protection')} />
+          {!collapsed.protection ? (
+          <>
           <Item caps={caps} icon={LocateFixed} label="Locate Device" capKey="locate" onClick={() => setSheet('locate')} />
           <Item caps={caps} icon={Lock} label="Lock Device" capKey="lock" onClick={() => setDialog('lock')} />
           <Item caps={caps} icon={ShieldAlert} label="Activate Lost Mode" capKey="lostMode" onClick={() => router.push('/recovery')} />
           <Item caps={caps} icon={Siren} label="Play Alarm" capKey="playAlarm" onClick={() => undefined} />
           <Item caps={caps} icon={CloudUpload} label="Backup Now" capKey="backupNow" onClick={() => setDialog('backup')} />
           <Item caps={caps} icon={RefreshCw} label="Refresh Device Status" onClick={() => { onChanged(); loadCaps(); toast.success('Showing the latest status the device has reported.'); }} />
-          <Sep /><Group title="Ownership & Evidence" />
+          </>
+          ) : null}
+          <Sep /><Group title="Ownership & Evidence" open={!collapsed.ownership} onToggle={() => toggle('ownership')} />
+          {!collapsed.ownership ? (
+          <>
           <Item caps={caps} icon={ImageIcon} label="Ownership Photos" onClick={() => setSheet('photos')} />
           <Item caps={caps} icon={FileKey} label="Generate Ownership Proof" onClick={() => setDialog('proof')} />
           <Item caps={caps} icon={Download} label="Export Security Report" onClick={() => void run(async () => {
@@ -81,10 +96,16 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
           }, 'Security report downloaded.')} />
           <Item caps={caps} icon={Users} label="Manage Device Sharing" onClick={() => router.push('/sharing')} />
           <Item caps={caps} icon={ArrowRightLeft} label="Transfer Ownership" capKey="transfer" onClick={() => setDialog('transfer')} />
-          <Sep /><Group title="Danger Zone" />
+          </>
+          ) : null}
+          <Sep /><Group title="Danger Zone" open={!collapsed.danger} onToggle={() => toggle('danger')} />
+          {!collapsed.danger ? (
+          <>
           <Item caps={caps} icon={Eraser} label="Remote Wipe" capKey="remoteWipe" danger onClick={() => undefined} />
           <Item caps={caps} icon={Trash2} label="Remove Device" danger onClick={() => setDialog('remove')} />
-        </DropdownMenuContent>
+        
+          </>
+          ) : null}</DropdownMenuContent>
       </DropdownMenu>
 
       <RenameDialog open={dialog === 'rename'} device={device} busy={busy} onClose={() => setDialog(null)} onSave={name => run(() => liveRequest(`/devices/${id}/rename`, {method: 'PATCH', body: JSON.stringify({name})}), 'Device renamed.')} />
@@ -148,7 +169,13 @@ function Item({icon: Icon, label, capKey, onClick, danger, caps}: {icon: any; la
     </DropdownMenuItem>
   );
 }
-function Group({title}: {title: string}) { return <DropdownMenuLabel className="flex items-center justify-between bg-transparent! px-2 pb-1 pt-2 text-xs! font-semibold uppercase tracking-wide text-slate-400!">{title}<ChevronUp className="h-3.5 w-3.5" /></DropdownMenuLabel>; }
+function Group({title, open, onToggle}: {title: string; open: boolean; onToggle: () => void}) {
+  return (
+    <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center justify-between rounded-sm px-2 pb-1 pt-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-400 hover:text-slate-200">
+      {title}<ChevronUp className={`h-3.5 w-3.5 transition-transform ${open ? '' : 'rotate-180'}`} />
+    </button>
+  );
+}
 function Sep() { return <DropdownMenuSeparator className="bg-[#173752]!" />; }
 
 function Row({k, v}: {k: string; v: React.ReactNode}) { return <div className="flex justify-between gap-3"><dt className="text-slate-400">{k}</dt><dd className="text-right text-slate-100">{v}</dd></div>; }
