@@ -1,4 +1,4 @@
--- Rollback for the PATPS migrations 20261201 .. 20261204 (patps_integrated, patps_managed_wipe, sil_security_isolation, patps_rep_dfe, z_patps_engines_integration,
+-- Rollback for the PATPS migrations 20261201 .. 20261205 (patps_integrated, patps_managed_wipe, sil_security_isolation, patps_rep_dfe, z_patps_engines_integration,
 -- patps_arpe, patps_arpe_integration). It is NOT in db/migrations, so no runner applies it by accident.
 --
 -- DESTRUCTIVE: it drops tables, including SEALED EVIDENCE (patps_evidence_snapshots), the SIL audit chain, endpoint events and trust history. Take a verified backup first
@@ -12,7 +12,8 @@ BEGIN
   END IF;
 END $$;
 
--- ARPE (20261204)
+-- ARPE (20261204, 20261205)
+DROP TABLE IF EXISTS arpe_notification_jobs;
 DROP TABLE IF EXISTS arpe_signal_reservations;
 DROP TABLE IF EXISTS arpe_backup_holds;
 DROP TABLE IF EXISTS arpe_platform_policy_receipts;

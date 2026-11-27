@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Rehearses (and, only when asked, applies) the PATPS migrations 20261201 .. 20261204.
+ * Rehearses (and, only when asked, applies) the PATPS migrations 20261201 .. 20261205.
  *
  *   node scripts/rehearse-patps-migrations.cjs rehearse     back up the dev database, restore it into a DISPOSABLE database, then on that copy:
  *                                                           apply strictly in order, verify, apply again (idempotency), roll back (and prove an unconfirmed rollback is refused),

@@ -489,7 +489,7 @@ router.post('/backups/agent-status', async (req, res) => {
             "fileUrl" = COALESCE($3, "fileUrl"),
             checksum = COALESCE($4, checksum),
             "sizeBytes" = COALESCE($5, "sizeBytes"),
-            metadata = COALESCE($6::jsonb, metadata),
+            metadata = CASE WHEN $6::jsonb IS NULL THEN metadata ELSE $6::jsonb || jsonb_strip_nulls(jsonb_build_object('legalHold', metadata->'legalHold', 'securityHold', metadata->'securityHold')) END,
             "startedAt" = CASE WHEN $1 = 'RUNNING'::"BackupStatus" THEN COALESCE("startedAt", NOW()) ELSE "startedAt" END,
             "completedAt" = CASE WHEN $1 = 'COMPLETED'::"BackupStatus" THEN NOW() ELSE "completedAt" END,
             "failedAt" = CASE WHEN $1 = 'FAILED'::"BackupStatus" THEN NOW() ELSE "failedAt" END,

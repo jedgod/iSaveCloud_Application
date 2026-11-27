@@ -181,7 +181,9 @@ describeDb('v10.4 PATPS ARPE (real PostgreSQL)', () => {
       expect(res.code).toBe(202);
       expect(await effects(d)).toEqual({keys: 0, trust: 'revoked', state: 'QUARANTINED', hold: 1});
       expect((await db.query(`SELECT state FROM r7.commands WHERE device_id=$1`, [d.id])).rows[0].state).toBe('cancelled');
-      expect(await n('mobile_activity_logs', `user_id=$1 AND title='Device security alert'`, [u.id])).toBe(1);
+      expect(await n('arpe_notification_jobs', "tenant_id=$1 AND channel='IN_APP' AND status='PENDING'", [u.id])).toBe(1); // a durable job; the worker delivers it (see v107)
+      await require('../src/patps-engines/arpe-phase4').processNotificationJobs(db, {config: () => null});
+      expect(await n('mobile_activity_logs', "user_id=$1 AND title='iSaveCloud device security alert'", [u.id])).toBe(1);
       expect(await n('sil_audit_events', `tenant_id=$1 AND action='ARPE_SECURITY_SIGNAL'`, [u.id])).toBe(1);
       // the cut-off device can no longer authenticate its signals
       expect((await callAgent(arpe.agentSignal(), d, signal())).code).toBe(401);
@@ -280,7 +282,7 @@ describeDb('v10.4 PATPS ARPE (real PostgreSQL)', () => {
   it('status is private to the owner and says what is true: unmanaged devices have no anti-reset protection', async () => {
     const u = await createUser(); const other = await createUser(); const d = await createDevice(u.id);
     const body = (await as(u, 'get', `/arpe/devices/${d.id}`)).body;
-    expect([body.platform, body.managed, body.antiReset.status, body.trustState]).toEqual(['ANDROID', false, 'unsupported', 'UNENROLLED']);
+    expect([body.platform, body.managed, body.antiReset.status, body.trustState]).toEqual(['ANDROID', false, 'enrollment_required', 'UNENROLLED']);
     expect(body.antiReset.reason).toMatch(/Device Owner/);
     expect((await as(other, 'get', `/arpe/devices/${d.id}`)).status).toBe(404);
     expect((await request(app).get(`/api/v1/arpe/devices/${d.id}`)).status).toBe(401);

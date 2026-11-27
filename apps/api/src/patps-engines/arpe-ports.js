@@ -17,14 +17,15 @@
  *   verifyR6R7Recovery     account not suspended or deleted, no open ownership dispute, fresh step-up.
  *   enqueuePlatformEnrollment / enqueuePlatformPolicy  go to a platform provider (Android Enterprise / Apple MDM adapter). None is built, so they refuse unless one is injected.
  *   revokeDeviceCredentials  signal path: every active R6 key, the R7 trust, waiting R7 and PATPS commands. Recovery path: only keys older than the quarantine (the new key stays).
- *   preserveBackupRetention  a hold in arpe_backup_holds.
- *   sendOwnerNotice          an in-app Activity Log entry. An independent channel (e-mail or SMS) is not available.
+ *   preserveBackupRetention  sets metadata.securityHold on the device's backups (every delete path refuses them) and records the hold; a worker verifies a completed backup.
+ *   sendOwnerNotice          durable IN_APP and EMAIL jobs in arpe_notification_jobs, delivered by a worker with retries. SENT = provider accepted; no inbox-delivery proof.
  *   updateTrustState         an append-only row in arpe_trust_history; the current state is the latest row.
  */
 const crypto = require('crypto');
 const {getCurrentDeviceId} = require('../lib/same-device');
 const {decryptIdentifier} = require('../lib/device-identifiers');
 const {fail, appendEngineAudit, optionalQuery, noRows, DAY} = require('./shared');
+const phase4 = require('./arpe-phase4');
 
 const FIVE_MINUTES = 5 * 60 * 1000;
 const RECOVERY_STATES = new Set(['QUARANTINED', 'RECOVERY_PENDING', 'OWNER_VERIFIED', 'REENROLLMENT_PENDING']);
@@ -134,9 +135,7 @@ function createArpePorts({client, req, provider = null}) {
     async appendImmutableAudit(e) { await appendEngineAudit(client, {tenantId: e.tenantId, actorId: e.actorId, deviceId: e.deviceId, action: e.event, outcome: e.outcome, reason: e.detail}); },
 
     async preserveBackupRetention(tenantId, deviceId) {
-      await client.query(
-        `INSERT INTO arpe_backup_holds (tenant_id, device_id, reason) VALUES ($1,$2,'Reset or tamper suspected: keep this device''s cloud backups')
-         ON CONFLICT (tenant_id, device_id) DO UPDATE SET held_at = now(), released_at = NULL, reason = EXCLUDED.reason`, [String(tenantId), deviceId]);
+      await phase4.applyBackupHold(client, tenantId, deviceId, "Reset or tamper suspected: keep this device's cloud backups");
     },
 
     async revokeDeviceCredentials(tenantId, deviceId /* , generation */) {
@@ -166,8 +165,7 @@ function createArpePorts({client, req, provider = null}) {
       const text = notice === 'DEVICE_RESET_OR_TAMPER_SUSPECTED'
         ? `${device?.name || 'A device'} may have been reset or tampered with. It was cut off from remote commands and its backups are being kept. Check the device and recover it from Recovery.`
         : String(notice).slice(0, 200);
-      // The Activity Log table is created lazily by the mobile module; if it is not there yet the notice is skipped, never the quarantine.
-      await optionalQuery(client, `INSERT INTO mobile_activity_logs (user_id, type, title, description, severity) VALUES ($1,'warning','Device security alert',$2,'warning')`, [String(tenantId), text], noRows);
+      await phase4.enqueueNotice(client, {tenantId, deviceId, kind: String(notice).slice(0, 60), subject: 'iSaveCloud device security alert', body: text, eventKey: `${notice}:${deviceId}:${Date.now()}`});
     },
 
     async recordSignal(e) {
@@ -182,12 +180,13 @@ async function arpeStatus(client, ports, tenantId, deviceId) {
   const device = await ports.loadDevice(tenantId, deviceId);
   const receipt = (await client.query(`SELECT status, policy_version, received_at FROM arpe_platform_policy_receipts WHERE tenant_id = $1 AND device_id = $2 ORDER BY received_at DESC NULLS LAST, id DESC LIMIT 1`, [String(tenantId), deviceId])).rows[0] || null;
   const signals = (await client.query('SELECT signal, confidence, created_at FROM arpe_management_signals WHERE tenant_id = $1 AND device_id = $2 AND signal <> $3 ORDER BY created_at DESC LIMIT 5', [String(tenantId), deviceId, 'HEARTBEAT'])).rows;
-  const hold = (await client.query('SELECT held_at, reason FROM arpe_backup_holds WHERE tenant_id = $1 AND device_id = $2 AND released_at IS NULL', [String(tenantId), deviceId])).rows[0] || null;
+  const hold = (await client.query('SELECT held_at, reason, verified_backup_id IS NOT NULL AS backup_verified, verified_at, last_checked_at FROM arpe_backup_holds WHERE tenant_id = $1 AND device_id = $2 AND released_at IS NULL', [String(tenantId), deviceId])).rows[0] || null;
+  const notices = (await client.query('SELECT channel, status, attempts, last_error, delivered_at FROM arpe_notification_jobs WHERE tenant_id = $1 AND device_id = $2 ORDER BY created_at DESC LIMIT 6', [String(tenantId), deviceId])).rows;
   let antiReset;
-  if (!device.managed) antiReset = {status: 'unsupported', reason: device.platform === 'ANDROID' ? 'Needs Android Device Owner management, which this device does not have.' : 'Needs supervised Apple device management, which this device does not have.'};
+  if (!device.managed) antiReset = {status: 'enrollment_required', reason: device.platform === 'ANDROID' ? 'Needs Android Device Owner management, which this device does not have.' : 'Needs supervised Apple device management, which this device does not have.'};
   else if (!receipt) antiReset = {status: 'not_applied', reason: 'The policy has not been sent.'};
   else antiReset = {status: receipt.status === 'APPLIED' ? 'applied' : receipt.status === 'FAILED' || receipt.status === 'UNSUPPORTED' ? 'failed' : 'queued', reason: receipt.status === 'APPLIED' ? 'The device confirmed the policy.' : 'Waiting for the device to confirm.', policyVersion: receipt.policy_version};
-  return {deviceId, platform: device.platform, trustState: device.trustState, trustGeneration: device.trustGeneration, managed: device.managed, stolen: device.stolen, antiReset, recentSignals: signals, backupHold: hold,
+  return {deviceId, platform: device.platform, trustState: device.trustState, trustGeneration: device.trustGeneration, managed: device.managed, stolen: device.stolen, antiReset, recentSignals: signals, backupHold: hold, notices,
     notes: ['Anti-reset protection is a platform restriction. It cannot stop every recovery-mode, bootloader, hardware or offline reset.', 'A queued policy is not an applied policy: only a signed receipt from the device counts.']};
 }
 

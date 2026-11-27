@@ -124,3 +124,43 @@ Sign-in, step-up and owner-only access; wrong or unavailable owner proof; unsupp
 - Your Galaxy has no serial number or IMEI stored, so owner proof is unavailable for it until they are recorded.
 - No independent notification channel (e-mail or SMS); no retention job honours the backup hold because none exists.
 - Migrations `20261204_*` are not applied to the dev database; no browser test of the details panel; release gates in `docs/patps-engines/arpe/RELEASE-GATES.md` are all open.
+
+---
+
+# ARPE: release-readiness update (phases 1, 3, 4). Verdict is still NO-GO
+
+Nothing below changes a label or bypasses a gate. ARPE cannot make any device MANAGED_ACTIVE: managed enrollment (phase 2) and physical validation (phase 5) are not done.
+
+## Phase 1: database and backend foundations (done on dev, tested)
+- PATPS migrations `20261201 .. 20261205` apply strictly in alphabetical order (`scripts/patps-migrations.cjs`, one transaction per file, stop at the first failure). An ordering bug the test helper had hidden was found and fixed (`20261203_z_...`).
+- Rehearsed on a disposable copy of the dev database restored from a fresh backup (apply, verify, apply again, unconfirmed rollback refused, confirmed rollback, re-apply, core row counts unchanged), then applied to the dev database. Rollback script: `db/rollback/patps-20261201-20261205.rollback.sql` (destructive, needs `SET patps.confirm_rollback = 'yes'`). Not applied to production.
+- Tests: `v105` (migration order, idempotency, rollback, append-only triggers).
+
+## Phase 3: signed device communication (tested over real HTTP)
+- `v106`: R6-V2 signed requests through the real Express stack: valid, replayed nonce, stale and future timestamp, tampered body, another key, wrong device id, revoked key, invalid event signature; effects (quarantine, policy receipt, REP incident, disk posture).
+- Devices cannot report `RESET_SUSPECTED` or `ATTESTATION_FAILED` about themselves. Policy state changes only on a signed receipt.
+- Not covered: a real device agent producing these signatures (no native agent exists).
+
+## Phase 4: notifications and backup hold (tested on scratch PostgreSQL)
+- Notifications are durable jobs (`arpe_notification_jobs`, IN_APP and EMAIL) written in the quarantine transaction, delivered by a worker (`src/patps-engines/arpe-phase4.js`, started from `src/index.js`) with exponential backoff (30 s .. 24 h) and `max_attempts`. Status is visible to the owner in `GET /arpe/devices/:id` (`notices`).
+- SENT means the provider accepted the message (e-mail: Resend returned an id). Delivery to the inbox is NOT tracked (no provider webhook). With no provider configured the e-mail job is FAILED (`EMAIL_PROVIDER_NOT_CONFIGURED`), never SENT. A real e-mail to a real inbox has not been verified.
+- Correction of an earlier statement: the repository already had a per-backup legal hold. ARPE now uses it: `metadata.securityHold` is honoured by the same delete guard (`lib/legal-hold.js`), separate from staff `legalHold`. Backup job-status updates no longer overwrite either flag.
+- The worker marks the hold with a verified backup only when one is COMPLETED, encrypted, has a checksum and size. Release (`POST /arpe/devices/:id/backup-hold/release`) needs: fresh step-up, recovery finished, a new device key enrolled after the quarantine, a verified backup still valid. It clears only `securityHold`, is audited, and a staff legal hold stays.
+- Evidence is preserved if management is removed: the trust history, signals and enrollment events are append-only (triggers), the hold keeps backups, and the owner sees a status instead of a deleted record.
+- Tests: `v107` (8), `v104` (17, owner notice now via the job).
+- Status honesty: an unmanaged device shows "Enrollment required" for anti-reset, not "Unsupported".
+
+## Gate checklist (manual: this table is not automated evidence)
+| Gate | State |
+|---|---|
+| Migrations applied and rehearsed on dev | Done (dev only) |
+| Transactional enrollment/trust/command/audit/hold records | Done, scratch + dev schema |
+| R6/R7 recovery authorization preserved | Done, tested |
+| Signed requests, freshness, replay, over real HTTP | Done, tested |
+| Signed policy acknowledgement | Done for the route; no device produces one |
+| Reset/tamper receipts from a device | Route done; no device agent |
+| Durable notification queue with retries | Done |
+| Owner e-mail verified to a real inbox | OPEN |
+| Backup hold with verified completion and release rules | Done, tested |
+| Managed enrollment (Android Device Owner, Apple supervised MDM/APNs) | OPEN (phase 2) |
+| Physical validation on managed Android and Apple devices, release certification | OPEN (phase 5) |

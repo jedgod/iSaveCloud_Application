@@ -17,7 +17,7 @@ type Trust = {state: string; risk_score: number; attested_at?: string | null; la
 type Fix = {lat: number; lng: number; recordedAt: string} | null;
 type Part = {verified: boolean; points: number; max: number; evidence?: string};
 type Evidence = {securityScore: number | null; controls: Record<'deviceSettings' | 'securityFeatures' | 'userActions' | 'updateStatus', Part>; threats: {state: string; detected: number | null; lastScanAt: string | null}};
-type Arpe = {trustState: string; managed: boolean; antiReset: {status: 'unsupported' | 'not_applied' | 'queued' | 'applied' | 'failed'; reason: string}};
+type Arpe = {trustState: string; managed: boolean; antiReset: {status: 'enrollment_required' | 'not_applied' | 'queued' | 'applied' | 'failed'; reason: string}};
 type Loaded = {details: Details; trust: Trust | null; fix: Fix; evidence: Evidence | null; arpe: Arpe | null};
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -69,7 +69,7 @@ export function DeviceSecuritySheet({deviceId, onClose}: {deviceId: string | nul
     ['Root detection', 'Not verified', false],
     ['SIM change monitoring', 'Not verified', false],
     ['Remote recovery capability', verified && d.remoteLockEnabled ? 'Ready' : 'Not verified', Boolean(verified && d.remoteLockEnabled)],
-    ['Anti-reset protection', !data?.arpe ? 'Not verified' : ({applied: 'Active', queued: 'Pending', unsupported: 'Unsupported', not_applied: 'Not applied', failed: 'Failed'} as const)[data.arpe.antiReset.status], data?.arpe?.antiReset.status === 'applied'],
+    ['Anti-reset protection', !data?.arpe ? 'Not verified' : ({applied: 'Active', queued: 'Pending', enrollment_required: 'Enrollment required', not_applied: 'Not applied', failed: 'Failed'} as const)[data.arpe.antiReset.status], data?.arpe?.antiReset.status === 'applied'],
   ] : [];
 
   return (

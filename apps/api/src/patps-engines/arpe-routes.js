@@ -20,6 +20,7 @@ const engines = require('./load');
 const {fail, inTransaction, appendEngineAudit} = require('./shared');
 const {createArpePorts, arpeStatus} = require('./arpe-ports');
 const {respond} = require('./routes');
+const {releaseBackupHold} = require('./arpe-phase4');
 
 const STATUS = {
   FRESH_STEP_UP_REQUIRED: 403, OWNER_MISMATCH: 403, OWNERSHIP_VERIFICATION_FAILED: 403, OWNER_VERIFICATION_FAILED: 403, INVALID_ENROLLMENT_PROOF: 403, ATTESTATION_FAILED: 403,
@@ -78,6 +79,15 @@ router.post('/arpe/devices/:deviceId/report-reset', requireAuth, guard(async (re
     return {quarantined: true, next: 'Recover the device from Recovery once it is back in your hands. Its old credentials no longer work.'};
   });
   return res.status(202).json(out);
+}));
+
+// Release needs: fresh step-up, recovery finished, a new device key, and a verified completed encrypted backup. Staff legal holds are not touched.
+router.post('/arpe/devices/:deviceId/backup-hold/release', requireAuth, guard(async (req, res) => {
+  const out = await withArpe(req, 'release', async ({client, ports}) => {
+    const device = await ports.loadDevice(tenantOf(req), req.params.deviceId);
+    return releaseBackupHold(client, {tenantId: device.tenantId, deviceId: device.id, actorId: tenantOf(req), stepUpFresh: await ports.verifyFreshStepUp(tenantOf(req)), note: req.body?.note});
+  });
+  return res.json(out);
 }));
 
 // ---------------------------------------------------------------------------------------------------------------- device side

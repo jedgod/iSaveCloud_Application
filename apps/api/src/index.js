@@ -447,6 +447,7 @@ async function start() {
   } catch {
     console.warn('Password recovery email delivery is unavailable; configure PUBLIC_WEB_URL, RESEND_API_KEY, PASSWORD_RESET_FROM and PASSWORD_RESET_OUTBOX_KEY.');
   }
+  try { require('./patps-engines/arpe-phase4').startPhase4Worker(require('./db').pool); } catch { console.warn('ARPE phase 4 worker not started.'); }
   return app;
 }
 

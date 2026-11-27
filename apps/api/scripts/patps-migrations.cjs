@@ -1,13 +1,13 @@
 'use strict';
 /**
- * The PATPS migrations (20261201 .. 20261204) applied the way a real runner would: strictly in alphabetical order, one transaction per file, stopping at the first failure.
+ * The PATPS migrations (20261201 .. 20261205) applied the way a real runner would: strictly in alphabetical order, one transaction per file, stopping at the first failure.
  * (The test helper retries failed files in passes, which hides ordering mistakes; this does not.) Used by the rehearsal script and the migration test.
  */
 const fs = require('fs');
 const path = require('path');
 
 const DIR = path.resolve(__dirname, '../db/migrations');
-const files = () => fs.readdirSync(DIR).filter((f) => /^2026120[1-4]_.*\.sql$/.test(f)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)); // plain code-point order, like `LC_ALL=C sort`
+const files = () => fs.readdirSync(DIR).filter((f) => /^2026120[1-5]_.*\.sql$/.test(f)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)); // plain code-point order, like `LC_ALL=C sort`
 
 async function applyStrict(client, list = files(), log = () => {}) {
   for (const file of list) {
@@ -25,16 +25,17 @@ async function applyStrict(client, list = files(), log = () => {}) {
   return list;
 }
 
-const ROLLBACK = path.resolve(__dirname, '../db/rollback/patps-20261201-20261204.rollback.sql');
+const ROLLBACK = path.resolve(__dirname, '../db/rollback/patps-20261201-20261205.rollback.sql');
 
 /** Tables, triggers and indexes these migrations must leave behind (used to verify a database after applying them). */
 const EXPECTED = {
   tables: ['patps_device_ownership', 'patps_device_capabilities', 'patps_evidence_snapshots', 'patps_management_enrollments', 'patps_commands', 'patps_idempotency', 'patps_prevent_wipe_policies',
     'sil_command_nonces', 'sil_service_identities', 'sil_audit_events', 'sil_key_registry', 'sil_security_incidents', 'endpoint_security_events', 'endpoint_disk_posture', 'endpoint_security_incidents',
-    'endpoint_event_reservations', 'dfe_encrypted_objects', 'sil_signed_commands', 'arpe_enrollment_events', 'arpe_management_signals', 'arpe_trust_history', 'arpe_platform_policy_receipts', 'arpe_backup_holds', 'arpe_signal_reservations'],
+    'endpoint_event_reservations', 'dfe_encrypted_objects', 'sil_signed_commands', 'arpe_enrollment_events', 'arpe_management_signals', 'arpe_trust_history', 'arpe_platform_policy_receipts', 'arpe_backup_holds', 'arpe_signal_reservations',
+    'arpe_notification_jobs'],
   triggers: [['patps_evidence_snapshots', 'patps_evidence_no_change'], ['sil_audit_events', 'sil_audit_events_no_change'], ['endpoint_security_events', 'endpoint_security_events_no_change'],
     ['arpe_trust_history', 'arpe_trust_history_no_change'], ['arpe_management_signals', 'arpe_management_signals_no_change'], ['arpe_enrollment_events', 'arpe_enrollment_events_no_change']],
-  indexes: ['patps_one_active_wipe_per_device', 'endpoint_incidents_one_open_per_type', 'arpe_trust_history_device_time_idx'],
+  indexes: ['patps_one_active_wipe_per_device', 'endpoint_incidents_one_open_per_type', 'arpe_trust_history_device_time_idx', 'arpe_notification_jobs_due_idx'],
 };
 
 async function verify(db) {
