@@ -32,6 +32,7 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
   const [caps, setCaps] = useState<Caps | null>(null);
   const [dialog, setDialog] = useState<Dialogs>(null);
   const [sheet, setSheet] = useState<Sheets>(null);
+  const [blocked, setBlocked] = useState<{title: string; reason: string} | null>(null);
   const [busy, setBusy] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const toggle = (group: string) => {
@@ -70,50 +71,58 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
           <Sep /><Group title="Device Management" open={!collapsed.device} onToggle={() => toggle('device')} />
           {!collapsed.device ? (
           <>
-          <Item caps={effective} icon={Info} label="Device Details" onClick={() => onOpenDetails(device.id)} />
-          <Item caps={effective} icon={Pencil} label="Rename Device" onClick={() => setDialog('rename')} />
-          <Item caps={effective} icon={ScanLine} label="Run Security Scan" capKey="securityScan" onClick={() => setDialog('scan')} />
-          <Item caps={effective} icon={Stethoscope} label="Device Diagnostics" onClick={() => setSheet('diagnostics')} />
-          <Item caps={effective} icon={BadgeCheck} label="Device Trust Status" onClick={() => setSheet('trust')} />
-          <Item caps={effective} icon={History} label="Security Activity Log" onClick={() => setSheet('events')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={Info} label="Device Details" onClick={() => onOpenDetails(device.id)} />
+          <Item caps={effective} onBlocked={setBlocked} icon={Pencil} label="Rename Device" onClick={() => setDialog('rename')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={ScanLine} label="Run Security Scan" capKey="securityScan" onClick={() => setDialog('scan')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={Stethoscope} label="Device Diagnostics" onClick={() => setSheet('diagnostics')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={BadgeCheck} label="Device Trust Status" onClick={() => setSheet('trust')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={History} label="Security Activity Log" onClick={() => setSheet('events')} />
           </>
           ) : null}
           <Sep /><Group title="Protection & Recovery" open={!collapsed.protection} onToggle={() => toggle('protection')} />
           {!collapsed.protection ? (
           <>
-          <Item caps={effective} icon={LocateFixed} label="Locate Device" capKey="locate" onClick={() => setSheet('locate')} />
-          <Item caps={effective} icon={Lock} label="Lock Device" capKey="lock" onClick={() => setDialog('lock')} />
-          <Item caps={effective} icon={ShieldAlert} label="Activate Lost Mode" capKey="lostMode" onClick={() => setDialog('lost')} />
-          <Item caps={effective} icon={Siren} label="Play Alarm" capKey="playAlarm" onClick={() => undefined} />
-          <Item caps={effective} icon={CloudUpload} label="Backup Now" capKey="backupNow" onClick={() => setDialog('backup')} />
-          <Item caps={effective} icon={RefreshCw} label="Refresh Device Status" onClick={() => { onChanged(); loadCaps(); toast.success('Showing the latest status the device has reported.'); }} />
+          <Item caps={effective} onBlocked={setBlocked} icon={LocateFixed} label="Locate Device" capKey="locate" onClick={() => setSheet('locate')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={Lock} label="Lock Device" capKey="lock" onClick={() => setDialog('lock')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={ShieldAlert} label="Activate Lost Mode" capKey="lostMode" onClick={() => setDialog('lost')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={Siren} label="Play Alarm" capKey="playAlarm" onClick={() => undefined} />
+          <Item caps={effective} onBlocked={setBlocked} icon={CloudUpload} label="Backup Now" capKey="backupNow" onClick={() => setDialog('backup')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={RefreshCw} label="Refresh Device Status" onClick={() => { onChanged(); loadCaps(); toast.success('Showing the latest status the device has reported.'); }} />
           </>
           ) : null}
           <Sep /><Group title="Ownership & Evidence" open={!collapsed.ownership} onToggle={() => toggle('ownership')} />
           {!collapsed.ownership ? (
           <>
-          <Item caps={effective} icon={ImageIcon} label="Ownership Photos" onClick={() => setSheet('photos')} />
-          <Item caps={effective} icon={FileKey} label="Generate Ownership Proof" onClick={() => setDialog('proof')} />
-          <Item caps={effective} icon={Download} label="Export Security Report" onClick={() => void run(async () => {
+          <Item caps={effective} onBlocked={setBlocked} icon={ImageIcon} label="Ownership Photos" onClick={() => setSheet('photos')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={FileKey} label="Generate Ownership Proof" onClick={() => setDialog('proof')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={Download} label="Export Security Report" onClick={() => void run(async () => {
             const response = await fetch(buildLiveApiUrl(`/devices/${id}/security/report`), {credentials: 'same-origin'});
             if (!response.ok) throw new Error(await response.text());
             const blob = await response.blob(); const url = URL.createObjectURL(blob); const a = document.createElement('a');
             a.href = url; a.download = `${device.name.replace(/[^\w-]+/g, '-')}-security-report.json`; a.click(); URL.revokeObjectURL(url);
           }, 'Security report downloaded.')} />
-          <Item caps={effective} icon={Users} label="Manage Device Sharing" onClick={() => router.push('/sharing')} />
-          <Item caps={effective} icon={ArrowRightLeft} label="Transfer Ownership" capKey="transfer" onClick={() => setDialog('transfer')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={Users} label="Manage Device Sharing" onClick={() => router.push('/sharing')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={ArrowRightLeft} label="Transfer Ownership" capKey="transfer" onClick={() => setDialog('transfer')} />
           </>
           ) : null}
           <Sep /><Group title="Danger Zone" open={!collapsed.danger} onToggle={() => toggle('danger')} />
           {!collapsed.danger ? (
           <>
-          <Item caps={effective} icon={Eraser} label="Remote Wipe" capKey="remoteWipe" danger onClick={() => undefined} />
-          <Item caps={effective} icon={Trash2} label="Remove Device" danger onClick={() => setDialog('remove')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={Eraser} label="Remote Wipe" capKey="remoteWipe" danger onClick={() => undefined} />
+          <Item caps={effective} onBlocked={setBlocked} icon={Trash2} label="Remove Device" danger onClick={() => setDialog('remove')} />
         
           </>
           ) : null}</DropdownMenuContent>
       </DropdownMenu>
 
+      <Dialog open={blocked !== null} onOpenChange={next => { if (!next) setBlocked(null); }}>
+        <DialogContent className="max-w-md border-slate-800 bg-[#071426] text-white">
+          <DialogHeader><DialogTitle>{blocked?.title} needs this device enrolled</DialogTitle></DialogHeader>
+          <p className="mt-2 text-sm text-slate-300">{device.name} has not proved its hardware key to iSaveCloud yet, so the server will not send it remote commands. This protects you: nobody can lock or locate a device that is not verified as yours.</p>
+          <ol className="mt-3 list-decimal space-y-1 pl-5 text-xs text-slate-300"><li>Open iSaveCloud on {device.name}, signed in to this account.</li><li>Go to Recovery, choose this device, and tap Enrollment.</li><li>Confirm your two-step code. Then come back here and reopen More.</li></ol>
+          <div className="mt-4 flex justify-end"><button type="button" onClick={() => setBlocked(null)} className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-500">Got it</button></div>
+        </DialogContent>
+      </Dialog>
       <RenameDialog open={dialog === 'rename'} device={device} busy={busy} onClose={() => setDialog(null)} onSave={name => run(() => liveRequest(`/devices/${id}/rename`, {method: 'PATCH', body: JSON.stringify({name})}), 'Device renamed.')} />
       <ScanDialog open={dialog === 'scan'} busy={busy} onClose={() => setDialog(null)} onStart={mode => run(() => liveRequest(`/devices/${id}/security-scan`, {method: 'POST', body: JSON.stringify({scanMode: mode})}), 'Diagnostics requested. The device reports back when it has run them.')} />
       <ConfirmDialog open={dialog === 'lock'} title="Lock this device?" busy={busy} confirm="Lock device" onClose={() => setDialog(null)}
@@ -159,13 +168,17 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
 }
 
 // Defined at module level so the menu items keep their identity between renders (defining them inside the menu re-created them on every render).
-function Item({icon: Icon, label, capKey, onClick, danger, caps}: {icon: any; label: string; capKey?: string; onClick: () => void; danger?: boolean; caps: Caps | null}) {
+function Item({icon: Icon, label, capKey, onClick, danger, caps, onBlocked}: {icon: any; label: string; capKey?: string; onClick: () => void; danger?: boolean; caps: Caps | null; onBlocked: (info: {title: string; reason: string}) => void}) {
   const c = capKey ? caps?.[capKey] : undefined;
-  const off = Boolean(c && !c.supported);
+  const unsupported = Boolean(c && !c.supported);
+  // "Needs enrolment" is something you can fix, so it stays a live button that explains what to do. Only things this release can never do are faded out.
+  const fixable = unsupported && /enrol/i.test(c?.reason || '');
+  const faded = unsupported && !fixable;
   return (
-    <DropdownMenuItem onClick={onClick} disabled={off} title={off ? c?.reason || 'Not available' : undefined}
+    <DropdownMenuItem onClick={fixable ? () => onBlocked({title: label, reason: c?.reason || ''}) : onClick} disabled={faded} title={unsupported ? c?.reason || 'Not available' : undefined}
       className={`gap-2 bg-transparent! hover:bg-white/10! disabled:cursor-not-allowed disabled:opacity-45 ${danger ? 'text-red-400!' : 'text-slate-100!'}`}>
       <Icon className={`h-4 w-4 ${danger ? 'text-red-400' : 'text-blue-300'}`} />{label}
+      {fixable ? <span className="ml-auto rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">Enrol first</span> : null}
     </DropdownMenuItem>
   );
 }
