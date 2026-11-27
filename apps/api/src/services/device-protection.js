@@ -49,7 +49,7 @@ async function trustOf(db, deviceId) {
 }
 
 /** What each action can do for this device right now, and why not. The screen disables the unsupported ones and shows the reason. */
-function capabilitiesFor({platform, trustVerified, openDispute}) {
+function capabilitiesFor({platform, trustVerified, openDispute, managed = false, wipeEnabled = false}) {
   const needsEnrolment = 'Enrol this device first (Enrollment in Recovery).';
   const can = (ok, reason) => ({supported: Boolean(ok), reason: ok ? null : reason});
   const dispute = openDispute ? 'An ownership dispute is open for this device.' : null;
@@ -62,11 +62,18 @@ function capabilitiesFor({platform, trustVerified, openDispute}) {
     playAlarm: can(false, 'Alarm delivery has not been certified for this release.'),
     backupNow: can(trustVerified && !dispute, dispute || needsEnrolment),
     ownershipPhotos: can(true), ownershipProof: can(true), exportReport: can(true), sharing: can(true), transfer: can(!dispute, dispute),
-    remoteWipe: can(false, 'Remote wipe needs managed-device enrolment, which is not available.'),
+    remoteWipe: can(managed && wipeEnabled && !dispute, dispute || (!managed ? 'Remote wipe needs a device verified as managed (Android Device Owner or Apple supervised MDM), which this device is not.' : 'Remote wipe is disabled until it is certified.')),
+    preventWipe: can(managed && !dispute, dispute || 'Prevent Wipe needs a device verified as managed (Android Device Owner or Apple supervised MDM), which this device is not.'),
     removeDevice: can(true),
     updateOs: can(true),
   };
 }
+
+/** True only when a server-verified managed enrollment (Android Device Owner or Apple supervised MDM) exists for the device. Nothing here can create one yet. */
+async function managedEnrollment(db, deviceId) {
+  return optional(db.query(`SELECT 1 FROM patps_management_enrollments WHERE device_id = $1 AND status = 'VERIFIED' LIMIT 1`, [deviceId]).then((r) => r.rowCount > 0), false);
+}
+const wipeEnabled = () => process.env.PATPS_REMOTE_WIPE_ENABLED === 'true';
 
 async function openDispute(db, deviceId) {
   return optional(db.query(`SELECT 1 FROM device_ownership_disputes WHERE "existingDeviceId" = $1 AND UPPER(status) IN ('OPEN','REVIEW') LIMIT 1`, [deviceId]).then((r) => r.rowCount > 0), false);
@@ -77,7 +84,7 @@ async function capabilities(db, {userId, deviceId}) {
   const trust = await trustOf(db, deviceId);
   const platform = protectionSettings.platformOf(device);
   const trustVerified = Boolean(trust && trust.state === 'verified' && fresh(trust.last_verified_at || trust.attested_at));
-  return {deviceId, platform, enrolled: trustVerified, actions: capabilitiesFor({platform, trustVerified, openDispute: await openDispute(db, deviceId)})};
+  return {deviceId, platform, enrolled: trustVerified, actions: capabilitiesFor({platform, trustVerified, openDispute: await openDispute(db, deviceId), managed: await managedEnrollment(db, deviceId), wipeEnabled: wipeEnabled()})};
 }
 
 async function lastScan(db, deviceId) {
@@ -146,7 +153,7 @@ async function snapshot(db, {userId, deviceId}) {
     controls, securityScore: total, scoreStatus: total === null ? 'unverified' : 'verified',
     threats: scan,
     openDispute: dispute,
-    capabilities: capabilitiesFor({platform, trustVerified, openDispute: dispute}),
+    capabilities: capabilitiesFor({platform, trustVerified, openDispute: dispute, managed: await managedEnrollment(db, deviceId), wipeEnabled: wipeEnabled()}),
   };
 }
 

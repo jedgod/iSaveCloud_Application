@@ -18,6 +18,8 @@ const { newId, httpError, transaction } = require('./util.cjs');
 const checkpoints = require('./checkpoints.cjs');
 const protectionSettings = require('../services/protection-settings');
 const patps = require('../services/patps');
+const { createPatpsService } = require('../patps/service');
+const { createRealAdapters } = require('../patps/real-adapters');
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 const isUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v));
@@ -91,6 +93,15 @@ function createR7({ pool, requireUser, requireSignedAgent, resolveStepUp, rateLi
     res.json(await protectionSettings.recordAgentReport(pool, { deviceId: needDevice(req).deviceId, version: req.body?.version, applied: req.body?.applied }));
   }));
   // PATPS capability evidence: what the device agent claims. The server never treats a claim as verified; verification comes only from the R7 trust record.
+  // PATPS managed theft protection: the device collects Prevent Wipe / Remote Wipe commands and answers with a receipt signed by its hardware key.
+  const wipeService = createPatpsService({ pool, adapters: createRealAdapters({ pool }) });
+  r.post('/agent/patps/commands/pull', requireSignedAgent, wrap(async (req, res) => {
+    res.json({ commands: await wipeService.pull({ deviceId: needDevice(req).deviceId }) });
+  }));
+  r.post('/agent/patps/commands/:commandId/receipt', requireSignedAgent, express.json({ limit: '8kb' }), wrap(async (req, res) => {
+    if (!isUuid(req.params.commandId)) throw httpError(404, 'NOT_FOUND');
+    res.json(await wipeService.receipt({ deviceId: needDevice(req).deviceId, commandId: req.params.commandId, body: req.body }));
+  }));
   r.post('/agent/capabilities', requireSignedAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
     res.json(await patps.reportCapabilities(pool, { deviceId: needDevice(req).deviceId, input: req.body }));
   }));

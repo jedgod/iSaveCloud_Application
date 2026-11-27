@@ -2,7 +2,7 @@
 
 import {useCallback, useEffect, useState} from 'react';
 import {useRouter} from 'next/navigation';
-import {CloudUpload, Download, History, Image as ImageIcon, Info, LocateFixed, Lock, MoreHorizontal, Pencil, RefreshCw, ScanLine, ShieldAlert, Siren, Trash2, Users, ArrowRightLeft, Eraser, ChevronUp, Stethoscope, BadgeCheck, FileKey} from 'lucide-react';
+import {CloudUpload, Download, History, Image as ImageIcon, Info, LocateFixed, Lock, MoreHorizontal, Pencil, RefreshCw, ScanLine, ShieldAlert, ShieldCheck, Siren, Trash2, Users, ArrowRightLeft, Eraser, ChevronUp, Stethoscope, BadgeCheck, FileKey} from 'lucide-react';
 import {toast} from 'sonner';
 import {Dialog, DialogContent, DialogHeader, DialogTitle} from '@/components/ui/dialog';
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger} from '@/components/ui/dropdown-menu';
@@ -14,7 +14,7 @@ import {OwnershipTransferPanel} from '@/features/devices/components/OwnershipTra
 
 type Cap = {supported: boolean; reason: string | null};
 type Caps = Record<string, Cap>;
-type Dialogs = 'rename' | 'scan' | 'lock' | 'lost' | 'backup' | 'remove' | 'proof' | 'transfer' | null;
+type Dialogs = 'rename' | 'scan' | 'lock' | 'lost' | 'backup' | 'remove' | 'proof' | 'transfer' | 'wipe' | 'prevent' | null;
 type Sheets = 'diagnostics' | 'trust' | 'events' | 'photos' | 'locate' | null;
 
 const fail = (error: unknown) => {
@@ -49,7 +49,6 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
   // Alarm and wipe are never offered, whether or not the capability list has loaded.
   const fixed: Caps = {
     playAlarm: {supported: false, reason: 'Alarm delivery has not been certified for this release.'},
-    remoteWipe: {supported: false, reason: 'Remote wipe needs managed-device enrolment, which is not available.'},
   };
   const effective: Caps = {...(caps || {}), ...fixed};
   const cap = (key: string): Cap | undefined => effective[key];
@@ -108,7 +107,8 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
           <Sep /><Group title="Danger Zone" open={!collapsed.danger} onToggle={() => toggle('danger')} />
           {!collapsed.danger ? (
           <>
-          <Item caps={effective} onBlocked={setBlocked} icon={Eraser} label="Remote Wipe" capKey="remoteWipe" danger onClick={() => undefined} />
+          <Item caps={effective} onBlocked={setBlocked} icon={ShieldCheck} label="Prevent Wipe" capKey="preventWipe" onClick={() => setDialog('prevent')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={Eraser} label="Remote Wipe" capKey="remoteWipe" danger onClick={() => setDialog('wipe')} />
           <Item caps={effective} onBlocked={setBlocked} icon={Trash2} label="Remove Device" danger onClick={() => setDialog('remove')} />
         
           </>
@@ -131,6 +131,10 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
       <ConfirmDialog open={dialog === 'backup'} title="Back up this device now?" busy={busy} confirm="Start backup" onClose={() => setDialog(null)}
         body="Asks the device to start an encrypted backup. If one is already waiting, you will get that one instead of a second."
         onConfirm={() => run(() => sendDeviceCommand(device.id, 'BACKUP_DEVICE', 'Backup requested from the Protection Center'), 'Backup requested.')} />
+      <ConfirmDialog open={dialog === 'prevent'} title="Turn on Prevent Wipe?" busy={busy} confirm="Request Prevent Wipe" onClose={() => setDialog(null)}
+        body={`Asks ${device.name} to block the supported reset paths. It works only on a managed device, takes effect only when the device confirms it with a signed receipt, and cannot stop every hardware or recovery-mode reset. You will be asked to confirm your two-step code.`}
+        onConfirm={() => run(() => postPatps(device.id, 'prevent-wipe', {}), 'Prevent Wipe requested. It is active only when the device confirms it.')} />
+      <WipeDialog open={dialog === 'wipe'} device={device} busy={busy} onClose={() => setDialog(null)} onWipe={(typed, caseId) => run(() => postPatps(device.id, 'remote-wipe', {typedConfirmation: typed, recoveryCaseId: caseId}), 'Wipe requested. It is done only when the device sends a signed receipt that the operating system erased it.')} />
       <RemoveDialog open={dialog === 'remove'} device={device} busy={busy} onClose={() => setDialog(null)} onRemove={() => run(() => liveRequest(`/devices/${id}`, {method: 'DELETE'}), 'Device removed.')} />
       <ProofDialog open={dialog === 'proof'} deviceId={device.id} onClose={() => setDialog(null)} />
       <Dialog open={dialog === 'transfer'} onOpenChange={open => { if (!open) setDialog(null); }}>
@@ -333,4 +337,29 @@ function LostModeDialog({open, busy, deviceName, onClose, onActivate}: {open: bo
     <label className="mt-3 block text-xs text-slate-300">Message on the screen (optional)<textarea value={message} maxLength={200} onChange={e => setMessage(e.target.value)} rows={3} placeholder="This phone is lost. Please call me." className="mt-1 w-full rounded-md border border-[#245078] bg-[#07182a] px-3 py-2 text-sm text-white" /></label>
     <label className="mt-2 block text-xs text-slate-300">Phone number to call (optional)<input value={callback} maxLength={32} onChange={e => setCallback(e.target.value)} inputMode="tel" className="mt-1 w-full rounded-md border border-[#245078] bg-[#07182a] px-3 py-2 text-sm text-white" /></label>
     <Footer busy={busy} confirm="Activate Lost Mode" danger onClose={onClose} onConfirm={() => onActivate(message.trim(), callback.trim())} /></DialogContent></Dialog>;
+}
+
+async function postPatps(deviceId: string, path: 'prevent-wipe' | 'remote-wipe', body: Record<string, string>) {
+  return liveRequest(`/devices/${encodeURIComponent(deviceId)}/patps/${path}`, {method: 'POST', headers: {'Idempotency-Key': `web-${path}-${crypto.randomUUID()}`}, body: JSON.stringify(body)});
+}
+
+/** Remote Wipe: irreversible. Needs the exact typed confirmation and the open recovery case (found automatically). The server re-checks everything and the result is only "requested". */
+function WipeDialog({open, device, busy, onClose, onWipe}: {open: boolean; device: {id: string; name: string}; busy: boolean; onClose: () => void; onWipe: (typed: string, caseId: string) => void}) {
+  const [typed, setTyped] = useState('');
+  const [caseId, setCaseId] = useState<string | null>(null);
+  const [looked, setLooked] = useState(false);
+  useEffect(() => {
+    setTyped(''); setCaseId(null); setLooked(false);
+    if (!open) return;
+    let alive = true;
+    liveRequest<{recoveryCase: {id: string} | null}>(`/patps/devices/${encodeURIComponent(device.id)}`).then(r => { if (alive) { setCaseId(r.recoveryCase?.id ?? null); setLooked(true); } }).catch(() => { if (alive) setLooked(true); });
+    return () => { alive = false; };
+  }, [open, device.id]);
+  const phrase = `WIPE ${device.name}`;
+  return <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}><DialogContent className={dark}><DialogHeader><DialogTitle>Erase this device?</DialogTitle></DialogHeader>
+    <p className="mt-2 text-sm text-red-300">This permanently erases {device.name}. It cannot be undone.</p>
+    <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-300"><li>Needs a recovery case for this device with its evidence preserved{looked ? (caseId ? ` (found: ${caseId.slice(0, 8)}…).` : ' (none found).') : '.'}</li><li>Needs a recent, completed, encrypted backup.</li><li>You will be asked for your two-step code.</li><li>It is done only when the device sends a receipt, signed with its hardware key, that the operating system erased it. Until then it is only requested.</li></ul>
+    <p className="mt-3 text-xs text-slate-400">Type <b className="text-white">{phrase}</b> to confirm.</p>
+    <input value={typed} onChange={e => setTyped(e.target.value)} placeholder={phrase} className="mt-1 w-full rounded-md border border-red-900 bg-[#07182a] px-3 py-2 text-sm text-white" />
+    <Footer busy={busy} confirm="Erase device" danger onClose={onClose} onConfirm={() => caseId && onWipe(typed, caseId)} disabled={typed !== phrase || !caseId} /></DialogContent></Dialog>;
 }
