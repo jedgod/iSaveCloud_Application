@@ -164,3 +164,26 @@ Nothing below changes a label or bypasses a gate. ARPE cannot make any device MA
 | Backup hold with verified completion and release rules | Done, tested |
 | Managed enrollment (Android Device Owner, Apple supervised MDM/APNs) | OPEN (phase 2) |
 | Physical validation on managed Android and Apple devices, release certification | OPEN (phase 5) |
+
+---
+
+# ARPE WP-A: managed enrollment foundation (uncommitted at the time of writing). Verdict still NO-GO
+
+**Not proven:** that the real Google Android Management API provider works. No enterprise, service account or device is connected. The provider is tested only through a stand-in HTTP transport, and the evidence it produces is labelled `FIXTURE` and is refused unless a test switches it on (`setEvidencePolicy`, which throws outside `NODE_ENV=test`). The production gate stays closed until real enterprise enrollment and provider verification are demonstrated.
+
+## What was built
+- Migration `20261206_patps_arpe_managed_enrollment.sql`: `arpe_provider_bindings` (server-created binding, one open binding per device, one provider device per binding), `arpe_management_attestations` (append-only provider checks, accepted or rejected, with `evidence_source` PROVIDER_API or FIXTURE), `arpe_platform_commands` (leased command queue). Rehearsed on a disposable copy of dev (apply, re-apply, rollback, re-apply, row counts unchanged) and applied to the dev database.
+- `src/patps-engines/arpe-google-amapi.js`: AMAPI client (service-account JWT, fixed Google hosts, resource names constrained to the configured enterprise). Null unless `ARPE_AMAPI_ENTERPRISE` and `ARPE_AMAPI_SERVICE_ACCOUNT_JSON` are both set. Field names are from the public reference and are unverified against live Google.
+- `src/patps-engines/arpe-management.js`: evaluation (DEVICE_OWNER, ACTIVE, enrollment binding echoed as `enrollmentTokenData`, enterprise, `policyCompliant === true`, status report under 24 h), 30-minute evidence lifetime, revalidation before policy enforcement, command queue and pull.
+- `POST /api/v1/r7/agent/arpe/commands/pull` (R6-V2 signed: freshness, nonce replay, key binding; commands bound to the verified device id; leased 60 s; quarantined devices get 403).
+- Fail-closed behaviour: no provider configured, Apple, unreachable provider, stale/rejected/fixture evidence, self-asserted Device Owner: none make a device managed. `managed` is now derived only from fresh accepted provider evidence (the old `patps_management_enrollments` row no longer counts for ARPE).
+
+## Tests
+- `v108-patps-arpe-managed-enrollment.integration.test.js`: 24 tests (4 without a database). v104 (17), v105, v106 (15), v107 (8) still pass.
+- A rejected check is written on its own connection so it survives the rolled-back request.
+
+## Still open
+- Real AMAPI enterprise, service account, enrollment token and a real device (blocked: decision on management architecture, approved test device).
+- Token delivery to the device (QR provisioning endpoint, WP-B) is not built; the token is never stored by the server.
+- Under AMAPI the policy receipt should come from Google's read-back, not only a device-signed receipt. Not built.
+- Missed-heartbeat sweeper, Apple MDM (WP-C), physical validation (WP-E), real-inbox email test (WP-D).

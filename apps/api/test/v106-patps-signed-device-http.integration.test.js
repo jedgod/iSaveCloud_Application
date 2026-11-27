@@ -202,7 +202,8 @@ describeDb('v10.6 PATPS device routes over signed HTTP (real PostgreSQL)', () =>
     const u = await createUser(); const d = await createDevice(u.id);
     const stranger = crypto.generateKeyPairSync('ec', {namedCurve: 'prime256v1'});
     const codes = [];
-    for (let i = 0; i < 22; i += 1) codes.push((await build(u, d, SIGNALS, signal(), {kp: stranger}).send()).status);
+    // The limit is 20 failures per minute window; if the window rolls over mid-run the count restarts, so keep going until it trips (bounded).
+    for (let i = 0; i < 70 && !codes.includes(429); i += 1) codes.push((await build(u, d, SIGNALS, signal(), {kp: stranger}).send()).status);
     expect(codes).toContain(429);
     expect((await build(u, d, SIGNALS, signal()).send()).status).toBe(429); // even a correct request waits out the window
   });

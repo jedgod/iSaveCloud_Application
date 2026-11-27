@@ -49,7 +49,8 @@ describeDb('v10.4 PATPS ARPE (real PostgreSQL)', () => {
   const signal = (over = {}) => ({signalId: `sig-${uuid()}`, signal: 'HEARTBEAT', confidence: 'LOW', evidenceDigest: sha('evidence'), ...over});
   const provider = (calls = []) => ({enqueueEnrollment: async (d, c) => { calls.push(['enroll', d.id, c]); }, enqueuePolicy: async (d, v) => { calls.push(['policy', d.id, v]); }});
   const markManaged = async (d) => {
-    await db.query(`INSERT INTO patps_management_enrollments (enrollment_id,user_id,device_id,management_mode,status,platform_enrollment_ref,verified_at) VALUES ($1,$2,$3,'ANDROID_DEVICE_OWNER','VERIFIED','dpc-1',now())`, [uuid(), d.userId, d.id]);
+    // Test-only stand-in for provider evidence (evidence_source FIXTURE, accepted only because this file enables it; see v108 for the real evaluation path).
+    await db.query(`INSERT INTO arpe_management_attestations (tenant_id,device_id,platform,source,evidence_source,provider_resource,management_mode,device_state,policy_compliant,verdict,reason,evidence_digest,expires_at) VALUES ($1,$2,'ANDROID','AMAPI','FIXTURE','enterprises/test/devices/dev1','DEVICE_OWNER','ACTIVE',true,'VERIFIED','fixture',$3, now() + interval '30 minutes')`, [d.userId, d.id, 'f'.repeat(64)]);
     await db.query(`INSERT INTO arpe_trust_history (tenant_id,device_id,previous_state,new_state,trust_generation,reason) VALUES ($1,$2,NULL,'MANAGED_ACTIVE',1,'test')`, [d.userId, d.id]);
   };
 
@@ -60,6 +61,7 @@ describeDb('v10.4 PATPS ARPE (real PostgreSQL)', () => {
     ({pool: db} = require('../src/db'));
     ({signAccessToken} = require('../src/middleware/auth'));
     arpe = require('../src/patps-engines/arpe-routes'); routes = arpe;
+    require('../src/patps-engines/arpe-management').setEvidencePolicy({allowFixture: true});
     await applyRepoMigrations(db);
     const {initializeDatabase} = require('../src/db');
     const authModule = require('../src/routes/auth');

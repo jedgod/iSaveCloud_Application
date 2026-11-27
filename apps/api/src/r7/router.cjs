@@ -108,6 +108,7 @@ function createR7({ pool, requireUser, requireSignedAgent, resolveStepUp, rateLi
   r.post('/agent/rep/events', requireSignedAgent, express.json({ limit: '64kb' }), (req, res) => { needDevice(req); return engineRoutes.repIngest()(req, res); });
   // PATPS ARPE: device-reported management signals (never reset/attestation claims about itself) and signed policy receipts.
   r.post('/agent/arpe/signals', requireSignedAgent, express.json({ limit: '8kb' }), (req, res) => { needDevice(req); return arpeRoutes.agentSignal()(req, res); });
+  r.post('/agent/arpe/commands/pull', requireSignedAgent, express.json({ limit: '1kb' }), (req, res) => { needDevice(req); return arpeRoutes.agentPull()(req, res); });
   r.post('/agent/arpe/policy-receipt', requireSignedAgent, express.json({ limit: '8kb' }), (req, res) => { needDevice(req); return arpeRoutes.agentPolicyReceipt()(req, res); });
   r.post('/agent/rep/disk-posture', requireSignedAgent, express.json({ limit: '16kb' }), (req, res) => { needDevice(req); return engineRoutes.repDiskPosture()(req, res); });
   r.post('/agent/capabilities', requireSignedAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {

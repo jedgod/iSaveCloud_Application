@@ -26,6 +26,7 @@ const {getCurrentDeviceId} = require('../lib/same-device');
 const {decryptIdentifier} = require('../lib/device-identifiers');
 const {fail, appendEngineAudit, optionalQuery, noRows, DAY} = require('./shared');
 const phase4 = require('./arpe-phase4');
+const management = require('./arpe-management');
 
 const FIVE_MINUTES = 5 * 60 * 1000;
 const RECOVERY_STATES = new Set(['QUARANTINED', 'RECOVERY_PENDING', 'OWNER_VERIFIED', 'REENROLLMENT_PENDING']);
@@ -65,7 +66,9 @@ function createArpePorts({client, req, provider = null}) {
       const platform = arpePlatformOf(device);
       if (!platform) throw fail(422, 'ARPE_PLATFORM_UNSUPPORTED', 'Anti-reset protection covers Android, iPhone and iPad only.');
       const latest = await latestState(tenantId, deviceId);
-      const managed = (await optionalQuery(client, `SELECT platform_enrollment_ref FROM patps_management_enrollments WHERE device_id = $1 AND status = 'VERIFIED' ORDER BY verified_at DESC LIMIT 1`, [deviceId], noRows)).rows[0] || null;
+      // Managed means: the management PROVIDER confirmed it recently (see arpe-management.js). Not a device claim, not a stored flag, not an expired or rejected check.
+      const evidence = await management.currentEvidence(client, tenantId, deviceId);
+      const managed = evidence.state === 'verified' ? {platform_enrollment_ref: evidence.row.provider_resource} : null;
       const trust = (await optionalQuery(client, 'SELECT last_verified_at, attested_at FROM r7.device_trust WHERE device_id = $1', [deviceId], noRows)).rows[0] || null;
       const ownership = (await optionalQuery(client, `SELECT state FROM patps_device_ownership WHERE device_id = $1`, [deviceId], noRows)).rows[0] || null;
       const stolenCase = (await optionalQuery(client,
@@ -92,7 +95,12 @@ function createArpePorts({client, req, provider = null}) {
 
     async verifyEnrollmentProof(device, proof) {
       if (!proof || typeof proof !== 'object') return false;
-      if (proof.kind === 'MANAGED_PLATFORM') throw fail(503, 'MANAGEMENT_ENROLLMENT_UNAVAILABLE', 'This server cannot verify Android Device Owner or Apple supervised MDM enrollment, so a device cannot become managed.');
+      if (proof.kind === 'MANAGED_PLATFORM') {
+        // Only a provider read by the server counts. Without a connected provider (or for Apple, which has none) this fails closed.
+        if (!provider || typeof provider.verifyManaged !== 'function' || device.platform !== 'ANDROID') throw fail(503, 'MANAGEMENT_ENROLLMENT_UNAVAILABLE', 'This server cannot verify Android Device Owner or Apple supervised MDM enrollment, so a device cannot become managed.');
+        if (typeof proof.providerDevice !== 'string') return false;
+        return (await provider.verifyManaged(client, device, proof.providerDevice)).ok;
+      }
       if (proof.kind !== 'HARDWARE_KEY' || !RECOVERY_STATES.has(device.trustState)) return false; // a hardware key re-establishes trust after a reset; it never makes a device "managed"
       const since = await lastQuarantineAt(device.tenantId, device.id);
       const key = (await client.query(`SELECT key_fingerprint, created_at FROM r6_device_keys WHERE device_id = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`, [device.id])).rows[0];
@@ -104,6 +112,8 @@ function createArpePorts({client, req, provider = null}) {
     async verifyPlatformAttestation(device) {
       const trust = (await optionalQuery(client, 'SELECT state, last_verified_at, attested_at FROM r7.device_trust WHERE device_id = $1', [device.id], noRows)).rows[0] || null;
       if (!trust || trust.state !== 'verified') return false;
+      // Completing managed enrollment also needs the provider evidence that verifyEnrollmentProof just recorded.
+      if (state.mode === 'enrollment' && (await management.currentEvidence(client, device.tenantId, device.id)).state !== 'verified') return false;
       const verified = new Date(trust.last_verified_at || trust.attested_at || 0).getTime();
       if (!Number.isFinite(verified) || Date.now() - verified > DAY || verified > Date.now()) return false;
       const since = await lastQuarantineAt(device.tenantId, device.id);
@@ -122,13 +132,13 @@ function createArpePorts({client, req, provider = null}) {
 
     async enqueuePlatformEnrollment(device, challengeId) {
       if (!provider || typeof provider.enqueueEnrollment !== 'function') throw fail(503, 'PLATFORM_PROVIDER_UNAVAILABLE', 'No Android Enterprise or Apple MDM provider is connected, so enrollment cannot be sent to the device.');
-      await provider.enqueueEnrollment(device, challengeId);
+      await provider.enqueueEnrollment(device, challengeId, {client});
       await client.query(`INSERT INTO arpe_enrollment_events (tenant_id, device_id, actor_id, challenge_id, state) VALUES ($1,$2,$3,$4,'ENROLLMENT_PENDING')`, [device.tenantId, device.id, device.ownerId, challengeId]);
     },
 
     async enqueuePlatformPolicy(device, policyVersion) {
       if (!provider || typeof provider.enqueuePolicy !== 'function') throw fail(503, 'PLATFORM_PROVIDER_UNAVAILABLE', 'No Android Enterprise or Apple MDM provider is connected, so the policy cannot be sent to the device.');
-      await provider.enqueuePolicy(device, policyVersion);
+      await provider.enqueuePolicy(device, policyVersion, {client});
       await client.query(`INSERT INTO arpe_platform_policy_receipts (tenant_id, device_id, platform, policy_version, status) VALUES ($1,$2,$3,$4,'QUEUED')`, [device.tenantId, device.id, device.platform, policyVersion]);
     },
 
@@ -180,13 +190,14 @@ async function arpeStatus(client, ports, tenantId, deviceId) {
   const device = await ports.loadDevice(tenantId, deviceId);
   const receipt = (await client.query(`SELECT status, policy_version, received_at FROM arpe_platform_policy_receipts WHERE tenant_id = $1 AND device_id = $2 ORDER BY received_at DESC NULLS LAST, id DESC LIMIT 1`, [String(tenantId), deviceId])).rows[0] || null;
   const signals = (await client.query('SELECT signal, confidence, created_at FROM arpe_management_signals WHERE tenant_id = $1 AND device_id = $2 AND signal <> $3 ORDER BY created_at DESC LIMIT 5', [String(tenantId), deviceId, 'HEARTBEAT'])).rows;
+  const evidence = await management.currentEvidence(client, tenantId, deviceId);
   const hold = (await client.query('SELECT held_at, reason, verified_backup_id IS NOT NULL AS backup_verified, verified_at, last_checked_at FROM arpe_backup_holds WHERE tenant_id = $1 AND device_id = $2 AND released_at IS NULL', [String(tenantId), deviceId])).rows[0] || null;
   const notices = (await client.query('SELECT channel, status, attempts, last_error, delivered_at FROM arpe_notification_jobs WHERE tenant_id = $1 AND device_id = $2 ORDER BY created_at DESC LIMIT 6', [String(tenantId), deviceId])).rows;
   let antiReset;
-  if (!device.managed) antiReset = {status: 'enrollment_required', reason: device.platform === 'ANDROID' ? 'Needs Android Device Owner management, which this device does not have.' : 'Needs supervised Apple device management, which this device does not have.'};
+  if (!device.managed) antiReset = {status: 'enrollment_required', reason: device.platform !== 'ANDROID' ? 'Needs supervised Apple device management, which is not available yet.' : evidence.state === 'stale' ? 'The management provider has not confirmed this device recently. Management is not verified.' : evidence.state === 'rejected' ? `The management provider does not confirm this device (${evidence.row.reason}).` : 'Needs Android Device Owner management confirmed by the management provider.'};
   else if (!receipt) antiReset = {status: 'not_applied', reason: 'The policy has not been sent.'};
   else antiReset = {status: receipt.status === 'APPLIED' ? 'applied' : receipt.status === 'FAILED' || receipt.status === 'UNSUPPORTED' ? 'failed' : 'queued', reason: receipt.status === 'APPLIED' ? 'The device confirmed the policy.' : 'Waiting for the device to confirm.', policyVersion: receipt.policy_version};
-  return {deviceId, platform: device.platform, trustState: device.trustState, trustGeneration: device.trustGeneration, managed: device.managed, stolen: device.stolen, antiReset, recentSignals: signals, backupHold: hold, notices,
+  return {deviceId, platform: device.platform, trustState: device.trustState, trustGeneration: device.trustGeneration, managed: device.managed, stolen: device.stolen, antiReset, managementEvidence: evidence.state, recentSignals: signals, backupHold: hold, notices,
     notes: ['Anti-reset protection is a platform restriction. It cannot stop every recovery-mode, bootloader, hardware or offline reset.', 'A queued policy is not an applied policy: only a signed receipt from the device counts.']};
 }
 

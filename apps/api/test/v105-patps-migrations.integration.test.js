@@ -1,5 +1,5 @@
 /**
- * v10.5: the PATPS migrations (20261201 .. 20261205) apply strictly in alphabetical order (one pass, stop at the first failure, unlike the test helper, which retries in passes and would
+ * v10.5: the PATPS migrations (20261201 .. 20261206) apply strictly in alphabetical order (one pass, stop at the first failure, unlike the test helper, which retries in passes and would
  * hide an ordering mistake), are idempotent, leave the expected tables, triggers and indexes, and the rollback refuses without confirmation and then removes everything cleanly
  * so the migrations can be applied again. Needs RUN_DB_TESTS=1; scratch database only.
  */
@@ -14,7 +14,7 @@ describe('PATPS migration files', () => {
   it('are named so that alphabetical order is dependency order', () => {
     const list = patps.files();
     const at = (name) => list.indexOf(name);
-    expect(list).toHaveLength(8);
+    expect(list).toHaveLength(9);
     // the integration migration needs the SIL and REP/DFE tables; the ARPE integration needs the integration migration's trigger function
     expect(at('20261203_z_patps_engines_integration.sql')).toBeGreaterThan(at('20261203_sil_security_isolation.sql'));
     expect(at('20261203_z_patps_engines_integration.sql')).toBeGreaterThan(at('20261203_patps_rep_dfe.sql'));

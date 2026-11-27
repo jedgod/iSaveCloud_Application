@@ -21,6 +21,8 @@ const {fail, inTransaction, appendEngineAudit} = require('./shared');
 const {createArpePorts, arpeStatus} = require('./arpe-ports');
 const {respond} = require('./routes');
 const {releaseBackupHold} = require('./arpe-phase4');
+const management = require('./arpe-management');
+const {createGoogleProvider} = require('./arpe-google-amapi');
 
 const STATUS = {
   FRESH_STEP_UP_REQUIRED: 403, OWNER_MISMATCH: 403, OWNERSHIP_VERIFICATION_FAILED: 403, OWNER_VERIFICATION_FAILED: 403, INVALID_ENROLLMENT_PROOF: 403, ATTESTATION_FAILED: 403,
@@ -30,8 +32,11 @@ const STATUS = {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sha256 = (v) => crypto.createHash('sha256').update(v).digest('hex');
 
-let provider = null; // the Android Enterprise / Apple MDM adapter. None is built; tests inject one.
-const setPlatformProvider = (p) => { provider = p; };
+// The management provider. Unless a test injects one, it is the Android Management API provider built from the environment, and it does not exist (null) unless that is fully
+// configured, in which case every enrollment and policy request fails closed. Apple has no provider.
+let override; // undefined = use the environment; anything else (including null) was set explicitly
+const setPlatformProvider = (p) => { override = p; };
+const currentProvider = () => (override !== undefined ? override : management.createManagementProvider(createGoogleProvider()));
 
 const send = (res, error) => {
   const code = String(error?.code || error?.message || '');
@@ -43,7 +48,7 @@ const tenantOf = (req) => String(req.auth.userId);
 /** Runs `work` with a fresh service over one transaction. `mode` tells the credential-revocation port whether it is quarantining or recovering. */
 function withArpe(req, mode, work) {
   return inTransaction(pool, async (client) => {
-    const ports = createArpePorts({client, req, provider});
+    const ports = createArpePorts({client, req, provider: currentProvider()});
     ports.state.mode = mode;
     const service = new (engines.arpe().service.ArpeService)(ports);
     return work({client, ports, service});
@@ -117,7 +122,7 @@ function agentSignal() {
         }
         const reserved = await client.query('INSERT INTO arpe_signal_reservations (tenant_id, device_id, signal_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [String(owner.userId), deviceId, signalId]);
         if (reserved.rowCount !== 1) throw fail(409, 'EVENT_REPLAY_DETECTED');
-        const ports = createArpePorts({client, req, provider}); ports.state.mode = 'signal';
+        const ports = createArpePorts({client, req, provider: currentProvider()}); ports.state.mode = 'signal';
         await new (engines.arpe().service.ArpeService)(ports).reportSignal({tenantId: String(owner.userId), deviceId, signal, confidence, evidenceDigest});
         return {accepted: true};
       });
@@ -149,5 +154,27 @@ function agentPolicyReceipt() {
 
 module.exports = router;
 module.exports.agentSignal = agentSignal;
+/**
+ * The signed device pulls its queued ARPE commands. The signature proves possession of the device key only; the commands returned are bound to the verified device id. A device that
+ * is quarantined (or whose trust is being rebuilt) pulls nothing.
+ */
+function agentPull() {
+  return async (req, res) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const deviceId = req.verifiedDevice.deviceId;
+      const out = await inTransaction(pool, async (client) => {
+        const owner = (await client.query('SELECT "userId" FROM devices WHERE id = $1', [deviceId])).rows[0];
+        if (!owner) throw fail(404, 'DEVICE_NOT_FOUND');
+        const state = (await client.query('SELECT new_state FROM arpe_trust_history WHERE tenant_id = $1 AND device_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1', [String(owner.userId), deviceId])).rows[0]?.new_state;
+        if (['QUARANTINED', 'RESET_SUSPECTED', 'TAMPERED', 'STOLEN'].includes(state)) throw fail(403, 'DEVICE_QUARANTINED', 'This device is quarantined and receives no commands.');
+        return {commands: await management.pullCommands(client, deviceId)};
+      });
+      return res.json(out);
+    } catch (e) { return send(res, e); }
+  };
+}
+
 module.exports.agentPolicyReceipt = agentPolicyReceipt;
+module.exports.agentPull = agentPull;
 module.exports.setPlatformProvider = setPlatformProvider;
