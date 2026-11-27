@@ -15,7 +15,9 @@ type Details = {
 };
 type Trust = {state: string; risk_score: number; attested_at?: string | null; last_verified_at?: string | null};
 type Fix = {lat: number; lng: number; recordedAt: string} | null;
-type Loaded = {details: Details; trust: Trust | null; fix: Fix};
+type Part = {verified: boolean; points: number; max: number; evidence?: string};
+type Evidence = {securityScore: number | null; controls: Record<'deviceSettings' | 'securityFeatures' | 'userActions' | 'updateStatus', Part>; threats: {state: string; detected: number | null; lastScanAt: string | null}};
+type Loaded = {details: Details; trust: Trust | null; fix: Fix; evidence: Evidence | null};
 
 const DAY = 24 * 60 * 60 * 1000;
 const ago = (value?: string | null) => {
@@ -45,7 +47,8 @@ export function DeviceSecuritySheet({deviceId, onClose}: {deviceId: string | nul
       liveRequest<Details>(`/devices/${id}/details`),
       liveRequest<Trust>(`/r7/devices/${id}/trust`).catch(() => null), // 404 = the device has not been enrolled yet
       liveRequest<Fix>(`/devices/${id}/location`).catch(() => null),
-    ]).then(([details, trust, fix]) => { if (alive) setData({details, trust, fix}); })
+      liveRequest<Evidence>(`/devices/${id}/protection`).catch(() => null),
+    ]).then(([details, trust, fix, evidence]) => { if (alive) setData({details, trust, fix, evidence}); })
       .catch(() => { if (alive) setError('Could not load this device. Close the panel and try again.'); });
     return () => { alive = false; };
   }, [deviceId]);
@@ -82,10 +85,7 @@ export function DeviceSecuritySheet({deviceId, onClose}: {deviceId: string | nul
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-lg border border-[#1c4262] p-3"><p className="text-xs text-slate-400">Security Score</p><p className="mt-1 text-lg font-semibold">—</p><p className="text-xs text-slate-500">{scan ? 'Scan completed' : 'Awaiting diagnostics'}</p></div>
-            <div className="rounded-lg border border-[#1c4262] p-3"><p className="text-xs text-slate-400">Threat Status</p><p className="mt-1 text-lg font-semibold">{scan?.result?.success ? 'Clear' : 'Unknown'}</p><p className="text-xs text-slate-500">{scan ? 'Last scan finished' : 'No completed scan'}</p></div>
-          </div>
+          <ScoreBreakdown evidence={data?.evidence ?? null} />
 
           <Section title="Device Information">
             <Row label="Manufacturer" value={d.brand || '—'} />
@@ -118,4 +118,26 @@ function Section({title, children}: {title: string; children: React.ReactNode}) 
 }
 function Row({label, value, icon}: {label: string; value: React.ReactNode; icon?: boolean}) {
   return <div className="flex items-center justify-between gap-3 text-xs"><span className="flex items-center gap-2 text-slate-300">{icon !== undefined ? <ShieldCheck className={`h-3.5 w-3.5 ${icon ? 'text-green-400' : 'text-slate-600'}`} /> : null}{label}</span><span className="text-right text-slate-200">{value}</span></div>;
+}
+
+const PARTS: Array<['deviceSettings' | 'securityFeatures' | 'userActions' | 'updateStatus', string]> = [['deviceSettings', 'Device settings'], ['securityFeatures', 'Security features'], ['userActions', 'User actions'], ['updateStatus', 'Update status']];
+const THREAT: Record<string, string> = {no_scan_data: 'No scan data', scan_in_progress: 'Scan in progress', scan_failed: 'Last scan failed', no_threats_detected: 'No threats detected', threats_detected: 'Threats detected', unknown: 'Unknown'};
+
+/** The score exactly as the server computed it: a total only when all four parts are verified, otherwise each part says what is verified and what is missing. */
+function ScoreBreakdown({evidence}: {evidence: Evidence | null}) {
+  if (!evidence) return <p className="rounded-lg border border-[#1c4262] p-3 text-xs text-slate-400">Security score unavailable right now.</p>;
+  const verifiedPoints = PARTS.reduce((n, [key]) => n + (evidence.controls[key].verified ? evidence.controls[key].points : 0), 0);
+  const threat = evidence.threats;
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-lg border border-[#1c4262] p-3"><p className="text-xs text-slate-400">Security Score</p><p className="mt-1 text-lg font-semibold">{evidence.securityScore !== null ? `${evidence.securityScore}/100` : verifiedPoints ? `${verifiedPoints} of 100` : '—'}</p><p className="text-xs text-slate-500">{evidence.securityScore !== null ? 'All parts verified' : 'Partial: needs all four parts verified'}</p></div>
+        <div className="rounded-lg border border-[#1c4262] p-3"><p className="text-xs text-slate-400">Threat Status</p><p className="mt-1 text-lg font-semibold">{THREAT[threat.state] || 'Unknown'}</p><p className="text-xs text-slate-500">{threat.lastScanAt ? `Scanned ${new Date(threat.lastScanAt).toLocaleDateString()}` : 'No completed scan'}</p></div>
+      </div>
+      <ul className="space-y-1.5 rounded-lg border border-[#1c4262] p-3 text-xs">
+        {PARTS.map(([key, label]) => { const part = evidence.controls[key]; return (
+          <li key={key}><div className="flex justify-between"><span className="text-slate-300">{label}</span><b className={part.verified ? 'text-green-400' : 'text-slate-500'}>{part.verified ? `${part.points}/${part.max}` : `Unverified (${part.max})`}</b></div>{part.evidence ? <p className="text-[11px] text-slate-500">{part.evidence}</p> : null}</li>); })}
+      </ul>
+    </div>
+  );
 }
