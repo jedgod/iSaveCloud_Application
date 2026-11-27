@@ -19,6 +19,9 @@ import {useRecovery} from '@/features/recovery/hooks/useRecovery';
 import {subscribeModuleSync, emitModuleSync} from '@/lib/module-sync-bus';
 import {recoveryApi} from '@/features/recovery/services/recovery.api';
 import {deviceApi} from '@/features/devices/services/device.api';
+import {describeCommandError, sendDeviceCommand} from '@/features/protection/device-command';
+import {liveRequest} from '@/lib/live-api-client';
+import {Textarea} from '@/components/ui/textarea';
 import {downloadPoliceReport as openPoliceReport} from '@/lib/police-report-api';
 import CaseOverview from './components/CaseOverview';
 import RecoveryTopSection from './components/RecoveryTopSection';
@@ -37,6 +40,9 @@ export default function RecoveryPage() {
   const [tabBackups, setTabBackups] = useState<any[]>([]);
   const [tabAudit, setTabAudit] = useState<any[]>([]);
   const [confirmStopLostModeOpen, setConfirmStopLostModeOpen] = useState(false);
+  const [lostModeOpen, setLostModeOpen] = useState(false);
+  const [lostModeMessage, setLostModeMessage] = useState('');
+  const [busyAction, setBusyAction] = useState('');
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const {
     activeCase,
@@ -273,7 +279,17 @@ export default function RecoveryPage() {
       return;
     }
 
+    setBusyAction('locate');
     try {
+      let asked = false;
+      if (activeCase.deviceId) {
+        try {
+          await sendDeviceCommand(activeCase.deviceId, 'LOCATE_DEVICE', 'Location requested from the Recovery Center');
+          asked = true;
+        } catch (error) {
+          toast.error(describeCommandError(error)); // still reload the last known position below
+        }
+      }
       await loadLegacyTabs(activeCase.id);
       await refresh();
       emitModuleSync({
@@ -282,13 +298,11 @@ export default function RecoveryPage() {
         source: 'recovery-page',
         payload: {caseId: activeCase.id},
       });
-      toast.success(t('web.recovery.latestLocationSynced'));
+      toast.success(asked ? 'Location requested. The map updates when the device reports its position.' : t('web.recovery.latestLocationSynced'));
     } catch (error) {
-      toast.error(
-        `Location refresh failed: ${
-          error instanceof Error ? error.message : 'Unknown error'
-        }`,
-      );
+      toast.error(`Location refresh failed: ${describeCommandError(error)}`);
+    } finally {
+      setBusyAction('');
     }
   }
 
@@ -307,12 +321,9 @@ export default function RecoveryPage() {
       return;
     }
 
+    setBusyAction('lock');
     try {
-      await deviceApi.command(activeCase.deviceId, {
-        commandType: 'LOCK_DEVICE',
-        payload: {reason: 'Recovery console lock action'},
-      });
-
+      await sendDeviceCommand(activeCase.deviceId, 'REMOTE_LOCK', 'Lock requested from the Recovery Center');
       emitModuleSync({
         topic: 'recovery',
         action: 'device-lock-commanded',
@@ -321,11 +332,9 @@ export default function RecoveryPage() {
       });
       toast.success(t('web.recovery.lockCommandQueued'));
     } catch (error) {
-      toast.error(
-        `Lock command failed: ${
-          error instanceof Error ? error.message : 'Unknown error'
-        }`,
-      );
+      toast.error(describeCommandError(error));
+    } finally {
+      setBusyAction('');
     }
   }
 
@@ -373,19 +382,77 @@ export default function RecoveryPage() {
     }
 
     try {
+      setBusyAction('stop');
       await recoveryApi.stopLostMode(activeCase.id, {
         reason: 'Stopped from recovery dashboard',
       });
       await refresh();
       toast.success(t('web.recovery.lostModeStopped'));
     } catch (error) {
-      toast.error(
-        `Stop lost mode failed: ${
-          error instanceof Error ? error.message : 'Unknown error'
-        }`,
-      );
+      toast.error(`Stop lost mode failed: ${describeCommandError(error)}`);
     } finally {
+      setBusyAction('');
       setConfirmStopLostModeOpen(false);
+    }
+  }
+
+  async function onEnableLostMode() {
+    if (!activeCase?.id) {
+      toast.error(t('web.recovery.noActiveRecoveryCase'));
+      return;
+    }
+
+    setLostModeMessage('');
+    setLostModeOpen(true);
+  }
+
+  // The same call the case workspace uses; the server asks for recent two-step verification and the global prompt handles it.
+  async function confirmEnableLostMode() {
+    if (!activeCase?.id) {
+      setLostModeOpen(false);
+      return;
+    }
+
+    setBusyAction('lost');
+    try {
+      const message = lostModeMessage.trim();
+      await recoveryApi.activateLostMode(activeCase.id, message ? {message} : {});
+      await refresh();
+      toast.success('Lost Mode requested. The device switches to it when it next checks in.');
+      setLostModeOpen(false);
+    } catch (error) {
+      toast.error(describeCommandError(error));
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function onPreserveEvidence() {
+    setBusyAction('preserve');
+    try {
+      await onDownloadEvidenceZip(); // the existing audited evidence package: a saved copy of the case evidence
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  // Reads the server's current verified view of the device; it does not claim the device was contacted.
+  async function onSyncSecurityStatus() {
+    if (!activeCase?.deviceId) {
+      toast.error(t('web.recovery.noActiveCaseDeviceAvailable'));
+      return;
+    }
+
+    setBusyAction('sync');
+    try {
+      const status = await liveRequest<{protectionStatus: string; lastVerifiedAt: string | null; online: boolean}>(`/devices/${encodeURIComponent(activeCase.deviceId)}/protection`);
+      await refresh();
+      const label = status.protectionStatus === 'verified' ? 'Verified' : status.protectionStatus === 'last_verified_offline' ? 'Last verified, now offline' : 'Unverified';
+      toast.success(`Security status: ${label}${status.lastVerifiedAt ? ` (last verified ${new Date(status.lastVerifiedAt).toLocaleString()})` : ''}.`);
+    } catch (error) {
+      toast.error(describeCommandError(error));
+    } finally {
+      setBusyAction('');
     }
   }
 
@@ -450,12 +517,9 @@ export default function RecoveryPage() {
       return;
     }
 
+    setBusyAction('backup');
     try {
-      await deviceApi.command(activeCase.deviceId, {
-        commandType: 'BACKUP_NOW',
-        payload: {mode: 'RECOVERY'},
-      });
-
+      await sendDeviceCommand(activeCase.deviceId, 'BACKUP_DEVICE', 'Backup requested from the Recovery Center');
       emitModuleSync({
         topic: 'recovery',
         action: 'backup-requested',
@@ -464,11 +528,9 @@ export default function RecoveryPage() {
       });
       toast.success(t('web.recovery.backupCommandQueued'));
     } catch (error) {
-      toast.error(
-        `Backup command failed: ${
-          error instanceof Error ? error.message : 'Unknown error'
-        }`,
-      );
+      toast.error(describeCommandError(error));
+    } finally {
+      setBusyAction('');
     }
   }
 
@@ -650,8 +712,13 @@ export default function RecoveryPage() {
           onEditCase={() => void onEditCase()}
           onLockDevice={() => void onLockDevice()}
           onRefreshLocation={() => void onRefreshLocation()}
-          onPlaySound={() => void onPlaySound()}
           onStopLostMode={() => void onStopLostMode()}
+          onEnableLostMode={() => void onEnableLostMode()}
+          onBackupNow={() => void onCreateBackupNow()}
+          onPreserveEvidence={() => void onPreserveEvidence()}
+          onSyncSecurityStatus={() => void onSyncSecurityStatus()}
+          onMarkRecovered={() => void onWorkflowAction('markRecovered')}
+          busyAction={busyAction}
           onManageContacts={() => void onManageContacts()}
           onOpenCaseWorkspace={() => {
             if (!activeCase?.id) {
@@ -709,6 +776,27 @@ export default function RecoveryPage() {
           devices={devices}
           onSubmit={onReportMissing}
         />
+
+        <Dialog open={lostModeOpen} onOpenChange={setLostModeOpen}>
+          <DialogContent className="max-w-md rounded-2xl border border-slate-700 bg-slate-950 text-white">
+            <DialogHeader>
+              <DialogTitle>Enable Lost Mode</DialogTitle>
+            </DialogHeader>
+            <p className="mt-2 text-sm text-slate-300">
+              Asks the device to lock and show your message the next time it checks in, and to report its location. You may be asked to confirm your two-step code first. The device is not in Lost Mode until it reports back.
+            </p>
+            <label className="mt-3 block text-xs text-slate-400" htmlFor="lost-mode-message">Message shown on the device (optional)</label>
+            <Textarea id="lost-mode-message" value={lostModeMessage} maxLength={200} onChange={event => setLostModeMessage(event.target.value)} placeholder="This phone is lost. Please call …" className="mt-1 border-slate-700 bg-slate-900 text-white" />
+            <div className="mt-5 flex justify-end gap-3">
+              <Button type="button" variant="outline" className="border-slate-700 bg-slate-900 text-white" onClick={() => setLostModeOpen(false)}>
+                {t('web.advanced.cancel')}
+              </Button>
+              <Button type="button" disabled={busyAction === 'lost'} className="bg-red-600 text-white hover:bg-red-500" onClick={() => void confirmEnableLostMode()}>
+                {busyAction === 'lost' ? 'Enabling…' : 'Enable Lost Mode'}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
 
         <Dialog
           open={confirmStopLostModeOpen}

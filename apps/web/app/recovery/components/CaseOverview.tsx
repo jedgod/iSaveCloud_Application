@@ -16,9 +16,11 @@ import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {useI18n} from '@/components/i18n-provider';
+import {AvailableActions} from './AvailableActions';
 
 type RecoveryCase = {
   id?: string;
+  deviceId?: string;
   type?: string;
   status?: string;
   policeCaseNo?: string;
@@ -63,6 +65,13 @@ type CaseOverviewProps = {
   onRefreshLocation?: () => void;
   onPlaySound?: () => void;
   onStopLostMode?: () => void;
+  onEnableLostMode?: () => void;
+  onBackupNow?: () => void;
+  onPreserveEvidence?: () => void;
+  onSyncSecurityStatus?: () => void;
+  onMarkRecovered?: () => void;
+  /** Which action is running right now (lock, lost, locate, notify, backup, preserve, sync, stop). */
+  busyAction?: string;
   onManageContacts?: () => void;
   evidenceContent?: React.ReactNode;
   locationContent?: React.ReactNode;
@@ -91,8 +100,13 @@ export default function CaseOverview({
   onEditCase,
   onLockDevice,
   onRefreshLocation,
-  onPlaySound,
   onStopLostMode,
+  onEnableLostMode,
+  onBackupNow,
+  onPreserveEvidence,
+  onSyncSecurityStatus,
+  onMarkRecovered,
+  busyAction,
   onManageContacts,
   evidenceContent,
   locationContent,
@@ -211,43 +225,29 @@ export default function CaseOverview({
                 </Button>
               </Panel>
 
-              <Panel title={t('web.caseOverview.availableActions')}>
-                <ActionRow
-                  icon={Lock}
-                  title={t('web.advanced.lockDevice2')}
-                  note={t('web.caseOverview.issueSecureLockCommand')}
-                  onClick={onLockDevice}
+              <div className="col-span-12 rounded-xl border border-blue-700/60 bg-slate-950/30 p-5 lg:col-span-3 xl:min-h-0 xl:overflow-y-auto xl:p-3">
+                <AvailableActions
+                  caseStatus={activeCase?.status}
+                  hasCase={Boolean(activeCase?.id)}
+                  hasDevice={Boolean(activeCase?.deviceId)}
+                  busy={busyAction}
+                  handlers={{
+                    onLockDevice,
+                    onEnableLostMode,
+                    onRefreshLocation,
+                    onNotifyContacts,
+                    onStopLostMode,
+                    onBackupNow,
+                    onPreserveEvidence,
+                    onSyncSecurityStatus,
+                    onMarkRecovered,
+                    onDownloadPoliceReport,
+                    onDownloadEvidenceZip,
+                    onOpenCaseWorkspace,
+                    onEditCase,
+                  }}
                 />
-                <ActionRow
-                  icon={RefreshCw}
-                  title={t('web.caseOverview.refreshLocation')}
-                  note={t('web.caseOverview.getLatestLocation')}
-                  onClick={onRefreshLocation}
-                />
-                <ActionRow
-                  icon={Volume2}
-                  title={t('web.caseOverview.playSound')}
-                  note={t('web.caseOverview.sendRemoteAlert')}
-                  muted={false}
-                  onClick={onPlaySound}
-                />
-                <ActionRow
-                  icon={Users}
-                  title={t('web.caseOverview.notifyTrustedContacts')}
-                  note={t('web.caseOverview.sendAlerts')}
-                  onClick={onNotifyContacts}
-                />
-
-                <Button
-                  className="mt-8 w-full justify-between border border-red-900 bg-red-950/40 text-red-400 hover:bg-red-950/60 xl:mt-2 xl:h-8 xl:text-xs"
-                  onClick={onStopLostMode}>
-                  <span className="flex items-center gap-2">
-                    <XCircle className="h-4 w-4" />
-                    {t('web.caseOverview.stopLostMode')}
-                  </span>
-                  <span className="text-xs">{t('web.caseOverview.requiresVerification')}</span>
-                </Button>
-              </Panel>
+              </div>
 
               <div className="col-span-12 rounded-xl border border-slate-800 bg-slate-950/30 p-5 lg:col-span-3 xl:p-3">
                 <h3 className="mb-3 text-lg font-bold xl:mb-1.5 xl:text-sm">{t('web.caseOverview.quickDownloads')}</h3>
