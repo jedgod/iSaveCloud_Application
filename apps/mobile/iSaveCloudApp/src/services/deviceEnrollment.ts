@@ -3,6 +3,7 @@ import {deviceAttest} from '../native/deviceAttest';
 import {deviceControl} from '../native/deviceControl';
 import {enrolledKeyId, forgetEnrolledKey, keyAlias, rememberEnrolledKey, thisDeviceId} from '../security/deviceKey';
 import {apiRequest} from './api';
+import {ApiError} from './api-errors';
 
 /**
  * Enrolls this phone's hardware-attested signing key with the server. The server issues a single-use challenge; Android generates a
@@ -50,6 +51,8 @@ async function run({rotate = false}: {rotate?: boolean}): Promise<EnrollmentResu
     // in the keystore, so the owner must revoke the device key from a signed-in session and enroll again.
     await forgetEnrolledKey(deviceId);
     const message = error instanceof Error ? error.message : 'Enrollment failed.';
-    return {status: /step.?up|reauth|403/i.test(message) ? 'needs-step-up' : 'failed', reason: message};
+    // The server says why in `code`; the friendly message alone ("You do not have permission...") hides that a two-step check is simply needed.
+    const stepUpCode = error instanceof ApiError && ['STEP_UP_REQUIRED', 'MFA_STEP_UP_REQUIRED'].includes(String(error.code));
+    return {status: stepUpCode || /step.?up|reauth/i.test(message) ? 'needs-step-up' : 'failed', reason: message};
   }
 }
