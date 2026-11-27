@@ -8,13 +8,13 @@ import {Dialog, DialogContent, DialogHeader, DialogTitle} from '@/components/ui/
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger} from '@/components/ui/dropdown-menu';
 import {SideSheet} from '@/components/ui/side-sheet';
 import {buildLiveApiUrl, liveRequest} from '@/lib/live-api-client';
-import {sendDeviceCommand} from '@/features/protection/device-command';
+import {describeCommandError, sendDeviceCommand} from '@/features/protection/device-command';
 import {deviceMoreApi} from '@/features/devices/services/device-more.api';
 import {OwnershipTransferPanel} from '@/features/devices/components/OwnershipTransferPanel';
 
 type Cap = {supported: boolean; reason: string | null};
 type Caps = Record<string, Cap>;
-type Dialogs = 'rename' | 'scan' | 'lock' | 'backup' | 'remove' | 'proof' | 'transfer' | null;
+type Dialogs = 'rename' | 'scan' | 'lock' | 'lost' | 'backup' | 'remove' | 'proof' | 'transfer' | null;
 type Sheets = 'diagnostics' | 'trust' | 'events' | 'photos' | 'locate' | null;
 
 const fail = (error: unknown) => {
@@ -45,11 +45,17 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
   }, [id]);
   useEffect(() => { loadCaps(); }, [loadCaps]);
 
-  const cap = (key: string): Cap | undefined => caps?.[key];
+  // Alarm and wipe are never offered, whether or not the capability list has loaded.
+  const fixed: Caps = {
+    playAlarm: {supported: false, reason: 'Alarm delivery has not been certified for this release.'},
+    remoteWipe: {supported: false, reason: 'Remote wipe needs managed-device enrolment, which is not available.'},
+  };
+  const effective: Caps = {...(caps || {}), ...fixed};
+  const cap = (key: string): Cap | undefined => effective[key];
   async function run(task: () => Promise<unknown>, done: string) {
     setBusy(true);
     try { await task(); toast.success(done); setDialog(null); onChanged(); loadCaps(); }
-    catch (error) { toast.error(fail(error)); }
+    catch (error) { toast.error(describeCommandError(error)); }
     finally { setBusy(false); }
   }
 
@@ -64,45 +70,45 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
           <Sep /><Group title="Device Management" open={!collapsed.device} onToggle={() => toggle('device')} />
           {!collapsed.device ? (
           <>
-          <Item caps={caps} icon={Info} label="Device Details" onClick={() => onOpenDetails(device.id)} />
-          <Item caps={caps} icon={Pencil} label="Rename Device" onClick={() => setDialog('rename')} />
-          <Item caps={caps} icon={ScanLine} label="Run Security Scan" capKey="securityScan" onClick={() => setDialog('scan')} />
-          <Item caps={caps} icon={Stethoscope} label="Device Diagnostics" onClick={() => setSheet('diagnostics')} />
-          <Item caps={caps} icon={BadgeCheck} label="Device Trust Status" onClick={() => setSheet('trust')} />
-          <Item caps={caps} icon={History} label="Security Activity Log" onClick={() => setSheet('events')} />
+          <Item caps={effective} icon={Info} label="Device Details" onClick={() => onOpenDetails(device.id)} />
+          <Item caps={effective} icon={Pencil} label="Rename Device" onClick={() => setDialog('rename')} />
+          <Item caps={effective} icon={ScanLine} label="Run Security Scan" capKey="securityScan" onClick={() => setDialog('scan')} />
+          <Item caps={effective} icon={Stethoscope} label="Device Diagnostics" onClick={() => setSheet('diagnostics')} />
+          <Item caps={effective} icon={BadgeCheck} label="Device Trust Status" onClick={() => setSheet('trust')} />
+          <Item caps={effective} icon={History} label="Security Activity Log" onClick={() => setSheet('events')} />
           </>
           ) : null}
           <Sep /><Group title="Protection & Recovery" open={!collapsed.protection} onToggle={() => toggle('protection')} />
           {!collapsed.protection ? (
           <>
-          <Item caps={caps} icon={LocateFixed} label="Locate Device" capKey="locate" onClick={() => setSheet('locate')} />
-          <Item caps={caps} icon={Lock} label="Lock Device" capKey="lock" onClick={() => setDialog('lock')} />
-          <Item caps={caps} icon={ShieldAlert} label="Activate Lost Mode" capKey="lostMode" onClick={() => router.push('/recovery')} />
-          <Item caps={caps} icon={Siren} label="Play Alarm" capKey="playAlarm" onClick={() => undefined} />
-          <Item caps={caps} icon={CloudUpload} label="Backup Now" capKey="backupNow" onClick={() => setDialog('backup')} />
-          <Item caps={caps} icon={RefreshCw} label="Refresh Device Status" onClick={() => { onChanged(); loadCaps(); toast.success('Showing the latest status the device has reported.'); }} />
+          <Item caps={effective} icon={LocateFixed} label="Locate Device" capKey="locate" onClick={() => setSheet('locate')} />
+          <Item caps={effective} icon={Lock} label="Lock Device" capKey="lock" onClick={() => setDialog('lock')} />
+          <Item caps={effective} icon={ShieldAlert} label="Activate Lost Mode" capKey="lostMode" onClick={() => setDialog('lost')} />
+          <Item caps={effective} icon={Siren} label="Play Alarm" capKey="playAlarm" onClick={() => undefined} />
+          <Item caps={effective} icon={CloudUpload} label="Backup Now" capKey="backupNow" onClick={() => setDialog('backup')} />
+          <Item caps={effective} icon={RefreshCw} label="Refresh Device Status" onClick={() => { onChanged(); loadCaps(); toast.success('Showing the latest status the device has reported.'); }} />
           </>
           ) : null}
           <Sep /><Group title="Ownership & Evidence" open={!collapsed.ownership} onToggle={() => toggle('ownership')} />
           {!collapsed.ownership ? (
           <>
-          <Item caps={caps} icon={ImageIcon} label="Ownership Photos" onClick={() => setSheet('photos')} />
-          <Item caps={caps} icon={FileKey} label="Generate Ownership Proof" onClick={() => setDialog('proof')} />
-          <Item caps={caps} icon={Download} label="Export Security Report" onClick={() => void run(async () => {
+          <Item caps={effective} icon={ImageIcon} label="Ownership Photos" onClick={() => setSheet('photos')} />
+          <Item caps={effective} icon={FileKey} label="Generate Ownership Proof" onClick={() => setDialog('proof')} />
+          <Item caps={effective} icon={Download} label="Export Security Report" onClick={() => void run(async () => {
             const response = await fetch(buildLiveApiUrl(`/devices/${id}/security/report`), {credentials: 'same-origin'});
             if (!response.ok) throw new Error(await response.text());
             const blob = await response.blob(); const url = URL.createObjectURL(blob); const a = document.createElement('a');
             a.href = url; a.download = `${device.name.replace(/[^\w-]+/g, '-')}-security-report.json`; a.click(); URL.revokeObjectURL(url);
           }, 'Security report downloaded.')} />
-          <Item caps={caps} icon={Users} label="Manage Device Sharing" onClick={() => router.push('/sharing')} />
-          <Item caps={caps} icon={ArrowRightLeft} label="Transfer Ownership" capKey="transfer" onClick={() => setDialog('transfer')} />
+          <Item caps={effective} icon={Users} label="Manage Device Sharing" onClick={() => router.push('/sharing')} />
+          <Item caps={effective} icon={ArrowRightLeft} label="Transfer Ownership" capKey="transfer" onClick={() => setDialog('transfer')} />
           </>
           ) : null}
           <Sep /><Group title="Danger Zone" open={!collapsed.danger} onToggle={() => toggle('danger')} />
           {!collapsed.danger ? (
           <>
-          <Item caps={caps} icon={Eraser} label="Remote Wipe" capKey="remoteWipe" danger onClick={() => undefined} />
-          <Item caps={caps} icon={Trash2} label="Remove Device" danger onClick={() => setDialog('remove')} />
+          <Item caps={effective} icon={Eraser} label="Remote Wipe" capKey="remoteWipe" danger onClick={() => undefined} />
+          <Item caps={effective} icon={Trash2} label="Remove Device" danger onClick={() => setDialog('remove')} />
         
           </>
           ) : null}</DropdownMenuContent>
@@ -145,15 +151,9 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
         d.items?.length ? <ul className="divide-y divide-[#173752] text-xs">{d.items.map((e: any) => <li key={e.id} className="py-2"><b className="block break-words">{String(e.action).replace(/_/g, ' ').toLowerCase()}</b><span className="text-slate-400">{when(e.at)} · {String(e.severity).toLowerCase()}</span></li>)}</ul>
           : <p className="text-xs text-slate-400">No security events recorded for this device. Display and language preference changes are in Activity &amp; Audit.</p>)} />
       <PhotosSheet open={sheet === 'photos'} deviceId={device.id} onClose={() => setSheet(null)} />
-      <DataSheet open={sheet === 'locate'} title="Locate Device" path={`/devices/${id}/location`} onClose={() => setSheet(null)} render={(d: any) => (
-        <div className="space-y-3 text-xs">
-          {d && d.lat != null ? <>
-            <Row k="Last known position" v={`${Number(d.lat).toFixed(5)}, ${Number(d.lng).toFixed(5)}`} /><Row k="Reported" v={when(d.recordedAt)} />
-            <a className="block rounded-lg border border-[#245078] px-3 py-2 text-center text-blue-200 hover:bg-white/5" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${d.lat}&mlon=${d.lng}#map=16/${d.lat}/${d.lng}`}>Open map at this position</a>
-          </> : <p className="text-slate-400">No location has been reported by this device yet.</p>}
-          <button type="button" disabled={busy || cap('locate')?.supported === false} title={cap('locate')?.reason || undefined} onClick={() => void run(() => sendDeviceCommand(device.id, 'LOCATE_DEVICE', 'Location requested from the Protection Center'), 'Location requested. The position updates when the device reports it.')}
-            className="w-full rounded-lg bg-blue-600 px-3 py-2 font-semibold text-white hover:bg-blue-500 disabled:opacity-50">Request a fresh location</button>
-        </div>)} />
+      <LocateSheet open={sheet === 'locate'} deviceId={device.id} support={cap('locate')} onClose={() => setSheet(null)} />
+      <LostModeDialog open={dialog === 'lost'} busy={busy} deviceName={device.name} onClose={() => setDialog(null)}
+        onActivate={(message, callbackNumber) => run(() => sendDeviceCommand(device.id, 'LOST_MODE', 'Lost Mode requested from the Protection Center', {...(message ? {message} : {}), ...(callbackNumber ? {callbackNumber} : {})}), 'Lost Mode requested. It starts when the device next checks in.')} />
     </>
   );
 }
@@ -265,4 +265,59 @@ function ProofDialog({open, deviceId, onClose}: {open: boolean; deviceId: string
     {state.code ? <p className="mt-3 break-all rounded-md border border-[#245078] bg-[#07182a] p-3 font-mono text-sm">{state.code}</p> : null}
     {state.error ? <p className="mt-3 text-sm text-red-400">{state.error}</p> : null}
     <Footer busy={state.busy} confirm={state.code ? 'Generate again' : 'Generate proof'} onClose={onClose} onConfirm={() => void generate()} /></DialogContent></Dialog>;
+}
+
+type Fix = {lat: number; lng: number; recordedAt: string} | null;
+/** Asks for a fresh location, then watches for the device's answer (every 5 seconds, for up to two minutes). Shows the last known position meanwhile. */
+function LocateSheet({open, deviceId, support, onClose}: {open: boolean; deviceId: string; support?: Cap; onClose: () => void}) {
+  const [fix, setFix] = useState<Fix | undefined>(undefined);
+  const [waitingSince, setWaitingSince] = useState<number | null>(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const id = encodeURIComponent(deviceId);
+  const load = useCallback(async () => {
+    try { const value = await liveRequest<Fix>(`/devices/${id}/location`); setFix(value && value.lat != null ? value : null); return value; } catch { setFix(null); return null; }
+  }, [id]);
+  useEffect(() => { setFix(undefined); setWaitingSince(null); setNote(''); if (open) void load(); }, [open, load]);
+  useEffect(() => {
+    if (!open || waitingSince === null) return;
+    const timer = window.setInterval(async () => {
+      const value = await load();
+      if (value && new Date(value.recordedAt).getTime() > waitingSince) { setWaitingSince(null); setNote('Location updated.'); }
+      else if (Date.now() - waitingSince > 120000) { setWaitingSince(null); setNote('No update yet. The device reports its position when it next checks in; this page will show it when you reopen it.'); }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [open, waitingSince, load]);
+  async function request() {
+    setBusy(true); setNote('');
+    try { await sendDeviceCommand(deviceId, 'LOCATE_DEVICE', 'Location requested from the Protection Center'); setWaitingSince(Date.now()); }
+    catch (error) { setNote(describeCommandError(error)); }
+    finally { setBusy(false); }
+  }
+  const unavailable = support?.supported === false;
+  return (
+    <SideSheet open={open} onOpenChange={next => { if (!next) onClose(); }} title="Locate Device">
+      <div className="space-y-3 p-4 text-xs">
+        {fix === undefined ? <p className="text-slate-400">Loading…</p> : fix ? <>
+          <Row k="Last known position" v={`${fix.lat.toFixed(5)}, ${fix.lng.toFixed(5)}`} /><Row k="Reported" v={when(fix.recordedAt)} />
+          <a className="block rounded-lg border border-[#245078] px-3 py-2 text-center text-blue-200 hover:bg-white/5" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${fix.lat}&mlon=${fix.lng}#map=16/${fix.lat}/${fix.lng}`}>Open map at this position</a>
+        </> : <p className="text-slate-400">No location has been reported by this device yet.</p>}
+        {waitingSince !== null ? <p className="flex items-center gap-2 text-amber-300"><RefreshCw className="h-3.5 w-3.5 animate-spin" />Waiting for the device to report its position…</p> : null}
+        {note ? <p className={/updated/i.test(note) ? 'text-green-400' : 'text-amber-300'}>{note}</p> : null}
+        {unavailable ? <p className="text-slate-400">{support?.reason}</p> : null}
+        <button type="button" disabled={busy || unavailable || waitingSince !== null} onClick={() => void request()} className="w-full rounded-lg bg-blue-600 px-3 py-2 font-semibold text-white hover:bg-blue-500 disabled:opacity-50">{busy ? 'Requesting…' : 'Request a fresh location'}</button>
+      </div>
+    </SideSheet>
+  );
+}
+
+function LostModeDialog({open, busy, deviceName, onClose, onActivate}: {open: boolean; busy: boolean; deviceName: string; onClose: () => void; onActivate: (message: string, callbackNumber: string) => void}) {
+  const [message, setMessage] = useState('');
+  const [callback, setCallback] = useState('');
+  useEffect(() => { if (open) { setMessage(''); setCallback(''); } }, [open]);
+  return <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}><DialogContent className={dark}><DialogHeader><DialogTitle>Activate Lost Mode?</DialogTitle></DialogHeader>
+    <p className="mt-2 text-sm text-slate-300">Asks {deviceName} to lock and show your message. You may be asked to confirm your two-step code. It starts when the device next checks in. For a full recovery case, use Recovery.</p>
+    <label className="mt-3 block text-xs text-slate-300">Message on the screen (optional)<textarea value={message} maxLength={200} onChange={e => setMessage(e.target.value)} rows={3} placeholder="This phone is lost. Please call me." className="mt-1 w-full rounded-md border border-[#245078] bg-[#07182a] px-3 py-2 text-sm text-white" /></label>
+    <label className="mt-2 block text-xs text-slate-300">Phone number to call (optional)<input value={callback} maxLength={32} onChange={e => setCallback(e.target.value)} inputMode="tel" className="mt-1 w-full rounded-md border border-[#245078] bg-[#07182a] px-3 py-2 text-sm text-white" /></label>
+    <Footer busy={busy} confirm="Activate Lost Mode" danger onClose={onClose} onConfirm={() => onActivate(message.trim(), callback.trim())} /></DialogContent></Dialog>;
 }

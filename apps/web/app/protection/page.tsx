@@ -10,7 +10,7 @@ import {useI18n} from '@/components/i18n-provider';
 import {DeviceSecuritySheet} from '@/features/protection/DeviceSecuritySheet';
 import {ProtectionMoreMenu} from '@/features/protection/ProtectionMoreMenu';
 import {DeviceImage, deviceCategory} from '@/components/device-image';
-import {sendDeviceCommand, type DeviceCommandType} from '@/features/protection/device-command';
+import {describeCommandError, sendDeviceCommand, type DeviceCommandType} from '@/features/protection/device-command';
 import {Dialog, DialogContent, DialogHeader, DialogTitle} from '@/components/ui/dialog';
 import {DeviceProtectionSettingsSheet} from '@/features/protection/DeviceProtectionSettingsSheet';
 
@@ -51,7 +51,7 @@ export default function ProtectionPage():React.JSX.Element{
  useEffect(()=>{if(!selectedId){setScanCmd(null);return}let stop=false;const load=async()=>{try{const list=await liveRequest<ScanCommand[]>(`/devices/${encodeURIComponent(selectedId)}/commands`);if(!stop)setScanCmd(list.find(c=>c.command==='SECURITY_SCAN')||null)}catch{}};void load();return()=>{stop=true}},[selectedId]);
  useEffect(()=>{if(!scanActive||!selectedId)return;const timer=window.setInterval(async()=>{try{const list=await liveRequest<ScanCommand[]>(`/devices/${encodeURIComponent(selectedId)}/commands`);const latest=list.find(c=>c.command==='SECURITY_SCAN')||null;setScanCmd(latest);if(latest&&!SCAN_ACTIVE.includes(String(latest.status).toUpperCase()))void refresh(true)}catch{}},3000);return()=>window.clearInterval(timer)},[scanActive,selectedId,refresh]);
  async function scan(){if(!selected){setNotice({tone:'error',text:t('web.protection.registerOrSelectADevice')});return}if(scanActive||scanStarting)return;setScanStarting(true);setNotice(null);try{const res=await liveRequest<{command?:ScanCommand}>(`/devices/${encodeURIComponent(selected.id)}/security-scan`,{method:'POST',body:JSON.stringify({scanMode})});if(res?.command)setScanCmd(res.command);await refresh(true)}catch(error){setNotice({tone:'error',text:errorText(error)})}finally{setScanStarting(false)}}
- async function runCommand(name:string,type:DeviceCommandType,reason:string){if(!selected){setNotice({tone:'error',text:t('web.protection.registerOrSelectADevice')});return}setWorking(name);setNotice(null);try{await sendDeviceCommand(selected.id,type,reason);setNotice({tone:'ok',text:`${name} requested for ${selected.name}. The device reports back when it has acted.`});await refresh(true)}catch(error){setNotice({tone:'error',text:errorText(error)})}finally{setWorking('')}}
+ async function runCommand(name:string,type:DeviceCommandType,reason:string){if(!selected){setNotice({tone:'error',text:t('web.protection.registerOrSelectADevice')});return}setWorking(name);setNotice(null);try{await sendDeviceCommand(selected.id,type,reason);setNotice({tone:'ok',text:`${name} requested for ${selected.name}. The device reports back when it has acted.`});await refresh(true)}catch(error){setNotice({tone:'error',text:describeCommandError(error)})}finally{setWorking('')}}
  const lock=()=>runCommand('Remote lock','REMOTE_LOCK','Lock requested from the Protection Center');
  const locate=()=>runCommand('Location refresh','LOCATE_DEVICE','Location requested from the Protection Center');
  const backup=()=>runCommand('Encrypted backup','BACKUP_DEVICE','Backup requested from the Protection Center'),updateOs=()=>setUpdateOpen(true);
