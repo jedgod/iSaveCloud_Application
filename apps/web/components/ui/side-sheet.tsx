@@ -21,6 +21,9 @@ export function SideSheet({open, onOpenChange, title, description, children, foo
   const [mounted, setMounted] = React.useState(false);
   const panel = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => setMounted(true), []);
+  // The parent passes a new function on every render; keep the latest in a ref so re-renders never re-run the open/close effect below (that stole focus from inputs).
+  const closeRef = React.useRef(onOpenChange);
+  closeRef.current = onOpenChange;
 
   React.useEffect(() => {
     if (!open) return;
@@ -28,14 +31,14 @@ export function SideSheet({open, onOpenChange, title, description, children, foo
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     panel.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onOpenChange(false); };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') closeRef.current(false); };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
       opener?.focus?.();
     };
-  }, [open, onOpenChange]);
+  }, [open]);
 
   if (!mounted || !open) return null;
   return createPortal(
