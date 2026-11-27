@@ -329,6 +329,7 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   app.use(['/api/v1', '/api'], idrimsRouter);
   app.use(['/api/v1', '/api'], require('./routes/device-transfers')); // R8.5 secure ownership transfer
   app.use(['/api/v1', '/api'], require('./routes/protection-settings')); // per-device protection settings
+  app.use(['/api/v1', '/api'], require('./routes/device-protection')); // IDPCS: evidence-based protection snapshot, capabilities, events, report
   app.use('/api/v1', deviceRoutes);
   app.use('/api/v1', onboardingRoutes);
   app.use('/api/v1', dashboardRoutes);

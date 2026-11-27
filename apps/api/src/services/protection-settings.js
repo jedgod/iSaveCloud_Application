@@ -55,11 +55,14 @@ const DEFAULTS = Object.freeze({
 });
 
 function platformOf(device) {
-  const text = `${device?.os_family || ''} ${device?.type || ''} ${device?.model || ''} ${device?.brand || ''}`.toLowerCase();
-  if (/ios|iphone|ipad/.test(text)) return 'ios';
-  if (/android|galaxy|pixel|samsung/.test(text)) return 'android';
-  if (/windows|macos|mac os|linux|laptop|desktop|computer/.test(text)) return 'desktop';
-  return 'unknown';
+  const guess = (text) => {
+    if (/ios|iphone|ipad|ipados/.test(text)) return 'ios';
+    if (/android|galaxy|pixel|samsung/.test(text)) return 'android';
+    if (/windows|macos|mac os|linux|laptop|desktop|computer/.test(text)) return 'desktop';
+    return null;
+  };
+  // the operating system the device reported is the strongest evidence; type, model and brand are only used when it says nothing
+  return guess(String(device?.os_family || '').toLowerCase()) || guess(`${device?.type || ''} ${device?.model || ''} ${device?.brand || ''}`.toLowerCase()) || 'unknown';
 }
 
 /** Validates a complete settings object. Unknown keys, wrong types and values outside the offered options are refused, never ignored. */

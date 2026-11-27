@@ -275,6 +275,7 @@ async function completeOnEnrollment(client, { userId, deviceId, keyId = null }) 
   await client.query(
     `UPDATE device_commands SET status = 'FAILED', "failureReason" = 'The device changed owner', "failedAt" = NOW() WHERE "deviceId" = $1 AND status IN ('QUEUED','SENT','ACKNOWLEDGED','RUNNING')`, [deviceId]).catch(() => undefined);
   // the previous owner's private data about this device is not inherited
+  if (await tableExists(client, 'device_protection_settings')) await client.query('DELETE FROM device_protection_settings WHERE device_id = $1', [deviceId]); // the new owner chooses their own protection settings
   if (await tableExists(client, 'device_registration_pairings')) await client.query('DELETE FROM device_registration_pairings WHERE "deviceId" = $1', [deviceId]);
   if (await tableExists(client, 'device_registration_locations')) await client.query('DELETE FROM device_registration_locations WHERE "deviceId" = $1', [deviceId]); // a legal hold blocked us above
   await onDeviceOwnerChanged(client, deviceId, row.from_user_id);
