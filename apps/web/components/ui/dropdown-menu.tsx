@@ -91,7 +91,18 @@ export function DropdownMenuContent({
         Math.min(left, window.innerWidth - contentWidth - viewportPadding),
       );
 
-      content.style.top = `${triggerRect.bottom + 8}px`;
+      // Keep the whole menu on screen: open below the button, flip above it when there is more room there, and scroll inside the menu when neither fits.
+      const gap = 8;
+      const below = window.innerHeight - triggerRect.bottom - gap - viewportPadding;
+      const above = triggerRect.top - gap - viewportPadding;
+      content.style.maxHeight = 'none';
+      const wanted = content.scrollHeight;
+      const openBelow = wanted <= below || below >= above;
+      const room = Math.max(120, openBelow ? below : above);
+      const height = Math.min(wanted, room);
+      content.style.maxHeight = `${room}px`;
+      content.style.overflowY = 'auto';
+      content.style.top = `${openBelow ? triggerRect.bottom + gap : Math.max(viewportPadding, triggerRect.top - gap - height)}px`;
       content.style.left = `${left}px`;
       content.style.zIndex = '9999';
     };

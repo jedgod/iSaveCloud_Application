@@ -67,7 +67,7 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
         <DropdownMenuTrigger asChild>
           <button type="button" aria-label={`More actions for ${device.name}`} title="More actions" className={className}><MoreHorizontal className="h-4 w-4" /></button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-64 max-h-[80vh] overflow-y-auto border border-[#1c4262]! bg-[#071c31]! p-1 text-slate-100!">
+        <DropdownMenuContent align="end" className="w-64 border border-[#1c4262]! bg-[#071c31]! p-1 text-slate-100!">
           <DropdownMenuLabel className="bg-transparent! px-2 py-1.5 text-sm! text-white!">Device Actions<span className="block text-xs font-normal text-slate-400">{device.name}</span></DropdownMenuLabel>
           <Sep /><Group title="Device Management" />
           <Item icon={Info} label="Device Details" onClick={() => onOpenDetails(device.id)} />
