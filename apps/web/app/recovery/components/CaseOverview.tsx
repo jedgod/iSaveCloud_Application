@@ -69,6 +69,8 @@ type CaseOverviewProps = {
   onBackupNow?: () => void;
   onPreserveEvidence?: () => void;
   onSyncSecurityStatus?: () => void;
+  onRevokeAccess?: () => void;
+  onOpenResponseCenter?: () => void;
   onMarkRecovered?: () => void;
   /** Which action is running right now (lock, lost, locate, notify, backup, preserve, sync, stop). */
   busyAction?: string;
@@ -105,6 +107,8 @@ export default function CaseOverview({
   onBackupNow,
   onPreserveEvidence,
   onSyncSecurityStatus,
+  onRevokeAccess,
+  onOpenResponseCenter,
   onMarkRecovered,
   busyAction,
   onManageContacts,
@@ -240,6 +244,8 @@ export default function CaseOverview({
                     onBackupNow,
                     onPreserveEvidence,
                     onSyncSecurityStatus,
+                    onRevokeAccess,
+                    onOpenResponseCenter,
                     onMarkRecovered,
                     onDownloadPoliceReport,
                     onDownloadEvidenceZip,

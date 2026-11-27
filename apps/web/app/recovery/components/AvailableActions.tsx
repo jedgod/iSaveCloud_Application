@@ -29,6 +29,8 @@ export type AvailableActionHandlers = {
   onBackupNow?: () => void;
   onPreserveEvidence?: () => void;
   onSyncSecurityStatus?: () => void;
+  onRevokeAccess?: () => void;
+  onOpenResponseCenter?: () => void;
   onMarkRecovered?: () => void;
   onDownloadPoliceReport: () => void;
   onDownloadEvidenceZip: () => void;
@@ -75,7 +77,7 @@ export function AvailableActions({caseStatus, hasCase, hasDevice, busy, handlers
           <Group title="Data & Access Actions" />
           <Row icon={CloudUpload} title="Backup Now" isNew onClick={handlers.onBackupNow} busy={busy === 'backup'} off={noCase || noDevice} />
           <Row icon={Archive} title="Preserve Evidence" isNew onClick={handlers.onPreserveEvidence} busy={busy === 'preserve'} off={noCase} />
-          <Row icon={KeyRound} title="Revoke Device Access" isNew onClick={undefined} off="Not available yet. Removing a device's access needs its own reviewed workflow." />
+          <Row icon={KeyRound} title="Revoke Device Access" isNew onClick={handlers.onRevokeAccess} off={noCase || noDevice} />
           <Row icon={BadgeCheck} title="Sync Security Status" isNew onClick={handlers.onSyncSecurityStatus} busy={busy === 'sync'} off={noCase || noDevice} />
           <button type="button" onClick={handlers.onStopLostMode} disabled={!lost || busy === 'stop'} title={lost ? 'Asks for recent two-step verification and your confirmation' : noCase || 'Lost Mode is not active.'}
             className="mt-1 flex h-12 w-full items-center justify-between rounded-md border border-red-700 bg-red-950/40 px-4 text-sm text-red-400 transition hover:bg-red-950/60 disabled:cursor-not-allowed disabled:opacity-45 xl:h-9 xl:text-xs">
@@ -91,6 +93,7 @@ export function AvailableActions({caseStatus, hasCase, hasDevice, busy, handlers
           <Row icon={Download} title="Download Evidence Package" onClick={handlers.onDownloadEvidenceZip} off={noCase} />
           <Row icon={ShieldCheck} title="Open Case Workspace" onClick={handlers.onOpenCaseWorkspace} off={noCase} />
           <Row icon={Pencil} title="Edit Case" onClick={handlers.onEditCase} off={noCase} />
+          <Row icon={ShieldAlert} title="Response Center" onClick={handlers.onOpenResponseCenter} off={noCase || noDevice} />
         </div>
       )}
     </div>

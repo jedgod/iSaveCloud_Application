@@ -24,6 +24,7 @@ import {liveRequest} from '@/lib/live-api-client';
 import {Textarea} from '@/components/ui/textarea';
 import {downloadPoliceReport as openPoliceReport} from '@/lib/police-report-api';
 import CaseOverview from './components/CaseOverview';
+import {StolenDeviceResponseCenter, preserveEvidence} from './components/StolenDeviceResponseCenter';
 import RecoveryTopSection from './components/RecoveryTopSection';
 import {EvidenceTimeline} from './[caseId]/_components/evidence-timeline';
 import {LocationTimeline} from './[caseId]/_components/location-timeline';
@@ -43,6 +44,7 @@ export default function RecoveryPage() {
   const [lostModeOpen, setLostModeOpen] = useState(false);
   const [lostModeMessage, setLostModeMessage] = useState('');
   const [busyAction, setBusyAction] = useState('');
+  const [responseOpen, setResponseOpen] = useState(false);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const {
     activeCase,
@@ -427,10 +429,19 @@ export default function RecoveryPage() {
     }
   }
 
+  // Seals the cloud-side evidence (PATPS evidence snapshot). The server asks for recent two-step verification; the global prompt handles it.
   async function onPreserveEvidence() {
+    if (!activeCase?.deviceId) {
+      toast.error(t('web.recovery.noActiveCaseDeviceAvailable'));
+      return;
+    }
+
     setBusyAction('preserve');
     try {
-      await onDownloadEvidenceZip(); // the existing audited evidence package: a saved copy of the case evidence
+      const result = await preserveEvidence(activeCase.deviceId);
+      toast.success(`Evidence preserved and sealed (sha256 ${result.sha256.slice(0, 12)}…).`);
+    } catch (error) {
+      toast.error(describeCommandError(error));
     } finally {
       setBusyAction('');
     }
@@ -717,6 +728,8 @@ export default function RecoveryPage() {
           onBackupNow={() => void onCreateBackupNow()}
           onPreserveEvidence={() => void onPreserveEvidence()}
           onSyncSecurityStatus={() => void onSyncSecurityStatus()}
+          onRevokeAccess={() => setResponseOpen(true)}
+          onOpenResponseCenter={() => setResponseOpen(true)}
           onMarkRecovered={() => void onWorkflowAction('markRecovered')}
           busyAction={busyAction}
           onManageContacts={() => void onManageContacts()}
@@ -776,6 +789,8 @@ export default function RecoveryPage() {
           devices={devices}
           onSubmit={onReportMissing}
         />
+
+        <StolenDeviceResponseCenter deviceId={activeCase?.deviceId} open={responseOpen} onClose={() => setResponseOpen(false)} />
 
         <Dialog open={lostModeOpen} onOpenChange={setLostModeOpen}>
           <DialogContent className="max-w-md rounded-2xl border border-slate-700 bg-slate-950 text-white">
