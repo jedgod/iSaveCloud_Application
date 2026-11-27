@@ -15,6 +15,7 @@ const {
   decodeLegacyBase64,
   emptyToNull,
   encryptIdentifier,
+  normalizeIdentifier,
   protectIdentifiers,
 } = require('../lib/device-identifiers');
 const {
@@ -210,9 +211,63 @@ function legacyPlain(plainValue, protectedValue) {
   return emptyToNull(plainValue) || decryptIdentifier(protectedValue) || decodeLegacyBase64(protectedValue);
 }
 
+// What the phone itself reported when it registered (battery, storage, network). It is a SNAPSHOT: reportedAt says when, and nothing here is refreshed by the server.
+// The app stores the battery as a fraction (0..1, expo-battery); a value above 1 is read as a percentage.
+function telemetrySnapshot(metadata) {
+  const num = (value) => (value === null || value === undefined || value === '' || typeof value === 'boolean' || !Number.isFinite(Number(value)) ? null : Number(value));
+  const level = num(metadata.batteryLevel);
+  const total = num(metadata.totalStorageBytes);
+  const available = num(metadata.availableStorageBytes);
+  const reported = metadata.detectedAt || metadata.registeredAt || null;
+  return {
+    reportedAt: reported && Number.isFinite(Date.parse(reported)) ? new Date(reported).toISOString() : null,
+    batteryPercent: level === null || level < 0 ? null : Math.min(100, Math.round(level <= 1 ? level * 100 : level)),
+    charging: typeof metadata.isCharging === 'boolean' ? metadata.isCharging : null,
+    storageTotalBytes: total !== null && total > 0 ? total : null,
+    storageAvailableBytes: available !== null && available >= 0 && (total === null || available <= total) ? available : null,
+    networkType: metadata.networkType || null,
+    apiLevel: num(metadata.apiLevel),
+  };
+}
+
+// A device's own disk size/usage for lists and cards: the bytes the phone itself reported when it registered (decimal GB, one place), falling back to the stored columns only when
+// the phone reported nothing. The stored columns hold registration defaults (0 used / 128 total), which are not measurements.
+function deviceDisk(row, snapshot) {
+  const gb = (bytes) => Math.round((bytes / 1e9) * 10) / 10;
+  if (!snapshot.storageTotalBytes) return { storageUsedGb: row.storageUsedGb, storageTotalGb: row.storageTotalGb };
+  return {
+    storageTotalGb: gb(snapshot.storageTotalBytes),
+    storageUsedGb: snapshot.storageAvailableBytes === null ? row.storageUsedGb : gb(snapshot.storageTotalBytes - snapshot.storageAvailableBytes),
+  };
+}
+
+// Whether each identifier is on record, where it came from, and when. Values are only ever returned masked. "REGISTRATION" = given while registering; "OWNER_ENTRY" = added
+// later by the owner from My Devices. An identifier that is not recorded is simply not recorded (the owner skipped it, or the phone could not supply it).
+function identifierStates(row, metadata, snapshot) {
+  const serial = legacyPlain(row.serialNumber, row.serial_number_encrypted) || decryptIdentifier(metadata.serialNumberEncrypted);
+  const imei = legacyPlain(row.imei, row.imei_encrypted) || decryptIdentifier(metadata.imei1Encrypted);
+  const imei2 = decryptIdentifier(metadata.imei2Encrypted) || decodeLegacyBase64(metadata.imei2Protected);
+  const one = (key, value) => ({
+    recorded: Boolean(value),
+    masked: value ? maskIdentifier(value) : null,
+    source: value ? (metadata.identifierSources && metadata.identifierSources[key]) || 'REGISTRATION' : null,
+    enteredAt: value ? (metadata.identifierEnteredAt && metadata.identifierEnteredAt[key]) || null : null,
+  });
+  const platform = String(metadata.platform || row.os_family || '').toLowerCase();
+  return {
+    serial: one('serial', serial),
+    imei: one('imei', imei),
+    imei2: one('imei2', imei2),
+    // Android 10+ does not let an ordinary app read the serial number or IMEI, so the phone cannot supply them itself.
+    appCannotRead: platform.includes('android') && Number(snapshot.apiLevel || 0) >= 29,
+  };
+}
+
 function mapDevice(row) {
   const metadata = row.registration_metadata || {};
+  const snapshot = telemetrySnapshot(metadata);
   return {
+    identifiers: identifierStates(row, metadata, snapshot),
     id: row.id,
     userId: row.userId,
     name: row.name,
@@ -227,6 +282,7 @@ function mapDevice(row) {
     osVersion: row.os_version || undefined,
     storageCapacity: row.storage_capacity || undefined,
     color: row.color || undefined,
+    snapshot,
     registrationMetadata: {
       registrationStatus: metadata.registrationStatus || 'DRAFT',
       ownershipScore: metadata.ownershipScore == null ? null : Number(metadata.ownershipScore),
@@ -252,8 +308,7 @@ function mapDevice(row) {
     customImageUrl: safeImageReference(row.custom_image_url) || undefined,
     trustStatus: row.trust_status || undefined,
     status: row.status,
-    storageUsedGb: row.storageUsedGb,
-    storageTotalGb: row.storageTotalGb,
+    ...deviceDisk(row, snapshot),
     lastSyncAt: row.lastSyncAt ? row.lastSyncAt.toISOString() : undefined,
     location: undefined,
     wipeProtectionEnabled: row.wipeProtectionEnabled,
@@ -1123,6 +1178,120 @@ router.post(
     }
   },
 );
+
+// ---- Recording a serial number / IMEI after registration (the owner skipped them, or the phone could not read them) ----
+const PLACEHOLDER_SERIAL = /^(0+|1+|X+|UNKNOWN|NONE|NULL|NA|NOTAVAILABLE|NOTPROVIDED|TOBEFILLEDBYOEM|DEFAULTSTRING|123456789|0123456789ABCDEF)$/;
+function luhnValid(digits) {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i += 1) {
+    let n = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) { n *= 2; if (n > 9) n -= 9; }
+    sum += n;
+  }
+  return sum % 10 === 0;
+}
+/** Returns {value} (normalised) or {error}. */
+function checkIdentifierInput(field, raw) {
+  const value = normalizeIdentifier(raw);
+  if (field === 'serialNumber') {
+    if (value.length < 5 || value.length > 32 || PLACEHOLDER_SERIAL.test(value) || new Set(value).size < 3) return { error: 'Enter the serial number exactly as the device shows it (5 to 32 letters and digits).' };
+    return { value };
+  }
+  if (!/^\d{15}$/.test(value)) return { error: 'An IMEI is 15 digits. Dial *#06# on the phone to see it.' };
+  if (!luhnValid(value)) return { error: 'That IMEI does not pass its check digit. Re-check each digit.' };
+  return { value };
+}
+
+// Owner only, recent MFA, and WRITE-ONCE: a recorded identifier is permanent here. Re-sending the same value is accepted (nothing changes); a different value is refused, because
+// changing an identifier is an ownership question for support, not an edit. The same one-device-one-account check as registration applies.
+router.patch('/devices/:deviceId/identifiers', requireRecentAuthentication, async (req, res) => {
+  const userId = getUserId(req);
+  const input = { serialNumber: emptyToNull(req.body?.serialNumber), imei: emptyToNull(req.body?.imei), imei2: emptyToNull(req.body?.imei2) };
+  const provided = Object.entries(input).filter(([, value]) => value !== null);
+  if (!provided.length) return res.status(400).json({ code: 'IDENTIFIER_REQUIRED', error: 'Enter a serial number or an IMEI.' });
+  const checked = {};
+  for (const [field, raw] of provided) {
+    const result = checkIdentifierInput(field, raw);
+    if (result.error) return res.status(400).json({ code: 'INVALID_IDENTIFIER', field, error: result.error });
+    checked[field] = result.value;
+  }
+  if (checked.imei && checked.imei2 && checked.imei === checked.imei2) return res.status(400).json({ code: 'INVALID_IDENTIFIER', field: 'imei2', error: 'IMEI 2 must be different from IMEI 1.' });
+
+  await ensureDeviceConflictSchema();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const device = await loadDevice(client, req.params.deviceId, userId);
+    if (!device) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Device not found' }); }
+    await client.query('SELECT id FROM devices WHERE id = $1 FOR UPDATE', [device.id]);
+    const metadata = device.registration_metadata || {};
+    const current = {
+      serialNumber: legacyPlain(device.serialNumber, device.serial_number_encrypted) || decryptIdentifier(metadata.serialNumberEncrypted),
+      imei: legacyPlain(device.imei, device.imei_encrypted) || decryptIdentifier(metadata.imei1Encrypted),
+      imei2: decryptIdentifier(metadata.imei2Encrypted) || decodeLegacyBase64(metadata.imei2Protected),
+    };
+    const changes = {};
+    for (const [field, value] of Object.entries(checked)) {
+      if (current[field]) {
+        if (normalizeIdentifier(current[field]) !== value) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ code: 'IDENTIFIER_ALREADY_RECORDED', field, error: 'This identifier is already on record and cannot be changed here. Contact support if it is wrong.' });
+        }
+        continue; // same value again: nothing to do
+      }
+      changes[field] = value;
+    }
+    if (!Object.keys(changes).length) { await client.query('COMMIT'); return res.json({ ...mapDevice(device), unchanged: true }); }
+
+    const protectedIds = protectIdentifiers({ imei: changes.imei, imei2: changes.imei2, serialNumber: changes.serialNumber });
+    const claims = [
+      changes.imei && { type: 'IMEI', hash: protectedIds.imei1.hash },
+      changes.imei2 && { type: 'IMEI', hash: protectedIds.imei2.hash },
+      changes.serialNumber && { type: 'SERIAL_NUMBER', hash: protectedIds.serial.hash },
+    ].filter(Boolean);
+    for (const claim of claims) {
+      const result = await claimIdentifiers(client, { userId, deviceId: device.id, claims: [claim] });
+      if (result.ok || (result.sameUser && result.existingDeviceId === device.id)) continue;
+      await client.query('ROLLBACK');
+      if (result.sameUser) return res.status(409).json({ code: 'IDENTIFIER_ON_OTHER_DEVICE', error: 'That identifier is already registered on another device in your account.', deviceId: result.existingDeviceId });
+      await recordOwnershipDispute(pool, { claimantUserId: userId, existingDeviceId: result.existingDeviceId, identifierType: result.identifierType, req, source: 'PATCH /devices/:id/identifiers' });
+      return res.status(409).json(CONFLICT_RESPONSE);
+    }
+
+    const now = new Date().toISOString();
+    const sources = { ...(metadata.identifierSources || {}) };
+    const entered = { ...(metadata.identifierEnteredAt || {}) };
+    const nextMeta = {};
+    if (changes.serialNumber) { nextMeta.serialNumberEncrypted = protectedIds.serial.encrypted; sources.serial = 'OWNER_ENTRY'; entered.serial = now; }
+    if (changes.imei) { nextMeta.imei1Encrypted = protectedIds.imei1.encrypted; sources.imei = 'OWNER_ENTRY'; entered.imei = now; }
+    if (changes.imei2) { nextMeta.imei2Encrypted = protectedIds.imei2.encrypted; sources.imei2 = 'OWNER_ENTRY'; entered.imei2 = now; }
+    await client.query(
+      `UPDATE devices SET
+         serial_number_encrypted = COALESCE($2, serial_number_encrypted),
+         imei_encrypted = COALESCE($3, imei_encrypted),
+         imei_hash = COALESCE($4, imei_hash),
+         registration_metadata = COALESCE(registration_metadata, '{}'::jsonb) || $5::jsonb,
+         "updatedAt" = NOW()
+       WHERE id = $1`,
+      [device.id, changes.serialNumber ? protectedIds.serial.encrypted : null, changes.imei ? protectedIds.imei1.encrypted : null, changes.imei ? protectedIds.imei1.hash : null,
+        JSON.stringify({ ...nextMeta, identifierSources: sources, identifierEnteredAt: entered })]);
+    await persistIdentifierEvidence(client, {
+      deviceId: device.id,
+      identifiers: { SERIAL_NUMBER: changes.serialNumber, IMEI_1: changes.imei, IMEI_2: changes.imei2 },
+      userId,
+    });
+    // The audit record names which identifiers were added, never their values.
+    await insertAuditLog(client, { userId, deviceId: device.id, action: 'DEVICE_IDENTIFIERS_RECORDED', metadata: { fields: Object.keys(changes), source: 'OWNER_ENTRY' } });
+    const updated = (await client.query('SELECT * FROM devices WHERE id = $1', [device.id])).rows[0];
+    await client.query('COMMIT');
+    res.json(mapDevice(updated));
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    res.status(error.status || 500).json({ code: error.code, error: error.status ? error.message : 'Unable to record the identifiers' });
+  } finally {
+    client.release();
+  }
+});
 
 router.patch('/devices/:deviceId/rename', async (req, res) => {
   const nextName = String(req.body?.name || '').trim();
