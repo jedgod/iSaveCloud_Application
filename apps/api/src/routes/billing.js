@@ -177,11 +177,7 @@ router.get('/billing/context', async (req, res, next) => {
     });
 
     res.json({
-      user: {
-        id: userId,
-        name: 'Local Demo User',
-        role: 'Account Owner',
-      },
+      user: await loadUserIdentity(userId),
       region: {
         ...region,
         ip: req.ip || '192.0.2.45',
@@ -391,6 +387,19 @@ async function loadSubscription(userId) {
   const result = await tryQuery('SELECT * FROM user_subscriptions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1', [userId]);
   const row = result?.rows?.[0];
   return row ? { ...row, plan_id: normalizePlanId(row.plan_id) } : null;
+}
+
+// The account shown in the page header. Never a placeholder: it is the signed-in user's own name (falling back to their e-mail, then a neutral label).
+const ROLE_LABELS = { USER: 'Account Owner', OWNER: 'Account Owner' };
+async function loadUserIdentity(userId) {
+  const result = await tryQuery('SELECT name, email, role FROM users WHERE id::text = $1 LIMIT 1', [String(userId)]);
+  const row = result?.rows?.[0];
+  const role = String(row?.role || 'USER').toUpperCase();
+  return {
+    id: String(userId),
+    name: String(row?.name || '').trim() || String(row?.email || '').trim() || 'Account',
+    role: ROLE_LABELS[role] || role.toLowerCase().split('_').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' '),
+  };
 }
 
 async function loadInvoices(userId) {

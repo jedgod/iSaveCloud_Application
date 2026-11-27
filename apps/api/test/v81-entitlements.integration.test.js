@@ -235,6 +235,17 @@ describeDb('v8.1 entitlement authority and device registration (real PostgreSQL)
       expect((await request(app).post('/api/v1/billing/checkout').send({planId: 'pro'})).status).toBe(401);
     });
 
+    it('the billing page header names the signed-in user, never a placeholder', async () => {
+      const u = await createUser({plan: 'pro'});
+      await db.query(`UPDATE users SET name = 'Joseph Bounty' WHERE id = $1`, [u.id]);
+      const res = await request(app).get('/api/v1/billing/context').set('Authorization', `Bearer ${u.token}`);
+      expect(res.status).toBe(200);
+      expect(res.body.user).toEqual({id: u.id, name: 'Joseph Bounty', role: 'Account Owner'});
+      await db.query(`UPDATE users SET name = '' WHERE id = $1`, [u.id]);
+      const unnamed = await request(app).get('/api/v1/billing/context').set('Authorization', `Bearer ${u.token}`);
+      expect(unnamed.body.user.name).toBe(u.email); // falls back to the e-mail, not "Local Demo User"
+    });
+
     it('routers mounted after billing still enforce their own authentication', async () => {
       for (const [method, path] of [
         ['get', '/api/v1/mobile/family'],

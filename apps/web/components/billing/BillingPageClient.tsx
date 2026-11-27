@@ -2,6 +2,7 @@
 
 import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref} from 'react';
 import {useRouter} from 'next/navigation';
+import {toast} from 'sonner';
 import {
   BadgeCheck,
   Bell,
@@ -46,6 +47,7 @@ import {
 } from '@/lib/billing-api';
 import styles from './BillingPageClient.module.css';
 import {useI18n} from '@/components/i18n-provider';
+import {liveRequest} from '@/lib/live-api-client';
 
 const countries = [
   {code: 'US', label: 'United States'},
@@ -286,7 +288,24 @@ export default function BillingPageClient() {
 }
 
 export function TopNav({user}: {user: BillingContext['user']}) {
-  const {t, tx} = useI18n();
+  const {t, tx, locale, locales, setLocale} = useI18n();
+  const currentLanguage = locales.find(item => item.code === locale)?.label ?? 'English';
+  // Switches the whole app language at once (the provider stores it and every page re-renders), then saves it to the account best-effort, like the account menu does.
+  async function chooseLanguage(code: string) {
+    if (code === locale) return;
+    setLocale(code);
+    try {
+      let appearance = 'system';
+      try {
+        appearance = localStorage.getItem('isavecloud.appearance') || 'system';
+      } catch {
+        // storage unavailable
+      }
+      await liveRequest('/account/preferences', {method: 'PATCH', body: JSON.stringify({appearance, language: code})});
+    } catch {
+      toast.info(t('web.userProfileDropdown.savedOnThisDeviceCloud'));
+    }
+  }
   const nav = [
     {label: t('nav.dashboard'), href: '/dashboard', icon: Home},
     {label: t('web.advanced.recoveryCases'), href: '/recovery', icon: FileText},
@@ -342,11 +361,29 @@ export function TopNav({user}: {user: BillingContext['user']}) {
         </nav>
 
         <div className="flex items-center gap-3">
-          <div className="hidden items-center gap-1.5 border-r border-blue-100 pr-3 text-[12.5px] font-bold md:flex">
-            <Globe2 className="h-5 w-5" />
-            {t('web.billingPageClient.english')}
-            <ChevronDown className="h-4 w-4" />
-          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={`Language: ${currentLanguage}`}
+                className="hidden h-8 items-center gap-1.5 border-r border-blue-100 pr-3 text-[12.5px] font-bold text-[#001344] hover:text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 md:flex">
+                <Globe2 className="h-5 w-5" />
+                {currentLanguage}
+                <ChevronDown className="h-4 w-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44 border-blue-100 bg-white p-1 text-[#071a44] shadow-xl">
+              {locales.map(item => (
+                <DropdownMenuItem
+                  key={item.code}
+                  className="flex cursor-pointer items-center justify-between rounded-md px-3 py-1.5 text-[12.5px] font-semibold hover:bg-blue-50"
+                  onClick={() => void chooseLanguage(item.code)}>
+                  {item.label}
+                  {item.code === locale ? <CheckCircle2 className="h-3.5 w-3.5 fill-green-600 text-white" /> : null}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
