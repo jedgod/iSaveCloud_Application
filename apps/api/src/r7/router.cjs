@@ -17,6 +17,7 @@ const { verifyChain, appendAudit } = require('./audit.cjs');
 const { newId, httpError, transaction } = require('./util.cjs');
 const checkpoints = require('./checkpoints.cjs');
 const protectionSettings = require('../services/protection-settings');
+const patps = require('../services/patps');
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 const isUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v));
@@ -88,6 +89,10 @@ function createR7({ pool, requireUser, requireSignedAgent, resolveStepUp, rateLi
   }));
   r.post('/agent/protection-settings/ack', requireSignedAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
     res.json(await protectionSettings.recordAgentReport(pool, { deviceId: needDevice(req).deviceId, version: req.body?.version, applied: req.body?.applied }));
+  }));
+  // PATPS capability evidence: what the device agent claims. The server never treats a claim as verified; verification comes only from the R7 trust record.
+  r.post('/agent/capabilities', requireSignedAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
+    res.json(await patps.reportCapabilities(pool, { deviceId: needDevice(req).deviceId, input: req.body }));
   }));
   r.post('/agent/risk-events', requireSignedAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
     const out = await reportDeviceRisk({ pool, deviceId: needDevice(req).deviceId, signals: req.body?.signals });
