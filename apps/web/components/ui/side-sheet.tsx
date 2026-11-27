@@ -9,12 +9,13 @@ import {cn} from '@/lib/utils';
  * A panel that slides in from the right edge over a dimmed page (the existing "Sheet" export is a centred dialog). Escape, the close button and a click on the
  * dimmed area close it; focus moves into the panel when it opens and returns to the button that opened it when it closes; the page behind does not scroll.
  */
-export function SideSheet({open, onOpenChange, title, description, children, className}: {
+export function SideSheet({open, onOpenChange, title, description, children, footer, className}: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
   children: React.ReactNode;
+  footer?: React.ReactNode;
   className?: string;
 }) {
   const [mounted, setMounted] = React.useState(false);
@@ -55,6 +56,7 @@ export function SideSheet({open, onOpenChange, title, description, children, cla
           <button type="button" aria-label="Close" onClick={() => onOpenChange(false)} className="rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+        {footer ? <div className="border-t border-[#173752] bg-[#06192b] p-3">{footer}</div> : null}
       </div>
     </div>,
     document.body,

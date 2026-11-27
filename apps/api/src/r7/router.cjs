@@ -16,6 +16,7 @@ const { reportDeviceRisk } = require('./trust.cjs');
 const { verifyChain, appendAudit } = require('./audit.cjs');
 const { newId, httpError, transaction } = require('./util.cjs');
 const checkpoints = require('./checkpoints.cjs');
+const protectionSettings = require('../services/protection-settings');
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 const isUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v));
@@ -80,6 +81,13 @@ function createR7({ pool, requireUser, requireSignedAgent, resolveStepUp, rateLi
     const device = needDevice(req);
     if (!isUuid(req.params.commandId)) throw httpError(404, 'NOT_FOUND');
     res.json(await acknowledge({ pool, deviceId: device.deviceId, commandId: req.params.commandId, receiptHash: req.body?.receiptHash, outcome: req.body?.outcome, resultCode: req.body?.resultCode, verifiedKeyId: device.keyId }));
+  }));
+  // Device protection settings: the device fetches what the owner chose and reports what it really applied (only a report for the current version confirms anything).
+  r.post('/agent/protection-settings/pull', requireSignedAgent, wrap(async (req, res) => {
+    res.json(await protectionSettings.forAgent(pool, { deviceId: needDevice(req).deviceId }));
+  }));
+  r.post('/agent/protection-settings/ack', requireSignedAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
+    res.json(await protectionSettings.recordAgentReport(pool, { deviceId: needDevice(req).deviceId, version: req.body?.version, applied: req.body?.applied }));
   }));
   r.post('/agent/risk-events', requireSignedAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
     const out = await reportDeviceRisk({ pool, deviceId: needDevice(req).deviceId, signals: req.body?.signals });
