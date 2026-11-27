@@ -49,7 +49,7 @@ import {
   type RecoveryTab,
 } from "../components/recovery/RecoveryBottomNavigation";
 import {useI18n} from '../i18n/I18nProvider';
-import {DeviceTriggersPanel} from "../components/recovery/DeviceTriggersPanel";
+import {DeviceTriggersPanel, type TriggerIntent} from "../components/recovery/DeviceTriggersPanel";
 
 type ScreenName =
   | "DASHBOARD"
@@ -68,11 +68,16 @@ type Props = {
     screen: ScreenName,
     id?: string,
   ) => void;
+  /** Set by a Dashboard shortcut (Lost Mode, Report): opens that flow in Device Triggers. */
+  intent?: TriggerIntent | null;
+  onIntentHandled?: () => void;
 };
 
 export function RecoveryCenterScreen({
   accessToken,
   onNavigate,
+  intent,
+  onIntentHandled,
 }: Props) {
   const {t} = useI18n();
   const insets =
@@ -288,6 +293,8 @@ export function RecoveryCenterScreen({
             activeCaseId={data.activeCase?.id}
             onProtection={() => onNavigate?.("PROTECTION")}
             onChanged={() => void load(true, true)}
+            intent={intent}
+            onIntentHandled={onIntentHandled}
           />
 
           <View style={styles.casesCard}>

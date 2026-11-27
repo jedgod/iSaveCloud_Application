@@ -1,5 +1,5 @@
 import {DeviceImage} from '../../components/DeviceImage';
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   Alert,
   Platform,
@@ -28,6 +28,7 @@ import PlansScreen from '../subscriptions/PlansScreen';
 import {DashboardScreen as IndustrialDashboardScreen} from '../../screens/DashboardScreen';
 import {MyDevicesScreen as IndustrialDevicesScreen} from '../../screens/MyDevicesScreen';
 import {RecoveryCenterScreen as IndustrialRecoveryScreen} from '../../screens/RecoveryCenterScreen';
+import type {TriggerIntent} from '../../components/recovery/DeviceTriggersPanel';
 import {StorageBackupScreen} from '../../screens/StorageBackupScreen';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useI18n} from '../../i18n/I18nProvider';
@@ -139,6 +140,8 @@ export default function DashboardScreen({
     t('m.dashboardScreen.dashboardSessionVerified'),
   ]);
   const [planOverride, setPlanOverride] = useState<string | null>(null);
+  const [recoveryIntent, setRecoveryIntent] = useState<TriggerIntent | null>(null); // a Dashboard shortcut asking Recovery to open Lost Mode or Report
+  const clearRecoveryIntent = useCallback(() => setRecoveryIntent(null), []);
 
   useEffect(() => {
     // The plan on the server can change after sign-in (an upgrade on the website), so ask again regularly instead of trusting the sign-in snapshot.
@@ -207,6 +210,8 @@ export default function DashboardScreen({
   }
 
   const handleIndustrialNavigate = (screen: string) => {
+    // Lost Mode and Report open the real flow in Recovery > Device Triggers, not just the page.
+    if (screen === 'LOST_MODE' || screen === 'REPORT') setRecoveryIntent({id: screen === 'LOST_MODE' ? 'LOST_MODE' : 'CASE', nonce: Date.now()});
     const routes: Record<string, ActiveScreen> = {
       DASHBOARD: 'dashboard',
       DEVICES: 'devices',
@@ -215,7 +220,7 @@ export default function DashboardScreen({
       LOST_MODE: 'recovery',
       BACKUP: 'storage',
       REGISTER_DEVICE: 'register',
-      REPORT: 'support',
+      REPORT: 'recovery',
       SUPPORT: 'support',
       SECURITY: 'settings',
       ACTIVITY: 'activity',
@@ -249,7 +254,7 @@ export default function DashboardScreen({
   }
 
   if (activeScreen === 'recovery') {
-    return <IndustrialRecoveryScreen accessToken={session.accessToken} onNavigate={handleIndustrialNavigate} />;
+    return <IndustrialRecoveryScreen accessToken={session.accessToken} onNavigate={handleIndustrialNavigate} intent={recoveryIntent} onIntentHandled={clearRecoveryIntent} />;
   }
 
   if (activeScreen === 'storage') {

@@ -15,11 +15,16 @@ import DevicePhotosModal from '../../features/devices/DevicePhotosModal';
 import DeviceOwnershipModal from '../../features/devices/DeviceOwnershipModal';
 import {LocationMap} from './LocationMap';
 
+/** A request from outside (the Dashboard shortcuts) to start one trigger straight away. `nonce` makes the same request usable twice in a row. */
+export type TriggerIntent = {id: 'LOST_MODE' | 'CASE'; nonce: number};
+
 type Props = {
   accessToken?: string | null;
   activeCaseId?: string | null;
   onProtection: () => void;
   onChanged?: () => void;
+  intent?: TriggerIntent | null;
+  onIntentHandled?: () => void;
 };
 
 const NO_ROUTE: Array<{latitude: number; longitude: number}> = []; // a constant, so the map is not told to update every second
@@ -74,7 +79,7 @@ function FixBlock({fix, name}: {fix: DeviceFix; name: string}) {
  * "Device Triggers": pick a device and an action, Save performs it, and the table below shows what has been issued. Commands are queued by the server (so "In-Queue"
  * until the device acts on them); the rows for notices, cases, protection and enrollment are kept for this visit only.
  */
-export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, onChanged}: Props) {
+export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, onChanged, intent, onIntentHandled}: Props) {
   const token = accessToken ?? '';
   const {runWithStepUp, stepUpModalProps} = useStepUp(token);
   const [devices, setDevices] = useState<MobileDevice[]>([]);
@@ -95,6 +100,7 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
   const [caseOpen, setCaseOpen] = useState(false);
   const [caseKind, setCaseKind] = useState<CaseInput['type']>('MISSING');
   const [caseText, setCaseText] = useState('');
+  const [autoStart, setAutoStart] = useState<TriggerId | null>(null);
 
   useEffect(() => {
     if (!token) return;
@@ -140,6 +146,18 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
     } finally { setBusy(false); }
   }, [device, token, activeCaseId, runWithStepUp, onProtection, refresh, onChanged]);
 
+  // Lost Mode and Report act on ANOTHER registered device: the server refuses to lock or report the phone in your hand. So when a Dashboard shortcut asks for one of
+  // them, pick a different device if there is one (the person can still change it), then start the flow once that choice has settled.
+  useEffect(() => {
+    if (!intent || !devices.length) return;
+    const wanted = TRIGGERS.find(item => item.id === intent.id);
+    if (!wanted) { onIntentHandled?.(); return; }
+    const other = devices.find(item => !item.isCurrentInstallation);
+    setDevice(current => (current && !current.isCurrentInstallation ? current : other ?? current ?? devices[0] ?? null));
+    setTrigger(wanted); setOpen(true); setAutoStart(wanted.id);
+    onIntentHandled?.();
+  }, [intent, devices, onIntentHandled]);
+
   function save() {
     if (!device) { setMessage('Select a device first.'); return; }
     if (SHEET_TRIGGERS.has(trigger.id)) {
@@ -154,6 +172,13 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
     }
     void execute(trigger.id);
   }
+
+  useEffect(() => {
+    if (!autoStart || !device || trigger.id !== autoStart) return;
+    setAutoStart(null);
+    save();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStart, device, trigger]);
 
   // What is shown: not dismissed, and not past its clear time. Pending (In-Queue) and refused (Failed) rows have no clear time.
   const hidden = new Set(dismissed);
