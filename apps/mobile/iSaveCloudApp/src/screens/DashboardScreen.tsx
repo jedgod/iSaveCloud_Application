@@ -281,13 +281,11 @@ export function DashboardScreen({
             ]}
           >
             <StatusChip
-              icon="shield-checkmark"
-              title={t('web.advanced.protected')}
-              subtitle={t('web.dashboard.allSystemsSecure')}
-              color={colors.success}
-              background={
-                colors.successSoft
-              }
+              icon={data.protection === "verified" ? "shield-checkmark" : "shield-outline"}
+              title={data.protection === "verified" ? t('web.advanced.protected') : data.protection === "last_verified_offline" ? "Last verified" : data.protection === "unknown" ? "Checking" : "Not verified"}
+              subtitle={data.protection === "verified" ? "Device verified" : data.protection === "last_verified_offline" ? "Device offline" : data.protection === "unknown" ? "One moment" : "Enrol this device"}
+              color={data.protection === "verified" ? colors.success : data.protection === "unknown" ? colors.textMuted : colors.warning}
+              background={data.protection === "verified" ? colors.successSoft : "#2E2108"}
             />
 
             <StatusChip

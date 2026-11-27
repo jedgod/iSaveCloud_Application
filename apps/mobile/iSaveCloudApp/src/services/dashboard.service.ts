@@ -24,8 +24,14 @@ export async function loadDashboard(accessToken: string): Promise<DashboardData>
   ]);
   const score = Number(raw.recoveryScore || 0);
   const device = devices[0];
+  // The server's own verified view of the main device (hardware-key attestation, freshness, online); the header never claims more than this.
+  const verified = device
+    ? await apiRequest<{protectionStatus?: string}>(`/devices/${encodeURIComponent(String(device.id))}/protection`, {token: accessToken}).catch(() => null)
+    : null;
+  const protection: DashboardData['protection'] = !device ? 'unverified' : verified?.protectionStatus === 'verified' || verified?.protectionStatus === 'last_verified_offline' || verified?.protectionStatus === 'unverified' ? verified.protectionStatus : 'unknown';
   return {
     ...dashboardFallback,
+    protection,
     syncedLabel: relativeTime(raw.lastSync),
     recoveryReadiness: {
       score,
@@ -59,7 +65,7 @@ export async function loadDashboard(accessToken: string): Promise<DashboardData>
     } : dashboardFallback.primaryDevice,
     securityAlerts: {
       count: raw.alerts.length,
-      message: raw.alerts[0]?.title || 'Your account looks healthy.',
+      message: raw.alerts[0]?.title || 'No new security alerts.',
     },
     recentActivity: raw.activity.slice(0, 5).map((item, index) => ({
       id: item.id,
@@ -72,7 +78,7 @@ export async function loadDashboard(accessToken: string): Promise<DashboardData>
 }
 
 export const dashboardFallback: DashboardData = {
-  userName: 'Joseph', planName: 'Pro', syncedLabel: 'Not synced', unreadNotifications: 0,
+  userName: 'there', planName: '—', syncedLabel: 'Not synced', unreadNotifications: 0, protection: 'unknown',
   recoveryReadiness: {score: 0, label: 'Needs attention', items: [
     {id: 'device', label: 'Device registered', complete: false},
     {id: 'backup', label: 'Backup enabled', complete: false},
@@ -82,6 +88,6 @@ export const dashboardFallback: DashboardData = {
   ]},
   primaryDevice: {id: 'unregistered', name: 'No device registered', model: 'Register a device to begin', online: false, network: 'Offline', batteryLevel: 0, healthy: false, lastSeenLabel: 'Never'},
   summary: {onlineDevices: 0, totalDevices: 0, storageUsedGb: 0, storageTotalGb: 0, trustedContacts: 0, securityScore: 0, lastSyncLabel: 'Not synced'},
-  securityAlerts: {count: 0, message: 'Your account looks healthy.'},
+  securityAlerts: {count: 0, message: 'No new security alerts.'},
   recentActivity: [],
 };

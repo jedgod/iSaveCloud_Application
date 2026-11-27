@@ -49,6 +49,9 @@ export type DashboardData = {
 
   primaryDevice: DashboardDevice | null;
 
+  /** What the server can verify about the main device: never assumed. 'unknown' = not loaded yet. */
+  protection: 'verified' | 'last_verified_offline' | 'unverified' | 'unknown';
+
   summary: {
     onlineDevices: number;
     totalDevices: number;
