@@ -1,0 +1,12 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {evaluate} from '../src/policy.js';import {scoreRisk} from '../src/risk.js';import {stable,sha256,safeHexEqual} from '../src/crypto.js';
+const now=Date.now();const actor={id:'u1',currentDeviceId:'d0'};const device={device_id:'d1',owner_id:'u1',state:'verified',r6_key_id:'k1',attested_at:new Date(now).toISOString(),risk_score:0};const stepUp={verifiedAt:new Date(now).toISOString(),method:'totp'};
+test('valid owner and step up',()=>assert.equal(evaluate({actor,device,action:'LOCK_DEVICE',stepUp,now}).allow,true));
+test('same-device lock denied',()=>assert.equal(evaluate({actor:{...actor,currentDeviceId:'d1'},device,action:'LOCK_DEVICE',stepUp,now}).code,'SAME_DEVICE_RESTRICTED'));
+test('unverified device denied',()=>assert.equal(evaluate({actor,device:{...device,state:'unverified'},action:'REQUEST_LOCATION',now}).allow,false));
+test('cross owner denied',()=>assert.equal(evaluate({actor:{...actor,id:'u2'},device,action:'REQUEST_LOCATION',now}).allow,false));
+test('stale attestation denied',()=>assert.equal(evaluate({actor,device:{...device,attested_at:'2020-01-01'},action:'REQUEST_LOCATION',now}).allow,false));
+test('password only step up denied',()=>assert.equal(evaluate({actor,device,action:'LOCK_DEVICE',stepUp:{...stepUp,method:'password-only'},now}).allow,false));
+test('dispute blocks commands',()=>assert.equal(evaluate({actor,device,action:'REQUEST_LOCATION',disputed:true,now}).allow,false));
+test('risk engine deterministic',()=>assert.deepEqual(scoreRisk({keyRevoked:true}).level,'critical'));
+test('canonical JSON stable',()=>assert.equal(stable({b:1,a:2}),stable({a:2,b:1})));
+test('hash compare',()=>assert.equal(safeHexEqual(sha256('x'),sha256('x')),true));

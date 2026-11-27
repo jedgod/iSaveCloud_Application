@@ -1,0 +1,114 @@
+openapi: 3.1.0
+info:
+  title: iSaveCloud Global User Map Admin API
+  version: 1.0.0
+  description: Aggregated country and region data for Admin Center map and related page summaries.
+servers:
+  - url: /api/v1/admin
+security:
+  - bearerAuth: []
+paths:
+  /global-user-map:
+    get:
+      summary: Load Global User Map dashboard
+      parameters:
+        - {$ref: '#/components/parameters/countryCode'}
+        - {$ref: '#/components/parameters/regionCode'}
+        - {$ref: '#/components/parameters/from'}
+        - {$ref: '#/components/parameters/to'}
+      responses:
+        '200':
+          description: Aggregated dashboard data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {type: object}
+                  meta: {type: object}
+        '401': {description: Authentication required}
+        '403': {description: Admin geo-read permission required}
+        '400': {description: Invalid filter}
+  /global-user-map/countries:
+    get:
+      summary: Get country-level aggregated user metrics
+      responses:
+        '200': {description: Country aggregates}
+  /global-user-map/regions:
+    get:
+      summary: Get region-level aggregated user metrics
+      responses:
+        '200': {description: Region aggregates}
+  /users/geo-summary:
+    get:
+      summary: Get geographic user-status and plan aggregates
+      responses:
+        '200': {description: Aggregated user summary}
+  /security/geo-summary:
+    get:
+      summary: Get geographic security and MFA aggregates
+      responses:
+        '200': {description: Aggregated security summary}
+  /devices/geo-summary:
+    get:
+      summary: Get geographic device and session aggregates
+      responses:
+        '200': {description: Aggregated device/session summary}
+  /storage/geo-summary:
+    get:
+      summary: Get geographic storage aggregates
+      responses:
+        '200': {description: Aggregated storage summary}
+  /files/geo-summary:
+    get:
+      summary: Get geographic file-sharing and scan-state aggregates
+      responses:
+        '200': {description: Aggregated file summary}
+  /billing/geo-summary:
+    get:
+      summary: Get geographic billing aggregates
+      responses:
+        '200': {description: Aggregated billing summary}
+  /support/geo-summary:
+    get:
+      summary: Get geographic support-case aggregates
+      responses:
+        '200': {description: Aggregated case summary}
+  /audit/geo-summary:
+    get:
+      summary: Get geographic audit-event aggregates
+      responses:
+        '200': {description: Aggregated audit summary}
+  /integrations/health:
+    get:
+      summary: Get integration and webhook health
+      responses:
+        '200': {description: Integration health}
+  /system/status:
+    get:
+      summary: Get organization-wide service status
+      responses:
+        '200': {description: Service status}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    countryCode:
+      name: countryCode
+      in: query
+      schema: {type: string, pattern: '^[A-Za-z]{2}$'}
+    regionCode:
+      name: regionCode
+      in: query
+      schema: {type: string}
+    from:
+      name: from
+      in: query
+      schema: {type: string, format: date}
+    to:
+      name: to
+      in: query
+      schema: {type: string, format: date}

@@ -1,9 +1,11 @@
-secrets/
-storage/
 node_modules/
-.git/
-*.log
-npm-debug.log*
 .env
 .env.*
 !.env.example
+!.env.*.example
+secrets/
+storage/
+**/*.pem
+**/*.key
+**/*.log
+test/

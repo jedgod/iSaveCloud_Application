@@ -1,0 +1,113 @@
+iSaveCloud — R8.4 IMPLEMENTATION AND CLOSURE REPORT
+Date: November 25, 2026
+Local commits: 8b94f02, b1237c4
+Release status: NO-GO for production
+Push status: Nothing pushed, according to the implementation report.
+
+PART A — REPORTED IMPLEMENTATION AND TEST RESULTS
+================================================
+
+1. PHYSICAL ANDROID VALIDATION
+Device: Samsung Galaxy A03s; API connected to a scratch database.
+- Registration recorded a real GPS fix with the new consent checkbox. The fix was not hardware-verified.
+- QR link displayed a consent dialog and recorded a device not held by the scanning phone.
+- Approved catalog image appeared on the device card.
+- Photo upload displayed the “Confirm it's you” step-up prompt. The server stored a sanitized 61 KB WebP and the app displayed its thumbnail.
+
+2. CACHE AND LOGOUT
+- No image or photo files were found in the inspected app private storage after use or logout.
+- The existing /api/dashboard JSON network-cache entry disappeared after logout.
+- An earlier ownership-proofs/*.png file remained on disk after logout. This is an existing feature and requires a separate privacy review, including whether it is an intentional user export or an internal cache.
+
+3. QR PAIRING
+- QR carries a one-time code. A phone signed into the account can submit its own fix even if it does not hold the registered device ID.
+- The result is stored as a paired scan, never hardware-verified. It establishes account access and a scan event, not the target device's physical position. It must not be presented as the target device's GPS location.
+
+4. LEGAL HOLD
+- Super Admin route exists, requires MFA within five minutes, a written reason, and audit logging.
+- Administrative screen remains outstanding.
+
+5. OWNER PHOTOS AND EVIDENCE
+- My Devices cards have a Photos action.
+- Police report has an opt-in photo page with each photo's SHA-256; no image bytes in JSON.
+- Previously missing report illustration entry was fixed.
+
+6. LEGACY CATALOG RECONCILIATION
+- scripts/idrims-reconcile-legacy.cjs defaults to dry-run and re-stages each file unapproved, requiring two staff approvals again.
+- Tested with synthetic files. No actual legacy files existed in the repository, so none were migrated.
+
+7. MALWARE SCANNING
+- Real ClamAV daemon tested in Docker.
+- EICAR refused on both upload routes without exposing signature details.
+- Clean images accepted; scanner outage fails closed.
+- 8/8 tests passed. Temporary container removed.
+
+8. MOBILE PAGE COMPACTION
+- Seven shared setup pages, registration flow and My Devices compacted and checked on the physical phone.
+- Dashboard, More, Recovery, Family and Settings remain full size.
+
+9. BUG FIXES
+- Blank device image: own-phone registration stored a relative web image URL. The card now uses stored URLs only when absolute HTTPS raster images. Verify trusted-host restrictions and fallback behavior; HTTPS alone does not establish trust.
+- Local build: two small metro.config.js changes accommodated the old node_modules layout. Clean npm ci gives the corrected layout, according to the report.
+
+10. REGRESSION RESULTS
+- Registration-location, IDRIMS, recovery, operations and device-registration suites reported passing.
+- Web and mobile typechecks reported clean.
+- Exact suite counts other than ClamAV were not supplied.
+
+11. CLEANUP
+- Metro, scratch API and extra phone tunnel stopped.
+- Phone-test database dropped and throwaway credentials deleted.
+- Older scratch databases remain. Drop only after verifying exact names, ownership, active connections and disposable status; closing pgAdmin and Codex is not itself proof that a database is safe to delete.
+
+PART B — PROPOSED PRODUCT DECISIONS FOR APPROVAL
+================================================
+
+12. OWNERSHIP TRANSFER (R8.5)
+Recommendation: implement a mutually accepted transfer initiated by the current owner. Never transfer ownership through a dispute decision or a staff shortcut.
+
+Workflow:
+1) Current owner selects Transfer Ownership in device details, confirms the recipient's verified account and completes fresh MFA step-up (proposed maximum age: five minutes).
+2) Server checks ownership, device status, active recovery cases, legal holds and pending disputes. Block transfers while any applicable hold or unresolved theft/dispute restriction exists.
+3) Create a single-use, expiring invitation bound to the device, current owner and recipient. Store only a token hash. Proposed expiry: 24 hours. Notify both parties without exposing unnecessary personal data.
+4) Recipient signs in, reviews the device and transfer terms, and completes fresh MFA before accepting. Decline, cancellation and expiration must be supported.
+5) Require the target device to approve/re-enroll through the existing R6 trust process before granting trusted device-agent privileges. Do not treat QR/NFC alone as hardware proof.
+6) Complete the transfer atomically with a device-row lock, ownership recheck, quota checks, idempotency and audit/outbox records. Revoke previous device-bound credentials, pending commands, pairing tokens, sharing grants and location-stream subscriptions. Prevent races with recovery or deletion.
+7) Notify both parties and require the new owner to enroll a new device key. If re-enrollment is incomplete, mark the device untrusted and block privileged commands.
+
+Data handling:
+- Catalog image/model: retain nonpersonal model metadata and representative image.
+- Previous owner's photos: never expose to recipient. Invoke existing cleanup function through the transfer lifecycle, subject to legal hold and retention. Use transactional access revocation and retryable cleanup for external storage.
+- Historical GPS and registration location: do not disclose to recipient. Preserve only where authorized by retention or evidence policy. Start a new registration lifecycle with optional consent-based location capture.
+- Backups and secure files: remain private to original owner, subject to existing retention and quota policy. No automatic transfer of data, encryption keys or backup access.
+- Recovery reports and evidence: remain scoped to the original owner and authorized evidence custodians. Block transfer during active recovery/legal restrictions.
+- Device trust: revoke old enrollment and require new enrollment; no inherited trusted status.
+- Audit: record initiation, acceptance, cancellation, expiration, completion and cleanup outcomes without logging raw invitation secrets or precise coordinates unnecessarily.
+
+Suggested state machine: PENDING -> ACCEPTED_PENDING_ENROLLMENT -> COMPLETED; PENDING may become DECLINED, CANCELLED or EXPIRED. Define recovery for failed enrollment and ensure ownership does not change prematurely. Reconcile with actual existing state names before implementation.
+
+Acceptance tests: unauthorized initiator, wrong recipient, stale MFA, token replay, concurrent accept/cancel, quota failure, active recovery/legal hold, old-owner access after transfer, backup/photo isolation, new enrollment, audit and cleanup retries.
+
+13. NFC PAIRING (R8.6)
+Recommendation: enable NFC as an optional pairing method, not a replacement for QR. The LG supports NFC; the tested Samsung does not.
+- Inspect Expo/React Native compatibility before adding react-native-nfc-manager. Update the authoritative lockfile and native configuration in a dedicated commit.
+- Rebuild the native app. Report estimates approximately 35 minutes, not a guaranteed duration.
+- Use a compatible NFC tag for physical testing. NFC tags should contain only an opaque, short-lived pairing reference or an application link; never credentials, IMEI, private GPS data or ownership evidence.
+- Server issues and atomically consumes one-time pairing challenges bound to the account, target and action. Require authenticated approval and consent; reject expired, replayed or wrong-account tokens.
+- NFC proves a tag interaction, not device identity, physical ownership or hardware attestation. A scanning phone's fix must be labeled as such, not the target device's location.
+- Detect unsupported or disabled NFC and offer QR fallback. Handle cancellation, malformed tags, duplicate scans, network loss and permission errors.
+- Test physical LG read/write with a compatible tag, Samsung fallback, and native build/regression. Verify iOS capabilities separately; do not promise identical NFC behavior across platforms.
+
+PART C — REMAINING CLOSURE GATES
+================================
+14. Build the legal-hold screen using the existing Super Admin route, RBAC, fresh MFA, CSRF protection and written reason. Verify audit, access denial and release-of-hold policy.
+15. Review ownership-proof files remaining after logout and implement appropriate cache cleanup or explicit user-controlled export handling.
+16. Complete ownership-transfer and NFC implementation only after product approval.
+17. Complete iOS native build and physical iPhone validation. Android emulator testing remains outstanding; it supplements rather than replaces physical testing.
+18. Verify clean dependency installation, native build, real API browser/mobile regressions, and CI. Review remaining full-size screens if compaction is desired.
+19. Complete legal/privacy retention review, independent security review, and outstanding R6/R7 attestation, real KMS and infrastructure certification gates.
+20. Prepare a final evidence matrix with exact test commands, counts, commit SHAs, device/build identifiers, known limitations and rollback instructions. No production release until approved.
+
+AUTHORIZATION BOUNDARY
+======================
+This document records reported work and proposed decisions; it does not itself authorize repository changes, pushes, merges, production migrations, deployments, service restarts or destructive cleanup. No repository or device was independently inspected for this document. The ownership-transfer and NFC policies are recommendations awaiting user approval. Production remains NO-GO.

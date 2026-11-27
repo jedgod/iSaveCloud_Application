@@ -68,6 +68,8 @@ test('registration evidence must contain durable, account-scoped uploads of dist
 test('both command aliases reject disputes, stale attestation and password-only step-up before dispatch', async () => {
   let disputed = false, mfa = true, trust = {...device}, issued = 0;
   const db = {async query(sql) {
+    if (sql.startsWith('SELECT 1 FROM devices')) return {rowCount: 1, rows: [{}]};
+    if (sql.startsWith('INSERT INTO device_audit_logs')) return {rowCount: 1, rows: []};
     if (sql.includes('auth_sessions')) return {rows: [{last_step_up_at: new Date(now), mfa_verified_at: mfa ? new Date(now) : null}]};
     if (sql.includes('device_trust')) return {rows: [trust]};
     if (sql.includes('device_ownership_disputes')) return {rowCount: disputed ? 1 : 0};
@@ -75,7 +77,7 @@ test('both command aliases reject disputes, stale attestation and password-only 
   }};
   const auth = (req, _res, next) => {req.auth = {userId: 'u1', sessionId: 's1'}; req.user = {id: 'u1'}; next();};
   const app = express(); app.use(express.json());
-  app.use(['/api/v1', '/api'], createCommandPolicy({pool: db, requireAuth: auth}));
+  app.use(['/api/v1', '/api'], createCommandPolicy({pool: db, requireAuth: auth, ensureDisputes: async () => {}}));
   app.post(['/api/v1/devices/d1/commands', '/api/devices/d1/commands'], (_req, res) => {issued++; res.sendStatus(202);});
   for (const prefix of ['/api', '/api/v1']) {
     mfa = false;

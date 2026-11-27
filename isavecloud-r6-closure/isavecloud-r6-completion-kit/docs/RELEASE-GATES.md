@@ -1,0 +1,14 @@
+# R6 release gates — NOT CERTIFIED
+- [ ] Confirm existing repo schema and route mapping; do not create parallel auth.
+- [ ] Supply approved Google service-account OAuth via secret manager, Android package, signing certificate SHA-256 and app distribution config.
+- [ ] Implement and independently test Android Key Attestation chain validation and revocation/status checking (not included).
+- [ ] Supply Apple App Attest root via pinned audited verifier and verify chain, nonce, app ID hash, key and counter (not included).
+- [ ] Bind mobile App Attest assertions and Android key signatures to actual device agent calls.
+- [ ] Install shared Redis limiter for enrollment and assertion endpoints; fail closed on Redis outage.
+- [ ] Configure explicit external-path mapping in application, do not trust user-supplied X-Forwarded-* headers.
+- [ ] Rehearse SQL on disposable PostgreSQL; compare with 20261123_r6_device_attestation.sql for duplicate objects.
+- [ ] Build Android `gradlew assembleDebug` and run real-device Lost Mode and command-pull tests.
+- [ ] Compile iOS with Xcode, run real iPhone enrollment, assertions, reinstallation and unsupported-device tests.
+- [ ] Add staff ownership-dispute workflow and signed immutable audit checkpoints.
+- [ ] Run clean CI, capacity tests, rollback rehearsal, independent review.
+- [ ] Separate approval before any production migration, push, merge, deployment or restart.

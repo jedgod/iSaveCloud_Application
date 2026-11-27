@@ -25,7 +25,7 @@
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "jsx": "preserve",
+    "jsx": "react-jsx",
     "plugins": [
       {
         "name": "next"
@@ -73,7 +73,26 @@
     "node_modules/.cache/next-runtime-dev-9780/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev/types/**/*.ts",
     "node_modules/.cache/next-runtime/types/**/*.ts",
-    "node_modules/.cache/next-runtime-dev-36584/types/**/*.ts"
+    "node_modules/.cache/next-runtime-dev-36584/types/**/*.ts",
+    "node_modules/.cache/next-runtime/dev/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-20516/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-20516/dev/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-20500/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-20500/dev/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-25768/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-25768/dev/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-26060/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-26060/dev/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-18732/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-18732/dev/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-26588/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-26588/dev/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-23112/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-23112/dev/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-25668/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-25668/dev/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-11888/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-11888/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

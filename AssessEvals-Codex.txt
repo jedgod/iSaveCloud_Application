@@ -1,0 +1,268 @@
+iSaveCloudApp_FS_NATIVE — Expanded End-to-End and User Flow Assessment
+Updated: November 24, 2026
+
+EXPANDED REVIEW VERDICT
+
+I read copilotEvals-10-2026.txt (dated October 21, 2026) in full and compared its conclusions with the active web, mobile, and Express API code. My candid assessment: meaningful engineering and several strong security controls are present, but the product is unevenly integrated. I would not adopt the earlier 9/10 assessment as an application-wide or production-readiness rating. The main issue is the gap between a user being told a device is registered/protected/verified and the system having independently established ownership, device identity, management enrollment, and actual OS enforcement.
+
+The device-registration buttons generally have real handlers and backend calls. They are not uniformly broken or decorative. However, parts of the surrounding experience overstate verification, depend on local previews or sample information, silently tolerate incomplete evidence linking, and cannot reliably resume a partially completed registration. Authentication is stronger than the registration/protection experience, but its risk inputs and refresh concurrency still warrant hardening.
+
+This report assesses end-to-end code paths, not a completed live-browser walkthrough. No new accounts, uploads, billing actions, remote locks, or device resets were performed. Existing focused CSRF and session-guard checks were executed successfully in this expanded review. No application implementation was changed.
+
+Read sections 8–13 below for the expanded auth assessment, button-by-button review, user journey, comparison with Copilot, and updated priorities. Those sections qualify the earlier observations, especially which onboarding registration UI is currently active.
+
+Original source-based process assessment follows.
+
+iSaveCloudApp_FS_NATIVE — Process Flow and Enforcement Assessment
+Assessment date: November 24, 2026
+Prepared by: Codex
+
+1. Scope and evaluation basis
+
+This is a source-based assessment of the application mechanism, purpose, device registration, protection, departmental enforcement, and consistency. The active workspace is identified by the root package.json and README.md: apps/api (Express, src/index.js), apps/web, apps/mobile/iSaveCloudApp, and packages/shared-contracts. Numerous versioned packs and alternate implementations exist; their presence is not proof that their capabilities run in the active application. TypeScript/Nest service files alongside the Express routes are likewise not automatically active.
+
+“Departments” is interpreted as the application's functional operations: customer onboarding, device management, security, recovery, storage, sharing, billing, support, administration, and platform operations. The reviewed authorization layer uses broad staff/admin roles; it does not demonstrate a complete department-by-department isolation model.
+
+No production deployment, private environment values, customer records, or physical devices were inspected. Findings below distinguish observed code behavior from deployment-dependent concerns. This report does not certify resistance to factory reset, continuous background execution, successful recovery, or production readiness.
+
+2. Overall conclusion
+
+The application has a coherent purpose: associate devices and ownership evidence with an account, protect account/data access, issue remote recovery actions, preserve evidence, and support recovery and administrative review. Registration and several security mechanisms are substantial rather than purely visual. However, protection is not uniform across entry points or platforms. Registration, ownership verification, hardware attestation, management enrollment, and command execution are separate states and must remain separately visible.
+
+The strongest reviewed control model is the R6/R7 path: hardware-backed enrollment, signed agent requests, trust freshness, ownership/dispute checks, fresh MFA for sensitive actions, command leases, and audit evidence. Parallel legacy/secure-command paths have different rules. Onboarding still creates client-selected “trusted” records and bypasses the normal registration entitlement gate. API alias ordering also causes organization-policy differences. These are material consistency gaps.
+
+Assessment: partially integrated protection and recovery platform; not yet demonstrably consistent enforcement across all functional departments and supported platforms.
+
+3. Intended process and actual mechanism
+
+A. Account and onboarding
+Purpose: establish the account, recovery settings, permissions, and first device.
+Mechanism: authentication and MFA/passkey routes feed onboarding recovery PIN, secret, biometric preference, registration, and completion routes.
+Evidence: apps/api/src/routes/onboarding.js; apps/api/src/routes/auth.js; apps/mobile/iSaveCloudApp/src/features/onboarding/OnboardingFlow.tsx.
+Finding: onboarding/register-first-device directly inserts a device. It derives trust_status from req.body.trustedDevice ('trusted' or 'pending') and returns that trust to the client. Its handler has no normal device-registration entitlement/count gate, identifier-conflict workflow, or ownership-document processing. Authentication alone does not establish hardware or ownership trust. The 'trusted' value is distinct from the 'verified' value required by secure commands, so this is not evidence of a direct R7 attestation bypass.
+
+B. Standard device registration
+Purpose: create an account-owned inventory record, capture identifiers/evidence, enforce plan limits, and detect competing claims.
+Mechanism: POST /devices validates input, sets server-controlled pending trust, encrypts identifiers and uses keyed hashes for lookup, then checks registration entitlement and inserts within a transaction. Mobile multipart registration adds installation-duplicate detection, evidence processing, ownership-document records, identifier claims/disputes, and failed-transaction file cleanup.
+Evidence: apps/api/src/routes/devices.js: POST /devices and registerMobileDevice; apps/api/src/lib/device-registration-input.js; device-identifiers.js; device-conflicts.js; apps/api/src/services/ownership-documents.js.
+Strength: per-user serialization and database-authoritative plan checks address concurrent registrations. Submitted documents begin in review; ownership scoring distinguishes evidence from verified evidence.
+Limitation: collecting a receipt or identifier does not prove current physical possession, hardware integrity, or OS management rights. The onboarding path must use the same service and policy as these registration routes.
+
+C. Hardware enrollment and device trust
+Purpose: bind agent traffic to a verified device key and reject tampered/replayed reports.
+Mechanism: R6 enrollment and request verification, replay handling, key lifecycle, and R7 trust hooks are mounted in index.js. Signature enforcement covers device-agent and selected older location routes. R7 tracks key-backed verified trust and freshness.
+Evidence: apps/api/src/r6/router.cjs; config.cjs; apps/api/src/r7/trust.cjs; apps/mobile/iSaveCloudApp/src/services/deviceEnrollment.ts; src/security/deviceKey.ts.
+Limitation: mode defaults to 'enrolled', not universal 'required'. Production configuration problems are warnings unless R6_STRICT_BOOT=true. Effective enforcement therefore depends on deployment configuration. Hardware attestation is also different from Android Device Owner or Apple MDM enrollment.
+
+D. Remote commands and protection
+Purpose: locate, lock, enable/stop lost mode, and report truthful execution progress.
+Mechanism: R7 authorizes owner-issued commands, leases work to a signed agent, and accepts execution receipts. Its policy requires verified key-backed trust, recent proof of possession, no open ownership dispute, and fresh non-password-only step-up for sensitive commands. High risk blocks sensitive actions; same-device lock/lost-mode activation is restricted.
+Evidence: apps/api/src/r7/policy.cjs; commands.cjs; router.cjs; apps/mobile/iSaveCloudApp/src/services/r7CommandAgent.ts.
+Strength: a request, a queued command, an agent receipt, and OS enforcement are distinguishable. The mobile agent explicitly states its receipt is not proof of OS execution.
+Limitation: the reviewed mobile poller runs while signed in and foreground-active, on a 15-second cycle. R7 polling follows the older queue fetch; failure of that fetch prevents reaching R7 in that poll. Enrollment is attempted once per app session and swallowed on failure. These dependencies can delay recovery actions precisely when the phone is unattended or onboarding step-up has expired.
+
+E. Format/factory-reset protection
+Purpose: request management restrictions and expose whether policy was installed and verified.
+Mechanism: Android eligibility requires device_owner_verified; iOS requires supervision, MDM enrollment, and nonremovable management. Activation records a queued policy; acknowledgement uses a shared HMAC secret plus nonce and timestamp.
+Evidence: apps/api/src/routes/format-protection.js; apps/mobile/iSaveCloudApp/src/features/devices/formatProtection.service.ts.
+Finding: this router records intent and acknowledgement; it does not itself apply an OS restriction. No consumer of format_protection_policies or DEVICE_AGENT_ACK_SECRET was found in the searched active mobile/device-agent sources. End-to-end delivery and removal remain unproven.
+Additional concrete issues: activation looks up cached idempotency responses by user/key without comparing the stored request_hash, allowing a reused key for another device to return the original response; deactivation only validates key length and has no equivalent response replay store. Unknown non-iOS platforms default to Android. The timestamp test does not explicitly reject an invalid parsed date (NaN). Acknowledgements can update policies without requiring a pending state. These need focused state-machine and validation tests.
+
+F. Recovery, evidence, storage, and sharing
+Purpose: coordinate missing-device cases, consent-based location, reports, backup/restore, and protected file access.
+Mechanism: recovery and police-report routers, ownership evidence, location services, backup queues, secure-file storage, sharing credentials, quotas, and recent-authentication gates are separate modules. Restore checks ownership and completed-backup state before creating a restore job.
+Evidence: apps/api/src/routes/recovery.routes.js; police-report.routes.js; backups.js; secure-files.js; secure-sharing.js; services/location-records.js.
+Evaluation: useful functional separation, but job creation and metadata are not evidence of completed backup or successful restore. Test an actual upload/download/restore round trip and recovery report authorization. Location retention is opt-in via LOCATION_RETENTION_DAYS; index.js does not establish a universal retention period.
+
+4. Enforcement across functional departments
+
+Customer/device management: normal registration has server-owned pending trust, transactional plan gates, identifiers, and evidence. Onboarding is inconsistent and should be consolidated first.
+
+Security/recovery: R7 has a richer policy than the parallel /devices/:deviceId/commands handler. secure-commands.js requires owned verified devices, same-device protection, idempotency, signatures, and recent authentication, but does not call R7's freshness/dispute/risk/MFA-only policy. recent-auth.js permits recent password/passkey confirmation for accounts without MFA. This produces materially different admission criteria for comparable remote actions.
+
+Storage/sharing: organization settings can pause uploads/sharing, and quotas and secure-file access supply additional controls. operationalPolicy uses exact path patterns, so policy coverage needs testing against multipart device registration and every upload/share alias, rather than assuming one switch covers all creation routes.
+
+Billing: device registration uses database entitlements, and the API mounts trial-write enforcement and separately authenticated RevenueCat webhooks. Billing state should govern capacity and paid features consistently without unintentionally disabling critical recovery or agent acknowledgements. This report has not established the complete trial exemption matrix.
+
+Support/staff: STAFF, ADMIN, and SUPER_ADMIN have operations access. Customer lookup grants expire and are bound to the staff member/customer; quota assistance creates pending reviews. Staff overview masks customer emails and reports unavailable monitoring rather than inventing telemetry.
+
+Administration: operations routes support approvals, invitations, account/role changes, policies, sessions, and incident workflows. Administrator creation/invitations default to requiring SUPER_ADMIN in relevant paths. However, route wrappers principally distinguish staff from administrator; team membership is not a universal resource scope. Geographic query filtering is not by itself a department authorization boundary. Define explicit permissions for support, security, billing, storage, and administrators if these are separate real departments.
+
+Platform operations: Android native capability checks determine lock/lost-mode/scan availability. The mobile native bridge rejects direct iOS locking and exposes Android-only hardware key generation. R7's mobile executor returns UNSUPPORTED_PLATFORM for iOS lock/lost mode. The standalone iOS agent README describes planned MDM capabilities; Windows/macOS/Linux directories reviewed contain README scaffolding. Equal dashboard visibility must not imply equal enforcement.
+
+5. Prioritized findings
+
+HIGH — Registration policy and trust divergence.
+Reproduction basis: compare POST /onboarding/register-first-device with POST /devices and /devices/register-mobile. An authenticated onboarding request can select trustedDevice and directly insert additional device records without the normal registration limit gate in that handler.
+Action: one transactional registration service for every entry point; ignore client trust flags; maintain separate ownership, attestation, and management states. Test repeated/concurrent onboarding requests at the plan limit.
+
+HIGH — Inconsistent command authorization.
+Reproduction basis: compare r7/policy.cjs against routes/secure-commands.js and lib/recent-auth.js. R7 requires fresh key-backed trust, dispute/risk checks, and MFA-strength step-up; the parallel secure command route applies different criteria.
+Action: one policy evaluator for equivalent actions across recovery, devices, web, mobile, and staff escalation. Explicitly document any allowed exceptions and verify all legacy aliases.
+
+HIGH — API alias middleware ordering changes enforcement.
+Evidence: in index.js, /api/v1 operationalPolicy and trial enforcement precede R6/R7 and format routes. The /api R6/R7 routers are registered before the later /api operationalPolicy/trial middleware. A handled /api/r7 request therefore does not reach those later organization/trial gates, unlike its /api/v1/r7 counterpart.
+Action: establish a shared ordered API router and deliberately apply/exempt policy per route. Add alias tests under maintenance, expired trials, and suspended accounts. Whether agent recovery should be exempt is a product decision; accidental alias differences should be removed.
+
+HIGH — Format-protection delivery and enforcement are not demonstrated.
+Evidence: activation queues a database policy; searched active device-side code contains no matching policy queue consumer. iOS MDM workflow is described as planned in the standalone agent.
+Action: implement/verify management transport, install/removal acknowledgements, actual OS policy readback, and capability-specific UI. Never label queued requests as active protection.
+
+MEDIUM — Production device-signature strictness is optional.
+Evidence: r6/config.cjs defaults to enrolled mode; index.js throws on R6 configuration problems only when strict boot is enabled.
+Action: make secure production defaults mandatory, validate trust anchors and signing configuration, and test enrollment and revocation on a real release build.
+
+MEDIUM — Foreground polling and enrollment retry limit remote reliability.
+Evidence: services/deviceCommandAgent.ts; services/r7CommandAgent.ts.
+Action: decouple queues, persist safe retry/backoff, retry enrollment after successful step-up, and implement proven push/background or managed-agent delivery per platform. Expose last contact and expiry rather than promising immediate execution.
+
+MEDIUM — Format-policy lifecycle/idempotency validation is incomplete.
+Evidence: routes/format-protection.js, as detailed above.
+Action: bind keys to user/device/action/request hash, make activation transactional, implement deactivation replay semantics, reject invalid timestamps/platforms, and require valid policy transitions with per-device verified identity.
+
+MEDIUM — Department separation and monitoring are incomplete.
+Evidence: operations.js role wrapper, staff.js overview, global operations_settings lookup.
+Action: adopt an explicit permission/resource-scope matrix and verify unauthorized cross-team access. Separate measured service health from incident-derived estimates and unavailable sections. Do not equate team labels or geography filters with authorization.
+
+6. Recommended acceptance criteria
+
+1) Every registration path enforces identical limits, conflict detection, ownership handling, and server-issued initial trust, including retries and concurrent submissions.
+2) Every command alias evaluates the same ownership, suspension, dispute, attestation freshness, risk, step-up, and same-device rules.
+3) /api and /api/v1 produce equivalent security decisions, with documented exemptions for necessary agent/recovery traffic.
+4) UI states separately report registered, ownership under review/verified, hardware attested, management enrolled, policy queued/applied/verified, offline/stale, failed, and unsupported.
+5) Real-device tests demonstrate lock, lost mode, policy installation/removal, reboot, offline delivery, permission denial, key revocation, and background execution for each advertised platform.
+6) Backup/restore tests verify actual bytes and integrity; recovery reports and location access reject unrelated users and respect retention/holds.
+7) Each department has explicit least-privilege permissions and resource scopes, with auditable approval and denial paths.
+8) Production startup rejects incomplete mandatory security configuration; readiness reports show dependency failures accurately.
+
+7. Validation and limits
+
+The conclusions are based on the active startup routing and inspected handlers/services, not older evaluation documents. No application source was changed. A focused R7 policy unit-suite run was attempted; the first CLI invocation failed on Windows JSON argument parsing before running tests. A corrected programmatic Jest invocation was then launched; its result is recorded below after completion. Full integration tests and physical OS enforcement checks were not performed. Security findings are source-confirmed inconsistencies; deployment-specific exploitability and full end-to-end capability require the acceptance checks above.
+
+Validation result: the corrected Jest invocation produced no test result during the review window and was interrupted. No passing test claim is made. The assessment remains a static source review.
+
+8. Comparison with copilotEvals-10-2026.txt
+
+Confirmed: apps/web/lib/backend-bases.ts restricts local fallback to non-production, explicit ALLOW_DEV_AUTH and ENABLE_DEMO_AUTH flags, fallback not disabled, and a loopback URL hostname. The production check also considers VERCEL_ENV and NEXT_PUBLIC_APP_ENV. The web login fallback additionally matches the configured demo email/password and requires a password of at least 12 characters. getEntitlements in middleware now receives the request URL explicitly, so the earlier out-of-scope request reference is not present in that helper.
+
+Confirmed: the application has real password hashing, email verification, session persistence/revocation, refresh-token hashing/rotation and family revocation on mismatch, MFA/passkey/push flows, server role checks, and protected-page handling. Native token storage uses Expo SecureStore; Expo web intentionally uses memory and HttpOnly-cookie recovery rather than persisting refresh tokens in browser storage. Next web cookies are HttpOnly, SameSite=Lax, and Secure in production.
+
+Qualified: the access token in middleware/auth.js is a custom two-part HMAC-signed payload, not a conventional three-part JWT. It validates signature and expiry and consults active sessions. Describing it simply as a standard JWT stack obscures interoperability and review requirements. Missing secrets throw when used, but that does not establish complete startup validation of secret strength, separation, allowed origins, delivery configuration, and every security dependency.
+
+Changed since the earlier report: the inspected password-login route now explicitly denies non-ALLOW risk decisions when a usable second factor is unavailable. It challenges configured MFA/push methods before session issuance and denies BLOCK decisions. The earlier description of MFA fail-open behavior should therefore not be repeated as a blanket statement about this handler. Separate command-policy differences remain and are documented above.
+
+Overstated: risk-engine capability does not equal connected detection. The password-login caller supplies failedAttempts: 0 and impossibleTravel: false, takes country from x-country-code, and accepts an optional client fingerprint. The Next login proxy forwards only email/password to the backend, without those risk-context headers or a device fingerprint. Thus claims that this web login end-to-end detects impossible travel and repeated failures are not supported by the reviewed call path. Backend-observed IP can also be the proxy unless forwarding and trusted-proxy handling are deliberately configured. Use server-derived signals and test both direct mobile and proxied web sign-in.
+
+Qualified: every listed protected web route currently has minimum plan 'free'. There is infrastructure for plan ranking, but it does not establish differentiated paid page access in that map. Admin/staff roles and expired-trial redirects are separate checks. Backend feature authorization must remain authoritative.
+
+Overstated: mandatory consent enforcement is conditional on the client-provided registrationVersion === '2026-08'. The API's compact/legacy registration path still validates age confirmation and password policy but does not run the same expanded required consent checks. Legal-consent records should represent affirmative submitted choices for every accepted registration version. Do not treat stronger UI checks as proof that direct API registration has equivalent requirements.
+
+The October report's successful TypeScript check is historical evidence of compile correctness at that time. It does not demonstrate current endpoint equivalence, registration-button completion, production configuration, hardware enforcement, or a successful recovery under failure conditions. Its numerical rating is an opinion, not a security measurement or release gate.
+
+9. User-point-of-view journey and friction
+
+Journey 1 — Create account, verify, and sign in.
+The intended sequence is sensible: enter identity/contact information, accept required conditions, choose a strong password, verify email, then sign in and answer any MFA challenge. Backend password requirements are 12–128 characters with upper/lowercase, digit, and symbol; passwords use salted scrypt. Production registration checks verification-mail configuration before proceeding. Good boundaries exist, but the client-version-dependent consent gate and inconsistent risk context need correction. A strong password form alone does not establish safe account recovery.
+
+Journey 2 — Restore an existing session.
+Web middleware resolves entitlements, attempts refresh when needed, and redirects with return context if invalid. The client ProtectedRoute distinguishes service failure from authentication expiry and exposes retry behavior; its focused test passed. Native startup restores SecureStore state and asks for onboarding status. In src/App.tsx, failure to load onboarding status substitutes onboardingComplete: true and false recovery-setup flags. A user can enter the dashboard with setup unknown. Show a recoverable setup-status error or restricted dashboard instead of marking setup complete. This is a client workflow bypass, not evidence that all backend sensitive endpoints are bypassed.
+
+Journey 3 — Complete recovery and biometric setup.
+Mobile onboarding progresses through recovery PIN, biometrics, recovery secret, device registration, permissions, and completion. The active OnboardingFlow uses the newer RegisterDeviceScreen, not ConfirmDeviceScreen's old registerFirstDevice helper. Therefore the earlier first-device API finding is an exposed alternate backend route, not proof that the current normal onboarding screen uses it. Remove or harden that API regardless of navigation reachability.
+
+The app resume handler resets the local lock when biometric preference is off, and also resets it on BiometricUnavailableError even when the preference is enabled. This is an explicit availability fallback with a security consequence: an enabled biometric gate can be dropped when hardware/enrollment becomes unavailable. Offer a defined fallback reauthentication flow. Other biometric errors clear the in-memory session, but this branch alone does not demonstrate vault clearing or server session revocation.
+
+Journey 4 — Register a device.
+Web uses Identify > Verify > Secure > Confirm. Mobile uses detect > manual details > proof > review > submitting > complete. These are different product rules: web requires a profile photo, country, two distinct identity-document types with local previews, and all three security toggles. Mobile concentrates on device ownership evidence and allows a pending-evidence registration through Save as Draft. Users need an explanation of why one channel demands two personal IDs while another allows pending ownership evidence, what each requirement proves, and what becomes available afterward.
+
+Journey 5 — Understand whether protection is active.
+A submitted inventory record, verified ownership, hardware key, Device Owner/MDM enrollment, enabled preference, installed policy, and executed command are different milestones. The app should display these independently and state the next action. Native mobile's Protection action is comparatively honest: it reports enrollment required or queued pending verification and uses active plus serverVerified before reporting active protection. The web registration certificate and toggle experience do not maintain the same standard.
+
+Journey 6 — Recover a lost phone.
+The owner needs another trusted session/device, a freshly verified factor, an enrolled target, connectivity, permission, and a working delivery channel. Foreground-only polling is a major limitation for an unattended target. Expired-trial web redirects can also send /recovery and /devices to billing; define which emergency read/recovery paths remain accessible and align that with API trial exemptions. No claim is made here that every recovery API is blocked by expiry; this requires a specific exemption-matrix test.
+
+10. Device-registration and related button assessment
+
+WEB REGISTER DEVICE — Real handler, incomplete transaction boundary.
+apps/web/app/register-device/page.tsx: registerDevice submits POST /devices, PATCH /devices/:id/settings, POST /registration-uploads/link-device, then GET /devices/:id/details. It prevents repeat submission while submitting and validates all three prerequisite steps. This is genuine backend wiring. However, these operations are separate commits. If create succeeds and settings/details fail, the UI reports “Registration failed” while the inventory record can already exist. Retrying starts another create rather than resuming the saved device. Persist the returned ID and resume, or use a server orchestration/idempotency contract. Make partial completion explicit.
+
+WEB UPLOAD/PREVIEW — Preview success can outlive upload failure.
+handlePhotoUpload and handleIdUpload set local preview state before awaiting storage. Failed server storage updates messages but does not remove preview state. Step validation checks the preview objects, not acknowledged server upload IDs. Linking evidence later uses catch(() => null), so linking failure is silently tolerated before final confirmation. A user can therefore finish with local-looking evidence that was not durably saved/linked. Track upload state and server IDs separately, disable final completion while required evidence is unresolved, and make retry actionable.
+
+WEB TRUST/PROTECTION TOGGLES — Settings are not enforcement.
+The create payload sends trustStatus: 'verified'; the server correctly overrides initial trust to pending. Subsequent settings map encryption directly to factoryResetProtectionEnabled and lockWipe to wipeProtectionEnabled. The settings API writes booleans after ownership lookup and audit, without installing an OS policy. These labels conflate encryption, remote wipe capability, and reset prevention. Remove the client trust assertion and derive all verified/installed states from the proper backend workflow. Enabled preferences may be editable but must not be displayed as completed enforcement.
+
+WEB CERTIFICATE/QR/SECRET — Strong-looking output does not verify ownership.
+The page generates a local registration code and secret on mount. Certificate builders hard-code ownerVerified: true, trustStatus: VERIFIED, deviceStatus: REGISTERED, and equivalent text. The QR includes the secret and identifying details. These are browser-generated claims, independent of the created record's pending trust; the main create payload does not register the secret as a server-verified recovery credential. A 30-second reveal timer hides text but does not redact a QR that already embeds the secret. Use a server-issued, revocable verification reference with actual status; omit secrets and unnecessary raw identifiers from shareable QR output. ECC-H here refers to QR error correction and should not be presented as evidence of encryption or cryptographic certification.
+
+WEB DETECTION/LOOKUP — Helpful hints, not hardware verification.
+Desktop/mobile auto-detection uses browser OS/model hints plus catalog lookup. USB detection fetches http://localhost:4555/device-detect and reports the desktop-agent requirement on failure. This does not prove a packaged, authenticated agent is installed or reachable in deployed browser environments; verify loopback transport, origin restrictions, response trust, and timeout behavior. Catalog results must not be treated as ownership or hardware attestation.
+
+WEB CONTINUE/BACK/REGISTER — Mostly connected, with state and accessibility gaps to verify.
+stepIssues gates Continue; validateRegistration rechecks before final submit; Back and checklist navigation work through state. Final disabling mainly checks two distinct ID types and submitting, with remaining checks performed on click. Show a precise unmet-requirements summary and move focus to the error/invalid field. No visual, keyboard, screen-reader, or small-screen execution was performed, so accessibility is unverified. The initial health scan is explicitly marked Sample data, which is better than presenting it as measured telemetry, but all rows still show Passed; keep this away from an actual protection certification.
+
+MOBILE REGISTER ENTRY — Wired in the active dashboard.
+features/dashboard/DashboardScreen.tsx routes the dashboard Register Device action to RegisterDeviceScreen. DeviceListScreen renders registration buttons for both empty and populated inventories and supplies onRegister. The separate screens/MyDevicesScreen.tsx has similarly named buttons but is not the device screen selected by this active dashboard branch; its appearance alone is not evidence of current runtime behavior.
+
+MOBILE COMPLETE REGISTRATION/SAVE AS DRAFT — Real multipart submission.
+RegisterDeviceScreen checks sign-in, ownership confirmation, and proof (except draft), switches to a submitting screen, and calls device.service registerDevice. That service submits metadata and files to /devices/register-mobile. The screen shows returned registration status and records this phone's offline device ID. Draft uses the same registration service; it is a pending inventory record, not merely an unsaved local form. Tell users whether it counts against their plan and how to resume evidence submission. Awaiting ownership review is communicated more accurately than on the web certificate.
+
+MOBILE REGISTRATION IDENTITY/RETRY — Important integration concern.
+The service attaches the current installation ID and overwrites osFamily from Platform.OS. Successful registration then writes the returned ID as “this phone.” Register Another Device resets and detects the current phone again. The parent subtitle advertises phones/tablets/laptops, but this path is built for this installation. It cannot be assumed to pair another physical laptop or phone correctly. Separate Register This Device from Pair Another Device, bind current-device identity only for the local installation, and explain the pairing protocol. Test duplicate-installation responses and uncertain-network retries rather than encouraging repeated registration.
+
+MOBILE POST-REGISTRATION BUTTON — Label and destination disagree.
+RegisterDeviceScreen's Go to Dashboard button invokes onRegistered. In the dashboard wrapper that callback navigates to devices; inside onboarding it advances to permissions. Rename the button based on context (View Devices / Continue Setup), or navigate to the advertised destination. This is a concrete user-flow mismatch, not a failed API save.
+
+MOBILE DEVICE ACTIONS — Mixed completeness.
+DeviceListScreen queues Locate/Lock/Lost Mode and reports pending enrollment/protection honestly. However, currentMobileDeviceId is selected as the first inventory item with registrationSource mobile_auto rather than a verified match to the local installation. Capability reporting sends pushReady:false and canLocateInBackground:false. SIM Alerts posts NETWORK_CHANGED when the user opens status; that is a UI interaction, not an observed SIM/network change. Some recovery buttons in the active dashboard (Track, Evidence, Contacts) only add local activity strings. Such controls should open real views or explicitly state unavailable; synthetic activity must not be interpreted as completed recovery work or device telemetry.
+
+11. Additional auth/hardening findings
+
+HIGH — Consent and risk signals are inconsistent across accepted entry points.
+Require server-owned consent/version policy for all registrations; connect actual failed-login and location/travel signals; forward trustworthy context across the web proxy without trusting arbitrary client headers. Test missing fingerprints, spoofed country headers, absent factors, and risk dependency failures. Current fail-closed session issuance is a strength but cannot compensate for undetected risk signals.
+
+HIGH — Refresh rotation needs atomic concurrency review.
+routes/auth.js performs a SELECT, compares the refresh hash, then a separate UPDATE without a transaction lock or compare-and-swap predicate on the previous hash. Two concurrent requests can both validate the same old token and both issue replacements; one overwrites the other. A later use of the losing replacement can trigger family revocation and unexpected logout. Serialize refresh, or atomically replace only the matching current hash and define safe retry/reuse behavior. This is a source-level race assessment; no concurrent live-session test was executed.
+
+HIGH — Verification/protection claims need one server-authoritative model.
+The hard-coded certificate state, preference booleans, R7 verified key state, ownership review, and managed format policy currently describe different realities. Unify the meaning of “verified,” while keeping the independent evidence dimensions visible. Do not collapse all of them into a single green shield or success screen.
+
+MEDIUM — Error recovery can fail open at the presentation layer.
+Onboarding-status fetch failure marks setup complete; biometric unavailability resets the local lock; document-link failure is swallowed; enrollment retry failure is swallowed for the session. Each may have an availability rationale, but each needs a visible bounded recovery state and a backend rule preventing unintended sensitive work. Avoid blanket claims that auth is fail-open; these are specific branches with different consequences.
+
+MEDIUM — Rate limiting and configuration remain operational work with code consequences.
+The API index uses per-process in-memory rate buckets; multiple instances do not share them. Route lists and limits need coverage tests for login, registration, MFA/push/passkeys, refresh, reset, and verification. Production startup should reject unsafe configurations rather than waiting for a user request to discover missing secrets or attestation configuration. No environment file values were read or exposed in this review.
+
+12. Departmental consistency and recommended next work
+
+Across customer onboarding/device inventory: use one registration service, a consistent ownership evidence policy, and explicit durable upload completion. Close the old first-device route even though the newer mobile onboarding UI avoids it.
+
+Across security/recovery/support: apply the same sensitive-action evaluator to all aliases and escalation paths; require actual verified factors, dispute checks, risk checks, and target capabilities. Staff authority to inspect a case should not automatically mean authority to remotely control a customer's device. The reviewed code has broad staff/admin gates and some request/reviewer separation, but no complete department/resource permission matrix is demonstrated.
+
+Across billing/storage/sharing: use database entitlements consistently, preserve auditable quota approvals, test maintenance and upload/sharing switches against every accepted path, and explicitly define recovery access during expired trials. Web identity-document requirements should not become a disconnected parallel policy beside mobile ownership evidence.
+
+Across administration/platform operations: use the same status vocabulary and API alias behavior; preserve proof provenance and last-contact timestamps; advertise only platform capabilities verified in the shipped build. Keep sample health data and planned agent features visibly distinct from measured compliance.
+
+Recommended order:
+P0: correct certificate/QR verification claims and secret exposure; make registration/uploads resumable and evidence linking mandatory where required; close alternate registration policy gaps; enforce equivalent command policies and API middleware ordering.
+P1: fix refresh concurrency and risk-input plumbing; define biometric/onboarding error fallback; separate local enrollment from pairing another device; implement and prove management policy delivery/removal.
+P2: establish a department permission matrix, shared production throttling, fail-fast deployment configuration, and truthful operational telemetry; remove log-only recovery actions from production UI or complete them.
+
+Do not start by adding more screens or security labels. The most valuable work is making the existing buttons, statuses, and security decisions describe the same completed operation.
+
+13. Expanded validation and release recommendation
+
+Executed in this review:
+- node --test scripts/test-web-csrf.cjs: PASS, 8 tests, 0 failures. Tests exercise the actual CSRF helper with explicit request cases, not deployed browser/proxy behavior.
+- node --test scripts/test-web-session.cjs: PASS, 1 test, 0 failures. It renders the actual ProtectedRoute with mocked navigation/fetch boundaries and covers success, outage, retry, expiry, and route changes. React emitted a react-test-renderer deprecation notice.
+
+Not performed: complete account creation/email delivery, actual login/MFA recovery, concurrent refresh requests, live browser button interaction, database integration suites, native compilation, installed-agent verification, offline/background remote delivery, physical lock/reset prevention, or backup/restore integrity. Earlier unfinished Jest validation remains recorded above and is not counted as a pass. TypeScript correctness from the Copilot report was not rerun or represented as current validation.
+
+Before a broad production claim, demonstrate: a new user completes setup on web and mobile; uploads survive refresh and remain linked; uncertain submissions resume without duplicates; no certificate says verified while ownership/trust is pending; all command aliases deny equivalent unsafe requests; concurrent refresh behaves safely; an unattended supported device actually executes and reports an authorized command; unsupported platforms state their limits clearly; support/admin actions stay within explicit permissions; and recovery remains usable under the chosen trial/maintenance policy.
+
+Final candid position: this is a substantial application with real backend and native mechanisms, not merely a static prototype. It is also not yet a uniformly hardened, end-to-end proven protection service. Authentication has credible foundations; the largest product and safety gaps are integration consistency, truthful protection status, recoverability of partial workflows, and verified device-side execution. Treat it as an application requiring targeted integration hardening and release evidence rather than accepting the prior 9/10 rating as assurance.
+
+
+November 25, 2026 - Security closure and R6/R7 staging preparation
+See artifacts/security-closure/Release-readiness.txt for the infrastructure inventory, read-only incident audit findings, isolated staging architecture, migration/rollback plans, test evidence and remaining release blockers.
+Release remains NO-GO. Full API result: 691/702 passed (40/42 suites); isolated R6 rerun encountered timeouts. Root 38/38, focused/isolation 22/22, final hardening/isolation guards 13/13, web build, mobile typecheck, live isolated Redis checks and additive migration rehearsal passed. Browser and physical certification remain unverified. Accidental-development-test effects remain uncertain. No production action or development/production database mutation was performed by this work.

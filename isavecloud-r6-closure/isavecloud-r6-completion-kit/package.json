@@ -1,0 +1,1 @@
+{"name":"isavecloud-r6-security-integration","private":true,"type":"module","scripts":{"test":"node --test tests/*.test.mjs","check":"node --check apps/api/src/r6/*.mjs"}}

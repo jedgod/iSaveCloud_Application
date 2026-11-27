@@ -1,0 +1,37 @@
+name: R6 closure checks (no deployment)
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['apps/api/**','apps/ios/**','apps/mobile/**','scripts/**','.github/workflows/r6-closure-gates.yml']
+permissions:
+  contents: read
+jobs:
+  r6-node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: node --test apps/api/src/r6/dispute-policy.test.mjs
+      - run: node --check apps/api/src/r6/checkpoint-job.mjs
+      - run: node --check apps/api/src/r6/verify-checkpoints.mjs
+  android-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run: {working-directory: apps/mobile/iSaveCloudApp/android}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+      - run: chmod +x ./gradlew && ./gradlew assembleDebug --no-daemon --stacktrace
+  ios-build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check native iOS project
+        run: |
+          test -d apps/ios || { echo 'Missing iOS project'; exit 1; }
+          xcodebuild -version
+          echo 'Configure real scheme and simulator build after project reconciliation.'
+          exit 1

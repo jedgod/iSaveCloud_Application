@@ -1,0 +1,35 @@
+# Fresh local validation resources only. No reference to an existing database/container/network.
+name: isavecloud-r6r7-validation
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: isavecloud_validation_test
+      POSTGRES_USER: isave_validation
+      POSTGRES_PASSWORD: ${STAGING_DB_PASSWORD:?independent validation credential required}
+    ports: ["127.0.0.1:15432:5432"]
+    volumes: [validation_pgdata:/var/lib/postgresql/data]
+    networks: [validation]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U isave_validation -d isavecloud_validation_test"]
+      interval: 2s
+      retries: 15
+  redis:
+    image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: ${STAGING_REDIS_PASSWORD:?independent validation credential required}
+    command: ["sh","-c","exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
+    ports: ["127.0.0.1:16379:6379"]
+    volumes: [validation_redisdata:/data]
+    networks: [validation]
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD-SHELL","REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 2s
+      retries: 15
+volumes:
+  validation_pgdata: {}
+  validation_redisdata: {}
+networks:
+  validation: {}

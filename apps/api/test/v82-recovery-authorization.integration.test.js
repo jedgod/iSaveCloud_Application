@@ -443,7 +443,9 @@ describeDb('v8.2 recovery and authorization (real PostgreSQL)', () => {
       // re-typing the password is not enough for lock (or a siren, which is gated like a lock): the step-up must have used MFA
       await db.query(`UPDATE auth_sessions SET last_step_up_at=NOW() WHERE id=$1`, [u.sid]);
       expect((await command('REMOTE_LOCK')).status).toBe(403);
-      expect((await command('PLAY_ALARM')).body.code).toBe('MFA_STEP_UP_REQUIRED');
+      // Alarm is disabled for every authenticated caller, before any step-up or delivery attempt.
+      expect((await command('PLAY_ALARM')).status).toBe(501);
+      expect((await command('PLAY_ALARM')).body.code).toBe('COMMAND_DELIVERY_UNAVAILABLE');
       await verifyMfa(u.sid);
       // a siren has no verified device-side delivery, so even a fully authorised request is refused instead of being queued and reported as done
       const alarm = await command('PLAY_ALARM');

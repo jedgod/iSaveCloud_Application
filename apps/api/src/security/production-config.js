@@ -3,6 +3,7 @@ const {r6ConfigProblems} = require('../r6/config.cjs');
 function productionConfigProblems(env = process.env) {
   if (env.NODE_ENV !== 'production') return [];
   const problems = [];
+  if (env.COMMAND_POLICY_REQUIRE_ATTESTATION !== undefined && env.COMMAND_POLICY_REQUIRE_ATTESTATION !== 'true') problems.push('COMMAND_POLICY_REQUIRE_ATTESTATION cannot disable production attestation');
   const access = env.JWT_SECRET || env.AUTH_TOKEN_SECRET || '';
   const secrets = {JWT_SECRET: access, REFRESH_TOKEN_PEPPER: env.REFRESH_TOKEN_PEPPER};
   // Identifier key names are validated by the identifier service; avoid assuming an alternate configured key format.

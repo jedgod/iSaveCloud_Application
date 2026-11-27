@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "8.3.0",
+  "fingerprintMetadata": {
+    "generatedAt": "2026-11-19T00:00:00Z",
+    "source": "synthetic-template",
+    "redactionMode": "strict",
+    "schemaOnly": true,
+    "rowsExported": false
+  },
+  "database": {
+    "databaseLabel": "REDACTED",
+    "privilegeEvidence": {
+      "roleLabel": "read_only_role",
+      "isSuperuser": false,
+      "canCreateDatabase": false,
+      "canCreateRole": false,
+      "canCreateInPublic": false,
+      "verifiedReadOnly": null
+    }
+  },
+  "schemas": [
+    {
+      "name": "public",
+      "tables": []
+    }
+  ],
+  "migrationHistory": [],
+  "applicationInventory": {
+    "knownDriftCandidates": [
+      "backup_snapshots",
+      "chain_of_custody",
+      "evidence_events",
+      "location_points",
+      "recovery_commands",
+      "secure_files",
+      "secure_shares",
+      "tickets"
+    ],
+    "migrationDirectories": [
+      "apps/api/db/migrations",
+      "apps/api/prisma/migrations"
+    ],
+    "importantRelationships": [
+      {
+        "sourceTable": "revenuecat_webhook_events",
+        "sourceColumn": "app_user_id",
+        "targetTable": "users",
+        "targetColumn": "id",
+        "expectedTypeCompatibility": "unknown",
+        "notes": "Verify UUID/TEXT type mismatch; illustrative only"
+      }
+    ]
+  },
+  "comparison": {
+    "releaseVerdict": "NOT-EVALUATED"
+  },
+  "reviewNotes": {
+    "reviewed": false,
+    "definitionsWithLiterals": [],
+    "redactedPaths": [],
+    "unknownDefaults": [],
+    "warnings": [
+      "Synthetic template: NOT derived from production."
+    ],
+    "containsCredentials": false,
+    "containsUserRows": false,
+    "approvedForSharing": false
+  }
+}

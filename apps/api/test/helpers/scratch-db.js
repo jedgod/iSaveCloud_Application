@@ -18,10 +18,11 @@ function withDatabase(connectionString, database) {
 async function createScratchDatabase(prefix = 'isavecloud_scratch_test') {
   const adminUrl = process.env.TEST_DATABASE_URL;
   if (!adminUrl) throw new Error('TEST_DATABASE_URL is required');
+  if (!/(?:test|scratch)/i.test(decodeURIComponent(new URL(adminUrl).pathname.slice(1)))) throw new Error('TEST_DATABASE_URL must name a dedicated test database, never a development or production database');
   const name = `${prefix}_${crypto.randomBytes(4).toString('hex')}`;
   if (!/^[a-z0-9_]+$/.test(name) || !name.includes('test')) throw new Error('unsafe scratch database name');
 
-  const admin = new Pool({connectionString: adminUrl, max: 1});
+  const admin = new Pool({connectionString: adminUrl, max: 1, connectionTimeoutMillis: 5000, statement_timeout: 30000});
   try {
     await admin.query(`CREATE DATABASE ${name}`);
   } finally {
