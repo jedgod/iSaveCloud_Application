@@ -17,7 +17,8 @@ type Trust = {state: string; risk_score: number; attested_at?: string | null; la
 type Fix = {lat: number; lng: number; recordedAt: string} | null;
 type Part = {verified: boolean; points: number; max: number; evidence?: string};
 type Evidence = {securityScore: number | null; controls: Record<'deviceSettings' | 'securityFeatures' | 'userActions' | 'updateStatus', Part>; threats: {state: string; detected: number | null; lastScanAt: string | null}};
-type Loaded = {details: Details; trust: Trust | null; fix: Fix; evidence: Evidence | null};
+type Arpe = {trustState: string; managed: boolean; antiReset: {status: 'unsupported' | 'not_applied' | 'queued' | 'applied' | 'failed'; reason: string}};
+type Loaded = {details: Details; trust: Trust | null; fix: Fix; evidence: Evidence | null; arpe: Arpe | null};
 
 const DAY = 24 * 60 * 60 * 1000;
 const ago = (value?: string | null) => {
@@ -48,7 +49,8 @@ export function DeviceSecuritySheet({deviceId, onClose}: {deviceId: string | nul
       liveRequest<Trust>(`/r7/devices/${id}/trust`).catch(() => null), // 404 = the device has not been enrolled yet
       liveRequest<Fix>(`/devices/${id}/location`).catch(() => null),
       liveRequest<Evidence>(`/devices/${id}/protection`).catch(() => null),
-    ]).then(([details, trust, fix, evidence]) => { if (alive) setData({details, trust, fix, evidence}); })
+      liveRequest<Arpe>(`/arpe/devices/${id}`).catch(() => null), // null for devices anti-reset does not cover
+    ]).then(([details, trust, fix, evidence, arpe]) => { if (alive) setData({details, trust, fix, evidence, arpe}); })
       .catch(() => { if (alive) setError('Could not load this device. Close the panel and try again.'); });
     return () => { alive = false; };
   }, [deviceId]);
@@ -67,6 +69,7 @@ export function DeviceSecuritySheet({deviceId, onClose}: {deviceId: string | nul
     ['Root detection', 'Not verified', false],
     ['SIM change monitoring', 'Not verified', false],
     ['Remote recovery capability', verified && d.remoteLockEnabled ? 'Ready' : 'Not verified', Boolean(verified && d.remoteLockEnabled)],
+    ['Anti-reset protection', !data?.arpe ? 'Not verified' : ({applied: 'Active', queued: 'Pending', unsupported: 'Unsupported', not_applied: 'Not applied', failed: 'Failed'} as const)[data.arpe.antiReset.status], data?.arpe?.antiReset.status === 'applied'],
   ] : [];
 
   return (
@@ -98,6 +101,8 @@ export function DeviceSecuritySheet({deviceId, onClose}: {deviceId: string | nul
 
           <Section title="Security & Protection">
             {protection.map(([label, value, good]) => <Row key={label} label={label} value={<span className={good ? 'text-green-400' : 'text-slate-500'}>{value}</span>} icon={good} />)}
+            {data?.arpe && data.arpe.antiReset.status !== 'applied' ? <p className="text-[11px] text-slate-500">{data.arpe.antiReset.reason}</p> : null}
+            {data?.arpe && ['QUARANTINED', 'RECOVERY_PENDING', 'REENROLLMENT_PENDING'].includes(data.arpe.trustState) ? <p role="alert" className="rounded-md bg-red-500/10 px-2 py-1 text-[11px] text-red-300">This device was cut off after a reset or tamper signal. Its old credentials no longer work; recover it from Recovery.</p> : null}
           </Section>
 
           <Section title="Location & Recovery">

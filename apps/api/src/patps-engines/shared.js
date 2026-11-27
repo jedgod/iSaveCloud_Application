@@ -23,6 +23,28 @@ async function inTransaction(pool, work) {
   } finally { client.release(); }
 }
 
+let savepointCounter = 0;
+/**
+ * A query that may legitimately hit a table or column that does not exist yet (modules add them lazily). Inside a transaction a failed statement aborts the whole
+ * transaction, and COMMIT then silently becomes a ROLLBACK, so on a transaction client the query runs inside a savepoint and only that statement is undone.
+ * (A pool has `totalCount`; a transaction client does not.)
+ */
+async function optionalQuery(db, sql, params, fallback) {
+  const inTx = db.totalCount === undefined;
+  const name = `opt_${(savepointCounter += 1)}`;
+  if (inTx) await db.query(`SAVEPOINT ${name}`);
+  try {
+    const result = await db.query(sql, params);
+    if (inTx) await db.query(`RELEASE SAVEPOINT ${name}`);
+    return result;
+  } catch (error) {
+    if (inTx) await db.query(`ROLLBACK TO SAVEPOINT ${name}`).catch(() => {});
+    if (['42P01', '3F000', '42703'].includes(error.code)) return fallback;
+    throw error;
+  }
+}
+const noRows = {rows: [], rowCount: 0};
+
 async function optional(promise, fallback) {
   try { return await promise; } catch (error) { if (['42P01', '3F000', '42703'].includes(error.code)) return fallback; throw error; }
 }
@@ -45,9 +67,9 @@ function platformOf(device) {
 async function loadTrustedDevice(db, tenantId, deviceId) {
   const device = (await db.query('SELECT * FROM devices WHERE id = $1 AND "userId" = $2', [deviceId, String(tenantId)])).rows[0];
   if (!device) return null;
-  const trust = await optional(db.query('SELECT state, last_verified_at, attested_at FROM r7.device_trust WHERE device_id = $1', [deviceId]).then((r) => r.rows[0] || null), null);
-  const managed = await optional(db.query(`SELECT management_mode FROM patps_management_enrollments WHERE device_id = $1 AND status = 'VERIFIED' ORDER BY verified_at DESC LIMIT 1`, [deviceId]).then((r) => r.rows[0] || null), null);
-  const key = await optional(db.query(`SELECT key_fingerprint FROM r6_device_keys WHERE device_id = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`, [deviceId]).then((r) => r.rows[0] || null), null);
+  const trust = (await optionalQuery(db, 'SELECT state, last_verified_at, attested_at FROM r7.device_trust WHERE device_id = $1', [deviceId], noRows)).rows[0] || null;
+  const managed = (await optionalQuery(db, `SELECT management_mode FROM patps_management_enrollments WHERE device_id = $1 AND status = 'VERIFIED' ORDER BY verified_at DESC LIMIT 1`, [deviceId], noRows)).rows[0] || null;
+  const key = (await optionalQuery(db, `SELECT key_fingerprint FROM r6_device_keys WHERE device_id = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`, [deviceId], noRows)).rows[0] || null;
   const stamp = trust && (trust.last_verified_at || trust.attested_at);
   const at = stamp ? new Date(stamp) : null;
   return {
@@ -94,4 +116,4 @@ ${chainBody({id: row.id, tenantId, actorId: row.actor_id, deviceId: row.device_i
   return {ok: true, count: rows.length};
 }
 
-module.exports = {fail, sha256, DAY, inTransaction, optional, platformOf, loadTrustedDevice, appendEngineAudit, verifySilChain};
+module.exports = {fail, sha256, DAY, inTransaction, optional, optionalQuery, noRows, platformOf, loadTrustedDevice, appendEngineAudit, verifySilChain};

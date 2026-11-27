@@ -96,3 +96,31 @@ Mutation checks: removing the R6/R7 gate before signing, and removing the "store
 - Migrations `20261203_*` are not applied to the dev database and not rehearsed as a production migration.
 - Android and iOS posture, privacy and telemetry review, false-positive measurement, penetration test, independent review: not done. The release gates in `docs/patps-engines/**/RELEASE-GATES.md` and `PRODUCTION-GATES.md` are all open.
 - No browser test of the Protection Center changes.
+
+
+---
+
+# PATPS ARPE: anti-reset protection (branch `feature/patps-arpe`)
+
+Design and limits: [docs/patps-engines/arpe/INTEGRATION.md](../patps-engines/arpe/INTEGRATION.md). Production remains NO-GO.
+
+**Anti-reset (the factory-reset restriction) is NOT active for any device and cannot be enabled yet**: it needs Android Device Owner or Apple supervised MDM, and nothing in this repository can verify either. What was built and tested is the hardware-key tier (owner proof, quarantine on tamper/reset signals, recovery through a new key, signed receipts) and the fail-closed managed tier.
+
+## Results (scratch PostgreSQL only)
+| Suite | Result |
+|---|---|
+| Package test (`engines/test/arpe-policy.test.ts`) under Jest; all engine package tests | 4 + 15 = 19 / 19 |
+| `v104-patps-arpe.integration.test.js` | 17 / 17 |
+| v101 + v102 + v103 + v86 (regression) | 90 / 90 |
+| Strict `tsc` build of the engines; web `tsc` | clean |
+Mutation checks: accepting managed proof, and letting a hardware key count as managed enrollment, each made tests fail.
+
+## Covered
+Sign-in, step-up and owner-only access; wrong or unavailable owner proof; unsupported platforms; enrollment cannot start without a platform provider and leaves nothing half-done; with a provider it starts but can never complete (managed proof unavailable, hardware key rejected); the reset-protection policy cannot be enabled for unmanaged, stolen or provider-less devices; a managed device's policy is queued until a signed receipt, which needs the device's own signature and works once; heartbeat changes nothing; "management removed" quarantines (keys, trust, waiting commands, backup hold, owner notice, audit) and cuts off the device's own signals; a device cannot report a reset or attestation failure about itself, replay a signal or send an unsigned one; the owner can report a reset (step-up, not from the device, own devices only); history and signals are append-only; recovery moves to `REENROLLMENT_PENDING` with a new generation, keeps the new key and revokes the old; a stolen device stays STOLEN; recovery is refused without a new key, with the old key, a wrong fingerprint, managed proof, wrong owner proof, no step-up, or from the device itself.
+
+## Not done
+- No Android Device Owner (DPC) provisioning, no Apple ADE/MDM server or APNs, no platform provider adapter; no physical-device reset test; `ArpeDeviceOwnerPolicy.kt` is not built into any app.
+- The signed device HTTP routes are exercised through their handlers, not over signed HTTP; no native agent sends these signals yet.
+- Your Galaxy has no serial number or IMEI stored, so owner proof is unavailable for it until they are recorded.
+- No independent notification channel (e-mail or SMS); no retention job honours the backup hold because none exists.
+- Migrations `20261204_*` are not applied to the dev database; no browser test of the details panel; release gates in `docs/patps-engines/arpe/RELEASE-GATES.md` are all open.

@@ -18,4 +18,5 @@ module.exports = {
   sil: () => ({policy: load('sil/policy'), service: load('sil/service'), router: load('sil/router'), canonical: load('sil/canonical'), replay: load('sil/replay-guard')}),
   rep: () => ({service: load('rep/service'), rules: load('rep/rules')}),
   dfe: () => ({crypto: load('dfe/crypto'), policy: load('dfe/policy')}),
+  arpe: () => ({service: load('arpe/service'), policy: load('arpe/policy')}),
 };
