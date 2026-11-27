@@ -70,7 +70,8 @@ function capabilitiesFor({platform, trustVerified, openDispute, managed = false,
 }
 
 /** True only when a server-verified managed enrollment (Android Device Owner or Apple supervised MDM) exists for the device. Nothing here can create one yet. */
-async function managedEnrollment(db, deviceId) {
+async function managedEnrollment(db, deviceId, userId) {
+  if (userId) await require('../patps-engines/arpe-management').reconcileEnrollment(db, userId, deviceId).catch(() => null);
   return optional(db.query(`SELECT 1 FROM patps_management_enrollments WHERE device_id = $1 AND status = 'VERIFIED' LIMIT 1`, [deviceId]).then((r) => r.rowCount > 0), false);
 }
 const wipeEnabled = () => process.env.PATPS_REMOTE_WIPE_ENABLED === 'true';
@@ -84,7 +85,7 @@ async function capabilities(db, {userId, deviceId}) {
   const trust = await trustOf(db, deviceId);
   const platform = protectionSettings.platformOf(device);
   const trustVerified = Boolean(trust && trust.state === 'verified' && fresh(trust.last_verified_at || trust.attested_at));
-  return {deviceId, platform, enrolled: trustVerified, actions: capabilitiesFor({platform, trustVerified, openDispute: await openDispute(db, deviceId), managed: await managedEnrollment(db, deviceId), wipeEnabled: wipeEnabled()})};
+  return {deviceId, platform, enrolled: trustVerified, actions: capabilitiesFor({platform, trustVerified, openDispute: await openDispute(db, deviceId), managed: await managedEnrollment(db, deviceId, userId), wipeEnabled: wipeEnabled()})};
 }
 
 async function lastScan(db, deviceId) {
@@ -153,7 +154,7 @@ async function snapshot(db, {userId, deviceId}) {
     controls, securityScore: total, scoreStatus: total === null ? 'unverified' : 'verified',
     threats: scan,
     openDispute: dispute,
-    capabilities: capabilitiesFor({platform, trustVerified, openDispute: dispute, managed: await managedEnrollment(db, deviceId), wipeEnabled: wipeEnabled()}),
+    capabilities: capabilitiesFor({platform, trustVerified, openDispute: dispute, managed: await managedEnrollment(db, deviceId, userId), wipeEnabled: wipeEnabled()}),
   };
 }
 

@@ -60,6 +60,31 @@ async function currentEvidence(client, tenantId, deviceId) {
   return {state: 'verified', row};
 }
 
+/**
+ * The managed-wipe layer (patps_management_enrollments), Protection Health and the engines all read ONE record: a VERIFIED enrollment row. This keeps that record equal to the
+ * provider evidence: fresh accepted evidence -> a VERIFIED row (marked as coming from provider evidence); stale, rejected or missing evidence -> that row is REVOKED.
+ * Only rows carrying the marker are ever touched, so nothing else can create or cancel one through here. It never writes a row from a device claim.
+ */
+const ENROLLMENT_SOURCE = 'ARPE_PROVIDER_EVIDENCE';
+async function reconcileEnrollment(db, tenantId, deviceId) {
+  const have = (await db.query(`SELECT to_regclass('arpe_management_attestations') IS NOT NULL AS a, to_regclass('patps_management_enrollments') IS NOT NULL AS b`)).rows[0];
+  if (!have.a || !have.b) return {state: 'unavailable'};
+  const evidence = await currentEvidence(db, tenantId, deviceId);
+  const marked = (await db.query(
+    `SELECT enrollment_id, status, platform_enrollment_ref FROM patps_management_enrollments WHERE device_id = $1 AND attestation->>'source' = $2 ORDER BY created_at DESC LIMIT 1`, [deviceId, ENROLLMENT_SOURCE])).rows[0];
+  if (evidence.state === 'verified') {
+    if (marked && marked.status === 'VERIFIED' && marked.platform_enrollment_ref === evidence.row.provider_resource) return {state: 'verified'}; // already in step: no write, no lock
+    await db.query(`UPDATE patps_management_enrollments SET status = 'REVOKED', revoked_at = now(), updated_at = now() WHERE device_id = $1 AND status = 'VERIFIED' AND attestation->>'source' = $2`, [deviceId, ENROLLMENT_SOURCE]);
+    await db.query(
+      `INSERT INTO patps_management_enrollments (enrollment_id, user_id, device_id, management_mode, status, platform_enrollment_ref, attestation, enrolled_at, verified_at)
+       VALUES (gen_random_uuid(), $1, $2, 'ANDROID_DEVICE_OWNER', 'VERIFIED', $3, $4::jsonb, now(), $5)`,
+      [String(tenantId), deviceId, evidence.row.provider_resource, JSON.stringify({source: ENROLLMENT_SOURCE, evidenceSource: evidence.row.evidence_source, observedAt: evidence.row.observed_at}), evidence.row.observed_at]);
+    return {state: 'verified'};
+  }
+  await db.query(`UPDATE patps_management_enrollments SET status = 'REVOKED', revoked_at = now(), updated_at = now() WHERE device_id = $1 AND status = 'VERIFIED' AND attestation->>'source' = $2`, [deviceId, ENROLLMENT_SOURCE]);
+  return {state: evidence.state};
+}
+
 async function openBinding(client, tenantId, deviceId) {
   return (await client.query(`SELECT * FROM arpe_provider_bindings WHERE tenant_id = $1 AND device_id = $2 AND state IN ('AWAITING_DEVICE','BOUND') ORDER BY created_at DESC LIMIT 1`, [String(tenantId), deviceId])).rows[0] || null;
 }
@@ -68,7 +93,7 @@ async function openBinding(client, tenantId, deviceId) {
  * Asks the provider about the device the owner named, records what it said (accepted or not), and binds it on success. Throws only for unusable input; a rejected check is
  * recorded and returned as {ok:false}.
  */
-async function verifyWithProvider(client, provider, device, providerResource) {
+async function verifyWithProvider(client, provider, device, providerResource, opts = {}) {
   if (!provider || typeof provider.fetchDevice !== 'function') throw fail(503, 'MANAGEMENT_ENROLLMENT_UNAVAILABLE', 'No management provider is connected, so a device cannot become managed.');
   if (!provider.ownsResource(providerResource)) throw fail(400, 'INVALID_PROVIDER_DEVICE', 'That provider device is not in the configured enterprise.');
   const binding = await openBinding(client, device.tenantId, device.id);
@@ -90,15 +115,17 @@ async function verifyWithProvider(client, provider, device, providerResource) {
     managementMode: resource?.managementMode, deviceState: resource?.state, policyCompliant: resource?.policyCompliant, verdict: verdict.ok ? 'VERIFIED' : 'REJECTED', reason: verdict.reason, digest: sha256(resource || {}),
   });
   if (verdict.ok && !binding.provider_resource) await client.query(`UPDATE arpe_provider_bindings SET provider_resource = $2, state = 'BOUND', bound_at = now() WHERE id = $1`, [binding.id, providerResource]);
+  // Keep the enrollment record the wipe layer reads in step with what the provider just said (callers that hold row locks pass reconcile:false).
+  if (opts.reconcile !== false) await reconcileEnrollment(verdict.ok ? client : getPool(), device.tenantId, device.id);
   if (verdict.ok && binding.provider_resource && binding.provider_resource !== providerResource) return {ok: false, reason: 'BINDING_RESOURCE_CHANGED'};
   return {ok: verdict.ok, reason: verdict.reason, bindingId: binding.id};
 }
 
 /** Re-reads the provider for an already bound device (used before ARPE enforcement is granted or renewed). */
-async function revalidate(client, provider, device) {
+async function revalidate(client, provider, device, opts = {}) {
   const binding = await openBinding(client, device.tenantId, device.id);
   if (!binding?.provider_resource) return {ok: false, reason: 'NOT_BOUND'};
-  return verifyWithProvider(client, provider, device, binding.provider_resource);
+  return verifyWithProvider(client, provider, device, binding.provider_resource, opts);
 }
 
 async function queueCommand(client, {tenantId, deviceId, kind, challengeId = null, policyVersion = null}) {
@@ -148,4 +175,4 @@ async function pullCommands(client, deviceId) {
   return rows.map((r) => ({id: r.id, kind: r.kind, challengeId: r.challenge_id, policyVersion: r.policy_version}));
 }
 
-module.exports = {evaluateAndroidDevice, recordAttestation, currentEvidence, verifyWithProvider, revalidate, queueCommand, createManagementProvider, pullCommands, setEvidencePolicy, acceptedSources, openBinding, EVIDENCE_TTL_MS};
+module.exports = {reconcileEnrollment, ENROLLMENT_SOURCE, evaluateAndroidDevice, recordAttestation, currentEvidence, verifyWithProvider, revalidate, queueCommand, createManagementProvider, pullCommands, setEvidencePolicy, acceptedSources, openBinding, EVIDENCE_TTL_MS};

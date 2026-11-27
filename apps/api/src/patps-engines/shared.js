@@ -68,6 +68,7 @@ async function loadTrustedDevice(db, tenantId, deviceId) {
   const device = (await db.query('SELECT * FROM devices WHERE id = $1 AND "userId" = $2', [deviceId, String(tenantId)])).rows[0];
   if (!device) return null;
   const trust = (await optionalQuery(db, 'SELECT state, last_verified_at, attested_at FROM r7.device_trust WHERE device_id = $1', [deviceId], noRows)).rows[0] || null;
+  await require('./arpe-management').reconcileEnrollment(db, tenantId, deviceId).catch(() => null); // lazy: arpe-management imports this file
   const managed = (await optionalQuery(db, `SELECT management_mode FROM patps_management_enrollments WHERE device_id = $1 AND status = 'VERIFIED' ORDER BY verified_at DESC LIMIT 1`, [deviceId], noRows)).rows[0] || null;
   const key = (await optionalQuery(db, `SELECT key_fingerprint FROM r6_device_keys WHERE device_id = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`, [deviceId], noRows)).rows[0] || null;
   const stamp = trust && (trust.last_verified_at || trust.attested_at);

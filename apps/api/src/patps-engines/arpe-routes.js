@@ -177,4 +177,5 @@ function agentPull() {
 
 module.exports.agentPolicyReceipt = agentPolicyReceipt;
 module.exports.agentPull = agentPull;
+module.exports.currentProvider = currentProvider;
 module.exports.setPlatformProvider = setPlatformProvider;

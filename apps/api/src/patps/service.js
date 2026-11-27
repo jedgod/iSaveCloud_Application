@@ -16,6 +16,7 @@
 const crypto = require('crypto');
 const adaptersDefault = require('./adapters');
 const {canonical, sha256, token} = require('./crypto');
+const management = require('../patps-engines/arpe-management');
 
 class PatpsError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
@@ -37,6 +38,7 @@ function createPatpsService({pool, adapters = adaptersDefault, env = process.env
     return r.rows[0];
   }
   async function managed(c, userId, deviceId) {
+    await management.reconcileEnrollment(c, userId, deviceId); // expired or withdrawn provider evidence revokes the record before it is read
     const r = await c.query(`SELECT * FROM patps_management_enrollments WHERE user_id = $1 AND device_id = $2 AND status = 'VERIFIED' ORDER BY verified_at DESC LIMIT 1 FOR UPDATE`, [String(userId), deviceId]);
     if (!r.rows[0]) throw new PatpsError(409, 'MANAGEMENT_REQUIRED', 'Verified managed enrollment is required');
     return r.rows[0];
@@ -93,6 +95,7 @@ function createPatpsService({pool, adapters = adaptersDefault, env = process.env
   }
 
   async function status({userId, deviceId}) {
+    await management.reconcileEnrollment(pool, userId, deviceId);
     const e = (await pool.query(`SELECT management_mode, status AS enrollment_status, verified_at FROM patps_management_enrollments WHERE user_id = $1 AND device_id = $2 ORDER BY created_at DESC LIMIT 1`, [String(userId), deviceId])).rows[0];
     const wipe = (await pool.query(`SELECT id, command, state, created_at, completed_at FROM patps_commands WHERE user_id = $1 AND device_id = $2 ORDER BY created_at DESC LIMIT 5`, [String(userId), deviceId])).rows;
     return {...(e || {management_mode: null, enrollment_status: 'ENROLLMENT_REQUIRED'}), remoteWipeEnabled: env.PATPS_REMOTE_WIPE_ENABLED === 'true', commands: wipe};

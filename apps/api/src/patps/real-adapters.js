@@ -9,7 +9,8 @@
  *                               Limit: there is no independent second reviewer in this repository yet.
  *   verifyBackupReadiness       a COMPLETED, encrypted, checksummed backup of this device from the last 24 hours.
  *                               Limit: a restore is not test-run; "recoverable" is not proven.
- *   verifyManagementAttestation NOT CONNECTED: nothing here can verify Android Device Owner or Apple supervised MDM. Always refuses, so no wipe can be queued.
+ *   verifyManagementAttestation re-reads the management provider (Android Management API) at the time of the wipe and requires it to still confirm Device Owner, active and compliant.
+ *                               Refuses when the enrollment did not come from provider evidence, when no provider is configured, or when the provider no longer confirms. Apple has no verifier.
  *   verifyDeviceReceipt         the receipt's ECDSA P-256 signature, made with the device's active R6 hardware key, over the exact command binding.
  */
 const {appendAudit} = require('../r7/audit.cjs');
@@ -56,8 +57,19 @@ function createRealAdapters({pool}) {
       return {ready, backupId: ready ? String(row.id) : null};
     },
 
-    async verifyManagementAttestation() {
-      throw fail(503, 'MANAGEMENT_ATTESTATION_UNAVAILABLE', 'This server has no verifier for Android Device Owner or Apple supervised MDM enrollment, so no device can be confirmed as managed.');
+    async verifyManagementAttestation(device, enrollment) {
+      const unavailable = () => fail(503, 'MANAGEMENT_ATTESTATION_UNAVAILABLE', 'This server cannot confirm Android Device Owner or Apple supervised MDM management for this device, so no wipe can be queued.');
+      const management = require('../patps-engines/arpe-management');
+      // Only an enrollment built from provider evidence can be re-attested; an enrollment of any other origin is never trusted here.
+      if (!device?.id || enrollment?.attestation?.source !== management.ENROLLMENT_SOURCE || enrollment.management_mode !== 'ANDROID_DEVICE_OWNER') throw unavailable();
+      const provider = require('../patps-engines/arpe-routes').currentProvider();
+      if (!provider || typeof provider.fetchDevice !== 'function') throw unavailable();
+      // A separate connection: the wipe transaction holds a lock on the enrollment row, and this check must not wait on it. reconcile:false leaves that row alone.
+      const client = await pool.connect();
+      try {
+        const check = await management.revalidate(client, provider, {tenantId: String(device.userId), id: device.id, platform: 'ANDROID'}, {reconcile: false});
+        if (!check.ok) throw fail(409, 'MANAGEMENT_EVIDENCE_STALE', `The management provider no longer confirms this device is managed (${check.reason}).`);
+      } finally { client.release(); }
     },
 
     async verifyDeviceReceipt(deviceId, command, body) {
