@@ -2,6 +2,7 @@
 
 import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react';
 import Link from 'next/link';
+import {createPortal} from 'react-dom';
 import {
   Bell,
   ChevronDown,
@@ -27,8 +28,7 @@ import {
 import {DeviceImage, deviceCategory} from '@/components/device-image';
 import {AppShell} from '@/components/app-shell';
 import {RegisterDeviceModal} from '@/features/devices/components/RegisterDeviceModal';
-import {OwnershipParityPanel} from '@/features/devices/components/OwnershipParityPanel';
-import {RegistrationMetadataPanel} from '@/features/devices/components/RegistrationMetadataPanel';
+import {DeviceInformationSheet} from '@/features/devices/components/DeviceInformationSheet';
 import {LastKnownLocationsPanel} from '@/features/devices/components/LastKnownLocationsPanel';
 import {deviceApi} from '@/features/devices/services/device.api';
 import {deviceMoreApi} from '@/features/devices/services/device-more.api';
@@ -67,6 +67,29 @@ type DashboardDevice = {
   storageTotalGb: number;
   serialNumber?: string;
   imei?: string;
+  // what the phone reported at registration (a snapshot with its time), the newest location report, and the latest backup of any state
+  snapshot?: {
+    reportedAt: string | null;
+    batteryPercent: number | null;
+    charging: boolean | null;
+    storageTotalBytes: number | null;
+    storageAvailableBytes: number | null;
+    networkType: string | null;
+    apiLevel: number | null;
+  } | null;
+  lat?: number;
+  lng?: number;
+  accuracyM?: number;
+  locationAt?: string;
+  address?: string;
+  backupLatestStatus?: string;
+  backupLatestAt?: string;
+  identifiers?: {
+    serial: {recorded: boolean; masked: string | null; source: string | null; enteredAt: string | null};
+    imei: {recorded: boolean; masked: string | null; source: string | null; enteredAt: string | null};
+    imei2: {recorded: boolean; masked: string | null; source: string | null; enteredAt: string | null};
+    appCannotRead: boolean;
+  };
 };
 
 const panel =
@@ -86,6 +109,7 @@ export default function MyDevicesPage() {
   const [wipeOpen, setWipeOpen] = useState(false);
   const [wipeCode, setWipeCode] = useState('');
   const [details, setDetails] = useState<any>(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('ALL');
   const [type, setType] = useState('ALL');
@@ -127,6 +151,9 @@ export default function MyDevicesPage() {
               Date.parse(b.completedAt || b.createdAt) -
               Date.parse(a.completedAt || a.createdAt),
           )[0];
+        const latestBackup = backups
+          .filter(item => item.deviceId === raw.id)
+          .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
         const activeCase = cases.find(
           item =>
             item.deviceId === raw.id &&
@@ -163,6 +190,15 @@ export default function MyDevicesPage() {
           storageTotalGb: Number(raw.storageTotalGb || 0),
           serialNumber: raw.serialNumber,
           imei: raw.imei,
+          snapshot: raw.snapshot || null,
+          lat: typeof location?.lat === 'number' ? location.lat : undefined,
+          lng: typeof location?.lng === 'number' ? location.lng : undefined,
+          accuracyM: typeof location?.accuracy === 'number' ? location.accuracy : undefined,
+          locationAt: location?.recordedAt || undefined,
+          address: location?.address || undefined,
+          backupLatestStatus: latestBackup?.status,
+          backupLatestAt: latestBackup?.completedAt || latestBackup?.createdAt,
+          identifiers: raw.identifiers,
         };
       });
       setDevices(mapped);
@@ -334,10 +370,13 @@ export default function MyDevicesPage() {
     setSelectedId(target.id);
     setInfoOpen(true);
     setDetails(null);
+    setDetailsLoading(true);
     try {
       setDetails(await deviceMoreApi.details(target.id));
     } catch {
       setDetails(null);
+    } finally {
+      setDetailsLoading(false);
     }
   }
 
@@ -637,42 +676,20 @@ export default function MyDevicesPage() {
         onSubmit={register}
       />
       {infoOpen && selected && (
-        <Modal close={() => setInfoOpen(false)} title={selected.name}>
-          <div className="grid grid-cols-2 gap-3 text-xs">
-            {[
-              ['Model', selected.model],
-              ['Platform', `${selected.platform} ${selected.osVersion || ''}`],
-              ['Status', selected.status],
-              ['Trust', selected.trustStatus || 'Pending'],
-              [
-                'Battery',
-                selected.battery === undefined
-                  ? 'Unknown'
-                  : `${selected.battery}%`,
-              ],
-              ['Location', selected.location],
-              [
-                'Storage',
-                `${selected.storageUsedGb} / ${selected.storageTotalGb} GB`,
-              ],
-              [
-                'Serial',
-                selected.serialNumber || selected.imei || 'Not provided',
-              ],
-            ].map(([label, value]) => (
-              <div key={label} className="rounded-lg bg-[#091727] p-3">
-                <p className="text-slate-500">{label}</p>
-                <p className="mt-1 break-words font-semibold">
-                  {String(value)}
-                </p>
-              </div>
-            ))}
-          </div>
-          {details && (
-            <RegistrationMetadataPanel metadata={details.registrationMetadata} />
-          )}
-          <OwnershipParityPanel deviceId={selected.id} />
-        </Modal>
+        <DeviceInformationSheet
+          device={selected}
+          metadata={details?.registrationMetadata}
+          loading={detailsLoading}
+          onClose={() => setInfoOpen(false)}
+          onIdentifiersSaved={async () => {
+            await load();
+            try {
+              setDetails(await deviceMoreApi.details(selected.id));
+            } catch {
+              /* the list is already refreshed */
+            }
+          }}
+        />
       )}
       {wipeOpen && selected && (
         <Modal
@@ -886,8 +903,9 @@ function Modal({
   title: string;
   children: ReactNode;
 }) {
-  return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4 backdrop-blur-sm">
+  // Portalled to document.body with a z-index above the Leaflet layers, so map tooltips and controls can never draw over a dialog.
+  return createPortal(
+    <div className="fixed inset-0 z-[2000] grid place-items-center bg-black/75 p-4 backdrop-blur-sm">
       <div
         className={`${panel} max-h-[90vh] w-full max-w-lg overflow-y-auto p-6`}>
         <div className="mb-5 flex items-start justify-between">
@@ -898,7 +916,8 @@ function Modal({
         </div>
         <div className="space-y-4">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 function platformForType(type: unknown) {
