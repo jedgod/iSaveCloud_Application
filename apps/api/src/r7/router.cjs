@@ -20,6 +20,7 @@ const protectionSettings = require('../services/protection-settings');
 const patps = require('../services/patps');
 const { createPatpsService } = require('../patps/service');
 const { createRealAdapters } = require('../patps/real-adapters');
+const engineRoutes = require('../patps-engines/routes');
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 const isUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v));
@@ -102,6 +103,9 @@ function createR7({ pool, requireUser, requireSignedAgent, resolveStepUp, rateLi
     if (!isUuid(req.params.commandId)) throw httpError(404, 'NOT_FOUND');
     res.json(await wipeService.receipt({ deviceId: needDevice(req).deviceId, commandId: req.params.commandId, body: req.body }));
   }));
+  // PATPS Real-Time Endpoint Protection: signed endpoint events and disk-encryption posture from the enrolled device (one transaction per request).
+  r.post('/agent/rep/events', requireSignedAgent, express.json({ limit: '64kb' }), (req, res) => { needDevice(req); return engineRoutes.repIngest()(req, res); });
+  r.post('/agent/rep/disk-posture', requireSignedAgent, express.json({ limit: '16kb' }), (req, res) => { needDevice(req); return engineRoutes.repDiskPosture()(req, res); });
   r.post('/agent/capabilities', requireSignedAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
     res.json(await patps.reportCapabilities(pool, { deviceId: needDevice(req).deviceId, input: req.body }));
   }));

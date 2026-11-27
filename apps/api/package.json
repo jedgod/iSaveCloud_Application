@@ -4,9 +4,9 @@
   "private": true,
   "main": "src/index.js",
   "scripts": {
-    "predev": "node scripts/ensure-prisma-client.cjs",
+    "predev": "node scripts/ensure-prisma-client.cjs && npm run build:engines",
     "dev": "node src/index.js",
-    "prestart": "node scripts/ensure-prisma-client.cjs",
+    "prestart": "node scripts/ensure-prisma-client.cjs && npm run build:engines",
     "start": "node src/index.js",
     "rehearse:r6-migrations": "node -e \"require('dotenv').config({path:'.env.test'});require('./scripts/rehearse-r6-migrations.js').main().catch(e=>{console.error(e.message);process.exit(1)})\"",
     "verify:checkpoint-export": "node scripts/verify-checkpoint-export.js",
@@ -25,7 +25,8 @@
     "test:mfa": "jest test/mfa.integration.test.js --runInBand",
     "test:advanced-auth": "jest test/advanced-auth.integration.test.js --runInBand",
     "test:parity": "jest test/parity-contracts.test.js test/ownership-documents.test.js --runInBand",
-    "test:password-recovery": "jest test/password-recovery.integration.test.js --runInBand"
+    "test:password-recovery": "jest test/password-recovery.integration.test.js --runInBand",
+    "build:engines": "tsc -p engines"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1054.0",

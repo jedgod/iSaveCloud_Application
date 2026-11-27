@@ -65,3 +65,34 @@ Covered: wipe disabled by default; signed-out 401; MFA required; unmanaged refus
 - No browser test of the new menu items or dialogs.
 - The migration is not applied to the dev database.
 - Release gates in the kit's `docs/RELEASE-GATES.md` are all still open (penetration test, independent review, privacy/legal review, certification record).
+
+
+---
+
+# PATPS engines: SIL + REP + DFE (branch `feature/patps-sil-rep-dfe`)
+
+Design, routes and configuration: [docs/patps-engines/INTEGRATION.md](../patps-engines/INTEGRATION.md). Production remains NO-GO; destructive operations remain disabled.
+
+## Results (scratch PostgreSQL only)
+| Suite | Result |
+|---|---|
+| Package tests (`engines/test`, 4 files) under Jest | 15 / 15 (after 2 fixes to bugs in the packages' own tests) |
+| `v103-patps-engines.integration.test.js` | 27 / 27 |
+| v100 + v101 + v102 + v86 (regression) | 73 / 73 |
+| Strict `tsc` build of the engines; web `tsc` on the Protection Center | clean |
+
+Mutation checks: removing the R6/R7 gate before signing, and removing the "stored event must equal what was signed" check, each made a test fail.
+
+## What the tests cover
+- **SIL:** no signing key means nothing is signed or queued; signed-out 401; bad action 400; an enrolled device is authorized, signed, audited to the SIL and R7 chains and queued; R6/R7 refuses un-enrolled or stale devices; step-up required; other accounts 404; Remote Wipe off, Prevent Wipe needs a managed device; the audit is append-only; receipts need a valid hardware-key signature over the exact binding; the KMS signer.
+- **REP:** a signed event is stored with one critical incident, a reserved id and an audit entry; replay refused; a bad signature, a body that is not what was signed, a stale event and an unauthenticated agent are all refused and the event id is released for a correct retry; stale, revoked or unsupported devices are not trusted; repeat events update one incident; events are append-only; status is `no_agent`, `active` or `stale` (a stale attestation or heartbeat never reads as protected); the owner can triage or resolve but not "contain".
+- **DFE:** only ciphertext and a wrapped key are stored; decrypt needs a fresh MFA step-up; objects are immutable and private; tampered ciphertext is detected; no key management means nothing is encrypted; a local key is refused in production; size and id validation; key rotation through SIL with step-up re-wraps keys and data still decrypts without the old key; the AWS KMS wrapper binds the key to tenant and object; posture states (none, stale, disabled, enabled) are told apart and the source is what the server verified.
+
+## Not done / not validated
+- The R6-signed device HTTP path (`/r7/agent/rep/*`) is not exercised (signed agent requests); the handlers are tested through their service and ports, and the route wiring only loads.
+- No signed native agent sends REP events or posture; no process, file-system or ransomware sensor exists; the posture scripts are read-only examples.
+- No real KMS (AWS or other) has been run; the local development key is not production-grade; no key-compromise or recovery exercise.
+- Backup restore does not include wrapped-key recovery yet; there is no streaming path for large files and no malware scanning.
+- Migrations `20261203_*` are not applied to the dev database and not rehearsed as a production migration.
+- Android and iOS posture, privacy and telemetry review, false-positive measurement, penetration test, independent review: not done. The release gates in `docs/patps-engines/**/RELEASE-GATES.md` and `PRODUCTION-GATES.md` are all open.
+- No browser test of the Protection Center changes.

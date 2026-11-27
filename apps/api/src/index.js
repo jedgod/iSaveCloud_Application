@@ -332,6 +332,7 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   app.use(['/api/v1', '/api'], require('./routes/device-protection')); // IDPCS: evidence-based protection snapshot, capabilities, events, report
   app.use(['/api/v1', '/api'], require('./routes/patps')); // PATPS: ownership state, capability evidence, evidence snapshot, revoke device access
   app.use(['/api/v1', '/api'], require('./patps/router')); // PATPS managed theft protection: Prevent Wipe / Remote Wipe (wipe is feature-flagged off)
+  app.use(['/api/v1', '/api'], require('./patps-engines/routes')); // PATPS engines: SIL (authorization), REP (endpoint protection), DFE (encryption)
   app.use('/api/v1', deviceRoutes);
   app.use('/api/v1', onboardingRoutes);
   app.use('/api/v1', dashboardRoutes);
