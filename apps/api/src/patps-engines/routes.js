@@ -33,8 +33,8 @@ function respond(res, error) {
   if (!status) {
     if (/^(FRESH_STEP_UP_REQUIRED|MANAGED_ENROLLMENT_REQUIRED|FRESH_ATTESTATION_REQUIRED|SAME_DEVICE_OR_TRUSTED_SESSION_REQUIRED|R6_R7_RECOVERY_APPROVAL_REQUIRED|VERIFIED_BACKUP_REQUIRED|INDEPENDENT_SECOND_APPROVER_REQUIRED|RECOVERY_AUTHORIZATION_REQUIRED)$/.test(code) || FORBIDDEN.has(code)) status = 403;
     else if (code === 'REMOTE_WIPE_DISABLED') status = 503;
+    else if (code === 'DEVICE_NOT_TRUSTED_OR_ATTESTATION_STALE' || code === 'INVALID_EVENT_SIGNATURE' || code === 'UNTRUSTED_DISK_POSTURE') status = 401; // specific codes first: INVALID_EVENT_SIGNATURE would otherwise match the generic INVALID_ rule below
     else if (/^(INVALID_|UNSUPPORTED_|MALFORMED_)/.test(code)) status = 400;
-    else if (code === 'DEVICE_NOT_TRUSTED_OR_ATTESTATION_STALE' || code === 'INVALID_EVENT_SIGNATURE' || code === 'UNTRUSTED_DISK_POSTURE') status = 401;
     else if (code === 'EVENT_REPLAY_DETECTED' || code === 'COMMAND_REPLAY_DETECTED' || code === 'CIPHERTEXT_AUTHENTICATION_FAILED' || code === 'INVALID_DATA_KEY') status = 409;
     else if (code === 'EVENT_TIMESTAMP_INVALID' || code === 'DISK_POSTURE_STALE') status = 422;
   }
@@ -214,14 +214,25 @@ router.post('/rep/incidents/:id/status', requireAuth, guard(async (req, res) => 
 
 // ------------------------------------------------------------------------------------------------------- device (R6-signed) handlers
 /** POST /r7/agent/rep/events: { event, rawBody } with the signature of rawBody in the x-event-signature header. One transaction: event, id reservation, incident, audit. */
+/** The signed text is the truth: the event or posture is parsed from `rawBody` (what the device signed), never taken from a separate field a caller could vary. */
+function signedContent(req) {
+  const raw = req.body?.rawBody;
+  if (typeof raw !== 'string' || !raw || raw.length > 60000) throw fail(400, 'INVALID_REQUEST', 'rawBody (the signed JSON text) is required.');
+  let value;
+  try { value = JSON.parse(raw); } catch { throw fail(400, 'INVALID_REQUEST', 'rawBody must be JSON.'); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw fail(400, 'INVALID_REQUEST', 'rawBody must be a JSON object.');
+  return {raw, value};
+}
+
 function repIngest() {
   return async (req, res) => {
     try {
       res.set('Cache-Control', 'no-store');
       const deviceId = req.verifiedDevice.deviceId;
+      const {raw, value} = signedContent(req);
       const out = await inTransaction(pool, async (client) => {
         const service = new (engines.rep().service.RealTimeProtectionService)(createRepPorts({client, verifiedDeviceId: deviceId}));
-        return service.ingest({credential: 'r6-signed', deviceId, event: req.body?.event, rawBody: req.body?.rawBody, signature: String(req.header('x-event-signature') || '')});
+        return service.ingest({credential: 'r6-signed', deviceId, event: value, rawBody: raw, signature: String(req.header('x-event-signature') || '')});
       });
       return res.status(202).json(out);
     } catch (e) { return respond(res, e); }
@@ -232,9 +243,10 @@ function repDiskPosture() {
     try {
       res.set('Cache-Control', 'no-store');
       const deviceId = req.verifiedDevice.deviceId;
+      const {raw, value} = signedContent(req);
       await inTransaction(pool, async (client) => {
         const service = new (engines.rep().service.RealTimeProtectionService)(createRepPorts({client, verifiedDeviceId: deviceId}));
-        return service.reportDiskPosture({credential: 'r6-signed', deviceId, posture: req.body?.posture, rawBody: req.body?.rawBody, signature: String(req.header('x-event-signature') || '')});
+        return service.reportDiskPosture({credential: 'r6-signed', deviceId, posture: value, rawBody: raw, signature: String(req.header('x-event-signature') || '')});
       });
       return res.status(202).json({accepted: true});
     } catch (e) { return respond(res, e); }
