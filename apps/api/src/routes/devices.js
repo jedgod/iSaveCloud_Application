@@ -1370,7 +1370,7 @@ router.get('/devices/:deviceId/diagnostics', async (req, res) => {
     );
 
     res.json({
-      batteryHealth: 'Good',
+      batteryHealth: null, // nothing measures battery health yet; the screen says "Not reported" instead of inventing a value
       storageUsedGb: device.storageUsedGb,
       storageTotalGb: device.storageTotalGb,
       lastHeartbeat: lastHeartbeat.rows[0] ? mapHeartbeat(lastHeartbeat.rows[0]) : null,
