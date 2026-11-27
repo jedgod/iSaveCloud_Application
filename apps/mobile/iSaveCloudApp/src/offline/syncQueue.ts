@@ -89,6 +89,7 @@ async function processLocationUpload(
 			accuracy: Number(payload.accuracy ?? 0) || undefined,
 			capturedAt: payload.capturedAt,
 			networkType: payload.networkType,
+			battery: Number.isFinite(Number(payload.battery)) && payload.battery !== null && payload.battery !== '' ? Number(payload.battery) : undefined,
 			source: 'OFFLINE_QUEUE',
 		},
 	});

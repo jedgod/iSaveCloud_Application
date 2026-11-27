@@ -8,6 +8,7 @@ import {
   View,
 } from "react-native";
 import * as Location from "expo-location";
+import {currentBatteryPercent} from "../../services/battery";
 import {Ionicons} from "@expo/vector-icons";
 import type {RecoveryCenterData} from "../../types/recovery-center.types";
 import {recoveryTheme} from "../../theme/recovery.theme";
@@ -69,16 +70,19 @@ export function LiveLocationCard({
       const now = Date.now();
       if (!force && now - lastHeartbeat.current < HEARTBEAT_INTERVAL_MS) return;
       lastHeartbeat.current = now;
-      apiRequest("/mobile/location/heartbeat", {
-        body: {
-          accuracy: point.accuracy ?? undefined,
-          deviceId,
-          latitude: point.latitude,
-          longitude: point.longitude,
-        },
-        method: "POST",
-        token: accessToken,
-      }).catch(() => {});
+      void currentBatteryPercent().then(battery =>
+        apiRequest("/mobile/location/heartbeat", {
+          body: {
+            accuracy: point.accuracy ?? undefined,
+            battery,
+            deviceId,
+            latitude: point.latitude,
+            longitude: point.longitude,
+          },
+          method: "POST",
+          token: accessToken,
+        }).catch(() => {}),
+      );
     },
     [accessToken, deviceId],
   );

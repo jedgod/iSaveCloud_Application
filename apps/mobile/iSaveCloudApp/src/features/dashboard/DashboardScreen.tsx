@@ -12,6 +12,8 @@ import {
 } from 'react-native';
 import * as Location from 'expo-location';
 import {apiRequest} from '../../services/api';
+import {currentBatteryPercent} from '../../services/battery';
+import {thisDeviceId} from '../../security/deviceKey';
 import type {AuthSession} from '../auth/types';
 import {getDashboardSummary, type DashboardSummary} from './dashboard.service';
 import {RecoveryScoreCard} from './components/RecoveryScoreCard';
@@ -640,8 +642,12 @@ function RecoveryScreen({
   useEffect(() => {
     let cancelled = false;
     let subscription: Location.LocationSubscription | null = null;
+    // The id this phone registered under. `currentDeviceId` ("mobile-<account>") is only a label for the screen: the server has no such device and answers "Device not found",
+    // so reports sent under it were silently dropped.
+    let registeredDeviceId = '';
 
     async function startRealtimeLocation() {
+      registeredDeviceId = await thisDeviceId();
       const permission = await Location.requestForegroundPermissionsAsync();
 
       if (cancelled) return;
@@ -668,16 +674,21 @@ function RecoveryScreen({
           setCurrentLocation(point);
           setCurrentRoute(route => [...route.slice(-20), point]);
 
-          apiRequest('/mobile/location/heartbeat', {
-            body: {
-              accuracy: point.accuracy,
-              deviceId: currentDeviceId,
-              latitude: point.latitude,
-              longitude: point.longitude,
-            },
-            method: 'POST',
-            token,
-          }).catch(() => {});
+          if (registeredDeviceId) {
+            void currentBatteryPercent().then(battery =>
+              apiRequest('/mobile/location/heartbeat', {
+                body: {
+                  accuracy: point.accuracy,
+                  battery,
+                  deviceId: registeredDeviceId,
+                  latitude: point.latitude,
+                  longitude: point.longitude,
+                },
+                method: 'POST',
+                token,
+              }).catch(() => {}),
+            );
+          }
         },
       );
     }

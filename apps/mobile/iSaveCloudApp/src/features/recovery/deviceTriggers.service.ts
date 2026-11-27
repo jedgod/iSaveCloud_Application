@@ -6,6 +6,7 @@ import {activateLostMode, playDeviceAlarm, requestDeviceBackup, requestDeviceLoc
 import {loadDeviceDetails, type DeviceCommandRow} from '../../services/deviceDetails.service';
 import {enrollDeviceKey} from '../../services/deviceEnrollment';
 import {thisDeviceId} from '../../security/deviceKey';
+import {currentBatteryPercent} from '../../services/battery';
 import * as Location from 'expo-location';
 
 export type TriggerId = 'LOCATE' | 'LOCK' | 'LOST_MODE' | 'PLAY_ALARM' | 'BACKUP' | 'PROTECTION' | 'ENROLLMENT' | 'NOTIFY' | 'CASE' | 'OWNERSHIP' | 'TRANSFER' | 'DETAILS' | 'PHOTOS';
@@ -165,7 +166,7 @@ async function locate(run: Run): Promise<TriggerOutcome> {
       if (permission.status === 'granted') {
         const position = await Location.getCurrentPositionAsync({accuracy: Location.Accuracy.Balanced});
         const fix: DeviceFix = {latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy: position.coords.accuracy ?? null, at: new Date(position.timestamp || Date.now()).toISOString(), source: 'THIS_PHONE'};
-        await apiRequest('/mobile/location/heartbeat', {method: 'POST', token, body: {deviceId, latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy ?? undefined}}).catch(() => undefined);
+        await apiRequest('/mobile/location/heartbeat', {method: 'POST', token, body: {deviceId, latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy ?? undefined, battery: await currentBatteryPercent()}}).catch(() => undefined);
         return {message: 'Located this phone just now.', fix, local: makeRow('LOCATE', 'Performed', 'Located now', `This phone was located just now at ${describeFix(fix)}. The position was reported to your account.`, fix)};
       }
       commandError = new Error('Location permission is off for iSaveCloud. Turn it on in the phone settings to locate this phone.');

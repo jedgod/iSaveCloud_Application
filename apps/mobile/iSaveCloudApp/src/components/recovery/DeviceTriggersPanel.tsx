@@ -361,7 +361,7 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
         <>
           <DeviceOwnershipModal visible={sheet === 'OWNERSHIP'} deviceId={device.id} deviceName={device.displayName} onClose={() => setSheet(null)} />
           <DeviceTransferModal visible={sheet === 'TRANSFER'} mode="send" deviceId={device.id} deviceName={device.displayName} onClose={() => { setSheet(null); void refresh(); }} />
-          <DeviceDetailsModal visible={sheet === 'DETAILS'} deviceId={device.id} deviceName={device.displayName} onClose={() => setSheet(null)} onChanged={() => void refresh()} />
+          <DeviceDetailsModal visible={sheet === 'DETAILS'} deviceId={device.id} deviceName={device.displayName} onClose={() => setSheet(null)} onChanged={() => void refresh()} runWithStepUp={runWithStepUp} />
           <DevicePhotosModal visible={sheet === 'PHOTOS'} deviceId={device.id} deviceName={device.displayName} token={token} onClose={() => setSheet(null)} />
         </>
       ) : null}
