@@ -1,0 +1,25 @@
+{
+  "readOnly": true,
+  "window": {
+    "from": "2026-11-23T05:00:00.000Z",
+    "to": "2026-11-25T05:00:00.000Z"
+  },
+  "accountFiltered": false,
+  "observations": [
+    {
+      "source": "device_audit_logs",
+      "scope": "all accounts, aggregate counts only",
+      "counts": []
+    }
+  ],
+  "limitations": [
+    "auth_sessions: required audit columns unavailable",
+    "auth_risk_assessments: required audit columns unavailable",
+    "Audit presence does not establish that every request was audited. Absence is not proof of no changes.",
+    "Without a confirmed incident account and time window, unrelated activity cannot be attributed to the accidental test."
+  ],
+  "target": {
+    "database": "isavecloudapp",
+    "verifiedReadOnly": true
+  }
+}

@@ -1,0 +1,109 @@
+iSaveCloud R6/R7 — Infrastructure Discovery and Release Closure
+Date: November 25, 2026 (America/New_York)
+Status: PREPARATION AND PARTIAL VALIDATION COMPLETE; RELEASE BLOCKED; NO PRODUCTION CHANGE AUTHORIZED
+
+Scope and restrictions
+Read-only development-database audit and infrastructure discovery are authorized. Source changes, local preparation, and isolated scratch tests are permitted. No push, merge, production migration/deployment/restart, or development/production database mutation is authorized. This report contains no secret values. An implemented control or synthetic test is not proof of genuine platform attestation or physical enforcement.
+
+1. Infrastructure inventory
+
+Confirmed application architecture:
+- Root package.json / README.md: Express API at apps/api, Next.js web at apps/web, Expo/React Native mobile at apps/mobile/iSaveCloudApp, shared contracts at packages/shared-contracts.
+- Local API configuration: PostgreSQL on localhost:5432, database isavecloud, API port 4111. Legacy root configuration separately names isavecloudapp and port 3800. These are development records, not evidence of production hosting.
+- Local test configuration: dedicated isavecloud_test PostgreSQL database. Automated mutation tests create independently named scratch databases and drop those scratch databases afterward.
+- Mobile configuration identifies development. A Samsung Galaxy A03 (SM-A037U) is attached over ADB. This does not establish its installed source revision or certification state.
+- ecosystem.config.cjs describes PM2 services isavecloud-api and isavecloud-mfa-cleanup. The production environment block exists, but no remote PM2 host or active production instance has been established.
+- Local Windows PostgreSQL 18 service is running. Elevated read-only discovery confirmed the existing Docker Desktop engine (29.9.3) is running, despite the Windows service status. No iSaveCloud production container or host was identified. No existing service was started or restarted.
+
+Deployment records and their limits:
+- apps/api/Dockerfile is an API-context image recipe. A workspace-aware candidate recipe is prepared at infrastructure/staging/Dockerfile.api; it has not been built or deployed here.
+- infrastructure/staging/docker-compose.staging.example.yml explicitly declares itself an unused example. It describes Node/Express, PostgreSQL 16, Redis 7, and ClamAV, isolated on a staging network.
+- infrastructure/nginx/isavecloud-api.conf.example uses api.example.com and a loopback upstream. It is not an actual domain/TLS configuration.
+- infrastructure/ci/deploy-pipeline.example.yml uses registry.example.invalid, omits push, and has echo-only deployment steps. It is not an operational production pipeline.
+- .github/workflows/release-gates.yml defines test/build checks, including PostgreSQL-backed API checks and Android/iOS jobs. No push or workflow dispatch was performed in this task.
+- No active GitLab deployment, Terraform provisioning, Caddy configuration, or systemd production service definition was established from the inspected active repository paths.
+- Documentation requires secret-manager credentials, genuine attestation roots/application signer identities, checkpoint signing, and optionally AWS KMS. The existence of those mechanisms is not evidence of deployed KMS/IAM, live key ownership, TLS issuance, registry access, Redis hosting, or object-storage recovery readiness.
+
+Still missing: actual provider, host/account/region, production API and web domains, current deployed commit/image digest, registry, secret-manager references, live reverse-proxy routing/TLS records, production PostgreSQL/Redis versions and topology, migration workflow, backup/restore evidence, service owner, and approved maintenance/rollback procedure. Do not infer these from example files. A production-mirroring environment cannot be certified until these records are supplied or made accessible.
+
+2. Development-database incident audit
+
+The audit tool imports pg directly and no application routes/schema bootstrapping. It sets default_transaction_read_only before connecting, uses a REPEATABLE READ READ ONLY transaction, verifies transaction_read_only=on, imposes statement/lock timeouts, and issues SELECTs only.
+
+Window: November 23 00:00 through November 25 00:00, America/New_York.
+Canonical development database isavecloud: three SESSION_STEP_UP_CONFIRMED events; one DEVICE_REGISTERED; one DEVICE_SETTINGS_UPDATED; one created auth session; one ALLOW risk assessment.
+Legacy development database isavecloudapp: no device-audit events in the window; the expected auth-session/risk-assessment columns were unavailable.
+
+Evidence: dev-auth-audit.json and legacy-dev-auth-audit.json alongside this report. Counts are aggregate only; credentials, tokens, raw identifiers, and audit metadata are not exported.
+
+Conclusion: the assertion that the accidental test caused only failed logins is NOT VERIFIED. Authenticated activity exists in the broader window, but its account/request attribution is unknown. Those records may be legitimate independent activity. Absence of complete auditing cannot prove absence of changes. No corrective mutation, session revocation, credential rotation, or retrospective deletion was made in either development database.
+
+3. Source hardening and test isolation
+
+- Production cannot turn off command attestation with COMMAND_POLICY_REQUIRE_ATTESTATION=false: startup rejects it and the runtime decision remains strict.
+- Command-policy tests inject schema setup and use a fake pool rather than silently bootstrapping the default database.
+- Test-mode application pools reject development/production database names before connection. Scratch-database creation requires an explicitly named test base. Test-mode dotenv loading preserves explicit target configuration.
+- Runtime smoke refuses implicit developer endpoints. Mutation requires explicit endpoints, operator confirmation, and proof from a matching test-only instance whose actual database has a scratch name. That proof route is unavailable in production.
+- API Jest uses a Node-target transformer for ESM cryptographic dependencies, rather than the React Native application preset. Setup logs named phases, applies timeouts, and closes both bootstrap pools on failure.
+- Cold-start device schema preparation occurs before a request checks out its transaction connection, addressing pool starvation during concurrent registration.
+- PLAY_ALARM and the siren alias return HTTP 501 for authenticated callers; no alarm command is queued. This remains uncertified/unavailable.
+- Container build contexts now exclude environment files, private keys, secret directories, local audit artifacts, and uploaded data.
+
+4. Phone cleanup and certification
+
+The active ownership checkbox was replaced by an explicit, labelled declaration-and-submit action. It still records a user declaration only; it never upgrades ownership, hardware trust, or protection to verified.
+The tracked step-up hook calls the genuine password/MFA reauthentication endpoint. No extra test-only authentication shortcut was identified in tracked mobile source. An installed build, temporary session mutation, or untracked test artifact could differ and must not be assumed clean.
+
+PIN rotation: user-only on the phone; confirmation pending. Never send the PIN in chat or tooling.
+Account/password/session rotation: not performed because the phone currently uses a development backend and the latest scope prohibits modifications to development/production databases. Keep the account usable; provision fresh independent staging credentials only within the isolated staging environment. A local sign-out is not proof of server-side revocation.
+Installed-build cleanup, real key attestation, Device Owner privileges, remote lock/unlock, lost-mode exit, and recovery/reporting have not been certified on the phone in this pass.
+
+5. Isolated staging architecture and rollout sequence
+
+Prepared reference: infrastructure/staging/r6r7.compose.yml. It deliberately references no production resource. It provides separate PostgreSQL, Redis, storage volumes and a dedicated network; loopback-only API port 14111; strict production-mode auth/attestation; independent signing/encryption material; malware scanning; no dev/demo fallback; and format-policy activation disabled pending physical proof.
+
+Genuine vendor trust roots, a dedicated staging Play Integrity service account, the actual staging app signing digest/package identity, an approved HTTPS staging origin/TLS proxy, and separate staging email delivery credentials remain mandatory. Generated local audit-signing keys are not vendor attestation roots. Synthetic roots must never be substituted for genuine platform certification.
+
+Sequence, not executed deployment:
+1) Establish actual production architecture and baseline versions; reconcile this reference with that architecture.
+2) Build/scan an immutable image without secrets; keep registry push and any production action out of this task.
+3) Prepare independent staging credentials and test accounts; verify ignore rules, permissions, TLS/proxy path canonicalization, and genuine trust-anchor provenance.
+4) Start only the approved isolated staging resources when the container engine/access and missing inputs are available.
+5) Restore or create synthetic test data, never production customer data. Rehearse ordered additive migrations twice and compare schema fingerprints and rollback compatibility.
+6) Run real account registration/email verification/password/MFA and staff/subscription authorization flows.
+7) Enroll the staging phone using genuine platform evidence; verify ownership binding, signed requests, replay refusal, idempotency, revocation, and fresh trust.
+8) From a different authorized device, test remote lock and lost mode, receipt provenance, expiry/retry, self-command refusal, reporting, and successful recovery/exit. Preserve audit evidence. Keep alarm disabled.
+9) Complete all regressions, genuine Redis checks, browser auth/cookie/CSRF tests, physical tests and independent security review.
+10) Present the evidence and rollback package for separate release approval. No production action is implied by a staging pass.
+
+6. Migration and rollback plan
+
+scripts/r6r7-migration-plan.cjs emits ordered local SQL paths/hashes and never connects to a database. Order: R6 device-attestation schema, R6 shared limits, R7 zero-trust schema, signed checkpoints, assessment-hardening additions. Verify the existing auth/device baseline and production fingerprint before applying anything.
+
+Before a future approved rollout: encrypted database/files backup with a completed restore rehearsal; recorded immutable previous image; known application/schema compatibility; tested maintenance and queue controls; and a named rollback owner.
+Preferred rollback is application redeployment to the previous approved image while retaining compatible additive security tables and audit evidence. Do not DROP/TRUNCATE audit records or force a destructive down migration. Quiesce issuance and reconcile pending/leased commands before rollback. Key compromise requires the separate, reviewed key/session revocation procedure. None of these operations was performed on production.
+
+7. Validation evidence and release recommendation
+
+Initial evidence in this pass: root tests 38/38; focused/isolation tests 22/22; web and mobile typechecks passed. The first targeted API run reached tests instead of hanging in global setup: operations/v86 passed, with one v82 concurrent cold-start failure (165/166). Subsequent evidence and failures below supersede any implication that the release gate passed.
+
+Additional evidence, November 25:
+- Web production build completed successfully (tmp/security-closure-web-build.log).
+- Full API run: 40/42 suites, 691/702 tests passed. The v84 and v86 suites had database creation/statement/test timeouts. This is a failing full regression result, not a release pass (tmp/security-closure-api-full.log). The isolated rerun is recorded separately; a partial rerun does not replace a clean full-suite pass.
+- Provisioned only the new local isavecloud-r6r7-validation Docker project: PostgreSQL 16 and Redis 7, independent credentials, volumes and network, bound to loopback ports 15432 and 16379. No existing development or production database/container was modified. Initial PostgreSQL initialization exceeded the readiness deadline, then reached healthy status; initial connection attempts before readiness failed and are not counted as test results.
+- Authenticated live Redis adapter validation passed: shared counters across two limiter instances, limit refusal, expiry, cleanup of only its random test key, and fail-closed middleware (tmp/security-closure-redis.log; scripts/test-isolated-redis.cjs). This does not certify deployment wiring or production Redis failover.
+- Reference staging API is not deployed. Genuine trust roots, platform identity, TLS and mail inputs remain missing. Independent staging secrets were generated locally in the ignored .secrets directory; no secret values are included here.
+- Browser driver was absent and then installed under tmp/browser-driver without modifying repository package manifests/lockfiles. The isolated browser attempt produced no authentication assertions before it was stopped; real-authentication browser testing remains unverified. Physical-device, independent security review, backup restore and previous-image recovery are also unverified.
+- Final mobile typecheck passed. Rechecked hardening and test-isolation guards: 13/13 passed (tmp/security-closure-final-guards.log). Earlier root results remain 38/38.
+- Independent validation PostgreSQL migration rehearsal passed: five additive migrations reapplied, column fingerprint unchanged, and transaction rollback probe left no table. SHA-256 column fingerprint: de1a639d70c77c1f35706717ff5b4b8fe0b3c4767abdae7494c68634566f9b7a (tmp/security-closure-migrations.log). This is not backup/restore or previous-image compatibility proof.
+- The fresh-container R6 rerun also encountered v86 beforeAll/afterAll timeouts. A read-only activity snapshot observed WALSync I/O waiting in that isolated database. Host/storage latency is an observed contributor, not a complete root-cause conclusion. The regression gate remains open; timeouts were not increased to manufacture a pass.
+- Stalled API/browser validation process trees were explicitly stopped. The completed migration rehearsal exited successfully. Newly created validation containers/volumes remain as an isolated local preparation environment; existing services were not stopped/restarted. Failed scratch resources may remain for diagnosis; do not apply broad database cleanup or delete other projects.
+
+Required follow-up and ownership:
+- Application engineering: diagnose v84/v86 timeouts and cleanup on a suitably responsive isolated runner; obtain a clean full API run, then clean operations/v82/v86, browser and Redis regression evidence for the exact candidate revision. Current global-setup instrumentation/connection guards improve safety but do not close the unresolved hang/timeout gate.
+- Infrastructure owner: provide confirmed hosting provider/host, API domain/TLS routes, deployed revision, operational deployment workflow, registry, secret-manager/signing identities, backup restore procedure and rollback owner. Existing example files cannot supply these facts.
+- Phone owner: rotate the lock-screen PIN directly on the phone and confirm completion without revealing it. Keep the account usable. Password/session revocation against the development backend requires a separately authorized exception to the current no-development-database-modification restriction, or move certification to fresh isolated staging credentials. An installed test-only shortcut has not been proven absent.
+- Certification: provide genuine platform attestation inputs and physical enrollment/command/recovery evidence, plus an independent security review. This pass is source hardening and preparation, not independent certification.
+- Release owner: review a completed evidence package separately before any production rollout. No production execution is authorized by this report.
+
+Release recommendation: NO-GO until genuine device certification, all required regressions, independent review, recovery proof, confirmed infrastructure, and the separately approved production plan are complete. Staging preparation and passing synthetic tests are not production certification.
