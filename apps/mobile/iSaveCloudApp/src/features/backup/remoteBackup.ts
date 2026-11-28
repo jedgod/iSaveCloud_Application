@@ -9,7 +9,7 @@ import {
   type EncryptedBackupFile,
 } from './backup.service';
 import * as FileSystem from 'expo-file-system/legacy';
-import {clearBackupStaging, deleteTemporaryBackupFile, getOrCreateBackupKey} from './crypto.service';
+import {backupKeyFingerprint, clearBackupStaging, deleteTemporaryBackupFile, getOrCreateBackupKey} from './crypto.service';
 import {collectFiles, getLastRun, listSources, setLastRun, type CollectSkipped, type SourceFile} from './backupSources';
 import {activeCategories, collectPhotos, exportContacts, recordPhotos, type ContactsExport} from './phoneData';
 
@@ -110,7 +110,7 @@ export async function runFolderBackup(input: {
     if (!staged.length) throw new BackupRefusal('None of the files could be read for backup.');
 
     input.onProgress?.(50, 'Requesting the upload session…');
-    const session = await createBackupManifest(token, {deviceId: input.deviceId, clientWrappedKey: key, files: staged, backupId: input.backupId});
+    const session = await createBackupManifest(token, {deviceId: input.deviceId, clientWrappedKey: await backupKeyFingerprint(key), files: staged, backupId: input.backupId});
     const byPath = new Map(staged.map(file => [file.path, file]));
     let uploaded = 0;
     for (const entry of session.uploadUrls) {

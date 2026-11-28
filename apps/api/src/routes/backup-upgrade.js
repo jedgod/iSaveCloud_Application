@@ -347,7 +347,8 @@ router.post('/backups/upload-sessions', requireFeature('backup:basic'), requireI
   try {
     await quota.ensureBackupStorageSchema();
     if (!deviceId || files.length < 1 || files.length > 10000) return res.status(400).json({error:'A device and 1-10,000 encrypted files are required.'});
-    if (wrappedKey.length < 32 || wrappedKey.startsWith('REPLACE_WITH_')) return res.status(400).json({code:'WRAPPED_KEY_REQUIRED',error:'A public-key wrapped per-snapshot key is required.'});
+    // The server must never hold a usable backup key. Accept only a key fingerprint ('fp1:' + SHA-256 hex) or a key already wrapped for a recoverable recipient ('wrap1:' + base64); a raw key is refused.
+    if (!/^(fp1:[0-9a-f]{64}|wrap1:[A-Za-z0-9+/=_-]{48,})$/.test(wrappedKey)) return res.status(400).json({code:'WRAPPED_KEY_REQUIRED',error:'Send a key fingerprint or a wrapped key, never the raw backup key.'});
     const device = (await pool.query(`SELECT id FROM devices WHERE id=$1 AND "userId"=$2 AND lower(COALESCE(trust_status,''))='verified'`, [deviceId,req.auth.userId])).rows[0];
     if (!device) return res.status(404).json({error:'Verified source device was not found.'});
     const normalized = files.map((file,index) => ({
@@ -553,6 +554,7 @@ router.post('/backups', requireFeature('backup:basic'), requireIdempotency, asyn
     await client.query(`INSERT INTO backup_jobs(id,"userId","deviceId","backupId","backupType",status,progress,"commandId","requestedBy","createdAt") VALUES($1,$2,$3,$4,$5::"BackupType",'QUEUED'::"BackupStatus",0,$6,'USER',NOW())`,[jobId,req.auth.userId,device.id,backupId,backupType,commandId]);
     await client.query(`INSERT INTO device_commands(id,"userId","deviceId",command,status,reason,payload,"issuedAt","expiresAt",nonce,server_signature,updated_at) VALUES($1,$2,$3,'BACKUP_NOW','QUEUED',$4,$5::jsonb,NOW(),$6,$7,$8,NOW())`,[commandId,req.auth.userId,device.id,String(req.body?.reason||'User requested backup'),JSON.stringify(signed.payload),expiresAt,nonce,signed.signature]);
     await client.query('COMMIT');
+    void require('../services/push-fcm').wakeDevice(req.auth.userId, device.id, 'BACKUP'); // best effort: nudges a closed app to check in
     res.status(202).json({backup:{id:backupId,status:'QUEUED',deviceId:device.id,backupType},job:{id:jobId,status:'QUEUED'},command:{id:commandId,status:'QUEUED'}});
   }catch(error){await client.query('ROLLBACK');errorResponse(res,error);}finally{client.release();}
 });

@@ -26,6 +26,7 @@
     },
     "android": {
       "package": "com.isavecloud.mobile",
+      "googleServicesFile": "./android/app/google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icons/adaptive-foreground.png",
         "backgroundColor": "#061122"

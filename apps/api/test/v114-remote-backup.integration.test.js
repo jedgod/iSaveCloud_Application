@@ -55,7 +55,7 @@ describeDb('v11.4 remote backup: desktop request, phone upload (real PostgreSQL)
         encryptionFormat: 'ISCENC01', encryptionChunkSize: 65536, noncePrefixBase64: crypto.randomBytes(8).toString('base64')},
     };
   }
-  const session = (u, backupId, deviceId, file) => as(u, 'post', '/backups/upload-sessions').set('Idempotency-Key', uuid()).send({backupId, deviceId, clientWrappedKey: 'k'.repeat(64), files: [file.manifest]});
+  const session = (u, backupId, deviceId, file) => as(u, 'post', '/backups/upload-sessions').set('Idempotency-Key', uuid()).send({backupId, deviceId, clientWrappedKey: 'fp1:' + 'a'.repeat(64), files: [file.manifest]});
   const commit = (u, backupId) => as(u, 'post', `/backups/${backupId}/commit`).set('Idempotency-Key', uuid()).send({});
   const put = (url, body) => request(app).put(localPath(url)).set('Content-Type', 'application/octet-stream').send(body);
 

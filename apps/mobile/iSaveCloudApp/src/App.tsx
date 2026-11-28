@@ -15,6 +15,7 @@ import {onPushMfaApprovalTapped} from './notifications/notificationHandlers';
 import {startOfflineSyncMonitor} from './offline/networkMonitor';
 import {verifyMobileRuntime} from './services/runtime.service';
 import {startDeviceCommandAgent} from './services/deviceCommandAgent';
+import {registerPushWake} from './services/backupWake';
 import {startRegistrationLocationLinkHandler} from './features/devices/registrationLocation.service';
 import {restoreCookieSession} from './services/api';
 import {requireBiometric} from './security/biometric';
@@ -71,6 +72,7 @@ function AppContent(): React.JSX.Element {
 			.load()
 			.then(stored => stored ?? restoreCookieSession()) // browser reload: recover the session from the HttpOnly cookie
 			.then(setSession)
+			.catch(() => setSession(null)) // secure-store or cookie failure: show sign-in rather than hang or reject unhandled
 			.finally(() => setRestoring(false));
 	}, []);
 
@@ -125,6 +127,7 @@ function AppContent(): React.JSX.Element {
 			return;
 		}
 		const stopCommands = startDeviceCommandAgent();
+		void registerPushWake(); // lets the desktop and the schedule wake this phone when iSaveCloud is closed
 		// R8.3: the QR on the web registration page opens the app to record this phone's own registration location (with consent).
 		const stopLink = startRegistrationLocationLinkHandler();
 		return () => {

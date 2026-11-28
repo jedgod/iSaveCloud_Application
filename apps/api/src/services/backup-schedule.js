@@ -111,6 +111,7 @@ async function queueScheduledBackup(policy, runAt, {signedCommand, ensureCommand
     await client.query('ROLLBACK').catch(() => undefined);
     throw error;
   } finally { client.release(); }
+  void require('./push-fcm').wakeDevice(policy.user_id, device.id, 'SCHEDULE'); // a scheduled run should not wait for the app to be opened
   return {result: 'QUEUED', backupId};
 }
 

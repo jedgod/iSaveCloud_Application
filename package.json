@@ -8,6 +8,7 @@
     "packages/*"
   ],
   "scripts": {
+    "usb-agent": "node apps/device-agent/desktop-usb/usb-agent.mjs",
     "android": "npm --workspace @isavecloud/mobile run android",
     "api:dev": "npm run -w @isavecloud/api dev",
     "api:start": "npm run -w @isavecloud/api start",

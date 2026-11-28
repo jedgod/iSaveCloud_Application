@@ -97,3 +97,23 @@ export async function decryptDownloadedFile(
 export async function deleteTemporaryBackupFile(uri: string): Promise<void> {
   await FileSystem.deleteAsync(uri, {idempotent: true});
 }
+
+/** What the server is given about the backup key: a fingerprint only. The key itself never leaves the phone except through the owner's own export below. */
+export async function backupKeyFingerprint(keyBase64: string): Promise<string> {
+  const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, keyBase64);
+  return `fp1:${digest}`;
+}
+
+/** The backup key as a recovery code the owner writes down or stores in a password manager; grouped so it can be copied by eye. Needed to restore on a new phone. */
+export async function exportBackupKeyCode(): Promise<string> {
+  const key = await getOrCreateBackupKey();
+  return `ISCKEY1-${key.replace(/=+$/, '').match(/.{1,6}/g)!.join('-')}`;
+}
+
+/** Puts a previously exported recovery code on this phone so older backups can be decrypted here. Replaces this phone's key, so the owner must confirm first. */
+export async function importBackupKeyCode(code: string): Promise<void> {
+  const body = code.trim().replace(/^ISCKEY1-/i, '').replace(/[\s-]/g, '');
+  const padded = body + '='.repeat((4 - (body.length % 4)) % 4);
+  if (!/^[A-Za-z0-9+/]+=*$/.test(padded) || !isValidAes256Key(padded)) throw new Error('That recovery code is not valid.');
+  await SecureStore.setItemAsync(DEVICE_BACKUP_KEY, padded, {keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY});
+}

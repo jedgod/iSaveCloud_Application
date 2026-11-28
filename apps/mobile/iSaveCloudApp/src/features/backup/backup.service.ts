@@ -6,6 +6,7 @@ import {apiRequest} from '../../services/api';
 import {createIdempotencyKey} from '../../services/idempotency';
 import {
   deleteTemporaryBackupFile,
+  backupKeyFingerprint,
   getOrCreateBackupKey,
   decryptDownloadedFile,
   encryptFileForBackup,
@@ -280,7 +281,7 @@ export async function runBackup(input: RunBackupInput): Promise<RunBackupResult>
     input.onProgress?.('Requesting signed upload session...');
     const uploadSession = await createBackupManifest(token, {
       deviceId,
-      clientWrappedKey: snapshotKeyBase64,
+      clientWrappedKey: await backupKeyFingerprint(snapshotKeyBase64),
       files: encryptedFiles,
     });
 

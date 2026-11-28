@@ -1,0 +1,153 @@
+iSaveCloud native application evaluation
+Assessment date: 2026-11-28
+Scope: active Expo/React Native client at apps/mobile/iSaveCloudApp, its visible page flows and relevant service wiring, plus root workspace/API/web boundaries where they affect the mobile product. This is a static repository review; no build, test suite, device run, backend penetration test, or production configuration audit was performed.
+
+EXECUTIVE ASSESSMENT
+
+The native client is a substantial, integrated product surface with authentication, MFA, onboarding, device registration, device management, recovery controls, backup, billing, activity, and settings. The app entry point (apps/mobile/iSaveCloudApp/src/App.tsx) wires session restoration, onboarding gating, offline queue processing, device command polling, push-MFA navigation, and registration-location deep links into the dashboard.
+
+The main concern is that breadth exceeds completion and clarity in a few important areas. Several visible features use empty or local-only services; the root src/ tree is an unrelated scaffold with placeholder screens and mock device persistence; the app's backup key handling does not show a corresponding recovery/rotation flow in the inspected client; and runtime validation is needed for high-impact actions, native permissions, and platform build behavior. Treat backup recovery, empty feature backends, session lifecycle edge cases, and build/release validation as release gates.
+
+Overall static-readiness rating: AMBER / NOT READY TO CLAIM FULL FEATURE COMPLETION. Core architecture and substantial integrations exist, but a production-readiness claim requires resolving the P0/P1 items below and validating on physical Android/iOS builds and the deployed API.
+
+WHAT WAS REVIEWED / LIMITS
+
+- Active app: apps/mobile/iSaveCloudApp/src/App.tsx and src/features/{auth,onboarding,dashboard,devices,backup,recovery,subscriptions,vault,sharing,mobileModules}.
+- Relevant services: mobile API client, token vault, offline queue monitor, backup encryption/upload path, registration and command flows, app.json permissions.
+- Workspace wiring: root README/package scripts, root src/ scaffold, API route inventory, web route inventory.
+- Static source evidence only. API route presence does not prove authorization correctness; this review did not execute requests or inspect every server handler/migration. UI existence does not prove native runtime behavior or successful release build.
+
+PAGE-BY-PAGE REVIEW
+
+1. App shell and session gate — apps/mobile/iSaveCloudApp/src/App.tsx
+   Status: wired to the real app. It loads the secure token vault, attempts cookie-session restoration for web, checks onboarding, launches offline sync and the device command agent, listens for MFA push approvals, handles app-resume biometrics, and routes to auth/onboarding/dashboard.
+   Strengths: server onboarding status gates the dashboard; native session lives in expo-secure-store; sign-out clears local token and account-scoped caches before best-effort revocation; command and deep-link listeners are cleaned up.
+   Risks/follow-up: restoration uses .finally without a local catch on tokenVault.load/restoreCookieSession; secure-store failures may leave an unhandled rejection with restoring never resolved. App-resume lock behavior relies on sessionGuard and onboardingStatus timing; test cold start, account switch, app background/foreground, biometric cancellation/unavailability, and stale refresh token. Current UI presents setup errors in English and several app-level states are not localized.
+
+2. Sign in, create account, verification, reset password, MFA and push approval — features/auth
+   Status: broad API wiring exists through auth.service.ts and services/api.ts; MFA methods include TOTP, recovery code, and push approval. Login uses schema validation; API responses are runtime-validated with Zod. Push approval supports cross-device challenge status.
+   Strengths: MFA challenge is modeled separately from authenticated session; challenge polling disables refresh retry; step-up reauthentication exists; logout clears local session first; web stores session in memory and relies on an HttpOnly cookie rather than browser localStorage.
+   Risks/follow-up: verify server rate limits, account enumeration resistance, token rotation/reuse detection, MFA challenge binding/expiry, recovery code one-time use, and push challenge replay protections. Auth service extracts verification/reset tokens from returned URLs; ensure production API never returns usable raw tokens in ordinary responses. Confirm signup/verification/reset error handling and deep-link routing on real devices.
+
+3. Onboarding — features/onboarding
+   Status: multi-step flow for recovery PIN, biometric preference, one-time recovery secret, device registration, permissions, completion. Server status drives initial step.
+   Strengths: recovery secret acknowledgment is explicit; permissions are separated and user-controlled; device registration feeds onboarding state.
+   Risks/follow-up: initialStep does not directly branch on onboardingComplete; it infers from recovery/biometric/secret fields. Verify server status transitions remain consistent across interrupted onboarding and account/device changes. Clipboard copy of a recovery secret is a sensitive exposure path: ensure copy is optional, warn about clipboard retention, and clear clipboard where platform support permits. Confirm PIN is never stored/logged in plaintext and server-side verification throttles guesses.
+
+4. Dashboard — features/dashboard/DashboardScreen.tsx and screens/DashboardScreen.tsx
+   Status: main signed-in page; loads dashboard summary and entitlements every 30 seconds, hosts five bottom tabs and internal destinations, and embeds both newer feature screens and industrial dashboard/recovery/device components.
+   Strengths: server remains authority for plan/entitlements; refresh failures retain last-known values rather than erasing context; recovery shortcuts link into action panels.
+   Risks/follow-up: composition is large and mixes navigation, data polling, maps/location heartbeat, billing and several page bodies in one component. Split screen routing/data hooks to make lifecycle and permission behavior testable. Check that dashboard data failures have visible stale/error state (many catches intentionally ignore failures). Validate repeated 30-second polling battery/network cost and that intervals pause when screen/app is backgrounded.
+
+5. My Devices, device details, photos, ownership proof, transfer, registration — features/devices and screens/MyDevicesScreen.tsx
+   Status: most deeply wired part: registration auto-detect/manual flow, IMEI/EID/ICCID checks, ownership document upload/review, QR/NFC pairing and optional registration location, device list/details, transfers and ownership/photo modals. API has device, transfer, ownership-document, registration-location, and dispute routes.
+   Strengths: the UI distinguishes user-reported identifiers from OS-readable values; pairing/location consent is explicit; registration location copy says the scanning phone reports the location and does not claim it is the registered device; remote actions include ownership/trust/staleness refusal explanations; sensitive device actions use biometric/step-up helpers in service paths.
+   Risks/follow-up: client-side Luhn checks normalize/correct supplied IMEI/ICCID digits, which can conceal user entry errors; confirm server validation is authoritative and UI clearly confirms any correction. Review logs and analytics for IMEI/EID/ICCID, purchase receipts, location, and photos; redact or avoid these. Verify content-type/size limits, malware scanning, EXIF stripping, access-control, retention/legal-hold paths, duplicate registration races, and invitation expiry server-side. Test QR/NFC cancellation, duplicate scan, permission denial, and physical-device platform differences.
+
+6. Recovery Center and Device Triggers — screens/RecoveryCenterScreen.tsx and features/recovery/deviceTriggers.service.ts
+   Status: trigger service maps locate, remote lock, lost mode, alarm, backup, notification, protection, enrollment, ownership, transfer, details, photos and case actions; queued server commands are consumed by a signed device command agent. The app has explicit error explanations for ownership/trust/stale-device/step-up/delivery refusals.
+   Strengths: server-queued commands and audit history are the correct authority boundary; app code documents that it does not talk directly to the target device; high-risk actions require confirmation and some require step-up.
+   Risks/follow-up: verify every command on API rechecks current owner, enrolled key, target eligibility, account restrictions, recent MFA/step-up, idempotency, replay, and expiry at execution time—not only when queued. Confirm command receipts are cryptographically bound to device key and request nonce. Alarm is explicitly refused if delivery is uncertified; do not surface it as available. Exercise lost-mode transitions, duplicate taps, offline/expired command, dispute/legal hold, and device uninstall/reinstall.
+
+7. Storage & Backup / Auto Backup — screens/StorageBackupScreen.tsx and features/backup
+   Status: implemented pipeline for chosen folders and opted-in photos/contacts, local chunk encryption via a native crypto module, signed URL upload, server manifest/reservation, hash/integrity verification and commit. It has quota, battery, free-space, per-file and run-size bounds; retries uploads; tracks incremental backup baseline.
+   Strengths: file content is encrypted before upload; source folders are selected by system picker; run bounds and skipped-file reporting are explicit; upload uses idempotency keys; server commit validates integrity; interrupted staging is cleaned before a later run.
+   P0 risks/follow-up: getOrCreateBackupKey stores one device-only AES key in SecureStore and the inspected restore code decrypts with that key, but no backup-key export, account recovery, device migration, rotation/version migration, or server-side key-wrapping lifecycle was found in the mobile path. Confirm clientWrappedKey semantics; it currently receives the raw Base64 device key in remoteBackup.ts. If server persists this field, prove it is encrypted/wrapped for a recoverable recipient and never stored as plaintext; otherwise a lost/uninstalled phone can make backups unrecoverable, while server exposure may compromise them. Define a tested recovery and key rotation design before production backup claims.
+   Other risks: runFolderBackup stages encrypted copies before upload in document storage and uses a device-specific key; confirm cleanup after crash, logout/account switch, OS backup/restore, and key loss. WorkManager/background execution is not equivalent to reliable OS background scheduling: inspect scheduler service usage and communicate that periodic backup currently may require the app/agent to run. Test very large photo libraries, revoked folder permissions, contacts/photo opt-out, interrupted/resumed upload, quota race and restore on a second device.
+
+8. Secure Vault — features/vault/SecureVaultScreen.tsx
+   Status: UI exists, but features/vault/vault.service.ts currently returns an empty array for every request. The page is not wired to persisted vault records in this client implementation.
+   Priority: P1. Either connect authenticated CRUD/list/restore to a real API and encrypted storage lifecycle, or label/disable as unavailable. Do not imply vault data is persisted or secure based on the screen alone.
+
+9. File sharing — features/sharing/ShareFileScreen.tsx
+   Status: UI exists, but permissions.service.ts returns an empty list and sharedLinks.ts is a process-local empty string array. No persistence or API integration is visible in these services.
+   Priority: P1. Wire listing, creation, revocation, expiration, access auditing, and recipient permissions to authenticated server endpoints; otherwise disable the feature. Validate short-lived links, high-entropy secrets, least-privilege, revocation, and no token leakage through logs/analytics.
+
+10. Plans / Billing — features/subscriptions/PlansScreen.tsx
+   Status: reads /billing/context and requests /billing/checkout, then opens returned checkout URL. It does not use native RevenueCat purchases. Root src/revenuecat.ts is outside the active mobile package and checks for an SDK that is absent from apps/mobile/iSaveCloudApp/package.json; it also has a hard-coded test-looking fallback public key.
+   Risks/follow-up: clarify whether mobile subscription purchase is web checkout or native store billing. For iOS/Google Play distribution, confirm policy-compliant purchase path and restore purchases. Server must validate webhook signatures and remain entitlement authority. Remove/rotate the root fallback key if it is real; do not confuse root scaffold with active billing integration. Test checkout cancellation, pending state, webhook delay, restore, refund and plan downgrade.
+
+11. More: Activity, Family, Security Settings, MFA settings, Support, Profile/About/Language
+   Status: screens/components exist and dashboard routes to them; MFA settings calls the auth APIs. Exact read/write persistence of every subpage was not exhaustively traced. Screen-local static or seeded content may be confused with server activity.
+   Risks/follow-up: inspect each data source for placeholder/static state before claiming parity. Confirm account deletion/export/privacy requests, trusted contact management, locale changes, support attachments, MFA disable/reset and step-up are persisted and audited. Keep accessibility labels, keyboard/screen-reader flows and localization complete.
+
+12. Native integrations and permissions — app.json, services/native, notifications, location, NFC, media library, contacts, local auth
+   Status: native plugins and sensitive permission strings are configured for location, contacts, media, Face ID/biometrics, NFC and push notifications. Device command, deep-link and heartbeat listeners are wired.
+   Risks/follow-up: review generated Android manifest and iOS entitlements in release builds; minimize permission scope and request just-in-time. Confirm background location is opt-in, visibly disclosed, stoppable, and does not run after logout. Verify push payload contains no secrets and approval is bound to a user-approved challenge. Confirm iOS remote push credentials, Android notification channels, permission-denied recovery, NFC unsupported devices, and location accuracy/stale data states.
+
+PROCESS AND WIRING REVIEW
+
+- Active entrypoint: apps/mobile/iSaveCloudApp/index.js -> src/App.tsx.
+- Session/auth: LoginScreen -> auth.service -> services/api -> API /auth; tokenVault uses OS secure storage on native and memory plus HttpOnly refresh cookie mode on web.
+- Onboarding: App -> /onboarding status -> OnboardingFlow -> recovery setup -> registration -> permissions -> dashboard.
+- Device registration: RegisterDeviceScreen -> device.service -> API; ownership proof and optional QR/NFC registration location are separate paths.
+- Recovery commands: trigger UI -> devices/recovery API -> queued command -> startDeviceCommandAgent -> signed device request/receipt -> server history/audit.
+- Backup: selected sources -> phoneData/backupSources -> native crypto -> upload session -> signed object URLs -> commit/integrity verification -> incremental baseline.
+- Offline behavior: App starts 30-second network monitor; queue processor flushes on timer and app foreground. Verify queue encryption, per-job authorization, expiry, and conflict behavior; no background guarantee should be inferred from an in-process timer.
+- Web app/API are siblings in this monorepo, not the native UI. Shared API use is intentional, but web behavior is not evidence that native UI pages are complete.
+
+SECURITY AND PRIVACY FINDINGS
+
+High priority
+- Backup key lifecycle/recovery (above): establish what clientWrappedKey contains and a documented cross-device recovery model before users entrust irreplaceable data.
+- Empty vault/sharing service implementations mean user expectations may exceed actual persistence/security guarantees.
+- Verify server-side authorization and step-up at every sensitive command, device identifier/document operation, recovery secret action, location endpoint, backup manifest/restore, and sharing operation. Client checks are not a security boundary.
+- Secrets in clipboard (recovery secret) and sensitive local cache/staging require lifecycle and leakage review.
+
+Positive evidence
+- Native access token storage is expo-secure-store with device-only accessibility; web session avoids localStorage and uses an HttpOnly refresh cookie.
+- API client has request timeouts, Zod schemas on selected auth/backup responses, generic production API errors, refresh handling, optional idempotency keys, and device-signed agent requests.
+- Backup uses native encryption before upload, integrity metadata, bounded workloads, and a server commit gate.
+- Sensitive device operations explicitly account for owner/trust status, MFA step-up, stale attestations and command delivery availability in UI messaging.
+
+Security checks still required
+- TLS-only production API and object storage URLs; certificate/network policy; no production cleartext endpoints in baked app config.
+- Refresh/access token expiry, rotation, revocation, secure-store backup behavior, root/jailbreak threat model and account switch cleanup.
+- API authz/IDOR, object-store signed URL scope/expiry, MIME/size/virus processing, SQL injection/input validation, rate limits, CSRF/cookie SameSite, CORS, webhook signature verification and secrets handling.
+- PII minimization/retention for location, identifiers, proof documents, contacts, photos, push/device tokens, logs and analytics; privacy/export/delete/legal-hold behavior.
+- Native crypto review: nonce uniqueness, authenticated encryption, key derivation/wrapping, file format versioning, tamper tests, memory zeroization and restore interoperability.
+
+PENDING / EMPTY / MISLEADING CODE FOUND
+
+- apps/mobile/iSaveCloudApp/src/features/vault/vault.service.ts: getVaultItems() always returns [].
+- apps/mobile/iSaveCloudApp/src/features/sharing/permissions.service.ts: getPermissions() always returns [].
+- apps/mobile/iSaveCloudApp/src/features/sharing/sharedLinks.ts: process-local empty array; links do not persist here.
+- Root src/presentation/navigation/{RootNavigator,AuthNavigator,AppNavigator}.tsx and src/presentation/screens/{SignInScreen,SignUpScreen,RegisterDeviceScreen,DashboardScreen}.tsx render placeholder text. Root src/data/repositories/DeviceRepository.ts is in-memory only. This is not the active Expo app and risks confusing developers/release tooling.
+- Root sessionStorage.native.ts persists sessions through AsyncStorage while src/data/datasources/local/SecureStorage.ts is named secure; root src/services/api/http.ts targets localhost using process.env.PORT default 3800. These paths are materially weaker/mismatched than the active mobile API/tokenVault path. Remove, isolate, label, or wire them intentionally.
+- Root src/revenuecat.ts is not in active mobile dependencies; hard-coded fallback key and env naming may be stale. PlansScreen uses web checkout route instead.
+- Several active feature screens appear to have API connections, but static code alone does not establish completed server workflow or release eligibility.
+
+PRIORITIZED RECOMMENDATIONS
+
+P0 — before production claims or storing user backup data
+1. Specify and implement backup key wrapping, recovery on a second/new device, rotation/version migration, logout/account deletion semantics, and disaster recovery. Verify clientWrappedKey is never a raw master key at rest on the server. Test end-to-end restore from a clean second device.
+2. Disable/clearly mark Vault and Sharing until persistence and access-control services are real; then implement and test CRUD, revocation, expiry, and audit history.
+3. Conduct a server authorization review for remote commands, account/device ownership, MFA/step-up, registration/ownership evidence, location, backup restore, and sharing. Add negative cross-account tests.
+4. Run Android and iOS release builds; verify app permissions, cleartext/network policy, push, deep links, biometric fallback, location stop/consent, and native crypto module. Test on physical devices.
+
+P1 — next engineering cycle
+5. Resolve source-of-truth: decide whether root src/ is retired scaffolding or active code. Move/archive it outside app build globs or wire it; remove misleading placeholder security modules and stale configs. Document exact production entrypoint and runtime.
+6. Add observable failure and stale-data states for dashboard polling, command queue, offline sync, backup and entitlements; ensure intervals pause/background correctly.
+7. Add end-to-end journey coverage for signup/verification/MFA, recovery, onboarding, registration/dispute, cross-device commands, backup/restore, logout/account switch, billing and notification approvals.
+8. Validate offline job queue encryption/retention, idempotency, ownership recheck, expiration and replay handling.
+9. Review PII retention and redaction in client/server logs, diagnostics, analytics, push payloads and temporary files; provide clear user controls for location/contacts/photos.
+
+P2 — maintainability and polish
+10. Split DashboardScreen into route components and focused hooks; reduce cross-domain state coupling.
+11. Complete localization/accessibility and test small screens, large text, keyboard avoidance, screen readers, reduced motion and permission denial.
+12. Reconcile billing strategy and remove/rotate stale RevenueCat fallback configuration; document mobile store compliance and entitlement source of truth.
+13. Clean up duplicate legacy route/page packs and add a concise native architecture/runbook with generated-build prerequisites and supported platform matrix.
+
+RECOMMENDED RELEASE GATES
+
+- Typecheck and production Android/iOS build succeed from clean install; native crypto and notification modules are present in the binary.
+- All auth, MFA, step-up, recovery, onboarding and device registration journeys pass on physical devices.
+- Cross-account authorization tests deny access to every device, backup, document, location, sharing link and command.
+- Backup is recoverable after device loss/reinstall and passes integrity/tamper tests; key lifecycle is documented and reviewed.
+- No empty/local-only feature is presented as persistent or production-secure.
+- Permission, retention, consent, deletion/export and error paths are verified; no sensitive tokens/PII leak through logs or push.
+- Backend readiness, secrets, TLS, webhook validation, object-storage policy, migrations and operational monitoring are reviewed separately.
+
+FINAL CONCLUSION
+
+The active native client has strong breadth and meaningful API/native integration, especially around device management, recovery commands, authentication and encrypted backup. However, static evidence confirms incomplete Vault and Sharing data services, a disconnected insecure-looking root scaffold, and an unresolved critical backup key recovery/wrapping question. Prioritize those issues and validate the API/security boundary before treating the app as production complete.

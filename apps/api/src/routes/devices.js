@@ -2562,6 +2562,22 @@ router.get('/device-agent/pending-commands', async (req, res) => {
   }
 });
 
+// The phone registers its Firebase token so the API can wake it (data-only "check in" push). One current token per device.
+router.put('/device-agent/push-token', async (req, res) => {
+  const deviceId = String(req.body?.deviceId || '').trim();
+  const token = String(req.body?.token || '').trim();
+  if (!deviceId || token.length < 20 || token.length > 4096) return res.status(400).json({ error: 'deviceId and a valid token are required' });
+  try {
+    const userId = getUserId(req);
+    const owned = await pool.query('SELECT id FROM devices WHERE id = $1 AND "userId" = $2', [deviceId, userId]);
+    if (!owned.rows[0]) return res.status(404).json({ error: 'Device not found' });
+    await require('../services/push-fcm').registerToken({ userId, deviceId, token, platform: String(req.body?.platform || 'android') });
+    res.json({ registered: true, pushEnabled: require('../services/push-fcm').enabled() });
+  } catch (error) {
+    res.status(500).json({ error: 'Unable to register the push token' });
+  }
+});
+
 // The phone reports progress of a desktop-requested backup it is running (BACKUP_NOW). COMPLETED is not accepted here: a backup is complete only when its encrypted upload commits.
 router.post('/device-agent/backup-status', async (req, res) => {
   const commandId = String(req.body?.commandId || '').trim();

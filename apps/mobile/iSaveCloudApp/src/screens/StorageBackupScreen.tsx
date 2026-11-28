@@ -15,6 +15,7 @@ import {setOfflineDeviceId} from '../offline/syncQueue';
 import {apiRequest} from '../services/api';
 import {runBackup} from '../features/backup/backup.service';
 import BackupFoldersCard from '../features/backup/BackupFoldersCard';
+import BackupKeyCard from '../features/backup/BackupKeyCard';
 import {listSources} from '../features/backup/backupSources';
 import {runFolderBackup} from '../features/backup/remoteBackup';
 import {useI18n} from '../i18n/I18nProvider';
@@ -270,6 +271,8 @@ export function StorageBackupScreen({
           </View>
 
           <BackupFoldersCard />
+
+          <BackupKeyCard />
 
           <BackupSourceCard
             busy={submitting}

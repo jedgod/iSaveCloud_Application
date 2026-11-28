@@ -986,6 +986,8 @@ export default function RegisterDevicePage(): React.JSX.Element {
   const [locationDone, setLocationDone] = useState(false);
   // Phones the local USB agent can see. With more than one, the person picks which to register first.
   const [usbChoices, setUsbChoices] = useState<{serial: string; model: string}[]>([]);
+  // Phones the local USB agent can see right now. Quiet: if the agent is not running this stays empty and nothing is shown.
+  const [usbSeen, setUsbSeen] = useState<{serial: string; model: string}[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [resumeReady, setResumeReady] = useState(false);
   const [createdDeviceId, setCreatedDeviceId] = useState('');
@@ -1319,6 +1321,27 @@ export default function RegisterDevicePage(): React.JSX.Element {
 
   // Reads the phone plugged into this computer through the local USB agent (scripts/usb-device-agent.cjs). Several phones: list them first
   // and let the person choose; only what the phone really exposes is filled in, the rest stays blank for manual entry.
+  useEffect(() => {
+    if (step !== 0) return undefined;
+    let stopped = false;
+    const look = async () => {
+      try {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 1500);
+        const response = await fetch('http://localhost:4555/devices', {signal: controller.signal});
+        window.clearTimeout(timer);
+        if (!response.ok) throw new Error('agent');
+        const ready = ((await response.json()).devices || []).filter((item: any) => item.state === 'device');
+        if (!stopped) setUsbSeen(ready.map((item: any) => ({serial: String(item.serial), model: String(item.model || item.serial)})));
+      } catch {
+        if (!stopped) setUsbSeen(previous => (previous.length ? [] : previous));
+      }
+    };
+    void look();
+    const timer = window.setInterval(() => void look(), 4000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [step]);
+
   async function detectUsbDevice(serial?: string) {
     const method: RegistrationMethod = 'usb_detected';
     const agent = 'http://localhost:4555';
@@ -1897,6 +1920,24 @@ export default function RegisterDevicePage(): React.JSX.Element {
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 xl:py-3">
             {step === 0 ? (
               <div className="space-y-3">
+                {usbSeen.length ? (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900" role="status">
+                    <Usb className="h-4 w-4 shrink-0" />
+                    <span className="font-semibold">{usbSeen.length === 1 ? 'A phone is connected over USB:' : `${usbSeen.length} phones are connected over USB:`}</span>
+                    {usbSeen.map(phone => (
+                      <button
+                        key={phone.serial}
+                        type="button"
+                        onClick={() => {
+                          setDeviceInfo(previous => ({...previous, registrationSource: 'usb_detected'}));
+                          void detectUsbDevice(phone.serial);
+                        }}
+                        className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100">
+                        Fill in from {phone.model}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
                 <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
                   {REGISTRATION_METHODS.map(method => {
                     const active = deviceInfo.registrationSource === method.value;

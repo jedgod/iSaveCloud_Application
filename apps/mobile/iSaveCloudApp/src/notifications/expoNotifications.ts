@@ -44,6 +44,16 @@ export const Notifications = {
     if (!module) throw unavailable();
     return module.getExpoPushTokenAsync(...args);
   },
+  async getDevicePushTokenAsync() {
+    const module = load();
+    if (!module) throw unavailable();
+    return module.getDevicePushTokenAsync();
+  },
+  async registerTaskAsync(taskName: string) {
+    const module = load();
+    if (!module) return;
+    await module.registerTaskAsync(taskName);
+  },
   addNotificationResponseReceivedListener(
     ...args: Parameters<NotificationsModule['addNotificationResponseReceivedListener']>
   ) {

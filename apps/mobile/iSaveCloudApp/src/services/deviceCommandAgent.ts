@@ -133,14 +133,17 @@ async function handle(command: AgentCommand) {
   }
 }
 
-export async function pollDeviceCommandsOnce(): Promise<number> {
+export async function pollDeviceCommandsOnce(options: {waitForBackups?: boolean} = {}): Promise<number> {
   const deviceId = await getOfflineDeviceId();
   if (!deviceId) return 0;
   const {commands} = await apiRequest<{commands: AgentCommand[]}>(`/device-agent/pending-commands?deviceId=${encodeURIComponent(deviceId)}`).catch(() => ({commands: []}));
+  const running: Array<Promise<void>> = [];
   for (const command of commands ?? []) {
-    if (command.command === 'BACKUP_NOW') void handleBackup(command); // detached: a backup can take minutes
+    if (command.command === 'BACKUP_NOW') running.push(handleBackup(command)); // detached: a backup can take minutes
     else await handle(command);
   }
+  // Woken by push with the app closed: keep this task alive until the backups finish, or Android may stop the process mid-upload. While the app is open they run on their own.
+  if (options.waitForBackups) await Promise.allSettled(running);
   // Zero-trust queue (R7): runs only once this phone has an enrolled, attested key.
   await pollR7CommandsOnce().catch(() => undefined);
   await pollFormatPoliciesOnce().catch(() => undefined);
