@@ -57,6 +57,20 @@
         }
       ],
       [
+        "expo-media-library",
+        {
+          "photosPermission": "iSaveCloud backs up your photos and videos, encrypted on this phone, when you turn on Photos & videos in Storage & Backup.",
+          "savePhotosPermission": false,
+          "isAccessMediaLocationEnabled": false
+        }
+      ],
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "iSaveCloud backs up your contacts, encrypted on this phone, when you turn on Contacts in Storage & Backup."
+        }
+      ],
+      [
         "expo-local-authentication",
         {
           "faceIDPermission": "Use Face ID to confirm sensitive iSaveCloud recovery and device actions."

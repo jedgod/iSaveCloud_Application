@@ -25,7 +25,7 @@ export function statusExplanation(backup: DeviceBackup): {title: string; body: s
     case 'QUEUED':
       return {
         title: 'Waiting for the phone',
-        body: 'A backup request was sent to the phone. No staff or admin approval is needed. It starts when the phone picks it up: iSaveCloud must be open on the phone (in the foreground, signed in) and at least one folder must be chosen under Storage & Backup. The phone then encrypts those folders and uploads them. The request expires one hour after it was created. You can cancel it from the menu.',
+        body: 'A backup request was sent to the phone. No staff or admin approval is needed. It starts when the phone picks it up: iSaveCloud must be open on the phone (in the foreground, signed in) and something must be chosen to back up under Storage & Backup (a folder, Photos & videos, or Contacts). The phone then encrypts it and uploads it. The request expires one hour after it was created. You can cancel it from the menu.',
       };
     case 'RUNNING':
       return {title: 'In progress', body: 'The phone is uploading the encrypted backup. Keep it on Wi-Fi and powered.'};

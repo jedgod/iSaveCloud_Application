@@ -52,6 +52,8 @@ function ensureBackupStorageSchema() {
       minimum_battery_percent INTEGER NOT NULL DEFAULT 20 CHECK (minimum_battery_percent BETWEEN 0 AND 100),
       selected_folders JSONB NOT NULL DEFAULT '[]'::jsonb, retention_days INTEGER NOT NULL DEFAULT 30 CHECK (retention_days BETWEEN 1 AND 3650),
       updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user_id,device_id))`);
+    await pool.query(`ALTER TABLE backup_policies ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'UTC', ADD COLUMN IF NOT EXISTS next_run_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS last_run_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS last_result TEXT, ADD COLUMN IF NOT EXISTS last_backup_id TEXT`);
+    await pool.query('CREATE INDEX IF NOT EXISTS idx_backup_policies_due ON backup_policies(next_run_at) WHERE enabled');
   })();
   return schemaPromise;
 }

@@ -22,6 +22,7 @@ import type {
 } from '@/features/backups/services/backup.api';
 import {useI18n} from '@/components/i18n-provider';
 import {SnapshotMenu} from './snapshot-actions';
+import {ScheduleManager} from './schedule-manager';
 
 const panel =
   'rounded-2xl border border-[#1d3a5b] bg-[#071a31]/90 shadow-[0_18px_50px_rgba(0,0,0,.18)]';
@@ -71,13 +72,15 @@ function StatusBadge({status}: {status: string}) {
 
 export function BackendNextSchedule({
   value,
+  description,
   onOpen,
 }: {
   value?: string | null;
+  description?: string | null;
   onOpen: () => void;
 }) {
   const {t} = useI18n();
-  const date = value && !value.startsWith('Managed') ? new Date(value) : null;
+  const date = value ? new Date(value) : null;
   return (
     <div className="p-3 xl:px-3 xl:py-1">
       <p className="text-sm font-semibold text-blue-200 xl:text-xs">{t('web.backendControls.nextScheduledBackup')}</p>
@@ -88,14 +91,14 @@ export function BackendNextSchedule({
         <div>
           <p className="font-bold text-blue-400">
             {date && !Number.isNaN(date.getTime())
-              ? date.toLocaleDateString()
-              : value || t('web.backendControls.notScheduled')}
+              ? date.toLocaleString([], {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})
+              : t('web.backendControls.notScheduled')}
           </p>
-          <p className="mt-1 text-xs text-slate-400 xl:mt-0 xl:text-[11px]">{t('web.backendControls.configuredPerDevicePolicy')}</p>
+          <p className="mt-1 text-xs text-slate-400 xl:mt-0 xl:text-[11px]">{description || t('web.backendControls.configuredPerDevicePolicy')}</p>
         </div>
       </div>
       <button onClick={onOpen} className="mt-4 text-xs font-semibold text-blue-400 hover:text-blue-300 xl:mt-1.5 xl:text-[11px]">
-        {t('web.backendControls.viewScheduled')}
+        {date ? t('web.backendControls.viewScheduled') : 'Set up a schedule'}
       </button>
     </div>
   );
@@ -252,10 +255,10 @@ function JobList({jobs}:{jobs:any[]}) {
   return <div className="space-y-1 p-3 xl:min-h-0 xl:flex-1 xl:space-y-0 xl:overflow-y-auto xl:p-2">{jobs.map(job=><div key={job.id} className="flex items-center gap-3 border-b border-[#18344e] py-3 last:border-0 xl:gap-2 xl:py-1.5"><span className="grid h-8 w-8 place-items-center rounded-lg bg-blue-500/15 text-blue-300"><CloudUpload className="h-4 w-4"/></span><div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{job.backupType} {t('web.backendControls.backup')}</p><div className="mt-1 flex items-center gap-2"><progress className="h-1.5 flex-1 [&::-webkit-progress-bar]:bg-[#18344e] [&::-webkit-progress-value]:bg-blue-500" max={100} value={Number(job.progress||0)}/><span className="text-[10px]">{job.progress||0}%</span></div><p className="mt-1 text-[10px] text-slate-500">{job.status} · {job.id}</p></div><span className="grid h-8 w-8 place-items-center rounded-lg border border-[#294866]"><Pause className="h-3.5 w-3.5"/></span></div>)}</div>;
 }
 
-export function AllRecordsModal({view,backups,jobs,devices,policies,close,restore,details,test,remove}:any) {
+export function AllRecordsModal({view,backups,jobs,devices,policies,close,restore,details,test,remove,onPoliciesChanged}:any) {
   const {t} = useI18n();
   const title = view === 'snapshots' ? t('web.backendControls.allBackupSnapshots') : view === 'jobs' ? t('web.backendControls.allBackupJobs') : view === 'devices' ? t('web.backendControls.allTransferDevices') : t('web.backendControls.scheduledBackupPolicies');
-  return <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/75 p-3"><div className="flex max-h-[calc(100vh-1.5rem)] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-[#294866] bg-[#071a31]"><div className="flex shrink-0 items-center justify-between border-b border-[#1d3a5b] px-4 py-2.5"><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-400">{t('web.backendControls.liveBackendRecords')}</p><h2 className="text-lg font-black">{title}</h2></div><Button variant="outline" className="border-[#294866]" onClick={close}><X className="h-4 w-4" /></Button></div><div className="min-h-0 flex-1 overflow-y-auto">{view==='snapshots'?backups.length?<SnapshotTable backups={backups} onDetails={details} onRestore={restore} onTest={test} onRemove={remove}/>:<Empty text={t('web.backendControls.noSnapshotsWereReturnedBy')}/>:null}{view==='jobs'?<JobList jobs={jobs}/>:null}{view==='devices'?<DeviceGrid devices={devices}/>:null}{view==='schedule'?<PolicyList policies={policies}/>:null}</div></div></div>;
+  return <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/75 p-3"><div className="flex max-h-[calc(100vh-1.5rem)] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-[#294866] bg-[#071a31]"><div className="flex shrink-0 items-center justify-between border-b border-[#1d3a5b] px-4 py-2.5"><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-400">{t('web.backendControls.liveBackendRecords')}</p><h2 className="text-lg font-black">{title}</h2></div><Button variant="outline" className="border-[#294866]" onClick={close}><X className="h-4 w-4" /></Button></div><div className="min-h-0 flex-1 overflow-y-auto">{view==='snapshots'?backups.length?<SnapshotTable backups={backups} onDetails={details} onRestore={restore} onTest={test} onRemove={remove}/>:<Empty text={t('web.backendControls.noSnapshotsWereReturnedBy')}/>:null}{view==='jobs'?<JobList jobs={jobs}/>:null}{view==='devices'?<DeviceGrid devices={devices}/>:null}{view==='schedule'?<ScheduleManager devices={devices} policies={policies} onChanged={onPoliciesChanged}/>:null}</div></div></div>;
 }
 
 function PolicyList({policies}:{policies:BackupPolicySummary[]}) {

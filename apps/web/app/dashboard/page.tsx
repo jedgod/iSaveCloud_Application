@@ -417,7 +417,7 @@ function BackupSummary({backups,readiness}:{backups:DeviceBackup[];readiness:Bac
   return (
     <section className={`${panel} p-4 xl:px-3 xl:py-2.5`}>
       <PanelTitleInline title={t('web.dashboard.backupSummary')} href="/backup" label={t('web.dashboard.viewBackups')}/>
-      <div className="mt-4 space-y-3 text-xs xl:mt-2 xl:space-y-1.5 xl:text-[11px]"><SummaryLine icon={Database} label={t('web.dashboard.totalSnapshots')} value={String(backups.length)}/><SummaryLine icon={ShieldCheck} label={t('web.dashboard.latestSnapshot')} value={relativeTime(readiness?.lastSuccessfulBackup)}/><SummaryLine icon={HardDrive} label={t('web.dashboard.totalSize')} value={formatBytes(total)}/><SummaryLine icon={RefreshCw} label={t('web.dashboard.nextBackup')} value={readiness?.nextScheduledBackup||'Not scheduled'}/></div>
+      <div className="mt-4 space-y-3 text-xs xl:mt-2 xl:space-y-1.5 xl:text-[11px]"><SummaryLine icon={Database} label={t('web.dashboard.totalSnapshots')} value={String(backups.length)}/><SummaryLine icon={ShieldCheck} label={t('web.dashboard.latestSnapshot')} value={relativeTime(readiness?.lastSuccessfulBackup)}/><SummaryLine icon={HardDrive} label={t('web.dashboard.totalSize')} value={formatBytes(total)}/><SummaryLine icon={RefreshCw} label={t('web.dashboard.nextBackup')} value={readiness?.nextScheduledBackup?new Date(readiness.nextScheduledBackup).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Not scheduled'}/></div>
     </section>
   );
 }

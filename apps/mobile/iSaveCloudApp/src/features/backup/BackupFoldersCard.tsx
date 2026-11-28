@@ -1,7 +1,8 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, StyleSheet, Switch, Text, View} from 'react-native';
 import {Ionicons} from '@expo/vector-icons';
 import {addSourceFolder, listSources, MAX_SOURCES, removeSource, type BackupSource} from './backupSources';
+import {getCategories, setCategory, type BackupCategories, type CategoryName} from './phoneData';
 
 /**
  * "Folders to back up": the folders the owner lets iSaveCloud read. A backup asked for from the desktop (or started here) backs up only these, encrypted on the phone first.
@@ -9,13 +10,16 @@ import {addSourceFolder, listSources, MAX_SOURCES, removeSource, type BackupSour
  */
 export default function BackupFoldersCard({onChanged}: {onChanged?: (count: number) => void}): React.JSX.Element {
   const [sources, setSources] = useState<BackupSource[] | null>(null);
+  const [categories, setCategories] = useState<BackupCategories>({photos: false, contacts: false});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
   const load = useCallback(async () => {
     const next = await listSources();
+    const picked = await getCategories();
     setSources(next);
-    onChanged?.(next.length);
+    setCategories(picked);
+    onChanged?.(next.length + (picked.photos ? 1 : 0) + (picked.contacts ? 1 : 0));
   }, [onChanged]);
   useEffect(() => { void load(); }, [load]);
 
@@ -29,6 +33,14 @@ export default function BackupFoldersCard({onChanged}: {onChanged?: (count: numb
       setMessage(error instanceof Error ? error.message : 'The folder could not be added.');
     } finally { setBusy(false); }
   }
+  async function toggle(name: CategoryName, value: boolean) {
+    setBusy(true); setMessage('');
+    try {
+      const result = await setCategory(name, value);
+      if (result.message) setMessage(result.message);
+      await load();
+    } finally { setBusy(false); }
+  }
   async function remove(source: BackupSource) {
     setBusy(true); setMessage('');
     try { await removeSource(source.uri); setMessage(`Stopped backing up “${source.name}”.`); await load(); }
@@ -39,13 +51,23 @@ export default function BackupFoldersCard({onChanged}: {onChanged?: (count: numb
     <View style={styles.card} accessibilityLabel="Folders to back up">
       <View style={styles.head}>
         <Ionicons name="folder-open-outline" size={17} color="#5ea0ff" />
-        <Text style={styles.title}>Folders to back up</Text>
+        <Text style={styles.title}>What to back up</Text>
       </View>
       <Text style={styles.hint}>
-        Choose the folders (for example Camera, Documents) that iSaveCloud may back up. Files are encrypted on this phone before they leave it. A backup asked for from the desktop uses only these folders.
+        Choose what iSaveCloud may back up. Everything is encrypted on this phone before it leaves it. A backup asked for from the desktop, or scheduled, uses only what is chosen here.
       </Text>
+      <View style={styles.row}>
+        <Ionicons name="images" size={16} color="#9db0c8" />
+        <View style={styles.switchCopy}><Text style={styles.name}>Photos &amp; videos</Text><Text style={styles.sub}>Your whole camera roll, newest first</Text></View>
+        <Switch value={categories.photos} disabled={busy} onValueChange={value => void toggle('photos', value)} accessibilityLabel="Back up photos and videos" />
+      </View>
+      <View style={styles.row}>
+        <Ionicons name="people" size={16} color="#9db0c8" />
+        <View style={styles.switchCopy}><Text style={styles.name}>Contacts</Text><Text style={styles.sub}>Saved as a standard .vcf any phone can import</Text></View>
+        <Switch value={categories.contacts} disabled={busy} onValueChange={value => void toggle('contacts', value)} accessibilityLabel="Back up contacts" />
+      </View>
       {sources === null ? <ActivityIndicator color="#5ea0ff" /> : null}
-      {sources && !sources.length ? <Text style={styles.empty}>No folders chosen yet. Desktop backups will fail until you add at least one.</Text> : null}
+      {sources && !sources.length && !categories.photos && !categories.contacts ? <Text style={styles.empty}>No folders chosen. Add one, or turn on Photos & videos or Contacts, or desktop backups will fail.</Text> : null}
       {(sources || []).map(source => (
         <View key={source.uri} style={styles.row}>
           <Ionicons name="folder" size={16} color="#9db0c8" />
@@ -73,6 +95,8 @@ const styles = StyleSheet.create({
   empty: {color: '#ffd9a0', fontSize: 12},
   row: {flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, borderBottomColor: '#14283f', borderBottomWidth: 1},
   name: {color: '#fff', flex: 1, fontSize: 13, fontWeight: '600'},
+  switchCopy: {flex: 1},
+  sub: {color: '#9db0c8', fontSize: 11},
   message: {color: '#9ed0ff', fontSize: 12},
   button: {flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#2563eb', borderRadius: 12, paddingVertical: 8, marginTop: 2},
   buttonText: {color: '#fff', fontWeight: '800'},

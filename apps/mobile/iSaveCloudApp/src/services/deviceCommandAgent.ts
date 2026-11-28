@@ -5,7 +5,9 @@ import {apiRequest} from './api';
 import {enrollDeviceKey} from './deviceEnrollment';
 import {pollFormatPoliciesOnce} from './formatPolicyAgent';
 import {pollR7CommandsOnce, reportRiskSignals} from './r7CommandAgent';
-import {BackupRefusal, runFolderBackup} from '../features/backup/remoteBackup';
+import * as Battery from 'expo-battery';
+import * as Network from 'expo-network';
+import {BackupRefusal, NothingToBackUp, runFolderBackup} from '../features/backup/remoteBackup';
 
 /**
  * The phone's command agent. While the app is signed in it pulls the commands queued for THIS device, runs the ones it can,
@@ -22,8 +24,25 @@ const POLL_MS = 15_000;
 const inFlight = new Set<string>();
 
 const reportPath = (command: string) => (command === 'SECURITY_SCAN' ? '/device-agent/security-scan-status' : command === 'BACKUP_NOW' ? '/device-agent/backup-status' : '/device-agent/lost-mode-status');
-const report = (command: AgentCommand, status: 'ACKNOWLEDGED' | 'RUNNING' | 'COMPLETED' | 'FAILED', extra: Record<string, unknown> = {}) =>
+const report = (command: AgentCommand, status: 'ACKNOWLEDGED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'NO_CHANGES', extra: Record<string, unknown> = {}) =>
   apiRequest(reportPath(command.command), {method: 'POST', body: {commandId: command.id, status, ...extra}});
+
+/** Wi-Fi-only and charging-only conditions of a scheduled backup. An unknown network or battery state does not count as satisfied: a condition the phone cannot confirm is not assumed. */
+async function scheduleConditionsMet(parameters: Record<string, unknown>): Promise<boolean> {
+  try {
+    if (parameters.wifiOnly === true) {
+      const network = await Network.getNetworkStateAsync();
+      if (!network.isConnected || (network.type !== Network.NetworkStateType.WIFI && network.type !== Network.NetworkStateType.ETHERNET)) return false;
+    }
+    if (parameters.chargingOnly === true) {
+      const state = await Battery.getBatteryStateAsync();
+      if (state !== Battery.BatteryState.CHARGING && state !== Battery.BatteryState.FULL) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * BACKUP_NOW: the desktop asked this phone to back up. It backs up the folders the owner chose, encrypted on the phone, into the queued backup the command names; the server completes
@@ -35,6 +54,9 @@ async function handleBackup(command: AgentCommand) {
   inFlight.add(command.id);
   try {
     const parameters = ((command.payload as {parameters?: Record<string, unknown>} | undefined)?.parameters) ?? {};
+    const scheduled = parameters.source === 'SCHEDULE';
+    // A scheduled run waits for the conditions the owner set (Wi-Fi, charging). It is left unacknowledged, so the next poll offers it again, until the command's catch-up window closes.
+    if (scheduled && !(await scheduleConditionsMet(parameters))) return;
     const backupId = typeof parameters.backupId === 'string' ? parameters.backupId : undefined;
     const deviceId = await getOfflineDeviceId();
     if (!backupId || !deviceId) {
@@ -48,6 +70,7 @@ async function handleBackup(command: AgentCommand) {
         deviceId,
         backupId,
         backupType: typeof parameters.backupType === 'string' ? parameters.backupType : 'FULL',
+        minBattery: scheduled && typeof parameters.minimumBatteryPercent === 'number' ? parameters.minimumBatteryPercent : undefined,
         onProgress: percent => {
           if (Date.now() - lastReport < 8000) return;
           lastReport = Date.now();
@@ -55,6 +78,7 @@ async function handleBackup(command: AgentCommand) {
         },
       });
     } catch (error) {
+      if (scheduled && error instanceof NothingToBackUp) { await report(command, 'NO_CHANGES').catch(() => undefined); return; }
       const reason = error instanceof BackupRefusal ? error.message : error instanceof Error ? error.message.slice(0, 280) : 'The backup failed on the phone.';
       await report(command, 'FAILED', {reason}).catch(() => undefined);
     }

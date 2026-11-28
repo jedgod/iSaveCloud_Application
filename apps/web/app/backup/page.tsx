@@ -264,7 +264,7 @@ export default function BackupDashboardPage() {
         <StorageOverview percent={storagePercent} used={usage?.usedBytes ?? 0} available={usage?.availableBytes ?? 0} reserved={usage?.reservedBytes ?? 0} total={usage?.totalBytes ?? 0} />
         <CurrentPlan plan={plan} total={usage?.totalBytes ?? 0} />
         <ProtectionStatus encryption={Boolean(readiness?.encryptionReady)} agent={eligibleCount > 0} automatic={Boolean(readiness?.automaticBackupEnabled)} />
-        <BackendNextSchedule value={readiness?.nextScheduledBackup} onOpen={() => void openSchedule()} />
+        <BackendNextSchedule value={readiness?.nextScheduledBackup} description={readiness?.nextScheduledDescription} onOpen={() => void openSchedule()} />
       </section>
 
       <section className="grid gap-3 sm:grid-cols-2 xl:shrink-0 xl:grid-cols-5 xl:gap-2.5">
@@ -334,6 +334,7 @@ export default function BackupDashboardPage() {
           jobs={jobs}
           devices={eligibleDevices}
           policies={policies}
+          onPoliciesChanged={async () => { const result = await backupApi.policies(); setPolicies(result.policies); await refresh(); }}
           close={() => setAllView(null)}
           restore={backup => startTransfer(backup, 'restore')}
           details={(backup: DeviceBackup) => setDetailsFor(backup)}

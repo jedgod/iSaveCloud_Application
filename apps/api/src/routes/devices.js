@@ -2567,7 +2567,7 @@ router.post('/device-agent/backup-status', async (req, res) => {
   const reason = String(req.body?.reason || '').trim().slice(0, 300) || null;
   const progress = Math.max(0, Math.min(100, Math.round(Number(req.body?.progress ?? 0)) || 0));
   if (!commandId) return res.status(400).json({ error: 'commandId is required' });
-  if (!['ACKNOWLEDGED', 'RUNNING', 'FAILED'].includes(status)) return res.status(400).json({ error: 'status must be ACKNOWLEDGED, RUNNING or FAILED' });
+  if (!['ACKNOWLEDGED', 'RUNNING', 'FAILED', 'NO_CHANGES'].includes(status)) return res.status(400).json({ error: 'status must be ACKNOWLEDGED, RUNNING, FAILED or NO_CHANGES' });
 
   const client = await pool.connect();
   try {
@@ -2582,7 +2582,17 @@ router.post('/device-agent/backup-status', async (req, res) => {
     }
     const parameters = (command.payload && command.payload.parameters) || {};
     const backupId = String(parameters.backupId || ''); const jobId = String(parameters.jobId || '');
-    if (status === 'FAILED') {
+    if (status === 'NO_CHANGES') {
+      // A scheduled run that found nothing new in the chosen folders: there is nothing to keep, so the empty request is removed instead of cluttering the list with a failed snapshot.
+      const queued = await client.query(`SELECT metadata FROM device_backups WHERE id = $1 AND "userId" = $2 AND status IN ('QUEUED'::"BackupStatus", 'RUNNING'::"BackupStatus") FOR UPDATE`, [backupId, userId]);
+      if (!queued.rows[0]?.metadata?.scheduled) { await client.query('ROLLBACK'); return res.status(409).json({ code: 'NO_CHANGES_NOT_ALLOWED', error: 'Only a scheduled backup can finish with no changes.' }); }
+      const reservationId = queued.rows[0].metadata.reservationId;
+      if (jobId) await client.query(`DELETE FROM backup_jobs WHERE id = $1 AND "userId" = $2`, [jobId, userId]);
+      await client.query(`DELETE FROM device_backups WHERE id = $1 AND "userId" = $2`, [backupId, userId]);
+      await client.query(`UPDATE device_commands SET status = 'COMPLETED', "completedAt" = NOW(), result = $2::jsonb WHERE id = $1`, [commandId, JSON.stringify({ noChanges: true })]);
+      await client.query(`UPDATE backup_policies SET last_result = 'NO_CHANGES', last_backup_id = NULL WHERE user_id = $1 AND device_id = $2 AND last_backup_id = $3`, [userId, command.deviceId, backupId]).catch(() => undefined);
+      if (reservationId) await require('../services/backup-quota').release(reservationId, userId).catch(() => undefined);
+    } else if (status === 'FAILED') {
       await client.query(`UPDATE device_commands SET status = 'FAILED', "failedAt" = NOW(), "failureReason" = $2 WHERE id = $1`, [commandId, reason || 'The backup failed on the device']);
       const failed = await client.query(
         `UPDATE device_backups SET status = 'FAILED'::"BackupStatus", "failedAt" = NOW(), "failureReason" = $3, "updatedAt" = NOW()

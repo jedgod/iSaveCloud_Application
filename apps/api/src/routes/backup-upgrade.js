@@ -8,6 +8,7 @@ const quota = require('../services/backup-quota');
 const {requireRecentAuthentication} = require('../lib/recent-auth');
 const {NOT_ON_HOLD_SQL, assertNotOnLegalHold, legalHoldResponse} = require('../lib/legal-hold');
 const objectStorage = require('../services/backup-object-storage');
+const schedule = require('../services/backup-schedule');
 
 const router = Router();
 const ACTIVE_CASE_STATUSES = ['OPEN', 'TRACKING', 'POLICE_REPORTED'];
@@ -132,7 +133,7 @@ router.get('/backups/readiness', async (req, res) => {
         FROM devices WHERE "userId"=$1 ORDER BY "updatedAt" DESC`, [req.auth.userId]),
       pool.query(`SELECT id, status, "completedAt", "createdAt", metadata
         FROM device_backups WHERE "userId"=$1 ORDER BY "createdAt" DESC`, [req.auth.userId]),
-      pool.query(`SELECT enabled, schedule FROM backup_policies WHERE user_id=$1 AND enabled=TRUE LIMIT 1`, [req.auth.userId]),
+      pool.query(`SELECT enabled, schedule, next_run_at, device_id FROM backup_policies WHERE user_id=$1 AND enabled=TRUE ORDER BY next_run_at ASC NULLS LAST LIMIT 1`, [req.auth.userId]),
     ]);
     const devices = devicesResult.rows;
     const backups = backupsResult.rows;
@@ -162,7 +163,8 @@ router.get('/backups/readiness', async (req, res) => {
       encryptionReady: true,
       automaticBackupEnabled: Boolean(policy),
       lastSuccessfulBackup: lastSuccessful,
-      nextScheduledBackup: policy ? 'Managed by the active device backup policy' : null,
+      nextScheduledBackup: policy?.next_run_at ? new Date(policy.next_run_at).toISOString() : null,
+      nextScheduledDescription: policy ? schedule.describeSchedule(policy.schedule) : null,
       restoreTestStatus: verified.length ? 'PASSED' : 'NOT_RUN',
       backupSuccessRate: backups.length ? Math.round((completed.length / backups.length) * 100) : 0,
       protectedFiles: completed.reduce((sum, backup) => sum + Number(backup.metadata?.fileCount || 0), 0),
@@ -234,7 +236,8 @@ router.get('/backups/policies', async (req, res) => {
         d.type AS device_type,
         d.model AS device_model,
         d.status AS device_status,
-        d.trust_status AS device_trust_status
+        d.trust_status AS device_trust_status,
+        (SELECT b.status::text FROM device_backups b WHERE b.id=p.last_backup_id) AS last_backup_status
       FROM backup_policies p
       JOIN devices d ON d.id=p.device_id AND d."userId"=p.user_id
       WHERE p.user_id=$1
@@ -256,6 +259,12 @@ router.get('/backups/policies', async (req, res) => {
         minimumBatteryPercent: row.minimum_battery_percent,
         selectedFolders: row.selected_folders || [],
         retentionDays: row.retention_days,
+        timezone: row.timezone || 'UTC',
+        description: schedule.describeSchedule(row.schedule),
+        nextRunAt: row.enabled && row.next_run_at ? new Date(row.next_run_at).toISOString() : null,
+        lastRunAt: row.last_run_at ? new Date(row.last_run_at).toISOString() : null,
+        lastResult: row.last_result || null,
+        lastBackupStatus: row.last_backup_status || null,
         updatedAt: row.updated_at,
       })),
     });
@@ -301,7 +310,9 @@ router.get('/backups/policy/:deviceId', async (req, res) => {
     const owned = await pool.query('SELECT id FROM devices WHERE id=$1 AND "userId"=$2', [req.params.deviceId,req.auth.userId]);
     if (!owned.rows[0]) return res.status(404).json({error:'Device not found'});
     const result = await pool.query('SELECT * FROM backup_policies WHERE user_id=$1 AND device_id=$2', [req.auth.userId,req.params.deviceId]);
-    res.json(result.rows[0] || {deviceId:req.params.deviceId,enabled:true,schedule:'0 2 * * *',wifiOnly:true,chargingOnly:false,minimumBatteryPercent:20,selectedFolders:[],retentionDays:30});
+    const row=result.rows[0];
+    res.json(row ? {deviceId:row.device_id,enabled:row.enabled,schedule:row.schedule,description:schedule.describeSchedule(row.schedule),timezone:row.timezone||'UTC',wifiOnly:row.wifi_only,chargingOnly:row.charging_only,minimumBatteryPercent:row.minimum_battery_percent,selectedFolders:row.selected_folders||[],retentionDays:row.retention_days,nextRunAt:row.enabled&&row.next_run_at?new Date(row.next_run_at).toISOString():null,lastRunAt:row.last_run_at?new Date(row.last_run_at).toISOString():null,lastResult:row.last_result||null,configured:true}
+      : {deviceId:req.params.deviceId,enabled:false,schedule:'0 2 * * *',description:schedule.describeSchedule('0 2 * * *'),timezone:'UTC',wifiOnly:true,chargingOnly:false,minimumBatteryPercent:20,selectedFolders:[],retentionDays:30,nextRunAt:null,lastRunAt:null,lastResult:null,configured:false});
   } catch (error) { errorResponse(res,error,'Unable to load backup policy.'); }
 });
 
@@ -313,10 +324,17 @@ router.put('/backups/policy/:deviceId', requireFeature('backup:basic'), async (r
     const battery = Math.max(0,Math.min(100,Number(req.body?.minimumBatteryPercent ?? 20)));
     const retention = Math.max(1,Math.min(3650,Number(req.body?.retentionDays ?? 30)));
     const folders = Array.isArray(req.body?.selectedFolders) ? req.body.selectedFolders.map(String).slice(0,100) : [];
-    const row = (await pool.query(`INSERT INTO backup_policies(user_id,device_id,enabled,schedule,wifi_only,charging_only,minimum_battery_percent,selected_folders,retention_days)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9) ON CONFLICT(user_id,device_id) DO UPDATE SET enabled=$3,schedule=$4,wifi_only=$5,charging_only=$6,minimum_battery_percent=$7,selected_folders=$8::jsonb,retention_days=$9,updated_at=NOW() RETURNING *`,
-      [req.auth.userId,req.params.deviceId,req.body?.enabled!==false,String(req.body?.schedule||'0 2 * * *').slice(0,100),req.body?.wifiOnly!==false,req.body?.chargingOnly===true,battery,JSON.stringify(folders),retention])).rows[0];
-    res.json(row);
+    const scheduleText = String(req.body?.schedule||'0 2 * * *').trim().slice(0,100);
+    if (!schedule.parseSchedule(scheduleText)) return res.status(400).json({code:'BACKUP_SCHEDULE_INVALID',error:'Choose a daily, weekly or every-few-hours schedule.'});
+    const timezone = String(req.body?.timezone||'UTC').slice(0,64);
+    if (!schedule.validTimezone(timezone)) return res.status(400).json({code:'BACKUP_SCHEDULE_INVALID',error:'The time zone is not recognised.'});
+    const enabled = req.body?.enabled!==false;
+    const next = enabled ? schedule.nextRun(scheduleText,new Date(),timezone) : null;
+    const row = (await pool.query(`INSERT INTO backup_policies(user_id,device_id,enabled,schedule,wifi_only,charging_only,minimum_battery_percent,selected_folders,retention_days,timezone,next_run_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11) ON CONFLICT(user_id,device_id) DO UPDATE SET enabled=$3,schedule=$4,wifi_only=$5,charging_only=$6,minimum_battery_percent=$7,selected_folders=$8::jsonb,retention_days=$9,timezone=$10,next_run_at=$11,updated_at=NOW() RETURNING *`,
+      [req.auth.userId,req.params.deviceId,enabled,scheduleText,req.body?.wifiOnly!==false,req.body?.chargingOnly===true,battery,JSON.stringify(folders),retention,timezone,next])).rows[0];
+    await pool.query(`INSERT INTO device_audit_logs(id,"userId","deviceId",action,severity,metadata,"createdAt") VALUES($1,$2,$3,'BACKUP_SCHEDULE_UPDATED','INFO',$4::jsonb,NOW())`,[crypto.randomUUID(),req.auth.userId,req.params.deviceId,JSON.stringify({enabled,schedule:scheduleText,timezone})]).catch(()=>undefined);
+    res.json({deviceId:row.device_id,enabled:row.enabled,schedule:row.schedule,description:schedule.describeSchedule(row.schedule),timezone:row.timezone,wifiOnly:row.wifi_only,chargingOnly:row.charging_only,minimumBatteryPercent:row.minimum_battery_percent,retentionDays:row.retention_days,nextRunAt:row.enabled&&row.next_run_at?new Date(row.next_run_at).toISOString():null,configured:true});
   } catch (error) { errorResponse(res,error,'Unable to save backup policy.'); }
 });
 
@@ -539,4 +557,6 @@ router.post('/backups', requireFeature('backup:basic'), requireIdempotency, asyn
   }catch(error){await client.query('ROLLBACK');errorResponse(res,error);}finally{client.release();}
 });
 
+router.signedCommand = signedCommand;
+router.ensureCommandSchema = ensureCommandSchema;
 module.exports = router;

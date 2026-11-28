@@ -438,6 +438,7 @@ async function start() {
   const r6Problems = r6ConfigProblems();
   for (const problem of r6Problems) console.warn(`[r6] configuration: ${problem}`);
   if (r6Problems.length && process.env.R6_STRICT_BOOT === 'true') throw new Error('R6 configuration is incomplete (R6_STRICT_BOOT=true)');
+  if (process.env.NODE_ENV !== 'test') { const upgrade = require('./routes/backup-upgrade'); require('./services/backup-schedule').startScheduler({signedCommand: upgrade.signedCommand, ensureCommandSchema: upgrade.ensureCommandSchema}); }
   const port = Number(process.env.PORT) || 4111;
   app.listen(port, () => console.log(`API listening on port ${port}`));
   const {deliveryConfig, deliverPending} = require('./lib/password-recovery');

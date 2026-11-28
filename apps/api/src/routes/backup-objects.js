@@ -20,7 +20,10 @@ router.put('/backup-objects/:token', async (req, res) => {
     const declared = req.headers['content-length'];
     if (declared !== undefined && Number(declared) !== payload.size) return res.status(400).json({ code: 'UPLOAD_SIZE_MISMATCH', error: 'The upload size does not match the manifest.' });
     const result = await local.receiveUpload(req, payload);
-    if (!result.ok) return res.status(result.status).json({ code: result.code, error: 'The upload was refused.' });
+    if (!result.ok) {
+      console.warn(`[backup-objects] upload refused: ${result.code} key=${String(payload.key).split('/').slice(-2).join('/')} expected=${payload.size}B declared=${declared ?? 'none'}`);
+      return res.status(result.status).json({ code: result.code, error: 'The upload was refused.' });
+    }
     res.status(200).json({ ok: true });
   } catch (error) {
     res.status(error.status || 500).json({ code: error.code || 'UPLOAD_FAILED', error: 'The upload could not be stored.' });

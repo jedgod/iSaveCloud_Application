@@ -21,7 +21,7 @@ const MIME: Record<string, string> = {
   doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xls: 'application/vnd.ms-excel',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', zip: 'application/zip', csv: 'text/csv',
 };
-const mimeFor = (name: string) => MIME[String(name.split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
+export const mimeFor = (name: string) => MIME[String(name.split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
 
 function decodeName(value: string) {
   try { return decodeURIComponent(value); } catch { return value; }
