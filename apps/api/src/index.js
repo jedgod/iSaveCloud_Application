@@ -52,6 +52,7 @@ const r7Checkpoints = require('./r7/checkpoints.cjs');
 const {loadKmsKey} = require('./r7/kms.cjs');
 const {r6ConfigProblems} = require('./r6/config.cjs');
 const {createOwnershipDisputeStaffRouter} = require('./routes/ownership-disputes-staff');
+const {createOwnershipReviewStaffRouter} = require('./routes/ownership-reviews-staff');
 const {requireStaff: staffRequireStaff} = require('./routes/staff');
 const {appendAudit: r7AppendAudit} = require('./r7/audit.cjs');
 const {requireAdmin: r7RequireAdmin} = require('./routes/admin');
@@ -321,6 +322,10 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   const disputeRouter = createOwnershipDisputeStaffRouter({pool: dbPool, authenticate: r6RequireAuth, requireStaff: require('./security/operations-permissions').requirePermission(dbPool, 'security'), appendAudit: r7AppendAudit});
   app.use('/api/v1', disputeRouter);
   app.use('/api', disputeRouter);
+  // Staff/admin review queue for ownership documents (the decision itself is PATCH /ownership-documents/:id/review).
+  const ownershipReviewRouter = createOwnershipReviewStaffRouter({pool: dbPool, authenticate: r6RequireAuth, requireStaff: require('./security/operations-permissions').requirePermission(dbPool, 'security')});
+  app.use('/api/v1', ownershipReviewRouter);
+  app.use('/api', ownershipReviewRouter);
   app.use('/api/v1', formatProtectionRoutes);
   app.use('/api/v1', dbRoutes);
   app.use('/api/v1', meRoutes);

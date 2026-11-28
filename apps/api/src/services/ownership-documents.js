@@ -153,6 +153,12 @@ async function inspectOwnershipFile(buffer, declaredMimeType) {
   return {mimeType, sha256: crypto.createHash('sha256').update(buffer).digest('hex')};
 }
 
+/** Text that is really in the document. A scanned or image-only PDF has no text layer, only page markers such as "-- 1 of 1 --": that is NOT a successful read. */
+function meaningfulText(raw) {
+  const text = String(raw || '').replace(/^\s*--\s*\d+\s+of\s+\d+\s*--\s*$/gm, '').trim();
+  return text.length >= 20 ? text : '';
+}
+
 async function extractOwnershipMetadata(buffer, mimeType) {
   if (mimeType !== 'application/pdf') {
     return {extractionStatus: 'FAILED', metadata: {}, text: ''};
@@ -161,10 +167,10 @@ async function extractOwnershipMetadata(buffer, mimeType) {
   const parser = new PDFParse({data: buffer});
   try {
     const result = await parser.getText();
-    const text = String(result?.text || '').slice(0, 50000);
+    const text = meaningfulText(String(result?.text || '').slice(0, 50000));
     return {
-      extractionStatus: text.trim() ? 'EXTRACTED' : 'FAILED',
-      metadata: suggestMetadata(text),
+      extractionStatus: text ? 'EXTRACTED' : 'FAILED',
+      metadata: text ? suggestMetadata(text) : {},
       text,
     };
   } catch {
@@ -371,6 +377,7 @@ function httpError(statusCode, message) {
 
 module.exports = {
   MAX_FILE_BYTES,
+  meaningfulText,
   ensureOwnershipDocumentSchema,
   extractOwnershipMetadata,
   inspectOwnershipFile,

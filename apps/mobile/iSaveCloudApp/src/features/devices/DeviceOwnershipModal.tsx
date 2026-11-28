@@ -3,16 +3,29 @@ import {ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View}
 import {Ionicons} from '@expo/vector-icons';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {formatWhen, generateOwnershipProof, loadDeviceDetails, type DeviceDetails} from '../../services/deviceDetails.service';
+import OwnershipProofStep from './OwnershipProofStep';
+import {uploadOwnershipDocument, type OwnershipUploadResult} from './ownershipDocument.service';
+import {normalizePurchaseDate, validateOwnershipDocuments} from './receipt.validation';
+import type {OwnershipDocumentDraft} from './receipt.types';
 
-type Props = {visible: boolean; deviceId: string; deviceName: string; onClose: () => void; onProof?: () => void};
+const MATCH_TEXT: Record<OwnershipUploadResult['identifierMatch'], string> = {
+  MATCH: 'The serial number / IMEI on the document matches this device.',
+  NO_MATCH: 'The serial number / IMEI on the document does NOT match the one on record. Check both before relying on it.',
+  NOT_PROVIDED: 'No serial number / IMEI was entered from the document, so it could not be matched.',
+  NOTHING_ON_RECORD: 'This device has no serial number or IMEI recorded yet, so the document could not be matched. Add them in My Devices, then upload again if needed.',
+};
+
+type Props = {visible: boolean; deviceId: string; deviceName: string; onClose: () => void; onProof?: () => void; token?: string};
 
 /** Ownership for one device: how well it is documented, and a proof code the owner can hand to a buyer or the police. Codes are recorded by the server. */
-export default function DeviceOwnershipModal({visible, deviceId, deviceName, onClose, onProof}: Props) {
+export default function DeviceOwnershipModal({visible, deviceId, deviceName, onClose, onProof, token}: Props) {
   const insets = useSafeAreaInsets();
   const [details, setDetails] = useState<DeviceDetails | null>(null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [drafts, setDrafts] = useState<OwnershipDocumentDraft[]>([]);
+  const [uploaded, setUploaded] = useState<OwnershipUploadResult[]>([]);
 
   const load = useCallback(async () => {
     setBusy(true); setMessage('');
@@ -20,8 +33,25 @@ export default function DeviceOwnershipModal({visible, deviceId, deviceName, onC
   }, [deviceId]);
 
   useEffect(() => {
-    if (visible) void load(); else { setDetails(null); setCode(''); setMessage(''); } // nothing outlives the screen
+    if (visible) void load(); else { setDetails(null); setCode(''); setMessage(''); setDrafts([]); setUploaded([]); } // nothing outlives the screen
   }, [visible, load]);
+
+  async function uploadProof() {
+    if (!token || !drafts.length) return;
+    const documents = drafts.map(item => ({...item, metadata: {...item.metadata, purchaseDate: normalizePurchaseDate(item.metadata.purchaseDate)}}));
+    const problem = validateOwnershipDocuments(documents);
+    if (problem) return setMessage(problem);
+    setBusy(true); setMessage(''); setUploaded([]);
+    const done: OwnershipUploadResult[] = [];
+    try {
+      for (const item of documents) done.push(await uploadOwnershipDocument(token, deviceId, item));
+      setDrafts([]); setUploaded(done); await load();
+    } catch (error) {
+      setUploaded(done); // the ones that went through are kept; the rest stay in the list to retry
+      setDrafts(documents.slice(done.length));
+      setMessage(error instanceof Error ? error.message : 'The document could not be uploaded.');
+    } finally { setBusy(false); }
+  }
 
   async function makeCode() {
     setBusy(true); setMessage('');
@@ -56,6 +86,24 @@ export default function DeviceOwnershipModal({visible, deviceId, deviceName, onC
             {rows.filter(([, value]) => value).map(([label, value]) => (
               <View key={label} style={styles.row}><Text style={styles.key}>{label}</Text><Text style={styles.value} numberOfLines={1}>{value}</Text></View>
             ))}
+            {token ? (
+              <View style={styles.uploadBox}>
+                <Text style={styles.sectionTitle}>Upload ownership proof</Text>
+                <Text style={styles.hint}>A receipt, invoice, warranty card or photo. A reviewer checks it; uploading alone does not verify the device.</Text>
+                <OwnershipProofStep documents={drafts} onChange={setDrafts} token={token} />
+                {drafts.length ? (
+                  <Pressable accessibilityRole="button" disabled={busy} onPress={() => void uploadProof()} style={[styles.primary, busy && styles.disabled]}>
+                    <Text style={styles.primaryText}>{busy ? 'Uploading…' : `Upload ${drafts.length} document${drafts.length === 1 ? '' : 's'}`}</Text>
+                  </Pressable>
+                ) : null}
+                {uploaded.map(item => (
+                  <View key={item.id} style={styles.codeBox}>
+                    <Text style={styles.value}>Uploaded · {item.verificationStatus.replace(/_/g, ' ').toLowerCase()}{item.ownershipScore == null ? '' : ` · score ${item.ownershipScore}`}</Text>
+                    <Text style={[styles.hint, item.identifierMatch === 'NO_MATCH' && {color: '#ffd9a0'}]}>{MATCH_TEXT[item.identifierMatch]}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
             <Text style={styles.hint}>A proof code shows that this device is registered to your account. Give it only to someone who needs it (a buyer, the police).</Text>
             {code ? (
               <View style={styles.codeBox}><Text style={styles.key}>Proof code</Text><Text selectable style={styles.code}>{code}</Text></View>
@@ -81,6 +129,8 @@ const styles = StyleSheet.create({
   value: {color: '#fff', fontSize: 13, fontWeight: '600', flexShrink: 1, textAlign: 'right'},
   hint: {color: '#9db0c8', fontSize: 12, lineHeight: 17, marginTop: 6},
   message: {color: '#ffd9a0', fontSize: 12},
+  uploadBox: {gap: 8, borderWidth: 1, borderColor: '#1b3350', borderRadius: 12, padding: 10, marginVertical: 6},
+  sectionTitle: {color: '#fff', fontSize: 14, fontWeight: '800'},
   codeBox: {borderWidth: 1, borderColor: '#1b3350', borderRadius: 10, padding: 10, gap: 4, backgroundColor: '#0e2138'},
   code: {color: '#9ed0ff', fontFamily: 'monospace', fontSize: 16, fontWeight: '700'},
   primary: {backgroundColor: '#2563eb', borderRadius: 10, paddingVertical: 11, alignItems: 'center', marginTop: 4},

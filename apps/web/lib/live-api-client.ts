@@ -63,7 +63,7 @@ export async function liveRequest<T>(
     ...options,
     credentials: 'same-origin',
     headers: {
-      ...(options?.body == null ? {} : {'Content-Type': 'application/json'}),
+      ...(options?.body == null || (typeof FormData !== 'undefined' && options.body instanceof FormData) ? {} : {'Content-Type': 'application/json'}),
       ...(options?.headers ?? {}),
     },
   });

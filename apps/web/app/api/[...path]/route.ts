@@ -19,7 +19,9 @@ async function proxy(request: NextRequest, path: string[], method: string) {
   }
   const requestContentType =
     request.headers.get('content-type') || 'application/json';
-  const body = hasBody ? await request.text() : undefined;
+  // The exact bytes, never decoded as text: a PDF or image (multipart upload) would be corrupted by a text round-trip. JSON passes through unchanged.
+  const body = hasBody ? await request.arrayBuffer() : undefined;
+  const isUpload = (request.headers.get('content-type') || '').toLowerCase().startsWith('multipart/form-data');
   const cookieAccessToken = getAccessTokenFromCookies(request.cookies);
   const authorizationHeader =
     request.headers.get('authorization') ||
@@ -29,7 +31,7 @@ async function proxy(request: NextRequest, path: string[], method: string) {
   for (const base of bases) {
     const target = `${base.replace(/\/$/, '')}/${pathPart}${request.nextUrl.search}`;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20_000);
+    const timeout = setTimeout(() => controller.abort(), isUpload ? 120_000 : 20_000);
 
     try {
       const outboundHeaders: Record<string, string> = {

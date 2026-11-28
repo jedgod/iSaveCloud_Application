@@ -48,6 +48,7 @@ const navigation = [
     icon: Monitor,
     href: '/admin/devices',
   },
+  {key: 'ownership', label: 'Ownership Reviews', icon: ShieldCheck, href: '/admin/ownership-reviews'},
   {key: 'billing', label: 'Billing', icon: CreditCard, href: '/admin/billing'},
   {key: 'catalog', label: 'Device Catalog', icon: Monitor, href: '/admin/catalog'},
   {

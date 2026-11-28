@@ -41,6 +41,7 @@ const navigation = [
   },
   {key: 'queue', label: 'Customer Queue', icon: List, href: '/staff/queue'},
   {key: 'lookup', label: 'User Lookup', icon: Search, href: '/staff/lookup'},
+  {key: 'ownership', label: 'Ownership Reviews', icon: ShieldCheck, href: '/staff/ownership-reviews'},
   {
     key: 'storage',
     label: 'Storage Assistance',
