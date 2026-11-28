@@ -8,9 +8,10 @@ import {
   uploadEncryptedObject,
   type EncryptedBackupFile,
 } from './backup.service';
-import {deleteTemporaryBackupFile, getOrCreateBackupKey} from './crypto.service';
+import * as FileSystem from 'expo-file-system/legacy';
+import {clearBackupStaging, deleteTemporaryBackupFile, getOrCreateBackupKey} from './crypto.service';
 import {collectFiles, getLastRun, listSources, setLastRun, type CollectSkipped, type SourceFile} from './backupSources';
-import {activeCategories, collectPhotos, exportContacts, getPhotosLastRun, setPhotosLastRun, type ContactsExport} from './phoneData';
+import {activeCategories, collectPhotos, exportContacts, recordPhotos, type ContactsExport} from './phoneData';
 
 /**
  * Backs up the folders the owner chose, encrypted on the phone, into the server. Used when the desktop asks this phone to back up (a BACKUP_NOW command carries the id of the queued
@@ -21,6 +22,8 @@ import {activeCategories, collectPhotos, exportContacts, getPhotosLastRun, setPh
  */
 export const RUN_LIMITS = {maxFiles: 2000, maxFileBytes: 500 * 1024 * 1024, maxTotalBytes: 1536 * 1024 * 1024};
 const MIN_BATTERY = 15;
+const STORAGE_RESERVE = 150 * 1024 * 1024; // the phone keeps this much free; staging never eats into it
+const MIN_STAGING = 20 * 1024 * 1024;
 
 export class BackupRefusal extends Error {}
 /** Nothing in the chosen folders changed since the last backup. Not a failure: a scheduled run reports it as "no changes" and nothing is stored. */
@@ -53,14 +56,18 @@ export async function runFolderBackup(input: {
   const startedAt = Date.now();
   const sinceMs = String(input.backupType || 'FULL').toUpperCase() === 'FULL' ? 0 : await getLastRun();
   input.onProgress?.(6, 'Reading the chosen folders…');
-  const limits = {...RUN_LIMITS, maxTotalBytes: Math.min(RUN_LIMITS.maxTotalBytes, usage.availableBytes), sinceMs};
+  await clearBackupStaging(); // leftovers of an interrupted run
+  // Encrypted copies are staged on the phone before upload, so a run is sized to the phone's free space (a nearly full phone backs up less per run, never fills up).
+  const free = await FileSystem.getFreeDiskStorageAsync().catch(() => Number.POSITIVE_INFINITY);
+  const staging = Math.floor((free - STORAGE_RESERVE) * 0.7);
+  if (staging < MIN_STAGING) throw new BackupRefusal(`The phone is almost out of storage (${Math.max(0, Math.round(free / 1024 / 1024))} MB free). Free up some space and try again.`);
+  const limits = {...RUN_LIMITS, maxTotalBytes: Math.min(RUN_LIMITS.maxTotalBytes, usage.availableBytes, staging), sinceMs};
   const found = await collectFiles(sources, limits);
   const notes: string[] = [];
-  const photosStartedAt = Date.now();
   const addSkips = (more: CollectSkipped) => { for (const key of Object.keys(more) as Array<keyof CollectSkipped>) found.skipped[key] += more[key]; };
   if (categories.photos) {
     input.onProgress?.(7, 'Reading photos and videos…');
-    const photos = await collectPhotos({...limits, sinceMs: String(input.backupType || 'FULL').toUpperCase() === 'FULL' ? 0 : await getPhotosLastRun()}, {files: found.files.length, bytes: found.totalBytes});
+    const photos = await collectPhotos(limits, {files: found.files.length, bytes: found.totalBytes}, String(input.backupType || 'FULL').toUpperCase() === 'FULL');
     found.files.push(...photos.files); found.totalBytes += photos.totalBytes; addSkips(photos.skipped);
     if (!photos.files.length) notes.push(photos.skipped.unreadable ? 'Photos could not be read.' : 'No new photos or videos.');
   }
@@ -77,6 +84,14 @@ export async function runFolderBackup(input: {
     const why = parts.join(' ') || 'Nothing to back up.';
     // "Nothing new" is not a failure; an unreadable source is.
     throw found.skipped.unreadable ? new BackupRefusal(why) : new NothingToBackUp(why);
+  }
+
+  // Two sources can hold a file of the same name (the same WhatsApp picture in two folders). Uploads are matched to their local file by path, so every path in one backup must be unique.
+  const seen = new Set<string>();
+  for (const file of found.files) {
+    let path = file.path; let n = 1;
+    while (seen.has(path)) { n += 1; const dot = file.path.lastIndexOf('.'); path = dot > file.path.lastIndexOf('/') ? `${file.path.slice(0, dot)} (${n})${file.path.slice(dot)}` : `${file.path} (${n})`; }
+    seen.add(path); file.path = path;
   }
 
   const key = await getOrCreateBackupKey();
@@ -107,8 +122,10 @@ export async function runFolderBackup(input: {
     }
     input.onProgress?.(95, 'Verifying and committing…');
     await commitBackup(token, session.backupId);
-    await setLastRun(startedAt);
-    if (categories.photos) await setPhotosLastRun(photosStartedAt).catch(() => undefined);
+    // The folder baseline moves only when nothing was left behind for size, or the leftovers would never be backed up.
+    if (!found.skipped.overLimit) await setLastRun(startedAt);
+    const stagedPaths = new Set(staged.map(file => file.path));
+    await recordPhotos(found.files.filter(file => file.id && stagedPaths.has(file.path)).map(file => file.id as string)).catch(() => undefined);
     await contacts?.commit().catch(() => undefined); // remembered only now that the upload committed, so a failed run retries the contacts
     return {backupId: session.backupId, fileCount: staged.length, bytes: staged.reduce((sum, file) => sum + file.plaintextSizeBytes, 0), skipped: found.skipped};
   } finally {

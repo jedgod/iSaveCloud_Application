@@ -12,7 +12,7 @@ export const MAX_SOURCES = 6;
 const MAX_DEPTH = 8;
 
 export type BackupSource = {uri: string; name: string; addedAt: string};
-export type SourceFile = {uri: string; path: string; name: string; size: number; modifiedAt: number; mimeType: string};
+export type SourceFile = {uri: string; path: string; name: string; size: number; modifiedAt: number; mimeType: string; id?: string};
 export type CollectSkipped = {tooLarge: number; unreadable: number; overLimit: number; unchanged: number};
 
 const MIME: Record<string, string> = {

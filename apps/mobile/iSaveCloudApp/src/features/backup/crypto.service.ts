@@ -38,14 +38,27 @@ export async function getOrCreateBackupKey(): Promise<string> {
   return keyBase64;
 }
 
+/**
+ * Encrypted copies wait here until they are uploaded. This is the app's own files folder, NOT the cache: when a phone is nearly out of space Android empties app caches, which deleted
+ * staged files in the middle of a backup. Leftovers from an interrupted run are removed at the start of the next one.
+ */
+const stagingDirectory = () => (FileSystem.documentDirectory ? `${FileSystem.documentDirectory}backup-staging/` : null);
+
+export async function clearBackupStaging() {
+  const dir = stagingDirectory();
+  if (dir) await FileSystem.deleteAsync(dir, {idempotent: true}).catch(() => undefined);
+}
+
 export async function encryptFileForBackup(
   sourceUri: string,
   keyBase64: string,
 ) {
-  if (!FileSystem.cacheDirectory) {
-    throw new Error('Encryption cache directory is unavailable.');
+  const dir = stagingDirectory();
+  if (!dir) {
+    throw new Error('Encryption staging directory is unavailable.');
   }
-  const destination = `${FileSystem.cacheDirectory}backup-${Crypto.randomUUID()}.iscenc`;
+  await FileSystem.makeDirectoryAsync(dir, {intermediates: true}).catch(() => undefined);
+  const destination = `${dir}backup-${Crypto.randomUUID()}.iscenc`;
   try {
     const result = await NativeCrypto.encryptFile(
       sourceUri,

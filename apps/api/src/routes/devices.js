@@ -2509,8 +2509,10 @@ router.get('/device-agent/pending-commands', async (req, res) => {
     res.status(400).json({ error: 'deviceId is required' });
     return;
   }
-  const client = await pool.connect();
+  // The connection is taken INSIDE the try: a database timeout here is a 500 for this request, not an unhandled rejection that takes the whole API down.
+  let client;
   try {
+    client = await pool.connect();
     await client.query('BEGIN');
     const userId = getUserId(req);
     const device = await loadDevice(client, deviceId, userId);
@@ -2553,10 +2555,10 @@ router.get('/device-agent/pending-commands', async (req, res) => {
     const ordered = pending.rows.slice().sort((x, y) => new Date(x.issuedAt) - new Date(y.issuedAt));
     res.json({ commands: ordered.map(mapCommand) });
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
+    await client?.query('ROLLBACK').catch(() => {});
     res.status(500).json({ error: error.message || 'Unable to load pending device commands' });
   } finally {
-    client.release();
+    client?.release();
   }
 });
 
@@ -2569,8 +2571,10 @@ router.post('/device-agent/backup-status', async (req, res) => {
   if (!commandId) return res.status(400).json({ error: 'commandId is required' });
   if (!['ACKNOWLEDGED', 'RUNNING', 'FAILED', 'NO_CHANGES'].includes(status)) return res.status(400).json({ error: 'status must be ACKNOWLEDGED, RUNNING, FAILED or NO_CHANGES' });
 
-  const client = await pool.connect();
+  // The connection is taken INSIDE the try: a database timeout here is a 500 for this request, not an unhandled rejection that takes the whole API down.
+  let client;
   try {
+    client = await pool.connect();
     await client.query('BEGIN');
     const userId = getUserId(req);
     const existing = await client.query(`SELECT * FROM device_commands WHERE id = $1 AND "userId" = $2 AND command = 'BACKUP_NOW' FOR UPDATE`, [commandId, userId]);
@@ -2610,10 +2614,10 @@ router.post('/device-agent/backup-status', async (req, res) => {
     await client.query('COMMIT');
     res.json({ commandId, status });
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
+    await client?.query('ROLLBACK').catch(() => {});
     res.status(500).json({ error: 'Unable to record the backup status' });
   } finally {
-    client.release();
+    client?.release();
   }
 });
 
