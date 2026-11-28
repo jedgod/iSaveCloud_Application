@@ -1,8 +1,10 @@
 'use client';
 
-import {useEffect, useMemo, useState} from 'react';
+import {useEffect, useMemo, useState, type ReactNode} from 'react';
 import Link from 'next/link';
+import {toast} from 'sonner';
 import {
+  AlertTriangle,
   ArchiveRestore,
   CalendarDays,
   Check,
@@ -40,6 +42,7 @@ import {
   BackendNextSchedule,
   BackendSnapshotsPanel,
 } from './backend-controls';
+import {RemoveSnapshotDialog, SnapshotDetailsDialog, statusExplanation} from './snapshot-actions';
 import {useI18n} from '@/components/i18n-provider';
 
 const panel = 'rounded-2xl border border-[#1d3a5b] bg-[#071a31]/90 shadow-[0_18px_50px_rgba(0,0,0,.18)]';
@@ -62,18 +65,20 @@ export default function BackupDashboardPage() {
   const [plan, setPlan] = useState<Plan>('free');
   const [createMode, setCreateMode] = useState<BackupType | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
-  // Deep links from the dashboard Quick Actions. "create" opens the create dialog; the others scroll to and highlight the card.
-  // Nothing is started automatically: the person still confirms inside the dialog or presses the card.
+  // Deep links from the dashboard Quick Actions (?action=create|transfer|restore). They are remembered, the address is cleaned, and once the backup data has loaded the matching
+  // dialog opens. Nothing is started automatically: the person still confirms inside the dialog.
+  const [deepLink, setDeepLink] = useState<string | null>(null);
   useEffect(() => {
     const action = new URLSearchParams(window.location.search).get('action');
-    if (action === 'create') setCreateMode('INCREMENTAL');
-    else if (action === 'transfer' || action === 'restore') {
-      setHighlight(action);
-      document.getElementById(`backup-action-${action}`)?.scrollIntoView({block: 'center', behavior: 'smooth'});
-      const timer = window.setTimeout(() => setHighlight(null), 4000);
-      return () => window.clearTimeout(timer);
+    if (action === 'create' || action === 'transfer' || action === 'restore') {
+      setDeepLink(action);
+      window.history.replaceState(null, '', window.location.pathname);
     }
   }, []);
+  const [blocked, setBlocked] = useState<Blocked | null>(null);
+  const [detailsFor, setDetailsFor] = useState<DeviceBackup | null>(null);
+  const [removeFor, setRemoveFor] = useState<DeviceBackup | null>(null);
+  const [transfer, setTransfer] = useState<{backup: DeviceBackup; mode: 'transfer' | 'restore'} | null>(null);
   const [notice, setNotice] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [allView, setAllView] = useState<
@@ -100,43 +105,108 @@ export default function BackupDashboardPage() {
     usage && usage.entitlementStatus === 'ACTIVE' && usage.availableBytes > 0 && !usage.overQuota,
   );
 
-  async function startTransfer(backup?: DeviceBackup) {
-    if (!backup) {
-      setNotice(t('web.backup.createAndVerifyACompleted'));
-      return;
+  // Why a backup cannot be created right now, in the server's own terms (a device must be verified, the subscription active, space left). Empty = it can.
+  function createBlockers(): {reasons: string[]; links: Array<{label: string; href: string}>} {
+    const reasons: string[] = [];
+    const links: Array<{label: string; href: string}> = [];
+    if (!usage || usage.entitlementStatus !== 'ACTIVE') {
+      reasons.push('An active paid backup subscription is required.');
+      links.push({label: 'Manage plan', href: '/billing'});
+    } else if (usage.overQuota || usage.availableBytes <= 0) {
+      reasons.push('There is no backup storage left on your plan.');
+      links.push({label: 'Upgrade storage', href: '/billing'});
     }
-    const destinations = await backupApi.eligibleDestinations(backup.id);
-    const choices = destinations.eligible
-      .map(device => `${device.id} — ${device.name}`)
-      .join('\n');
-    if (!choices) {
-      setNotice(t('web.backup.noVerifiedReplacementDeviceIs'));
-      return;
+    if (eligibleCount === 0) {
+      if (!eligibleDevices.length) {
+        reasons.push('No device is registered yet.');
+        links.push({label: 'Register a device', href: '/register-device'});
+      } else {
+        for (const device of eligibleDevices) reasons.push(`${device.name}: ${device.exclusions.join('; ') || 'not eligible for backup'}.`);
+        links.push({label: 'Open My Devices', href: '/devices'});
+      }
     }
-    const targetDeviceId = window.prompt(
-      `Eligible destination devices:\n\n${choices}\n\nEnter a destination device ID:`,
-    );
-    if (!targetDeviceId || !destinations.eligible.some(device => device.id === targetDeviceId)) return;
-    const currentPassword = window.prompt(t('web.backup.confirmYourAccountPasswordTo'));
-    if (!currentPassword) return;
-    await restoreBackup({backupId: backup.id, targetDeviceId, currentPassword});
-    setNotice(t('web.advanced.verifiedReplacementRestoreCommandQueued'));
+    return {reasons, links};
+  }
+
+  function openCreate(type: BackupType) {
+    if (loading) return void toast.info('Still loading your backup details. Try again in a moment.');
+    const {reasons, links} = createBlockers();
+    if (!reasons.length) return setCreateMode(type);
+    setBlocked({
+      title: type === 'EVIDENCE' ? 'Evidence Vault is not available yet' : 'A backup cannot be created yet',
+      intro: 'A backup can only be created from a verified device, on an active plan with storage left. Here is what is missing:',
+      reasons,
+      links,
+    });
+  }
+
+  function noBackupDialog(what: string) {
+    const {reasons, links} = createBlockers();
+    setBlocked({
+      title: `No backup to ${what} yet`,
+      intro: `Only a completed backup can be ${what === 'test' ? 'tested' : what === 'restore' ? 'restored' : 'transferred'}. This account has none yet.`,
+      reasons: reasons.length ? ['Create one first. It cannot be created right now:', ...reasons] : ['Create a backup first, then come back here.'],
+      links,
+      action: reasons.length ? undefined : {label: 'Create a backup', run: () => { setBlocked(null); openCreate('INCREMENTAL'); }},
+    });
+  }
+
+  // A snapshot that is still queued, running or failed cannot be restored, transferred or tested. Say what it is waiting for.
+  function notReadyDialog(backup: DeviceBackup, what: string) {
+    const explain = statusExplanation(backup);
+    setBlocked({
+      title: `This backup cannot be ${what} yet`,
+      intro: `Only a completed backup can be ${what}. This one is ${String(backup.status).toLowerCase()}.`,
+      reasons: [`${explain.title}: ${explain.body}`],
+      links: [],
+      action: {label: 'View details', run: () => { setBlocked(null); setDetailsFor(backup); }},
+    });
+  }
+
+  async function removeSnapshot(backup: DeviceBackup) {
+    await backupApi.delete(backup.id);
+    setRemoveFor(null);
+    setDetailsFor(null);
+    toast.success(backup.status === 'COMPLETED' ? 'Snapshot deleted.' : 'Backup cancelled and removed.');
+    await refresh();
+  }
+
+  function startTransfer(backup: DeviceBackup | undefined, mode: 'transfer' | 'restore') {
+    if (loading) return void toast.info('Still loading your backup details. Try again in a moment.');
+    if (!backup) return noBackupDialog(mode);
+    if (backup.status !== 'COMPLETED') return notReadyDialog(backup, mode === 'restore' ? 'restored' : 'transferred');
+    setTransfer({backup, mode});
   }
 
   async function testRestore(backup?: DeviceBackup) {
-    if (!backup) {
-      setNotice(t('web.backup.noCompletedBackupIsAvailable'));
-      return;
-    }
+    if (loading) return void toast.info('Still loading your backup details. Try again in a moment.');
+    if (!backup) return noBackupDialog('test');
+    if (backup.status !== 'COMPLETED') return notReadyDialog(backup, 'tested');
+    const toastId = toast.loading('Checking restore readiness…');
     try {
       const result = await backupApi.testRestore(backup.id);
-      setNotice(result.passed
-        ? t('web.backup.restoreReadinessPassedManifestEncryption')
-        : t('web.backup.restoreReadinessDidNotPass'));
+      const message = result.passed ? t('web.backup.restoreReadinessPassedManifestEncryption') : t('web.backup.restoreReadinessDidNotPass');
+      setNotice(message);
+      result.passed ? toast.success(message, {id: toastId}) : toast.error(message, {id: toastId});
     } catch (cause) {
-      setNotice(cause instanceof Error ? cause.message : t('web.backup.restoreReadinessTestFailed'));
+      const message = cause instanceof Error ? cause.message : t('web.backup.restoreReadinessTestFailed');
+      setNotice(message);
+      toast.error(message, {id: toastId});
     }
   }
+
+  // Act on a dashboard shortcut once the data is in.
+  useEffect(() => {
+    if (!deepLink || loading) return;
+    const action = deepLink;
+    setDeepLink(null);
+    if (action === 'create') return openCreate('INCREMENTAL');
+    setHighlight(action);
+    document.getElementById(`backup-action-${action}`)?.scrollIntoView({block: 'center', behavior: 'smooth'});
+    window.setTimeout(() => setHighlight(null), 4000);
+    startTransfer(latestCompleted, action as 'transfer' | 'restore');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deepLink, loading]);
 
   async function refreshDashboard() {
     setRefreshing(true);
@@ -180,7 +250,7 @@ export default function BackupDashboardPage() {
           <Button variant="outline" className="border-[#294866] bg-[#071a31] xl:h-8 xl:text-xs" disabled={refreshing} onClick={() => void refreshDashboard()}>
             <RefreshCw className={`mr-2 h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} /> {refreshing ? t('web.backup.refreshing') : t('web.advanced.refresh')}
           </Button>
-          <Button className="bg-blue-600 text-white hover:bg-blue-500 xl:h-8 xl:text-xs" disabled={!hasCapacity || eligibleCount === 0} onClick={() => setCreateMode('INCREMENTAL')}>
+          <Button className="bg-blue-600 text-white hover:bg-blue-500 xl:h-8 xl:text-xs" onClick={() => openCreate('INCREMENTAL')}>
             <CloudUpload className="mr-2 h-4 w-4" /> {t('web.advanced.createBackup')}
           </Button>
         </div>
@@ -198,16 +268,16 @@ export default function BackupDashboardPage() {
       </section>
 
       <section className="grid gap-3 sm:grid-cols-2 xl:shrink-0 xl:grid-cols-5 xl:gap-2.5">
-        <ActionCard icon={CloudUpload} title={t('web.advanced.createBackup')} text={t('web.backup.startANewBackupFor')} tone="blue" onClick={() => setCreateMode('INCREMENTAL')} />
-        <ActionCard id="backup-action-transfer" active={highlight === 'transfer'} icon={CloudUpload} title={t('web.backup.transferBackup')} text={t('web.backup.transferToAnotherRegisteredDevice')} tone="blue" onClick={() => void startTransfer(latestCompleted)} />
-        <ActionCard id="backup-action-restore" active={highlight === 'restore'} icon={ArchiveRestore} title={t('web.backup.restoreBackup')} text={t('web.backup.restoreDataToADevice')} tone="blue" onClick={() => void startTransfer(latestCompleted)} />
-        <ActionCard icon={ShieldCheck} title={t('web.backup.evidenceVault')} text={t('web.backup.immutableBackupsForRecoveryCases')} tone="violet" onClick={() => setCreateMode('EVIDENCE')} />
+        <ActionCard icon={CloudUpload} title={t('web.advanced.createBackup')} text={t('web.backup.startANewBackupFor')} tone="blue" onClick={() => openCreate('INCREMENTAL')} />
+        <ActionCard id="backup-action-transfer" active={highlight === 'transfer'} icon={CloudUpload} title={t('web.backup.transferBackup')} text={t('web.backup.transferToAnotherRegisteredDevice')} tone="blue" onClick={() => startTransfer(latestCompleted, 'transfer')} />
+        <ActionCard id="backup-action-restore" active={highlight === 'restore'} icon={ArchiveRestore} title={t('web.backup.restoreBackup')} text={t('web.backup.restoreDataToADevice')} tone="blue" onClick={() => startTransfer(latestCompleted, 'restore')} />
+        <ActionCard icon={ShieldCheck} title={t('web.backup.evidenceVault')} text={t('web.backup.immutableBackupsForRecoveryCases')} tone="violet" onClick={() => openCreate('EVIDENCE')} />
         <ActionCard icon={CheckCircle2} title={t('web.advanced.testRestore2')} text={t('web.backup.verifyBackupIntegrityAndRestore')} tone="violet" onClick={() => void testRestore(latestCompleted)} />
       </section>
 
       <section className="grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[1.75fr_1fr] xl:gap-2.5">
         <div className="flex min-h-0 flex-col gap-4 xl:gap-2.5">
-          <BackendSnapshotsPanel backups={backups} loading={loading} onViewAll={() => setAllView('snapshots')} onDetails={backup => { window.location.href = `/backup/advanced?snapshot=${backup.id}`; }} onRestore={backup => void startTransfer(backup)} />
+          <BackendSnapshotsPanel backups={backups} loading={loading} onViewAll={() => setAllView('snapshots')} onDetails={backup => setDetailsFor(backup)} onRestore={backup => startTransfer(backup, 'restore')} onTest={backup => void testRestore(backup)} onRemove={backup => setRemoveFor(backup)} />
           <BackendEligibleDevices devices={eligibleDevices} onViewAll={() => setAllView('devices')} />
         </div>
         <div className="flex min-h-0 flex-col gap-4 xl:gap-2.5">
@@ -240,6 +310,23 @@ export default function BackupDashboardPage() {
           }}
         />
       ) : null}
+      {blocked ? <BlockedDialog blocked={blocked} close={() => setBlocked(null)} /> : null}
+      {detailsFor ? <SnapshotDetailsDialog backup={detailsFor} close={() => setDetailsFor(null)} onRestore={backup => startTransfer(backup, 'restore')} onTest={backup => void testRestore(backup)} onRemove={backup => setRemoveFor(backup)} /> : null}
+      {removeFor ? <RemoveSnapshotDialog backup={removeFor} close={() => setRemoveFor(null)} confirm={() => removeSnapshot(removeFor)} /> : null}
+      {transfer ? (
+        <TransferDialog
+          backup={transfer.backup}
+          mode={transfer.mode}
+          close={() => setTransfer(null)}
+          submit={async payload => {
+            await restoreBackup(payload);
+            setTransfer(null);
+            const message = t('web.advanced.verifiedReplacementRestoreCommandQueued');
+            setNotice(message);
+            toast.success(message);
+          }}
+        />
+      ) : null}
       {allView ? (
         <AllRecordsModal
           view={allView}
@@ -248,7 +335,10 @@ export default function BackupDashboardPage() {
           devices={eligibleDevices}
           policies={policies}
           close={() => setAllView(null)}
-          restore={backup => void startTransfer(backup)}
+          restore={backup => startTransfer(backup, 'restore')}
+          details={(backup: DeviceBackup) => setDetailsFor(backup)}
+          test={(backup: DeviceBackup) => void testRestore(backup)}
+          remove={(backup: DeviceBackup) => setRemoveFor(backup)}
         />
       ) : null}
     </AppShell>
@@ -323,3 +413,96 @@ function PolicySummary({readiness,devices}:any){
 
 function QuickCreate({initialType,devices,availableBytes,close,submit}:any){
   const {t} = useI18n();const eligible=devices.filter((device:BackupEligibleDevice)=>device.eligible);const [deviceId,setDeviceId]=useState(eligible[0]?.id||'');const [backupType,setBackupType]=useState<BackupType>(initialType);const [label,setLabel]=useState('');const [saving,setSaving]=useState(false);async function finish(){setSaving(true);try{await submit({deviceId,backupType,encrypted:true,label:label||`${backupType} Backup`,categories:backupType==='EVIDENCE'?['Recovery evidence','Ownership records']:['Documents','Photos'],retentionDays:backupType==='EVIDENCE'?2555:90,networkPolicy:'WIFI_PREFERRED',reason:'Backup Center dashboard request'})}finally{setSaving(false)}}return <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-3"><div className="max-h-[calc(100vh-1.5rem)] w-full max-w-md overflow-y-auto rounded-xl border border-[#294866] bg-[#071a31] p-4"><div className="flex items-start justify-between"><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-400">{t('web.backup.encryptedBackup')}</p><h2 className="mt-0.5 text-lg font-black">{t('web.advanced.createBackup')}</h2></div><Button variant="outline" className="border-[#294866]" onClick={close}><X className="h-4 w-4"/></Button></div><div className="mt-3 space-y-2.5"><label className="block text-xs font-semibold text-slate-300">{t('web.advanced.sourceDevice')}<select className={`${input} mt-1`} value={deviceId} onChange={event=>setDeviceId(event.target.value)}><option value="">{t('web.backup.selectEligibleDevice')}</option>{eligible.map((device:BackupEligibleDevice)=><option key={device.id} value={device.id}>{device.name} — {device.model||device.platform}</option>)}</select></label><label className="block text-xs font-semibold text-slate-300">{t('web.backup.backupType')}<select className={`${input} mt-1`} value={backupType} onChange={event=>setBackupType(event.target.value as BackupType)}><option value="FULL">{t('web.backup.fullBackup')}</option><option value="INCREMENTAL">{t('web.backup.incrementalSelectedFiles')}</option><option value="RECOVERY">{t('web.backup.emergencyRecovery')}</option><option value="EVIDENCE">{t('web.backup.evidencePreservation')}</option></select></label><label className="block text-xs font-semibold text-slate-300">{t('web.backup.snapshotName')}<input className={`${input} mt-1`} value={label} onChange={event=>setLabel(event.target.value)} placeholder={`${backupType} Backup`}/></label><div className="rounded-lg border border-green-500/20 bg-green-500/5 p-2.5 text-xs text-slate-300"><p className="flex items-center gap-2 text-green-300"><FileCheck2 className="h-4 w-4"/>{t('web.backup.aes256GcmClientSide')}</p><p className="mt-2">{t('web.backup.availablePurchasedStorage')} {formatBytes(availableBytes)}</p></div><Button className="w-full bg-blue-600 hover:bg-blue-500" disabled={!deviceId||saving} onClick={()=>void finish()}>{saving?t('web.backup.queuingEncryptedBackup'):t('web.advanced.createEncryptedBackup')}</Button></div></div></div>}
+
+type Blocked = {title: string; intro: string; reasons: string[]; links: Array<{label: string; href: string}>; action?: {label: string; run: () => void}};
+
+/** Says plainly why an action cannot go ahead, and what to do about it. Replaces a silent no-op or a message lost at the top of the page. */
+function BlockedDialog({blocked, close}: {blocked: Blocked; close: () => void}) {
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-3" role="dialog" aria-modal="true" aria-label={blocked.title}>
+      <div className="w-full max-w-md rounded-xl border border-[#294866] bg-[#071a31] p-4">
+        <div className="flex items-start gap-3">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-amber-500/15 text-amber-300"><AlertTriangle className="h-5 w-5" /></span>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-black leading-5">{blocked.title}</h2>
+            <p className="mt-1 text-xs leading-5 text-slate-300">{blocked.intro}</p>
+          </div>
+          <button type="button" aria-label="Close" onClick={close} className="grid h-7 w-7 place-items-center rounded-md text-slate-300 hover:bg-white/10"><X className="h-4 w-4" /></button>
+        </div>
+        <ul className="mt-3 space-y-1.5 rounded-lg border border-[#1d3a5b] bg-[#061427] p-3 text-xs leading-5 text-slate-200">
+          {blocked.reasons.map(reason => <li key={reason} className="flex gap-2"><XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" /><span>{reason}</span></li>)}
+        </ul>
+        <div className="mt-3 flex flex-wrap justify-end gap-2">
+          {blocked.links.map(link => <Link key={link.href} href={link.href} className="inline-flex h-8 items-center rounded-lg border border-[#294866] px-3 text-xs font-bold text-blue-300 hover:bg-white/5">{link.label}</Link>)}
+          {blocked.action ? <button type="button" onClick={blocked.action.run} className="h-8 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white hover:bg-blue-500">{blocked.action.label}</button> : null}
+          <button type="button" onClick={close} className="h-8 rounded-lg border border-[#294866] px-3 text-xs font-bold text-slate-200 hover:bg-white/5">Close</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Transfer / restore a completed backup to a verified destination device. Replaces the browser pop-ups that asked for a device id and a password. */
+function TransferDialog({backup, mode, close, submit}: {backup: DeviceBackup; mode: 'transfer' | 'restore'; close: () => void; submit: (payload: {backupId: string; targetDeviceId: string; currentPassword: string}) => Promise<void>}) {
+  const [destinations, setDestinations] = useState<{eligible: BackupEligibleDevice[]; excluded: BackupEligibleDevice[]} | null>(null);
+  const [targetId, setTargetId] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    backupApi.eligibleDestinations(backup.id).then(result => { if (live) { setDestinations(result); setTargetId(result.eligible[0]?.id || ''); } }).catch(cause => live && setError(cause instanceof Error ? cause.message : 'Could not load destination devices.'));
+    return () => { live = false; };
+  }, [backup.id]);
+  async function go() {
+    setBusy(true);
+    setError('');
+    try { await submit({backupId: backup.id, targetDeviceId: targetId, currentPassword: password}); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'The request failed.'); }
+    finally { setBusy(false); }
+  }
+  const label = String(backup.metadata?.label || `${backup.backupType} Backup`);
+  const none = destinations && destinations.eligible.length === 0;
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-3" role="dialog" aria-modal="true" aria-label={mode === 'restore' ? 'Restore backup' : 'Transfer backup'}>
+      <div className="max-h-[calc(100vh-1.5rem)] w-full max-w-md overflow-y-auto rounded-xl border border-[#294866] bg-[#071a31] p-4">
+        <div className="flex items-start justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-blue-400">{mode === 'restore' ? 'Restore backup' : 'Transfer backup'}</p>
+            <h2 className="mt-0.5 text-base font-black">{label}</h2>
+            <p className="mt-0.5 text-[11px] text-slate-400">{formatBytes(Number(backup.sizeBytes || 0))} · {new Date(backup.completedAt || backup.createdAt).toLocaleString()}</p>
+          </div>
+          <button type="button" aria-label="Close" onClick={close} className="grid h-7 w-7 place-items-center rounded-md text-slate-300 hover:bg-white/10"><X className="h-4 w-4" /></button>
+        </div>
+        <div className="mt-3 space-y-2.5">
+          {!destinations && !error ? <p className="text-xs text-slate-400" role="status">Loading destination devices…</p> : null}
+          {none ? (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs leading-5 text-amber-200">
+              <p className="font-bold">No verified replacement device is available.</p>
+              {destinations.excluded.map(device => <p key={device.id} className="text-slate-300">{device.name}: {device.exclusions.join('; ') || 'not eligible'}.</p>)}
+              <Link href="/devices" className="mt-1 inline-block font-bold text-blue-300 hover:underline">Open My Devices</Link>
+            </div>
+          ) : null}
+          {destinations && !none ? (
+            <>
+              <label className="block text-xs font-semibold text-slate-300">Destination device
+                <select className={`${input} mt-1`} value={targetId} onChange={event => setTargetId(event.target.value)}>
+                  {destinations.eligible.map(device => <option key={device.id} value={device.id}>{device.name} — {device.model || device.platform}</option>)}
+                </select>
+              </label>
+              <label className="block text-xs font-semibold text-slate-300">Confirm with your account password
+                <input type="password" autoComplete="current-password" className={`${input} mt-1`} value={password} onChange={event => setPassword(event.target.value)} />
+              </label>
+              <p className="text-[11px] leading-4 text-slate-400">This queues a verified restore to the chosen device. Nothing changes on the destination until it confirms.</p>
+            </>
+          ) : null}
+          {error ? <p role="alert" className="text-xs font-semibold text-rose-300">{error}</p> : null}
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" onClick={close} className="h-8 rounded-lg border border-[#294866] px-3 text-xs font-bold text-slate-200 hover:bg-white/5">Cancel</button>
+            {destinations && !none ? <button type="button" disabled={busy || !targetId || !password} onClick={() => void go()} className="h-8 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white hover:bg-blue-500 disabled:opacity-50">{busy ? 'Queuing…' : mode === 'restore' ? 'Queue restore' : 'Queue transfer'}</button> : null}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

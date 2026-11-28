@@ -257,7 +257,7 @@ export default function DashboardPage() {
       </section>
 
       <section className="grid gap-4 md:grid-cols-2 xl:shrink-0 xl:grid-cols-[1.05fr_.95fr_.9fr_1.05fr] xl:gap-3">
-        <StoragePanel percent={storagePercent} used={storageUsed} total={storageTotal}/>
+        <StoragePanel percent={storagePercent} used={storageUsed} total={storageTotal} plan={data.usage?.plan}/>
         <BackupSummary backups={data.backups} readiness={data.readiness}/>
         <QuickActions />
         <ProtectionFeatures score={protectionScore} backupReady={Boolean(data.readiness?.encryptionReady)} />
@@ -374,14 +374,38 @@ function ActivityPanel({items}:{items:ActivityRow[]}){
   );
 }
 
-function StoragePanel({percent,used,total}:any){
+function StoragePanel({percent,used,total,plan}:any){
   const {t} = useI18n();
+  // One colour language: used = blue, free = the track. The ring, the meter and the legend all use it.
+  const known = Number(total) > 0;
+  const free = Math.max(0, total - used);
+  const shown = !known ? '—' : used > 0 && percent < 1 ? '<1%' : `${percent}%`;
+  const R = 30, C = 2 * Math.PI * R;
+  const planName = plan ? String(plan).charAt(0).toUpperCase() + String(plan).slice(1) : '';
   return (
     <section className={`${panel} p-4 xl:px-3 xl:py-2.5`}>
       <PanelTitleInline title={t('web.backup.storageOverview')} href="/billing" label={t('web.advanced.manageStorage')}/>
-      <div className="mt-4 flex items-center gap-5 xl:mt-2 xl:gap-4">
-        <div className="grid h-24 w-24 shrink-0 place-items-center rounded-full p-2 xl:h-[72px] xl:w-[72px] xl:p-1.5" style={{background:`conic-gradient(#22c55e 0 ${percent}%,#18344e ${percent}% 100%)`}}><div className="grid h-full w-full place-items-center rounded-full bg-[#071a31] text-center"><div><p className="text-xl font-black xl:text-base xl:leading-none">{percent}%</p><p className="text-[10px] text-slate-400">{t('web.backup.used')}</p></div></div></div>
-        <div className="flex-1 space-y-3 text-xs xl:space-y-1.5 xl:text-[11px]"><Legend color="bg-blue-500" label={t('web.backup.used')} value={formatBytes(used)}/><Legend color="bg-green-400" label={t('web.advanced.available')} value={formatBytes(Math.max(0,total-used))}/><Legend color="bg-slate-400" label={t('web.backup.total')} value={formatBytes(total)}/></div>
+      <div className="mt-3 grid grid-cols-[auto_1fr] items-center gap-3 xl:mt-1.5 xl:gap-2.5">
+        <div className="relative h-[98px] w-[98px] shrink-0 xl:h-[86px] xl:w-[86px]" role="img" aria-label={known ? `${shown} of storage used` : 'Storage unavailable'}>
+          <svg viewBox="0 0 72 72" className="h-full w-full -rotate-90">
+            <circle cx="36" cy="36" r={R} fill="none" stroke="#18344e" strokeWidth="8"/>
+            {known && used > 0 ? <circle cx="36" cy="36" r={R} fill="none" stroke="#3b82f6" strokeWidth="8" strokeLinecap="round" strokeDasharray={`${Math.max(2, C * Math.min(1, used / total))} ${C}`}/> : null}
+          </svg>
+          <div className="absolute inset-0 grid place-items-center text-center leading-none"><div><p className="text-[19px] font-extrabold xl:text-[17px]">{shown}</p><p className="mt-0.5 text-[9.5px] font-medium uppercase tracking-wide text-slate-400">{t('web.backup.used')}</p></div></div>
+        </div>
+        <div className="min-w-0">
+          {known ? (
+            <>
+              <p className="flex flex-wrap items-baseline gap-x-1.5 leading-tight"><b className="text-[18px] font-extrabold xl:text-[16px]">{formatBytes(used)}</b><span className="text-[11px] text-slate-400">/ {formatBytes(total)}</span></p>
+              {planName ? <p className="mt-0.5 text-[10.5px] font-medium text-slate-400">{planName} plan · whole account</p> : null}
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#18344e]" role="presentation"><div className="h-full rounded-full bg-blue-500" style={{width:`${Math.min(100,Math.max(used>0?2:0,percent))}%`}}/></div>
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] leading-none">
+                <span className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-full bg-blue-500"/><span className="text-slate-400">{t('web.backup.used')}</span><b>{formatBytes(used)}</b></span>
+                <span className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-full bg-[#2c4d6e]"/><span className="text-slate-400">{t('web.advanced.available')}</span><b>{formatBytes(free)}</b></span>
+              </div>
+            </>
+          ) : <p className="text-[12px] font-semibold text-slate-400">Storage allowance unavailable</p>}
+        </div>
       </div>
     </section>
   );
