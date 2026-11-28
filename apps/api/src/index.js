@@ -32,6 +32,7 @@ const dashboardRoutes = require('./routes/dashboard');
 const recoveryRoutes = require('./routes/recovery.routes');
 const policeReportRoutes = require('./routes/police-report.routes');
 const backupUpgradeRoutes = require('./routes/backup-upgrade');
+const backupObjectRoutes = require('./routes/backup-objects');
 const backupRoutes = require('./routes/backups');
 const secureSharingRoutes = require('./routes/secure-sharing');
 const secureFilesRoutes = require('./routes/secure-files');
@@ -261,6 +262,9 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
 
   app.use('/', healthRoutes);
   app.use('/', dbRoutes);
+  // Token-authenticated object upload/download for the local backup store (inactive unless OBJECT_STORAGE_DRIVER=local). The signed link is the credential, so this sits BEFORE the session-guarded routers.
+  app.use('/api/v1', backupObjectRoutes);
+  app.use('/api', backupObjectRoutes);
   app.use('/api/v1', runtimeInfoRoutes);
   app.use('/api/v1', eventsRouter);
   app.use('/api', runtimeInfoRoutes);

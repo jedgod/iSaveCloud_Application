@@ -6,6 +6,7 @@ const {
   S3Client,
 } = require('@aws-sdk/client-s3');
 const {getSignedUrl} = require('@aws-sdk/s3-request-presigner');
+const local = require('./backup-local-storage');
 
 function config() {
   const bucket = process.env.OBJECT_STORAGE_BUCKET || process.env.BACKUP_BUCKET;
@@ -33,6 +34,7 @@ function storageClient() {
 }
 
 async function createUploadUrl({objectKey, sizeBytes, ciphertextHash}) {
+  if (local.enabled()) return local.createUploadUrl({objectKey, sizeBytes, ciphertextHash});
   const {bucket} = config();
   const command = new PutObjectCommand({
     Bucket: bucket,
@@ -55,6 +57,7 @@ async function createUploadUrl({objectKey, sizeBytes, ciphertextHash}) {
 }
 
 async function createDownloadUrl(objectKey) {
+  if (local.enabled()) return local.createDownloadUrl(objectKey);
   const {bucket} = config();
   const expiresIn = Math.max(
     60,
@@ -71,6 +74,7 @@ async function createDownloadUrl(objectKey) {
 }
 
 async function verifyObject({objectKey, sizeBytes, ciphertextHash}) {
+  if (local.enabled()) return local.verifyObject({objectKey, sizeBytes, ciphertextHash});
   const {bucket} = config();
   const result = await storageClient().send(
     new HeadObjectCommand({Bucket: bucket, Key: objectKey}),
@@ -82,6 +86,7 @@ async function verifyObject({objectKey, sizeBytes, ciphertextHash}) {
 }
 
 async function deleteObject(objectKey) {
+  if (local.enabled()) return local.deleteObject(objectKey);
   const {bucket} = config();
   await storageClient().send(new DeleteObjectCommand({Bucket: bucket, Key: objectKey}));
 }

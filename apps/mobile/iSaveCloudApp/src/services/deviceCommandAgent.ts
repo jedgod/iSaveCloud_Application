@@ -5,6 +5,7 @@ import {apiRequest} from './api';
 import {enrollDeviceKey} from './deviceEnrollment';
 import {pollFormatPoliciesOnce} from './formatPolicyAgent';
 import {pollR7CommandsOnce, reportRiskSignals} from './r7CommandAgent';
+import {BackupRefusal, runFolderBackup} from '../features/backup/remoteBackup';
 
 /**
  * The phone's command agent. While the app is signed in it pulls the commands queued for THIS device, runs the ones it can,
@@ -20,9 +21,47 @@ type Outcome = {ok: true; result?: Record<string, unknown>} | {ok: false; reason
 const POLL_MS = 15_000;
 const inFlight = new Set<string>();
 
-const reportPath = (command: string) => (command === 'SECURITY_SCAN' ? '/device-agent/security-scan-status' : '/device-agent/lost-mode-status');
+const reportPath = (command: string) => (command === 'SECURITY_SCAN' ? '/device-agent/security-scan-status' : command === 'BACKUP_NOW' ? '/device-agent/backup-status' : '/device-agent/lost-mode-status');
 const report = (command: AgentCommand, status: 'ACKNOWLEDGED' | 'RUNNING' | 'COMPLETED' | 'FAILED', extra: Record<string, unknown> = {}) =>
   apiRequest(reportPath(command.command), {method: 'POST', body: {commandId: command.id, status, ...extra}});
+
+/**
+ * BACKUP_NOW: the desktop asked this phone to back up. It backs up the folders the owner chose, encrypted on the phone, into the queued backup the command names; the server completes
+ * the backup when the upload commits (so COMPLETED is never reported from here). A refusal (no folders chosen, low battery, no storage) or an error is reported FAILED with the reason.
+ * It runs in the background of the agent so a long backup never blocks lost-mode or scan commands.
+ */
+async function handleBackup(command: AgentCommand) {
+  if (inFlight.has(command.id)) return;
+  inFlight.add(command.id);
+  try {
+    const parameters = ((command.payload as {parameters?: Record<string, unknown>} | undefined)?.parameters) ?? {};
+    const backupId = typeof parameters.backupId === 'string' ? parameters.backupId : undefined;
+    const deviceId = await getOfflineDeviceId();
+    if (!backupId || !deviceId) {
+      await report(command, 'FAILED', {reason: 'The backup request is incomplete.'}).catch(() => undefined);
+      return;
+    }
+    await report(command, 'ACKNOWLEDGED');
+    let lastReport = 0;
+    try {
+      await runFolderBackup({
+        deviceId,
+        backupId,
+        backupType: typeof parameters.backupType === 'string' ? parameters.backupType : 'FULL',
+        onProgress: percent => {
+          if (Date.now() - lastReport < 8000) return;
+          lastReport = Date.now();
+          void report(command, 'RUNNING', {progress: percent}).catch(() => undefined);
+        },
+      });
+    } catch (error) {
+      const reason = error instanceof BackupRefusal ? error.message : error instanceof Error ? error.message.slice(0, 280) : 'The backup failed on the phone.';
+      await report(command, 'FAILED', {reason}).catch(() => undefined);
+    }
+  } finally {
+    inFlight.delete(command.id);
+  }
+}
 
 export async function executeAgentCommand(command: AgentCommand): Promise<Outcome> {
   try {
@@ -74,7 +113,10 @@ export async function pollDeviceCommandsOnce(): Promise<number> {
   const deviceId = await getOfflineDeviceId();
   if (!deviceId) return 0;
   const {commands} = await apiRequest<{commands: AgentCommand[]}>(`/device-agent/pending-commands?deviceId=${encodeURIComponent(deviceId)}`).catch(() => ({commands: []}));
-  for (const command of commands ?? []) await handle(command);
+  for (const command of commands ?? []) {
+    if (command.command === 'BACKUP_NOW') void handleBackup(command); // detached: a backup can take minutes
+    else await handle(command);
+  }
   // Zero-trust queue (R7): runs only once this phone has an enrolled, attested key.
   await pollR7CommandsOnce().catch(() => undefined);
   await pollFormatPoliciesOnce().catch(() => undefined);

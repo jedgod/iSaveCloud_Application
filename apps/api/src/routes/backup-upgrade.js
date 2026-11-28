@@ -349,6 +349,12 @@ router.post('/backups/upload-sessions', requireFeature('backup:basic'), requireI
     if (total>maxSnapshot) return res.status(413).json({code:'SNAPSHOT_TOO_LARGE',error:'The backup snapshot exceeds the configured limit.'});
     const existingBackup = (await pool.query('SELECT * FROM device_backups WHERE id=$1 AND "userId"=$2', [backupId,req.auth.userId])).rows[0];
     if (existingBackup && existingBackup.status !== 'QUEUED') return res.status(409).json({code:'BACKUP_ALREADY_EXISTS',error:'This backup request was already accepted.',backupId,status:existingBackup.status});
+    // An upload that attaches to a queued desktop request must come from the device the request was for, and before that request expired (it lives for one hour).
+    if (existingBackup && String(existingBackup.deviceId) !== deviceId) return res.status(409).json({code:'BACKUP_DEVICE_MISMATCH',error:'This backup request was made for a different device.'});
+    if (existingBackup && Date.now() - new Date(existingBackup.createdAt).getTime() > 60*60*1000) {
+      await pool.query(`UPDATE device_backups SET status='EXPIRED'::"BackupStatus","updatedAt"=NOW() WHERE id=$1 AND "userId"=$2 AND status='QUEUED'::"BackupStatus"`,[backupId,req.auth.userId]);
+      return res.status(410).json({code:'BACKUP_REQUEST_EXPIRED',error:'This backup request expired before the phone started it. Start a new backup.'});
+    }
     reservation = await quota.reserve({userId:req.auth.userId,user:req.user,backupId,bytes:total});
     const uploadUrls = await Promise.all(normalized.map(async file => ({path:file.path,...await objectStorage.createUploadUrl({objectKey:file.objectKey,sizeBytes:file.encryptedSize,ciphertextHash:file.encryptedHash})})));
     const client = await pool.connect();
@@ -398,6 +404,9 @@ router.post('/backups/:backupId/commit', requireFeature('backup:basic'), require
       const reservation = (await client.query(`UPDATE storage_reservations SET status='COMMITTED',committed_at=NOW(),updated_at=NOW() WHERE id=$1 AND user_id=$2 AND backup_id=$3 AND status='ACTIVE' RETURNING id`,[backup.metadata?.reservationId,req.auth.userId,backup.id])).rows[0];
       if (!reservation) throw Object.assign(new Error('Active storage reservation was not found.'),{code:'RESERVATION_NOT_ACTIVE'});
       await client.query(`UPDATE backup_files SET status='VERIFIED',updated_at=NOW() WHERE backup_id=$1 AND user_id=$2`,[backup.id,req.auth.userId]);
+      // a desktop-requested backup: its job and command finish with the committed upload
+      const finishedJob = await client.query(`UPDATE backup_jobs SET status='COMPLETED'::"BackupStatus",progress=100,"completedAt"=NOW() WHERE "backupId"=$1 AND "userId"=$2 RETURNING "commandId"`,[backup.id,req.auth.userId]);
+      for (const row of finishedJob.rows) if (row.commandId) await client.query(`UPDATE device_commands SET status='COMPLETED',"completedAt"=NOW() WHERE id=$1 AND "userId"=$2 AND status IN ('QUEUED','SENT','ACKNOWLEDGED','RUNNING')`,[row.commandId,req.auth.userId]);
       await client.query(`UPDATE device_backups SET status='COMPLETED'::"BackupStatus","sizeBytes"=$1,checksum=$2,"fileKey"=$3,"completedAt"=NOW(),metadata=COALESCE(metadata,'{}'::jsonb)||$4::jsonb,"updatedAt"=NOW() WHERE id=$5 AND "userId"=$6`,
         [total.toString(),manifestHash,`users/${req.auth.userId}/backups/${backup.id}/`,JSON.stringify({objectVerifiedAt:new Date().toISOString(),verification:'S3_HEAD_SIZE_AND_CIPHERTEXT_SHA256'}),backup.id,req.auth.userId]);
       await client.query('COMMIT');

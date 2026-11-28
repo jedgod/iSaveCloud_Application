@@ -2462,7 +2462,7 @@ router.post('/devices/:deviceId/security-scan', (req, res) =>
 // The enrolled phone (signed in as the device owner) pulls the commands queued for it, runs them, and reports progress back.
 // Commands it can run: a threat/integrity scan, and Lost Mode start/stop. Reports are only accepted from the command's owner,
 // only for the command types below, and only along the forward-only status machine (terminal states are immutable).
-const AGENT_PULL_COMMANDS = ['SECURITY_SCAN', 'LOST_MODE_ACTIVATE', 'LOST_MODE_STOP'];
+const AGENT_PULL_COMMANDS = ['SECURITY_SCAN', 'LOST_MODE_ACTIVATE', 'LOST_MODE_STOP', 'BACKUP_NOW'];
 const AGENT_PULL_MAX_AGE_MINUTES = 60;
 const SCAN_STATUS_TRANSITIONS = {
   QUEUED: new Set(['SENT', 'ACKNOWLEDGED', 'RUNNING', 'COMPLETED', 'FAILED']),
@@ -2527,6 +2527,17 @@ router.get('/device-agent/pending-commands', async (req, res) => {
           AND COALESCE("expiresAt", "issuedAt" + ($4 || ' minutes')::interval) <= NOW()`,
       [device.id, userId, AGENT_PULL_COMMANDS, String(AGENT_PULL_MAX_AGE_MINUTES)]
     );
+    // A desktop backup request that expired with its command is no longer waiting: mark the backup and its job expired too.
+    await client.query(
+      `UPDATE device_backups b SET status = 'EXPIRED'::"BackupStatus", "updatedAt" = NOW()
+         FROM device_commands c
+        WHERE c.command = 'BACKUP_NOW' AND c.status = 'EXPIRED' AND c."deviceId" = $1 AND c."userId" = $2
+          AND b.id = c.payload->'parameters'->>'backupId' AND b."userId" = $2 AND b.status = 'QUEUED'::"BackupStatus"`, [device.id, userId]);
+    await client.query(
+      `UPDATE backup_jobs j SET status = 'EXPIRED'::"BackupStatus"
+         FROM device_commands c
+        WHERE c.command = 'BACKUP_NOW' AND c.status = 'EXPIRED' AND c."deviceId" = $1 AND c."userId" = $2
+          AND j.id = c.payload->'parameters'->>'jobId' AND j."userId" = $2 AND j.status = 'QUEUED'::"BackupStatus"`, [device.id, userId]);
     const pending = await client.query(
       `UPDATE device_commands
           SET status = 'SENT', "sentAt" = COALESCE("sentAt", NOW())
@@ -2544,6 +2555,53 @@ router.get('/device-agent/pending-commands', async (req, res) => {
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ error: error.message || 'Unable to load pending device commands' });
+  } finally {
+    client.release();
+  }
+});
+
+// The phone reports progress of a desktop-requested backup it is running (BACKUP_NOW). COMPLETED is not accepted here: a backup is complete only when its encrypted upload commits.
+router.post('/device-agent/backup-status', async (req, res) => {
+  const commandId = String(req.body?.commandId || '').trim();
+  const status = String(req.body?.status || '').trim().toUpperCase();
+  const reason = String(req.body?.reason || '').trim().slice(0, 300) || null;
+  const progress = Math.max(0, Math.min(100, Math.round(Number(req.body?.progress ?? 0)) || 0));
+  if (!commandId) return res.status(400).json({ error: 'commandId is required' });
+  if (!['ACKNOWLEDGED', 'RUNNING', 'FAILED'].includes(status)) return res.status(400).json({ error: 'status must be ACKNOWLEDGED, RUNNING or FAILED' });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const userId = getUserId(req);
+    const existing = await client.query(`SELECT * FROM device_commands WHERE id = $1 AND "userId" = $2 AND command = 'BACKUP_NOW' FOR UPDATE`, [commandId, userId]);
+    const command = existing.rows[0];
+    if (!command) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Command not found' }); }
+    if (!['QUEUED', 'SENT', 'ACKNOWLEDGED', 'RUNNING'].includes(String(command.status).toUpperCase())) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ code: 'COMMAND_NOT_ACTIVE', error: `This backup request is ${String(command.status).toLowerCase()}.` });
+    }
+    const parameters = (command.payload && command.payload.parameters) || {};
+    const backupId = String(parameters.backupId || ''); const jobId = String(parameters.jobId || '');
+    if (status === 'FAILED') {
+      await client.query(`UPDATE device_commands SET status = 'FAILED', "failedAt" = NOW(), "failureReason" = $2 WHERE id = $1`, [commandId, reason || 'The backup failed on the device']);
+      const failed = await client.query(
+        `UPDATE device_backups SET status = 'FAILED'::"BackupStatus", "failedAt" = NOW(), "failureReason" = $3, "updatedAt" = NOW()
+          WHERE id = $1 AND "userId" = $2 AND status IN ('QUEUED'::"BackupStatus", 'RUNNING'::"BackupStatus") RETURNING metadata`, [backupId, userId, reason || 'The backup failed on the device']);
+      if (jobId) await client.query(`UPDATE backup_jobs SET status = 'FAILED'::"BackupStatus", "failureReason" = $2 WHERE id = $1 AND "userId" = $3`, [jobId, reason || 'The backup failed on the device', userId]);
+      const reservationId = failed.rows[0]?.metadata?.reservationId;
+      if (reservationId) await require('../services/backup-quota').release(reservationId, userId).catch(() => undefined); // the space held for it is given back
+    } else {
+      await client.query(`UPDATE device_commands SET status = $2, "acknowledgedAt" = COALESCE("acknowledgedAt", NOW()) WHERE id = $1`, [commandId, status]);
+      if (status === 'RUNNING' && jobId) {
+        await client.query(`UPDATE backup_jobs SET status = 'RUNNING'::"BackupStatus", progress = GREATEST(progress, $2), "startedAt" = COALESCE("startedAt", NOW()) WHERE id = $1 AND "userId" = $3`, [jobId, progress, userId]);
+      }
+    }
+    await insertAuditLog(client, { userId, deviceId: command.deviceId, commandId, action: 'DEVICE_BACKUP_COMMAND_STATUS', severity: status === 'FAILED' ? 'WARNING' : 'INFO', metadata: { status, backupId } });
+    await client.query('COMMIT');
+    res.json({ commandId, status });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    res.status(500).json({ error: 'Unable to record the backup status' });
   } finally {
     client.release();
   }

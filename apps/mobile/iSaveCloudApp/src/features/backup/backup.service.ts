@@ -102,7 +102,7 @@ async function createSnapshotSource(
   };
 }
 
-async function uploadEncryptedObject(
+export async function uploadEncryptedObject(
   url: string,
   encryptedUri: string,
 ): Promise<void> {
@@ -175,10 +175,12 @@ export async function createBackupManifest(
     deviceId: string;
     clientWrappedKey: string;
     files: EncryptedBackupFile[];
+    /** The id of a backup the desktop already queued for this phone; the upload then completes that backup instead of creating a new one. */
+    backupId?: string;
   },
 ) {
   requireFeature('backup');
-  const backupId = Crypto.randomUUID();
+  const backupId = input.backupId || Crypto.randomUUID();
   return apiRequest('/backups/upload-sessions', {
     method: 'POST',
     token,
