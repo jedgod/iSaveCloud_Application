@@ -114,3 +114,7 @@ apps/api/storage/
 /tmp-*
 /tmp/
 /tmp_feature_check/
+
+# Local runtime data: uploaded ownership documents and test-upload leftovers (personal / generated, never committed)
+/storage/
+/data_upload_c-tainer/
