@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Alert, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import {exportBackupKeyCode, importBackupKeyCode} from './crypto.service';
+import {exportBackupKeyCode, exportWrappedBackupKeyCode, importBackupKeyCode} from './crypto.service';
 
 /**
  * Backups are encrypted with a key that exists only on this phone; iSaveCloud's servers never see it. Without it a lost or reset phone cannot open its backups,
@@ -11,11 +11,17 @@ export default function BackupKeyCard(): React.JSX.Element {
   const [code, setCode] = useState<string | null>(null);
   const [entry, setEntry] = useState('');
   const [importing, setImporting] = useState(false);
+  const [pass, setPass] = useState('');
+  const [busy, setBusy] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
   async function show() {
     try { setCode(await exportBackupKeyCode()); } catch (error) { Alert.alert('Backup key', error instanceof Error ? error.message : 'The key could not be read.'); }
+  }
+  async function showProtected() {
+    setBusy(true);
+    try { setCode(await exportWrappedBackupKeyCode(pass)); setPass(''); } catch (error) { Alert.alert('Backup key', error instanceof Error ? error.message : 'The key could not be protected.'); } finally { setBusy(false); }
   }
   async function copy() {
     if (!code) return;
@@ -27,7 +33,7 @@ export default function BackupKeyCard(): React.JSX.Element {
   function restore() {
     Alert.alert('Replace this phone\'s backup key?', 'Backups made earlier with this phone\'s own key can no longer be opened here afterwards. Only continue on a new phone.', [
       {text: 'Cancel', style: 'cancel'},
-      {text: 'Replace', style: 'destructive', onPress: () => { setImporting(true); importBackupKeyCode(entry).then(() => { setEntry(''); Alert.alert('Done', 'The backup key was restored on this phone.'); }).catch(error => Alert.alert('Backup key', error instanceof Error ? error.message : 'Could not restore the key.')).finally(() => setImporting(false)); }},
+      {text: 'Replace', style: 'destructive', onPress: () => { setImporting(true); importBackupKeyCode(entry, pass || undefined).then(() => { setEntry(''); setPass(''); Alert.alert('Done', 'The backup key was restored on this phone.'); }).catch(error => Alert.alert('Backup key', error instanceof Error ? error.message : 'Could not restore the key.')).finally(() => setImporting(false)); }},
     ]);
   }
 
@@ -44,10 +50,16 @@ export default function BackupKeyCard(): React.JSX.Element {
           </View>
         </>
       ) : (
-        <Pressable accessibilityRole="button" onPress={() => void show()} style={styles.button}><Text style={styles.buttonText}>Show my backup key</Text></Pressable>
+        <>
+          <Text style={styles.label}>Protect it with a passphrase (recommended)</Text>
+          <TextInput autoCapitalize="none" autoCorrect={false} onChangeText={setPass} placeholder="Passphrase, 10+ characters" secureTextEntry style={styles.input} value={pass} />
+          <Pressable accessibilityRole="button" disabled={pass.length < 10 || busy} onPress={() => void showProtected()} style={[styles.button, (pass.length < 10 || busy) && {opacity: 0.5}]}><Text style={styles.buttonText}>{busy ? 'Working…' : 'Show protected backup key'}</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => void show()}><Text style={styles.link}>Show the plain key instead</Text></Pressable>
+        </>
       )}
       <Text style={styles.label}>On a new phone: enter your saved key</Text>
-      <TextInput autoCapitalize="none" autoCorrect={false} onChangeText={setEntry} placeholder="ISCKEY1-…" style={styles.input} value={entry} />
+      <TextInput autoCapitalize="none" autoCorrect={false} onChangeText={setEntry} placeholder="ISCKEY1-… or ISCKEY2-…" style={styles.input} value={entry} />
+      {/^ISCKEY2-/i.test(entry.trim()) ? <TextInput autoCapitalize="none" autoCorrect={false} onChangeText={setPass} placeholder="Your passphrase" secureTextEntry style={styles.input} value={pass} /> : null}
       <Pressable accessibilityRole="button" disabled={!entry.trim() || importing} onPress={restore} style={[styles.button, (!entry.trim() || importing) && {opacity: 0.5}]}><Text style={styles.buttonText}>Restore key on this phone</Text></Pressable>
     </View>
   );
@@ -57,6 +69,7 @@ const styles = StyleSheet.create({
   card: {backgroundColor: '#fff', borderRadius: 14, padding: 16, gap: 10, borderWidth: 1, borderColor: '#E5E7EB'},
   title: {fontSize: 16, fontWeight: '700', color: '#111827'},
   body: {fontSize: 13, color: '#4B5563', lineHeight: 18},
+  link: {fontSize: 12, color: '#2563EB', textDecorationLine: 'underline'},
   label: {fontSize: 13, fontWeight: '600', color: '#111827', marginTop: 6},
   code: {fontFamily: 'monospace', fontSize: 13, color: '#111827', backgroundColor: '#F3F4F6', padding: 10, borderRadius: 8},
   row: {flexDirection: 'row', gap: 8},

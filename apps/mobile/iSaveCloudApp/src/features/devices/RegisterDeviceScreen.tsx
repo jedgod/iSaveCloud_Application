@@ -80,12 +80,12 @@ function checkManualValue(fieldKey: TextFieldKey, rawValue: string): {check: Fie
     const digits = digitsOnly(trimmed);
     if (digits.length === 14) {
       const value = `${digits}${luhnCheckDigit(digits)}`;
-      return {value, check: {valid: true, message: 'IMEI check digit calculated and added.'}};
+      return {value, check: {valid: true, message: 'The 14 digits you typed were completed with the calculated 15th check digit. Confirm it matches *#06#.'}};
     }
     if (digits.length !== 15) return {value: digits, check: {valid: false, message: 'IMEI must contain 14 base digits or 15 complete digits.'}};
     if (hasValidLuhn(digits)) return {value: digits, check: {valid: true, message: 'IMEI length and checksum are valid.'}};
-    const value = `${digits.slice(0, -1)}${luhnCheckDigit(digits.slice(0, -1))}`;
-    return {value, check: {valid: true, message: 'IMEI check digit was corrected.'}};
+    // Never rewrite a number the owner typed to make it pass: a wrong check digit usually means a mistyped digit somewhere.
+    return {value: digits, check: {valid: false, message: 'That IMEI does not pass its check digit. Re-check each digit against *#06# or the phone box; it was not changed.'}};
   }
   if (fieldKey === 'eid') {
     const value = digitsOnly(trimmed);
@@ -95,8 +95,7 @@ function checkManualValue(fieldKey: TextFieldKey, rawValue: string): {check: Fie
     const digits = digitsOnly(trimmed);
     if (digits.length < 18 || digits.length > 22) return {value: digits, check: {valid: false, message: 'ICCID must contain 18–22 digits.'}};
     if (hasValidLuhn(digits)) return {value: digits, check: {valid: true, message: 'ICCID format and checksum are valid.'}};
-    const value = `${digits.slice(0, -1)}${luhnCheckDigit(digits.slice(0, -1))}`;
-    return {value, check: {valid: true, message: 'ICCID check digit was corrected.'}};
+    return {value: digits, check: {valid: false, message: 'That ICCID does not pass its check digit. Re-check each digit on the SIM card; it was not changed.'}};
   }
   if (fieldKey === 'purchaseDate') {
     const value = normalizeDate(trimmed);

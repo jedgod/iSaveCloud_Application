@@ -478,7 +478,7 @@ router.post('/backups/restore-jobs/:jobId/complete', requireIdempotency, async (
   } catch(error){errorResponse(res,error,'Unable to verify restore completion.');}
 });
 
-router.delete('/backups/:backupId', requireFeature('backup:basic'), async (req,res) => {
+router.delete('/backups/:backupId', requireFeature('backup:basic'), requireRecentAuthentication, async (req,res) => {
   const client=await pool.connect();
   try {
     await quota.ensureBackupStorageSchema();

@@ -95,6 +95,7 @@ function createPatpsService({pool, adapters = adaptersDefault, env = process.env
   }
 
   async function status({userId, deviceId}) {
+    if (!(await pool.query(`SELECT 1 FROM devices WHERE id = $1 AND "userId" = $2`, [deviceId, String(userId)])).rowCount) throw new PatpsError(404, 'DEVICE_NOT_FOUND', 'Device not found');
     await management.reconcileEnrollment(pool, userId, deviceId);
     const e = (await pool.query(`SELECT management_mode, status AS enrollment_status, verified_at FROM patps_management_enrollments WHERE user_id = $1 AND device_id = $2 ORDER BY created_at DESC LIMIT 1`, [String(userId), deviceId])).rows[0];
     const wipe = (await pool.query(`SELECT id, command, state, created_at, completed_at FROM patps_commands WHERE user_id = $1 AND device_id = $2 ORDER BY created_at DESC LIMIT 5`, [String(userId), deviceId])).rows;

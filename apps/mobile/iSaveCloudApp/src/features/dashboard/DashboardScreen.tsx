@@ -15,7 +15,9 @@ import {apiRequest} from '../../services/api';
 import {currentBatteryPercent} from '../../services/battery';
 import {thisDeviceId} from '../../security/deviceKey';
 import type {AuthSession} from '../auth/types';
-import {getDashboardSummary, type DashboardSummary} from './dashboard.service';
+import {type DashboardSummary} from './dashboard.service';
+import {useDashboardData} from './useDashboardData';
+import {usePolling} from './usePolling';
 import {RecoveryScoreCard} from './components/RecoveryScoreCard';
 import {SecurityAlertsCard} from './components/SecurityAlertsCard';
 import DeviceListScreen from '../devices/DeviceListScreen';
@@ -135,8 +137,6 @@ export default function DashboardScreen({
       setActiveScreen('push-approval');
     }
   }, [pendingPushApprovalChallengeId]);
-  const [entitlements, setEntitlements] = useState<any>(null);
-  const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary | null>(null);
   const [activity, setActivity] = useState([
     t('m.dashboardScreen.signedInToIsavecloudMobile'),
     t('m.dashboardScreen.dashboardSessionVerified'),
@@ -145,37 +145,7 @@ export default function DashboardScreen({
   const [recoveryIntent, setRecoveryIntent] = useState<TriggerIntent | null>(null); // a Dashboard shortcut asking Recovery to open Lost Mode or Report
   const clearRecoveryIntent = useCallback(() => setRecoveryIntent(null), []);
 
-  useEffect(() => {
-    // The plan on the server can change after sign-in (an upgrade on the website), so ask again regularly instead of trusting the sign-in snapshot.
-    let cancelled = false;
-    const load = () => {
-      apiRequest('/me/entitlements', {token: session.accessToken})
-        .then(next => { if (!cancelled) setEntitlements(next); })
-        .catch(() => undefined); // keep the last known plan on a network error
-    };
-    load();
-    const timer = setInterval(load, 30000);
-    return () => { cancelled = true; clearInterval(timer); };
-  }, [session.accessToken]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    function load() {
-      getDashboardSummary(session.accessToken)
-        .then(summary => {
-          if (!cancelled) setDashboardSummary(summary);
-        })
-        .catch(() => undefined);
-    }
-
-    load();
-    const interval = setInterval(load, 30000);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [session.accessToken]);
+  const {entitlements, dashboardSummary, stale: dataStale} = useDashboardData(session);
 
   const user = session.user;
   const limits = entitlements?.limits || user.limits || {};
@@ -274,6 +244,11 @@ export default function DashboardScreen({
     <View style={styles.shell}>
       <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={[styles.content, {paddingTop: insets.top + 8}]} showsVerticalScrollIndicator={false}>
+        {dataStale ? (
+          <Text accessibilityLiveRegion="polite" style={{backgroundColor: '#FEF3C7', color: '#92400E', padding: 8, borderRadius: 8, marginBottom: 8, fontSize: 12}}>
+            Can't reach iSaveCloud right now. Plan and device details below may be out of date; they will refresh when the connection returns.
+          </Text>
+        ) : null}
         <AppContent
           activeScreen={activeScreen}
           activity={activity}
@@ -600,44 +575,22 @@ function RecoveryScreen({
     );
   }, [activeCase, isSameDevice, selectedDeviceId]);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadRecoveryData() {
-      try {
-        const query =
-          activeCase?.deviceId && activeCase.deviceId !== currentDeviceId
-            ? `?deviceId=${encodeURIComponent(activeCase.deviceId)}`
-            : '';
-        const data = await apiRequest<MobileRecoveryResponse>(
-          `/mobile/recovery/active${query}`,
-          {token},
-        );
-        if (!cancelled) {
-          setActiveCase(data.case);
-          setTrackedLocation(data.lastLocation);
-          setTrackedRoute(Array.isArray(data.route) ? data.route : []);
-        }
-      } catch {
-        if (!cancelled) {
-          setTrackedLocation(null);
-          setTrackedRoute([]);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoadingRecovery(false);
-        }
-      }
+  // Paused while the app is in the background. A failed refresh keeps the last known case and location and marks them stale instead of blanking the map.
+  const recoveryPoll = usePolling(async () => {
+    const query =
+      activeCase?.deviceId && activeCase.deviceId !== currentDeviceId
+        ? `?deviceId=${encodeURIComponent(activeCase.deviceId)}`
+        : '';
+    try {
+      const data = await apiRequest<MobileRecoveryResponse>(`/mobile/recovery/active${query}`, {token});
+      setActiveCase(data.case);
+      setTrackedLocation(data.lastLocation);
+      setTrackedRoute(Array.isArray(data.route) ? data.route : []);
+    } finally {
+      setLoadingRecovery(false);
     }
-
-    void loadRecoveryData();
-    const timer = setInterval(loadRecoveryData, 10000);
-
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [activeCase?.deviceId, currentDeviceId, token]);
+  }, 10000, [activeCase?.deviceId, currentDeviceId, token]);
+  const recoveryStale = recoveryPoll.stale;
 
   useEffect(() => {
     let cancelled = false;
@@ -747,7 +700,7 @@ function RecoveryScreen({
           <Text style={styles.cardTitle}>{t('m.liveLocationCard.liveLocation')}</Text>
           <Text style={styles.body}>
             {displayLocation
-              ? `Updated ${new Date(displayLocation.updatedAt).toLocaleTimeString()}`
+              ? `Updated ${new Date(displayLocation.updatedAt).toLocaleTimeString()}${recoveryStale ? ' (last known - not live)' : ''}`
               : loadingRecovery
                 ? t('m.dashboardScreen.syncingLocationSignal')
                 : t('m.liveLocationCard.waitingForSignal')}

@@ -98,6 +98,8 @@ router.post('/devices/:deviceId/ownership-documents', upload.single('file'), asy
 router.get('/devices/:deviceId/ownership-documents', async (req, res) => {
   try {
     await ensureOwnershipDocumentSchema(pool);
+    const owned = await pool.query('SELECT 1 FROM devices WHERE id = $1 AND "userId" = $2', [req.params.deviceId, String(req.auth.userId)]);
+    if (!owned.rowCount) return res.status(404).json({error: 'Device not found.'});
     const result = await pool.query(
       `SELECT od.*, odm.extracted_metadata AS metadata_extracted,
         odm.confirmed_metadata AS metadata_confirmed, odm.user_confirmed,
@@ -206,6 +208,8 @@ router.patch('/ownership-documents/:documentId/confirm', async (req, res) => {
 router.get('/ownership-documents/:documentId/audit', async (req, res) => {
   try {
     await ensureOwnershipDocumentSchema(pool);
+    const owned = await pool.query('SELECT 1 FROM ownership_documents WHERE id = $1 AND "userId" = $2', [req.params.documentId, String(req.auth.userId)]);
+    if (!owned.rowCount) return res.status(404).json({error: 'Ownership document not found.'});
     const result = await pool.query(
       `SELECT e.id, e.event_type AS action, e.metadata_json AS details, e.created_at AS "createdAt"
        FROM ownership_verification_events e
