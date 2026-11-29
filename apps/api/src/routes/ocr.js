@@ -1,4 +1,5 @@
 const express = require('express');
+const sharp = require('sharp');
 const {requireAuth} = require('../middleware/auth');
 const {pool} = require('../db');
 const {allowUpload} = require('../lib/upload-scan-guard');
@@ -63,6 +64,7 @@ function buildPrompt(documentType) {
   return [
     'You are extracting identity document fields for an iSaveCloud device registration form.',
     'Read the image carefully, including small labels and numbers. Return JSON only.',
+    'The request may include the original image followed by a normalized copy. Compare them and use the clearest text; normalization does not restore detail that was not captured.',
     'Document type selected by the user:',
     documentType || 'Unknown',
     '',
@@ -84,11 +86,30 @@ function buildPrompt(documentType) {
     '- Passports may show Passport No./No du Passeport. Capture the passport number exactly.',
     '- Birth certificates may show Certificate Number and Date of Birth. Birth certificates usually have No expiry.',
     '- Preserve separators inside IDs when they are meaningful, such as G-416-793-040-706, 263.7487.1278B, or 156-80-317361.',
+    '- Confidence is a conservative estimate from 0 to 1 for how clearly the requested fields can be read; use a low value if the image is blurry, cropped, shadowed, or glare-obscured.',
     '- Do not invent values. Use empty strings for fields not visible.',
   ].join('\n');
 }
 
-async function extractWithOpenAiVision({dataUrl, documentType}) {
+async function normalizeImageForOcr(buffer) {
+  const image = sharp(buffer, {limitInputPixels: 40_000_000, failOn: 'warning'});
+  const metadata = await image.metadata();
+  const normalized = await image
+    .rotate()
+    .resize({width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true})
+    .normalise()
+    .sharpen({sigma: 0.8, m1: 0.6, m2: 1.2})
+    .flatten({background: '#fff'})
+    .jpeg({quality: 92, mozjpeg: true})
+    .toBuffer();
+  return {
+    dataUrl: `data:image/jpeg;base64,${normalized.toString('base64')}`,
+    width: metadata.width || 0,
+    height: metadata.height || 0,
+  };
+}
+
+async function extractWithOpenAiVision({dataUrl, normalizedDataUrl, documentType}) {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
     const error = new Error('OPENAI_API_KEY is not configured');
@@ -113,6 +134,7 @@ async function extractWithOpenAiVision({dataUrl, documentType}) {
           content: [
             {type: 'text', text: buildPrompt(documentType)},
             {type: 'image_url', image_url: {url: dataUrl, detail: 'high'}},
+            ...(normalizedDataUrl ? [{type: 'image_url', image_url: {url: normalizedDataUrl, detail: 'high'}}] : []),
           ],
         },
       ],
@@ -147,8 +169,12 @@ router.post('/ocr/extract-id', async (req, res) => {
     }
 
     if (!(await allowUpload({buffer: Buffer.from(parsed.base64, 'base64'), userId: req.auth && req.auth.userId, req, res, pool, route: 'ocr/extract-id', mime: parsed.mimeType}))) return;
+    const bytes = Buffer.from(parsed.base64, 'base64');
+    let normalizedImage = null;
+    try { normalizedImage = await normalizeImageForOcr(bytes); } catch { /* original image is still sent to vision */ }
     const extracted = await extractWithOpenAiVision({
       dataUrl: `data:${parsed.mimeType};base64,${parsed.base64}`,
+      normalizedDataUrl: normalizedImage?.dataUrl,
       documentType,
       fileName,
     });
@@ -156,6 +182,7 @@ router.post('/ocr/extract-id', async (req, res) => {
       source: 'openai-vision',
       fileName: String(fileName || ''),
       details: extracted,
+      imageQuality: normalizedImage && (normalizedImage.width < 900 || normalizedImage.height < 600) ? 'low-resolution' : 'processed',
     });
   } catch (error) {
     res.status(error.statusCode || 500).json({

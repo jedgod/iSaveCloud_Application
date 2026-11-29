@@ -20,6 +20,8 @@ import {
   Shield,
   Smartphone,
   Usb,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {AppShell} from '../../components/app-shell';
 import {createRegistrationReference} from '@/lib/registration-reference';
@@ -533,16 +535,18 @@ function TextField({
   value,
   onChange,
   placeholder,
+  emphasize = false,
 }: {
   label: string;
   value: string;
   onChange?: (value: string) => void;
   placeholder?: string;
+  emphasize?: boolean;
 }): React.JSX.Element {
   const {tx} = useI18n();
   return (
     <div className="min-w-0">
-      <p className="truncate text-[11px] text-slate-500">{tx(label)}</p>
+      <p className={`truncate ${emphasize ? 'text-xs font-semibold text-slate-700' : 'text-[11px] text-slate-500'}`}>{tx(label)}</p>
       <input
         value={value}
         readOnly={!onChange}
@@ -550,7 +554,7 @@ function TextField({
         onChange={event => onChange?.(event.target.value)}
         aria-label={tx(label)}
         title={tx(label)}
-        className={`${inputClass} ${onChange ? '' : 'bg-slate-50'}`}
+        className={`${inputClass} ${onChange ? '' : 'bg-slate-50'} ${emphasize ? 'text-base font-semibold tracking-wide' : ''}`}
       />
     </div>
   );
@@ -617,6 +621,7 @@ type IdDetails = {
 
 type ServerOcrResponse = {
   source: string;
+  imageQuality?: 'processed' | 'low-resolution';
   details: Partial<IdDetails> & {
     issueDate?: string;
     fullName?: string;
@@ -1001,6 +1006,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
   });
   const [scanStatus, setScanStatus] = useState<Record<string, string>>({});
   const [previewFile, setPreviewFile] = useState<UploadPreview | null>(null);
+  const [previewZoom, setPreviewZoom] = useState(100);
   const [message, setMessage] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   // The cloud storage shown for backup is the person's own plan allowance, read from their entitlements (it used to be a fixed "25 GB"
@@ -1733,11 +1739,16 @@ export default function RegisterDevicePage(): React.JSX.Element {
         );
         if (extracted.licenseNumber) {
           setIdDetails(previous => ({...previous, [idType]: extracted}));
+          const clarity = serverExtracted.details.confidence;
+          const clarityLabel = typeof clarity === 'number' && Number.isFinite(clarity)
+            ? `Estimated OCR confidence ${Math.round(Number(clarity) * 100)}%. `
+            : '';
+          const qualityNote = serverExtracted.imageQuality === 'low-resolution'
+            ? 'The uploaded image is small; retake closer with all text in focus. '
+            : '';
           setScanStatus(previous => ({
             ...previous,
-            [idType]: `AI vision extracted the ${getIdNumberLabel(
-              idType,
-            ).toLowerCase()}. Please review.`,
+            [idType]: `${qualityNote}${clarityLabel}OCR filled suggestions only. Compare every value with the document before continuing.`,
           }));
           setMessage(`${idType} scanned by server AI and auto-filled. Please review before registering.`);
           return;
@@ -1761,7 +1772,12 @@ export default function RegisterDevicePage(): React.JSX.Element {
       const extracted = extractIdDetailsFromText(idType, text);
       if (extracted.licenseNumber) {
         setIdDetails(previous => ({...previous, [idType]: extracted}));
-        setScanStatus(previous => ({...previous, [idType]: t('web.registerDevice.ocrScannedTheUploadedId')}));
+        const bestConfidence = Math.max(Number(result.data.confidence) || 0, Number(enhancedResult?.data.confidence) || 0);
+        const confidence = Math.round(Math.max(0, Math.min(100, bestConfidence)));
+        setScanStatus(previous => ({
+          ...previous,
+          [idType]: `Browser OCR found the ${getIdNumberLabel(idType).toLowerCase()} (Tesseract confidence ${confidence}%). These are suggestions; compare each value with the document.`,
+        }));
         setMessage(`${idType} scanned. Please check the values before registering.`);
       } else {
         // Nothing was read: keep what the person has already typed, and say so.
@@ -2236,6 +2252,9 @@ export default function RegisterDevicePage(): React.JSX.Element {
                         ? t('web.registerDevice.twoUniqueIdentificationsSelectedAnd')
                         : t('web.registerDevice.pleaseChooseTwoDifferentId')}
                     </p>
+                    <p className="mt-2 rounded-md border border-blue-200 bg-white px-3 py-2 text-sm leading-5 text-slate-700">
+                      For a sharper scan, place the whole document flat in bright, even light, avoid glare and shadows, and keep the text in focus. OCR suggestions are never verified automatically; check each value against the uploaded document.
+                    </p>
                   </div>
 
                   <div className="mt-3 space-y-3">
@@ -2266,7 +2285,10 @@ export default function RegisterDevicePage(): React.JSX.Element {
                             <button
                               type="button"
                               disabled={!idUploads[value]?.url}
-                              onClick={() => setPreviewFile(idUploads[value])}
+                              onClick={() => {
+                                setPreviewZoom(100);
+                                setPreviewFile(idUploads[value]);
+                              }}
                               className={ghostButton}>
                               {t('web.registerDevice.previewId')}
                             </button>
@@ -2279,28 +2301,32 @@ export default function RegisterDevicePage(): React.JSX.Element {
                           <TextField
                             label={getIdNumberLabel(value)}
                             value={idDetails[value]?.licenseNumber ?? ''}
+                            emphasize
                             onChange={nextValue => updateIdDetail(value, 'licenseNumber', nextValue)}
                           />
                           <TextField
                             label={t('web.registerDevice.yearIssued')}
                             value={idDetails[value]?.yearIssued || getDefaultIdDetails(value).yearIssued}
+                            emphasize
                             onChange={nextValue => updateIdDetail(value, 'yearIssued', nextValue)}
                           />
                           <TextField
                             label={t('web.registerDevice.expiryDate')}
                             value={idDetails[value]?.expiryDate || getDefaultIdDetails(value).expiryDate}
+                            emphasize
                             onChange={nextValue => updateIdDetail(value, 'expiryDate', nextValue)}
                           />
                           {/birth/i.test(value) ? (
                             <TextField
                               label={t('web.registerDevice.dateOfBirth')}
                               value={idDetails[value]?.dateOfBirth ?? ''}
+                              emphasize
                               onChange={nextValue => updateIdDetail(value, 'dateOfBirth', nextValue)}
                             />
                           ) : null}
                         </div>
                         {scanStatus[value] ? (
-                          <p className="mt-2 rounded-lg border border-emerald-100 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700">
+                          <p role="status" aria-live="polite" className={`mt-2 rounded-lg border px-3 py-2 text-sm font-semibold leading-5 ${/scanning|fallback/i.test(scanStatus[value]) ? 'border-blue-200 bg-blue-50 text-blue-900' : /could not|failed|unavailable|small|confidence [0-6]\d%/i.test(scanStatus[value]) ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-cyan-200 bg-cyan-50 text-cyan-950'}`}>
                             {scanStatus[value]}
                           </p>
                         ) : null}
@@ -2623,7 +2649,7 @@ export default function RegisterDevicePage(): React.JSX.Element {
           className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-4"
           role="dialog"
           aria-modal="true">
-          <div className="w-full max-w-3xl rounded-xl border border-slate-200 bg-white p-4 shadow-2xl">
+          <div className="w-full max-w-5xl rounded-xl border border-slate-200 bg-white p-4 shadow-2xl">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-lg font-semibold text-slate-900">
@@ -2631,19 +2657,27 @@ export default function RegisterDevicePage(): React.JSX.Element {
                 </h3>
                 <p className="text-sm text-slate-500">{previewFile.name}</p>
               </div>
-              <button
-                type="button"
-                onClick={() => setPreviewFile(null)}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold">
-                {t('web.advanced.close')}
-              </button>
+              <div className="flex items-center gap-2">
+                {previewFile.type.startsWith('image/') ? <>
+                  <button type="button" aria-label="Zoom out" title="Zoom out" disabled={previewZoom <= 100} onClick={() => setPreviewZoom(value => Math.max(100, value - 25))} className="rounded-lg border border-slate-300 p-2 disabled:opacity-40"><ZoomOut className="h-4 w-4" /></button>
+                  <span className="min-w-12 text-center text-sm font-semibold text-slate-700">{previewZoom}%</span>
+                  <button type="button" aria-label="Zoom in" title="Zoom in" disabled={previewZoom >= 300} onClick={() => setPreviewZoom(value => Math.min(300, value + 25))} className="rounded-lg border border-slate-300 p-2 disabled:opacity-40"><ZoomIn className="h-4 w-4" /></button>
+                </> : null}
+                <button
+                  type="button"
+                  onClick={() => setPreviewFile(null)}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold">
+                  {t('web.advanced.close')}
+                </button>
+              </div>
             </div>
             <div className="mt-4 max-h-[70vh] overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3">
               {previewFile.type.startsWith('image/') ? (
                 <img
                   src={previewFile.url}
                   alt={previewFile.name}
-                  className="mx-auto max-h-[62vh] max-w-full object-contain"
+                  className="mx-auto h-auto max-w-none"
+                  style={{width: `${previewZoom}%`}}
                 />
               ) : (
                 <iframe
