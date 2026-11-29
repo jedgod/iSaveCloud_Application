@@ -26,6 +26,35 @@ const MARKER_COLORS: Record<string, string> = {
   red: '#ef4444',
 };
 
+const COLOCATION_RADIUS_METERS = 50;
+
+function displayLocation(point: LastKnownLocation): string {
+  const address = point.address?.trim();
+  if (address && !/^location unavailable$/i.test(address)) return address;
+  if (isValidCoordinate(point.lat, point.lng)) return `${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`;
+  return 'Location unavailable';
+}
+
+function distanceMeters(a: LastKnownLocation, b: LastKnownLocation): number {
+  const radians = (degrees: number) => degrees * Math.PI / 180;
+  const latA = radians(a.lat as number);
+  const latB = radians(b.lat as number);
+  const dLat = latB - latA;
+  const dLng = radians((b.lng as number) - (a.lng as number));
+  const haversine = Math.sin(dLat / 2) ** 2 + Math.cos(latA) * Math.cos(latB) * Math.sin(dLng / 2) ** 2;
+  return 6371000 * 2 * Math.asin(Math.sqrt(haversine));
+}
+
+function groupNearbyPoints(items: LastKnownLocation[]) {
+  const groups: LastKnownLocation[][] = [];
+  for (const point of items) {
+    const group = groups.find(candidate => distanceMeters(point, candidate[0]) <= COLOCATION_RADIUS_METERS);
+    if (group) group.push(point);
+    else groups.push([point]);
+  }
+  return groups;
+}
+
 type FocusRequest = {id: string; n: number} | null;
 
 /**
@@ -50,7 +79,9 @@ export function LastKnownLocationsPanel({
     () => locations.filter(item => isValidCoordinate(item.lat, item.lng)),
     [locations],
   );
+  const pointGroups = useMemo(() => groupNearbyPoints(points), [points]);
   const selected = points.find(item => item.deviceId === selectedDeviceId) || null;
+  const selectedGroup = pointGroups.find(group => group.some(item => item.deviceId === selectedDeviceId)) || [];
 
   const mapElRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<any>(null);
@@ -108,12 +139,16 @@ export function LastKnownLocationsPanel({
     const layer = layerRef.current;
     if (!ready || !L || !map || !layer) return;
     layer.clearLayers();
-    for (const point of points) {
+    for (const group of pointGroups) {
+      const point = group.find(item => item.deviceId === selectedDeviceId) || group[0];
       const color = MARKER_COLORS[point.markerColor ?? 'blue'] ?? '#3b82f6';
-      const isSelected = point.deviceId === selectedDeviceId;
-      const size = isSelected ? 22 : 14;
+      const isSelected = group.some(item => item.deviceId === selectedDeviceId);
+      const size = group.length > 1 ? 30 : isSelected ? 22 : 14;
+      const names = group.map(item => escapeHtml(item.deviceName)).join('<br/>');
       const icon = L.divIcon({
-        html: `<div style="background:${color};width:${size}px;height:${size}px;border-radius:50%;border:2px solid white;box-shadow:0 0 0 ${isSelected ? 4 : 0}px ${color}55,0 2px 6px rgba(0,0,0,.45)"></div>`,
+        html: group.length > 1
+          ? `<div style="background:${color};width:${size}px;height:${size}px;border-radius:50%;border:2px solid white;color:white;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;box-shadow:0 0 0 ${isSelected ? 4 : 0}px ${color}55,0 2px 6px rgba(0,0,0,.45)">${group.length}</div>`
+          : `<div style="background:${color};width:${size}px;height:${size}px;border-radius:50%;border:2px solid white;box-shadow:0 0 0 ${isSelected ? 4 : 0}px ${color}55,0 2px 6px rgba(0,0,0,.45)"></div>`,
         className: 'isave-loc-marker',
         iconSize: [size, size],
         iconAnchor: [size / 2, size / 2],
@@ -125,10 +160,16 @@ export function LastKnownLocationsPanel({
       }
       L.marker([point.lat as number, point.lng as number], {icon, zIndexOffset: isSelected ? 1000 : 0, opacity: freshness === 'stale' ? 0.55 : 1})
         .bindTooltip(
-          `${escapeHtml(point.deviceName)}<br/>${FRESHNESS_LABEL[freshness]}${point.time ? ` \u00b7 ${escapeHtml(point.time)}` : ''}${typeof point.accuracy === 'number' ? `<br/>\u00b1${Math.round(point.accuracy)} m` : ''}`,
+          `${group.length > 1 ? `<b>${group.length} devices reported within ${COLOCATION_RADIUS_METERS} m</b><br/>${names}<br/>` : `${names}<br/>`}${FRESHNESS_LABEL[freshness]}${point.time ? ` \u00b7 ${escapeHtml(point.time)}` : ''}${typeof point.accuracy === 'number' ? `<br/>\u00b1${Math.round(point.accuracy)} m` : ''}`,
           {direction: 'top', offset: [0, -10]},
         )
-        .on('click', () => onSelectDevice?.(point.deviceId))
+        .on('click', () => {
+          onSelectDevice?.(point.deviceId);
+          if (group.length > 1) {
+            const popup = group.map(item => `<div><b>${escapeHtml(item.deviceName)}</b><br/>${escapeHtml(displayLocation(item))}</div>`).join('<hr style="border-color:#334155;margin:6px 0"/>');
+            L.popup().setLatLng([point.lat as number, point.lng as number]).setContent(popup).openOn(map);
+          }
+        })
         .addTo(layer);
     }
     // First time there is data: show every device. With no data the map stays on the world view (no invented default location).
@@ -136,7 +177,7 @@ export function LastKnownLocationsPanel({
       fittedRef.current = true;
       fitAll();
     }
-  }, [ready, points, selectedDeviceId]);
+  }, [ready, points, pointGroups, selectedDeviceId, onSelectDevice]);
 
   function fitAll() {
     const L = leafletRef.current;
@@ -214,7 +255,8 @@ export function LastKnownLocationsPanel({
           {selected ? (
             <div className="pointer-events-none absolute left-3 top-3 z-[500] max-w-[70%] rounded-lg border border-cyan-400/40 bg-slate-950/85 px-2.5 py-1 text-[11px] text-cyan-200 backdrop-blur-sm">
               <b className="block truncate">{selected.deviceName}</b>
-              <span className="block truncate text-slate-400">{selected.address || `${(selected.lat as number).toFixed(4)}, ${(selected.lng as number).toFixed(4)}`}</span>
+              <span className="block truncate text-slate-400">{displayLocation(selected)}</span>
+              {selectedGroup.length > 1 ? <span className="block truncate text-cyan-300">Also nearby: {selectedGroup.filter(item => item.deviceId !== selected.deviceId).map(item => item.deviceName).join(', ')}</span> : null}
             </div>
           ) : null}
         </div>
@@ -248,7 +290,7 @@ export function LastKnownLocationsPanel({
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-3 py-1.5 text-slate-300">{item.time}</td>
-                    <td className="px-3 py-1.5 text-slate-300"><span className="block max-w-56 truncate">{item.address || (hasPoint ? '' : '—')}</span></td>
+                    <td className="px-3 py-1.5 text-slate-300"><span className="block max-w-56 truncate">{hasPoint ? displayLocation(item) : item.address || '—'}</span></td>
                   </tr>
                 );
               })}
