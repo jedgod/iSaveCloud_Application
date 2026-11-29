@@ -31,6 +31,7 @@ import {RegisterDeviceModal} from '@/features/devices/components/RegisterDeviceM
 import {DeviceInformationSheet} from '@/features/devices/components/DeviceInformationSheet';
 import {LastKnownLocationsPanel} from '@/features/devices/components/LastKnownLocationsPanel';
 import {deviceApi} from '@/features/devices/services/device.api';
+import {deviceLocationApi} from '@/features/devices/services/device-location.api';
 import {deviceMoreApi} from '@/features/devices/services/device-more.api';
 import {
   deviceLocationPanelApi,
@@ -380,6 +381,32 @@ export default function MyDevicesPage() {
     }
   }
 
+  async function locate(target: DashboardDevice) {
+    setSelectedId(target.id);
+    setFocusRequest({id: target.id, n: Date.now()});
+    setBusy(`locate:${target.id}`);
+    try {
+      const result = await deviceLocationApi.locate(target.id);
+      toast.success(result.message || `Location requested for ${target.name}.`);
+      if (result.lastLocation) {
+        setFocusRequest({id: target.id, n: Date.now()});
+      }
+    } catch (error: any) {
+      let message = String(error?.message || t('web.devices.deviceActionFailed'));
+      try {
+        const detail = JSON.parse(message);
+        if (detail.code === 'STEP_UP_REQUIRED') message = 'Confirm your password in this session, then request the location again.';
+        else if (detail.code === 'MFA_STEP_UP_REQUIRED') message = 'Complete two-step verification in this session, then request the location again.';
+        else message = detail.message || detail.error || message;
+      } catch {
+        // Keep the API's plain-text error when it is not a JSON response.
+      }
+      toast.error(message);
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function wipe() {
     if (!selected || !wipeCode.trim())
       return toast.error(t('web.devices.enterTheVerificationCode'));
@@ -593,10 +620,7 @@ export default function MyDevicesPage() {
                       select={() => setSelectedId(device.id)}
                       lock={() => void action('lock', device)}
                       info={() => void openInfo(device)}
-                      locate={() => {
-                        setSelectedId(device.id);
-                        setFocusRequest({id: device.id, n: Date.now()});
-                      }}
+                      locate={() => void locate(device)}
                       busy={busy}
                     />
                   ))}
@@ -862,13 +886,16 @@ function DeviceRow({
       <td className="px-5 py-3 xl:px-3 xl:py-1.5">
         <div className="flex justify-end gap-1">
           <button
+            type="button"
             title={t('web.devices.location')}
+            aria-label={`Request location for ${device.name}`}
+            disabled={busy === `locate:${device.id}`}
             onClick={event => {
               event.stopPropagation();
               locate();
             }}
-            className="rounded p-2 text-cyan-300 hover:bg-white/10 xl:p-1.5">
-            <MapPin size={15} />
+            className="rounded p-2 text-cyan-300 hover:bg-white/10 disabled:cursor-wait disabled:opacity-50 xl:p-1.5">
+            {busy === `locate:${device.id}` ? <Loader2 size={15} className="animate-spin" /> : <MapPin size={15} />}
           </button>
           <button
             title={t('web.advanced.lockDevice')}

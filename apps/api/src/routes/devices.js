@@ -2435,6 +2435,22 @@ router.post('/device-agent/location-heartbeat', async (req, res) => {
       return;
     }
 
+    const commandId = String(req.body?.commandId || '').trim();
+    if (commandId) {
+      const command = await client.query(
+        `SELECT id FROM device_commands
+          WHERE id = $1 AND "userId" = $2 AND "deviceId" = $3 AND command = 'LOCATE_DEVICE'
+            AND status = ANY($4::text[])
+          FOR UPDATE`,
+        [commandId, device.userId, device.id, ['SENT', 'ACKNOWLEDGED', 'RUNNING']],
+      );
+      if (!command.rowCount) {
+        await client.query('ROLLBACK');
+        res.status(404).json({error: 'Active location command not found for this device.'});
+        return;
+      }
+    }
+
     const stored = await locations.recordLocation(client, { userId: device.userId, deviceId, report: checked.report, source: 'DEVICE_AGENT', createId });
     const inserted = { rows: [stored.row] };
 
@@ -2448,17 +2464,17 @@ router.post('/device-agent/location-heartbeat', async (req, res) => {
       [deviceId]
     );
 
-    if (req.body?.commandId) {
+    if (commandId) {
       await client.query(
         `
           UPDATE device_commands
           SET status = 'COMPLETED',
               "completedAt" = NOW(),
               result = $2::jsonb
-          WHERE id = $1
+          WHERE id = $1 AND "userId" = $3 AND "deviceId" = $4 AND command = 'LOCATE_DEVICE'
         `,
         [
-          String(req.body.commandId),
+          commandId,
           JSON.stringify({
             lat,
             lng,
@@ -2467,6 +2483,8 @@ router.post('/device-agent/location-heartbeat', async (req, res) => {
             battery: typeof req.body?.battery === 'number' ? req.body.battery : null,
             networkType: req.body?.networkType ?? null,
           }),
+          device.userId,
+          device.id,
         ]
       );
     }
@@ -2474,7 +2492,7 @@ router.post('/device-agent/location-heartbeat', async (req, res) => {
     await insertAuditLog(client, {
       userId: device.userId,
       deviceId,
-      commandId: req.body?.commandId ? String(req.body.commandId) : null,
+      commandId: commandId || null,
       action: stored.suspicious ? 'LOCATION_SUSPICIOUS_MOVEMENT' : 'DEVICE_LOCATION_HEARTBEAT_RECEIVED',
       severity: stored.suspicious ? 'WARNING' : 'INFO',
       metadata: {
@@ -2548,7 +2566,7 @@ router.post('/devices/:deviceId/security-scan', (req, res) =>
 // The enrolled phone (signed in as the device owner) pulls the commands queued for it, runs them, and reports progress back.
 // Commands it can run: a threat/integrity scan, and Lost Mode start/stop. Reports are only accepted from the command's owner,
 // only for the command types below, and only along the forward-only status machine (terminal states are immutable).
-const AGENT_PULL_COMMANDS = ['SECURITY_SCAN', 'LOST_MODE_ACTIVATE', 'LOST_MODE_STOP', 'BACKUP_NOW'];
+const AGENT_PULL_COMMANDS = ['SECURITY_SCAN', 'LOST_MODE_ACTIVATE', 'LOST_MODE_STOP', 'BACKUP_NOW', 'LOCATE_DEVICE'];
 const AGENT_PULL_MAX_AGE_MINUTES = 60;
 const SCAN_STATUS_TRANSITIONS = {
   QUEUED: new Set(['SENT', 'ACKNOWLEDGED', 'RUNNING', 'COMPLETED', 'FAILED']),
@@ -3472,6 +3490,69 @@ router.get('/devices/location/stream', async (req, res) => {
   };
   req.on('close', cleanup);
   res.on('close', cleanup);
+});
+
+// Location requests have their own status route. A successful completion is only
+// accepted with the location heartbeat below, so a command cannot report success
+// without storing a validated location for the same owner and device.
+router.post('/device-agent/location-status', async (req, res) => {
+  const commandId = String(req.body?.commandId || '').trim();
+  const deviceId = String(req.body?.deviceId || '').trim();
+  const status = String(req.body?.status || '').trim().toUpperCase();
+  const failureReason = String(req.body?.failureReason || '').trim().slice(0, 300) || null;
+  if (!commandId || !deviceId || !['ACKNOWLEDGED', 'RUNNING', 'FAILED'].includes(status)) {
+    return res.status(400).json({error: 'commandId, deviceId and a valid location status are required.'});
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const userId = getUserId(req);
+    const found = await client.query(
+      `SELECT * FROM device_commands
+        WHERE id = $1 AND "userId" = $2 AND "deviceId" = $3 AND command = 'LOCATE_DEVICE'
+        FOR UPDATE`,
+      [commandId, userId, deviceId],
+    );
+    const command = found.rows[0];
+    if (!command) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({error: 'Location command not found.'});
+    }
+    const current = String(command.status || '').toUpperCase();
+    const allowed = current === status || (
+      ['QUEUED', 'SENT'].includes(current) && ['ACKNOWLEDGED', 'RUNNING', 'FAILED'].includes(status)
+    ) || (current === 'ACKNOWLEDGED' && ['RUNNING', 'FAILED'].includes(status)) || (current === 'RUNNING' && status === 'FAILED');
+    if (!allowed) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({code: 'INVALID_COMMAND_TRANSITION', error: 'The location command is no longer active.'});
+    }
+    const updated = await client.query(
+      `UPDATE device_commands
+          SET status = $1,
+              "acknowledgedAt" = CASE WHEN $1 IN ('ACKNOWLEDGED', 'RUNNING') THEN COALESCE("acknowledgedAt", NOW()) ELSE "acknowledgedAt" END,
+              "failedAt" = CASE WHEN $1 = 'FAILED' THEN NOW() ELSE "failedAt" END,
+              "failureReason" = CASE WHEN $1 = 'FAILED' THEN $2 ELSE NULL END
+        WHERE id = $3
+        RETURNING *`,
+      [status, failureReason, commandId],
+    );
+    await insertAuditLog(client, {
+      userId,
+      deviceId,
+      commandId,
+      action: status === 'FAILED' ? 'DEVICE_LOCATION_COMMAND_FAILED' : 'DEVICE_LOCATION_COMMAND_STATUS',
+      severity: status === 'FAILED' ? 'WARNING' : 'INFO',
+      metadata: {status, failureReason},
+    });
+    await client.query('COMMIT');
+    return res.json(mapCommand(updated.rows[0]));
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    return res.status(500).json({error: 'Unable to record location command status.'});
+  } finally {
+    client.release();
+  }
 });
 
 router.post('/device-agent/command-status', async (req, res) => {

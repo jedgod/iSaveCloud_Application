@@ -7,6 +7,7 @@ import {pollFormatPoliciesOnce} from './formatPolicyAgent';
 import {pollR7CommandsOnce, reportRiskSignals} from './r7CommandAgent';
 import * as Battery from 'expo-battery';
 import * as Network from 'expo-network';
+import * as Location from 'expo-location';
 import {currentBatteryPercent} from './battery';
 import {getOfflineDeviceId} from '../offline/syncQueue';
 import {BackupRefusal, NothingToBackUp, runFolderBackup} from '../features/backup/remoteBackup';
@@ -27,7 +28,7 @@ const HEARTBEAT_MS = 5 * 60_000;
 const HEARTBEAT_RETRY_MS = 60_000;
 const inFlight = new Set<string>();
 
-const reportPath = (command: string) => (command === 'SECURITY_SCAN' ? '/device-agent/security-scan-status' : command === 'BACKUP_NOW' ? '/device-agent/backup-status' : '/device-agent/lost-mode-status');
+const reportPath = (command: string) => command === 'SECURITY_SCAN' ? '/device-agent/security-scan-status' : command === 'BACKUP_NOW' ? '/device-agent/backup-status' : command === 'LOCATE_DEVICE' ? '/device-agent/location-status' : '/device-agent/lost-mode-status';
 const report = (command: AgentCommand, status: 'ACKNOWLEDGED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'NO_CHANGES', extra: Record<string, unknown> = {}) =>
   apiRequest(reportPath(command.command), {method: 'POST', body: {commandId: command.id, status, ...extra}});
 
@@ -93,6 +94,34 @@ async function handleBackup(command: AgentCommand) {
 
 export async function executeAgentCommand(command: AgentCommand): Promise<Outcome> {
   try {
+    if (command.command === 'LOCATE_DEVICE') {
+      if (Platform.OS !== 'android' && Platform.OS !== 'ios') return {ok: false, reason: 'Location reporting is only available on this phone.'};
+      let permission = await Location.getForegroundPermissionsAsync();
+      if (permission.status !== 'granted' && permission.canAskAgain) permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status !== 'granted') return {ok: false, reason: 'Allow iSaveCloud to access location on the phone, then request its location again.'};
+
+      const position = await Location.getCurrentPositionAsync({accuracy: Location.Accuracy.Balanced});
+      const [battery, network] = await Promise.all([
+        currentBatteryPercent().catch(() => undefined),
+        Network.getNetworkStateAsync().catch(() => null),
+      ]);
+      const deviceId = await resolveCurrentDeviceId();
+      if (!deviceId) return {ok: false, reason: 'This app installation is not linked to a registered device.'};
+      await apiRequest('/device-agent/location-heartbeat', {
+        method: 'POST',
+        body: {
+          deviceId,
+          commandId: command.id,
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          accuracy: position.coords.accuracy ?? undefined,
+          battery,
+          networkType: network?.type ? String(network.type) : undefined,
+          recordedAt: new Date(position.timestamp || Date.now()).toISOString(),
+        },
+      });
+      return {ok: true, result: {locationReported: true}};
+    }
     if (command.command === 'SECURITY_SCAN') {
       if (Platform.OS !== 'android') return {ok: false, reason: 'Device scanning is only available on Android in this version.'};
       const mode = typeof command.payload?.scanMode === 'string' ? command.payload.scanMode : 'FULL';
@@ -120,16 +149,18 @@ async function handle(command: AgentCommand) {
   if (inFlight.has(command.id)) return;
   inFlight.add(command.id);
   try {
-    await report(command, 'ACKNOWLEDGED');
-    await report(command, 'RUNNING');
+    const locationDeviceId = command.command === 'LOCATE_DEVICE' ? await resolveCurrentDeviceId() : '';
+    const locationStatusFields = locationDeviceId ? {deviceId: locationDeviceId} : {};
+    await report(command, 'ACKNOWLEDGED', locationStatusFields);
+    await report(command, 'RUNNING', locationStatusFields);
     const outcome = await executeAgentCommand(command);
     if (outcome.ok) {
-      await report(command, 'COMPLETED', {result: outcome.result ?? {}});
+      // The location heartbeat is the authoritative completion receipt for LOCATE_DEVICE.
+      if (command.command !== 'LOCATE_DEVICE') await report(command, 'COMPLETED', {result: outcome.result ?? {}});
       // A scan that finds root access is also reported as a (self-asserted) risk signal.
       const findings = (outcome.result?.evidence as {findings?: Array<{id: string}>} | undefined)?.findings;
       if (command.command === 'SECURITY_SCAN' && findings?.some(f => f.id === 'root')) void reportRiskSignals({rootReported: true});
-    }
-    else await report(command, 'FAILED', {failureReason: outcome.reason});
+    } else await report(command, 'FAILED', {failureReason: outcome.reason, ...locationStatusFields});
   } catch {
     // A failed report leaves the command SENT/RUNNING; the next poll offers it again, and the server expires it if it never finishes.
   } finally {

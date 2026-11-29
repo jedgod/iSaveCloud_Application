@@ -168,7 +168,7 @@ export function LastKnownLocationsPanel({
     if (!focusRequest || !ready) return;
     const target = points.find(item => item.deviceId === focusRequest.id);
     if (target) centerOn(target);
-  }, [focusRequest?.n, ready]);
+  }, [focusRequest?.n, ready, points]);
 
   const now = useNow(1000);
   const seconds = updatedAt ? Math.max(0, Math.round((now - updatedAt) / 1000)) : null;
