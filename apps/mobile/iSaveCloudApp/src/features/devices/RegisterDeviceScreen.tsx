@@ -13,7 +13,7 @@ import OwnershipProofStep from './OwnershipProofStep';
 import type {OwnershipDocumentDraft} from './receipt.types';
 import {normalizePurchaseDate, validateOwnershipDocuments} from './receipt.validation';
 import {useI18n} from '../../i18n/I18nProvider';
-import {setOfflineDeviceId} from '../../offline/syncQueue';
+import {rememberCurrentDeviceId} from '../../services/currentDeviceIdentity';
 import {createRegistrationPairing, handleRegistrationLink, parseNfcPairingLink, recordRegistrationLocation, REGISTRATION_CONSENT_TEXT} from './registrationLocation.service';
 import {nfcState, nfcStateMessage, openNfcSettings, readPairingTag, writePairingTag, type NfcState} from '../../services/nfc.service';
 
@@ -273,7 +273,7 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
       // The command agent, hardware-key enrollment and signed requests all read "this phone's device id" from this store. Registration is the
       // moment that id becomes known; it used to be written only by the Backup screens, so a freshly registered phone had no id (or kept a stale
       // one from an earlier account or backend, and then polled and signed for a device that does not exist).
-      if (result?.id) await setOfflineDeviceId(result.id).catch(() => undefined);
+      if (result?.id) await rememberCurrentDeviceId(result.id).catch(() => undefined);
       setRegistered(result);
       setLocationNote('');
       if (recordLocation && result?.id) {

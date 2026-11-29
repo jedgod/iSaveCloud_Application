@@ -7,6 +7,7 @@ import {tokenVault} from '../../security/tokenVault';
 import {apiRequest} from '../../services/api';
 import {cookieLogoutRequest, csrf, isCookieSessionMode} from '../../security/webSessionMode';
 import {Platform} from 'react-native';
+import {clearOfflineQueue} from '../../offline/syncQueue';
 import type {AuthSession} from './types';
 import type {CreateAccountFormValues} from './validation/auth.schemas';
 
@@ -217,6 +218,7 @@ export async function logout(): Promise<void> {
   clearDeviceImageCache(); // R8.4: catalog images are held in memory only; they do not outlive the session
   clearOwnershipProofFiles(); // R8.5: locally cached ownership-proof copies never outlive the session (server evidence is untouched)
   clearTriggerHistory(); // the Device Triggers table kept on this phone belongs to the account that signed out
+	await clearOfflineQueue().catch(() => undefined); // offline location/audit data must not replay under a later account
   await tokenVault.clear();
   try {
     if (cookieRequest) {

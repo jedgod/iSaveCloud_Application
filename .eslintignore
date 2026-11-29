@@ -3,6 +3,8 @@ dist/
 coverage/
 tmp/
 artifacts/
+# Retired scaffold; the active native app is apps/mobile/iSaveCloudApp.
+src/
 apps/api/dist/
 apps/mobile/iSaveCloudApp/android/
 apps/mobile/iSaveCloudApp/ios/

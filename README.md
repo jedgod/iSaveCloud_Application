@@ -238,3 +238,4 @@ The web development launcher checks port 3810 before startup and exits instead o
 - API authentication routes: `apps/api/src/routes/auth.js`
 - API startup: `apps/api/src/index.js`
 - Prisma startup guard: `apps/api/scripts/ensure-prisma-client.cjs`
+- Native app architecture and release runbook: `docs/NATIVE_ARCHITECTURE_AND_RUNBOOK.md`

@@ -1,12 +1,14 @@
 import {AppState, Platform} from 'react-native';
 import {deviceControl} from '../native/deviceControl';
-import {getOfflineDeviceId} from '../offline/syncQueue';
 import {apiRequest} from './api';
+import {resolveCurrentDeviceId} from './currentDeviceIdentity';
 import {enrollDeviceKey} from './deviceEnrollment';
 import {pollFormatPoliciesOnce} from './formatPolicyAgent';
 import {pollR7CommandsOnce, reportRiskSignals} from './r7CommandAgent';
 import * as Battery from 'expo-battery';
 import * as Network from 'expo-network';
+import {currentBatteryPercent} from './battery';
+import {getOfflineDeviceId} from '../offline/syncQueue';
 import {BackupRefusal, NothingToBackUp, runFolderBackup} from '../features/backup/remoteBackup';
 
 /**
@@ -21,6 +23,8 @@ type AgentCommand = {id: string; command: string; status: string; payload?: Reco
 type Outcome = {ok: true; result?: Record<string, unknown>} | {ok: false; reason: string};
 
 const POLL_MS = 15_000;
+const HEARTBEAT_MS = 5 * 60_000;
+const HEARTBEAT_RETRY_MS = 60_000;
 const inFlight = new Set<string>();
 
 const reportPath = (command: string) => (command === 'SECURITY_SCAN' ? '/device-agent/security-scan-status' : command === 'BACKUP_NOW' ? '/device-agent/backup-status' : '/device-agent/lost-mode-status');
@@ -133,8 +137,8 @@ async function handle(command: AgentCommand) {
   }
 }
 
-export async function pollDeviceCommandsOnce(options: {waitForBackups?: boolean} = {}): Promise<number> {
-  const deviceId = await getOfflineDeviceId();
+export async function pollDeviceCommandsOnce(options: {waitForBackups?: boolean; deviceId?: string} = {}): Promise<number> {
+  const deviceId = String(options.deviceId || await resolveCurrentDeviceId()).trim();
   if (!deviceId) return 0;
   const {commands} = await apiRequest<{commands: AgentCommand[]}>(`/device-agent/pending-commands?deviceId=${encodeURIComponent(deviceId)}`).catch(() => ({commands: []}));
   const running: Array<Promise<void>> = [];
@@ -157,22 +161,62 @@ export function startDeviceCommandAgent(): () => void {
   let stopped = false;
   // Once per app session, enroll this phone's hardware-attested key (needs a recent step-up; otherwise it is retried next session).
   let nextEnrollmentAttempt = 0;
+  let nextHeartbeatAt = 0;
+  let heartbeatInFlight = false;
   let polling = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const sendPresenceHeartbeat = async (deviceId: string) => {
+    if (!deviceId || heartbeatInFlight || Date.now() < nextHeartbeatAt) return;
+    heartbeatInFlight = true;
+    nextHeartbeatAt = Date.now() + HEARTBEAT_MS;
+    try {
+      const [battery, batteryState, network] = await Promise.all([
+        currentBatteryPercent().catch(() => undefined),
+        Battery.getBatteryStateAsync().catch(() => Battery.BatteryState.UNKNOWN),
+        Network.getNetworkStateAsync().catch(() => null),
+      ]);
+      const charging = batteryState === Battery.BatteryState.CHARGING || batteryState === Battery.BatteryState.FULL
+        ? true
+        : batteryState === Battery.BatteryState.UNPLUGGED ? false : undefined;
+      await apiRequest('/device-agent/heartbeat', {
+        method: 'POST',
+        body: {
+          deviceId,
+          battery,
+          charging,
+          network: network?.type ? String(network.type) : undefined,
+        },
+      });
+    } catch {
+      // Avoid hammering a rate-limited endpoint during outages, but retry well inside the server's online window.
+      nextHeartbeatAt = Math.min(nextHeartbeatAt, Date.now() + HEARTBEAT_RETRY_MS);
+    } finally {
+      heartbeatInFlight = false;
+    }
+  };
+  const schedule = () => {
+    if (stopped || AppState.currentState !== 'active' || timer) return;
+    timer = setTimeout(() => { timer = undefined; void tick(); }, POLL_MS);
+  };
   const tick = async () => {
-    if (stopped || polling) return;
+    if (stopped || polling || AppState.currentState !== 'active') return;
     polling = true;
     if (AppState.currentState === 'active') {
+      const deviceId = await resolveCurrentDeviceId().catch(() => '');
+      if (deviceId) void sendPresenceHeartbeat(deviceId);
       if (Date.now() >= nextEnrollmentAttempt) {
         nextEnrollmentAttempt = Date.now() + 60_000;
-        await enrollDeviceKey().catch(() => undefined);
+        if (deviceId) await enrollDeviceKey().catch(() => undefined);
       }
-      await pollDeviceCommandsOnce().catch(() => undefined);
+      if (deviceId) await pollDeviceCommandsOnce({deviceId}).catch(() => undefined);
     }
     polling = false;
-    if (!stopped) timer = setTimeout(tick, POLL_MS);
+    schedule();
   };
   void tick();
-  const sub = AppState.addEventListener('change', state => { if (state === 'active' && !stopped) { if (timer) clearTimeout(timer); void tick(); } });
+  const sub = AppState.addEventListener('change', state => {
+    if (state === 'active' && !stopped) { if (timer) clearTimeout(timer); timer = undefined; void tick(); }
+    else if (timer) { clearTimeout(timer); timer = undefined; }
+  });
   return () => { stopped = true; if (timer) clearTimeout(timer); sub.remove(); };
 }

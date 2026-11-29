@@ -19,51 +19,51 @@ WHAT WAS REVIEWED / LIMITS
 
 PAGE-BY-PAGE REVIEW
 
-1. App shell and session gate — apps/mobile/iSaveCloudApp/src/App.tsx
+1. App shell and session gate â€” apps/mobile/iSaveCloudApp/src/App.tsx
    Status: wired to the real app. It loads the secure token vault, attempts cookie-session restoration for web, checks onboarding, launches offline sync and the device command agent, listens for MFA push approvals, handles app-resume biometrics, and routes to auth/onboarding/dashboard.
    Strengths: server onboarding status gates the dashboard; native session lives in expo-secure-store; sign-out clears local token and account-scoped caches before best-effort revocation; command and deep-link listeners are cleaned up.
    Risks/follow-up: restoration uses .finally without a local catch on tokenVault.load/restoreCookieSession; secure-store failures may leave an unhandled rejection with restoring never resolved. App-resume lock behavior relies on sessionGuard and onboardingStatus timing; test cold start, account switch, app background/foreground, biometric cancellation/unavailability, and stale refresh token. Current UI presents setup errors in English and several app-level states are not localized.
 
-2. Sign in, create account, verification, reset password, MFA and push approval — features/auth
+2. Sign in, create account, verification, reset password, MFA and push approval â€” features/auth
    Status: broad API wiring exists through auth.service.ts and services/api.ts; MFA methods include TOTP, recovery code, and push approval. Login uses schema validation; API responses are runtime-validated with Zod. Push approval supports cross-device challenge status.
    Strengths: MFA challenge is modeled separately from authenticated session; challenge polling disables refresh retry; step-up reauthentication exists; logout clears local session first; web stores session in memory and relies on an HttpOnly cookie rather than browser localStorage.
    Risks/follow-up: verify server rate limits, account enumeration resistance, token rotation/reuse detection, MFA challenge binding/expiry, recovery code one-time use, and push challenge replay protections. Auth service extracts verification/reset tokens from returned URLs; ensure production API never returns usable raw tokens in ordinary responses. Confirm signup/verification/reset error handling and deep-link routing on real devices.
 
-3. Onboarding — features/onboarding
+3. Onboarding â€” features/onboarding
    Status: multi-step flow for recovery PIN, biometric preference, one-time recovery secret, device registration, permissions, completion. Server status drives initial step.
    Strengths: recovery secret acknowledgment is explicit; permissions are separated and user-controlled; device registration feeds onboarding state.
    Risks/follow-up: initialStep does not directly branch on onboardingComplete; it infers from recovery/biometric/secret fields. Verify server status transitions remain consistent across interrupted onboarding and account/device changes. Clipboard copy of a recovery secret is a sensitive exposure path: ensure copy is optional, warn about clipboard retention, and clear clipboard where platform support permits. Confirm PIN is never stored/logged in plaintext and server-side verification throttles guesses.
 
-4. Dashboard — features/dashboard/DashboardScreen.tsx and screens/DashboardScreen.tsx
+4. Dashboard â€” features/dashboard/DashboardScreen.tsx and screens/DashboardScreen.tsx
    Status: main signed-in page; loads dashboard summary and entitlements every 30 seconds, hosts five bottom tabs and internal destinations, and embeds both newer feature screens and industrial dashboard/recovery/device components.
    Strengths: server remains authority for plan/entitlements; refresh failures retain last-known values rather than erasing context; recovery shortcuts link into action panels.
    Risks/follow-up: composition is large and mixes navigation, data polling, maps/location heartbeat, billing and several page bodies in one component. Split screen routing/data hooks to make lifecycle and permission behavior testable. Check that dashboard data failures have visible stale/error state (many catches intentionally ignore failures). Validate repeated 30-second polling battery/network cost and that intervals pause when screen/app is backgrounded.
 
-5. My Devices, device details, photos, ownership proof, transfer, registration — features/devices and screens/MyDevicesScreen.tsx
+5. My Devices, device details, photos, ownership proof, transfer, registration â€” features/devices and screens/MyDevicesScreen.tsx
    Status: most deeply wired part: registration auto-detect/manual flow, IMEI/EID/ICCID checks, ownership document upload/review, QR/NFC pairing and optional registration location, device list/details, transfers and ownership/photo modals. API has device, transfer, ownership-document, registration-location, and dispute routes.
    Strengths: the UI distinguishes user-reported identifiers from OS-readable values; pairing/location consent is explicit; registration location copy says the scanning phone reports the location and does not claim it is the registered device; remote actions include ownership/trust/staleness refusal explanations; sensitive device actions use biometric/step-up helpers in service paths.
    Risks/follow-up: client-side Luhn checks normalize/correct supplied IMEI/ICCID digits, which can conceal user entry errors; confirm server validation is authoritative and UI clearly confirms any correction. Review logs and analytics for IMEI/EID/ICCID, purchase receipts, location, and photos; redact or avoid these. Verify content-type/size limits, malware scanning, EXIF stripping, access-control, retention/legal-hold paths, duplicate registration races, and invitation expiry server-side. Test QR/NFC cancellation, duplicate scan, permission denial, and physical-device platform differences.
 
-6. Recovery Center and Device Triggers — screens/RecoveryCenterScreen.tsx and features/recovery/deviceTriggers.service.ts
+6. Recovery Center and Device Triggers â€” screens/RecoveryCenterScreen.tsx and features/recovery/deviceTriggers.service.ts
    Status: trigger service maps locate, remote lock, lost mode, alarm, backup, notification, protection, enrollment, ownership, transfer, details, photos and case actions; queued server commands are consumed by a signed device command agent. The app has explicit error explanations for ownership/trust/stale-device/step-up/delivery refusals.
    Strengths: server-queued commands and audit history are the correct authority boundary; app code documents that it does not talk directly to the target device; high-risk actions require confirmation and some require step-up.
-   Risks/follow-up: verify every command on API rechecks current owner, enrolled key, target eligibility, account restrictions, recent MFA/step-up, idempotency, replay, and expiry at execution time—not only when queued. Confirm command receipts are cryptographically bound to device key and request nonce. Alarm is explicitly refused if delivery is uncertified; do not surface it as available. Exercise lost-mode transitions, duplicate taps, offline/expired command, dispute/legal hold, and device uninstall/reinstall.
+   Risks/follow-up: verify every command on API rechecks current owner, enrolled key, target eligibility, account restrictions, recent MFA/step-up, idempotency, replay, and expiry at execution timeâ€”not only when queued. Confirm command receipts are cryptographically bound to device key and request nonce. Alarm is explicitly refused if delivery is uncertified; do not surface it as available. Exercise lost-mode transitions, duplicate taps, offline/expired command, dispute/legal hold, and device uninstall/reinstall.
 
-7. Storage & Backup / Auto Backup — screens/StorageBackupScreen.tsx and features/backup
+7. Storage & Backup / Auto Backup â€” screens/StorageBackupScreen.tsx and features/backup
    Status: implemented pipeline for chosen folders and opted-in photos/contacts, local chunk encryption via a native crypto module, signed URL upload, server manifest/reservation, hash/integrity verification and commit. It has quota, battery, free-space, per-file and run-size bounds; retries uploads; tracks incremental backup baseline.
    Strengths: file content is encrypted before upload; source folders are selected by system picker; run bounds and skipped-file reporting are explicit; upload uses idempotency keys; server commit validates integrity; interrupted staging is cleaned before a later run.
    P0 risks/follow-up: getOrCreateBackupKey stores one device-only AES key in SecureStore and the inspected restore code decrypts with that key, but no backup-key export, account recovery, device migration, rotation/version migration, or server-side key-wrapping lifecycle was found in the mobile path. Confirm clientWrappedKey semantics; it currently receives the raw Base64 device key in remoteBackup.ts. If server persists this field, prove it is encrypted/wrapped for a recoverable recipient and never stored as plaintext; otherwise a lost/uninstalled phone can make backups unrecoverable, while server exposure may compromise them. Define a tested recovery and key rotation design before production backup claims.
    Other risks: runFolderBackup stages encrypted copies before upload in document storage and uses a device-specific key; confirm cleanup after crash, logout/account switch, OS backup/restore, and key loss. WorkManager/background execution is not equivalent to reliable OS background scheduling: inspect scheduler service usage and communicate that periodic backup currently may require the app/agent to run. Test very large photo libraries, revoked folder permissions, contacts/photo opt-out, interrupted/resumed upload, quota race and restore on a second device.
 
-8. Secure Vault — features/vault/SecureVaultScreen.tsx
+8. Secure Vault â€” features/vault/SecureVaultScreen.tsx
    Status: UI exists, but features/vault/vault.service.ts currently returns an empty array for every request. The page is not wired to persisted vault records in this client implementation.
    Priority: P1. Either connect authenticated CRUD/list/restore to a real API and encrypted storage lifecycle, or label/disable as unavailable. Do not imply vault data is persisted or secure based on the screen alone.
 
-9. File sharing — features/sharing/ShareFileScreen.tsx
+9. File sharing â€” features/sharing/ShareFileScreen.tsx
    Status: UI exists, but permissions.service.ts returns an empty list and sharedLinks.ts is a process-local empty string array. No persistence or API integration is visible in these services.
    Priority: P1. Wire listing, creation, revocation, expiration, access auditing, and recipient permissions to authenticated server endpoints; otherwise disable the feature. Validate short-lived links, high-entropy secrets, least-privilege, revocation, and no token leakage through logs/analytics.
 
-10. Plans / Billing — features/subscriptions/PlansScreen.tsx
+10. Plans / Billing â€” features/subscriptions/PlansScreen.tsx
    Status: reads /billing/context and requests /billing/checkout, then opens returned checkout URL. It does not use native RevenueCat purchases. Root src/revenuecat.ts is outside the active mobile package and checks for an SDK that is absent from apps/mobile/iSaveCloudApp/package.json; it also has a hard-coded test-looking fallback public key.
    Risks/follow-up: clarify whether mobile subscription purchase is web checkout or native store billing. For iOS/Google Play distribution, confirm policy-compliant purchase path and restore purchases. Server must validate webhook signatures and remain entitlement authority. Remove/rotate the root fallback key if it is real; do not confuse root scaffold with active billing integration. Test checkout cancellation, pending state, webhook delay, restore, refund and plan downgrade.
 
@@ -71,7 +71,7 @@ PAGE-BY-PAGE REVIEW
    Status: screens/components exist and dashboard routes to them; MFA settings calls the auth APIs. Exact read/write persistence of every subpage was not exhaustively traced. Screen-local static or seeded content may be confused with server activity.
    Risks/follow-up: inspect each data source for placeholder/static state before claiming parity. Confirm account deletion/export/privacy requests, trusted contact management, locale changes, support attachments, MFA disable/reset and step-up are persisted and audited. Keep accessibility labels, keyboard/screen-reader flows and localization complete.
 
-12. Native integrations and permissions — app.json, services/native, notifications, location, NFC, media library, contacts, local auth
+12. Native integrations and permissions â€” app.json, services/native, notifications, location, NFC, media library, contacts, local auth
    Status: native plugins and sensitive permission strings are configured for location, contacts, media, Face ID/biometrics, NFC and push notifications. Device command, deep-link and heartbeat listeners are wired.
    Risks/follow-up: review generated Android manifest and iOS entitlements in release builds; minimize permission scope and request just-in-time. Confirm background location is opt-in, visibly disclosed, stoppable, and does not run after logout. Verify push payload contains no secrets and approval is bound to a user-approved challenge. Confirm iOS remote push credentials, Android notification channels, permission-denied recovery, NFC unsupported devices, and location accuracy/stale data states.
 
@@ -119,20 +119,20 @@ PENDING / EMPTY / MISLEADING CODE FOUND
 
 PRIORITIZED RECOMMENDATIONS
 
-P0 — before production claims or storing user backup data
+P0 â€” before production claims or storing user backup data
 1. Specify and implement backup key wrapping, recovery on a second/new device, rotation/version migration, logout/account deletion semantics, and disaster recovery. Verify clientWrappedKey is never a raw master key at rest on the server. Test end-to-end restore from a clean second device.
 2. Disable/clearly mark Vault and Sharing until persistence and access-control services are real; then implement and test CRUD, revocation, expiry, and audit history.
 3. Conduct a server authorization review for remote commands, account/device ownership, MFA/step-up, registration/ownership evidence, location, backup restore, and sharing. Add negative cross-account tests.
 4. Run Android and iOS release builds; verify app permissions, cleartext/network policy, push, deep links, biometric fallback, location stop/consent, and native crypto module. Test on physical devices.
 
-P1 — next engineering cycle
+P1 â€” next engineering cycle
 5. Resolve source-of-truth: decide whether root src/ is retired scaffolding or active code. Move/archive it outside app build globs or wire it; remove misleading placeholder security modules and stale configs. Document exact production entrypoint and runtime.
 6. Add observable failure and stale-data states for dashboard polling, command queue, offline sync, backup and entitlements; ensure intervals pause/background correctly.
 7. Add end-to-end journey coverage for signup/verification/MFA, recovery, onboarding, registration/dispute, cross-device commands, backup/restore, logout/account switch, billing and notification approvals.
 8. Validate offline job queue encryption/retention, idempotency, ownership recheck, expiration and replay handling.
 9. Review PII retention and redaction in client/server logs, diagnostics, analytics, push payloads and temporary files; provide clear user controls for location/contacts/photos.
 
-P2 — maintainability and polish
+P2 â€” maintainability and polish
 10. Split DashboardScreen into route components and focused hooks; reduce cross-domain state coupling.
 11. Complete localization/accessibility and test small screens, large text, keyboard avoidance, screen readers, reduced motion and permission denial.
 12. Reconcile billing strategy and remove/rotate stale RevenueCat fallback configuration; document mobile store compliance and entitlement source of truth.
@@ -209,3 +209,114 @@ P2
 12. Remove duplicate legacy route / page packs; write the native architecture / runbook and platform matrix.
 
 Vault and Sharing: to ship them, build real encrypted storage, authenticated CRUD, expiry, revocation and audit history, with negative cross-account tests.
+
+================================================================================
+CODEX FOLLOW-UP IMPLEMENTATION (2026-11-28)
+================================================================================
+
+Implemented in this follow-up
+
+- Offline queue rows now carry an account owner ID. Old rows without an owner are discarded, only the active account's rows are eligible for replay, and sign-out clears queued events and the local-device association. This closes the cross-account replay path; SQLite payloads are still stored in the app sandbox without an additional application-layer encryption envelope.
+- Offline sync and the device command agent now stop their polling timers while the app is backgrounded and resume immediately when it returns to the foreground. Queue flush failures are caught and only emitted to development logs.
+- New backup runs now require a passphrase-wrapped recovery key instead of accepting a fingerprint-only manifest. Importing a protected recovery code restores its wrapped form on the new phone as well as the AES key. Unknown recovery-code prefixes are rejected. Legacy ISCKEY1 imports remain available only for restoring older backups; new backups must use ISCKEY2.
+- Added scripts/migrate-raw-backup-keys.js. It defaults to a read-only dry run and fingerprints only legacy raw 32-byte base64 backup keys found in device_backups metadata. It never prints key contents. The --apply mode is deliberately not run here.
+- Development API diagnostics no longer print response bodies or raw error objects, which could contain account identifiers, location or device details.
+- Vault and Sharing remain explicitly unavailable with clear empty-state copy and throwing service stubs, as Claude's remediation states; no fake persistence is presented as working.
+
+Not completed / requires separate action
+
+- Take and verify a database backup, review the migration script's dry-run counts, then run `node scripts/migrate-raw-backup-keys.js --apply` in the intended environment if legacy raw-key metadata is found. This is a database mutation and was not executed.
+- End-to-end restore on a second physical phone, encrypted local queue storage, backup key rotation/re-encryption, and a defined final account-deletion key-erasure lifecycle remain open. Logout intentionally preserves the backup key so signing out does not make existing backups unrecoverable.
+- Additional billing/webhook/admin authorization tests and command replay/expiry/idempotency review remain open beyond the current cross-account sweep and existing focused billing/MFA/step-up tests. Existing v117 cross-account and focused billing/MFA/step-up test files were not expanded or run in this follow-up.
+- Real upload-key signing and physical Android release validation require the owner's keystore and test device. iOS release validation requires macOS/EAS and Apple signing credentials. No signing or device build was performed in this follow-up.
+- Vault and Sharing need complete product implementations (encrypted object storage, resource/file selection, authz, expiry, revocation, audit and recovery) before they can be enabled. Existing API sharing routes do not make the current mobile UI a complete file-sharing product.
+- Broader end-to-end journeys, PII retention/redaction audit, accessibility/localization pass, and dashboard decomposition remain open. Client API diagnostics were narrowed, but no full PII data-flow/retention audit was completed.
+
+Validation note: source changes were reviewed with `git diff` and targeted file inspection. No test suite, typecheck, mobile build, database command, or device workflow was run in this follow-up.
+
+================================================================================
+CODEX REMEDIATION UPDATE (2026-11-28)
+================================================================================
+
+Completed since the previous status
+
+- Historical key metadata: `scripts/backup-postgres-custom.js` created a custom PostgreSQL archive in the OS temp directory and verified it with `pg_restore --list` (753 archive entries; 490,746 bytes). Read-only scan found 3 raw-key rows, 0 unrecognized. `scripts/migrate-raw-backup-keys.js --apply` changed all 3 to fingerprints; a second dry run found 0 remaining candidate raw keys. No key values were printed. The verified archive is at `%LOCALAPPDATA%\Temp\isavecloud-pre-key-migration-2026-11-29T01-51-16-749Z.dump`.
+- Legacy device API paths `/devices/:deviceId/lock`, `/backup-now`, and `/locate` now require recent authentication, matching the newer secure command path. The v117 scratch-DB integration suite was extended for stale-session rejection, administrator route denial, and billing checkout identity spoofing. Those tests were added but not run.
+- Offline queue payloads now use native AES-256-GCM with a SecureStore-held, device-only key. Queue payloads are account-scoped, deleted at sign-out, and corrupt/unreadable data does not get silently treated as a successful upload. The key uses after-first-unlock accessibility for legitimate background wake handling. Native binary rebuild is required to include the new text crypto methods.
+- Added `docs/NATIVE_ARCHITECTURE_AND_RUNBOOK.md`; linked it from the root README. The root retired scaffold is now excluded from ESLint as well as the app-specific TypeScript include.
+- Static Android config review: production `env.ts` rejects non-HTTPS API URLs; the cleartext override exists only in debug/debugOptimized manifests; main manifest has `allowBackup=false`. The production merged manifest has not been built or device-verified.
+- Mobile billing direction is documented as the current authenticated web-checkout flow with server-owned entitlements. Native store purchases and restore-purchase UI are not implemented.
+- ADB inventory found two attached Android devices (LG LM-X320 and Galaxy A03 SM-A037U). No APK was installed and no device journey was run.
+
+Remaining items and concrete blockers
+
+- Physical validation: run the end-to-end backup restore on a clean second phone and exercise auth/MFA/push/deep links/biometrics/location/device commands. The follow-up Android debug build was installed on the LG and Galaxy and launch screens were checked. Full auth/MFA/push/deep-link/biometric/location/device-command/backup-restore flows remain unverified.
+- Release signing: no upload keystore or signing secret is configured. A release signing key is a sensitive long-lived credential; create/store it in the owner's approved secret store, then configure Gradle/EAS to read it there. iOS signing still needs Apple credentials and an EAS/macOS build. No debug key was reused or promoted.
+- Backup rotation and account deletion: the current format is versioned (`ISCENC01` files and `wrap1` key wrapping v1), but the product has no key rotation/re-encryption workflow or automatic final account-deletion processor. Logout intentionally retains the key; deleting it at logout would destroy access to backups. A final-erasure policy needs to align with the account-deletion grace period, backup retention, and legal holds before implementation. No rotation button is exposed.
+- Restore UX: recovery-key import exists, and the API has restore-job routes, but a complete mobile restore browser/download/decrypt/write-back journey was not found or implemented. Do not describe key import alone as restoring backed-up files.
+- Vault and Sharing remain intentionally unavailable. Their existing screens should stay disabled until actual encrypted vault/file object workflows, authenticated CRUD, expiry/revoke behavior, audit history and cross-account tests are shipped.
+- Additional auth coverage: tests now cover the three legacy sensitive device paths, admin overview denial, and billing identity spoofing. The full billing/webhook/admin matrix, all command replay/expiry/idempotency paths, and physical execution-time ownership checks have not all been run end to end. Existing focused billing/webhook, MFA, step-up and R7 replay suites remain available but were not run here.
+- PII review: client API diagnostics no longer print response bodies or raw errors, but a full inventory of retention/redaction for identifiers, location, proof files, contacts, push/device tokens, analytics and temporary files remains open.
+- Dashboard maintainability, remaining hardcoded app-level strings/accessibility review, legacy route-pack cleanup and exhaustive end-to-end journey coverage remain open. Dashboard data polling was already extracted to `useDashboardData`; this update did not complete a full screen decomposition.
+
+Validation performed in this update: read-only PostgreSQL scan, verified PostgreSQL archive, metadata migration and confirmation dry run; ADB inventory; static source/config review; Android debug build. API integration tests and mobile typecheck remain unverified. The Android debug build was installed on both phones; only initial screen rendering and USB API/Metro reachability were verified, not the complete device workflows.
+
+## Initial Android build and install attempt - 2026-11-28 (superseded by follow-up below)
+- ADB initially detected the LG LM-X320 and Samsung Galaxy A03. The Android debug build succeeded, including the native crypto module.
+- Overlapping install attempts stalled ADB; restarting the ADB host temporarily required USB debugging authorization again. Both devices were reauthorized and later installs succeeded.
+- The universal APK was too large for the Galaxy's available free storage. An arm64-only debug build was installed successfully on both devices in the later follow-up below.
+- Build emitted Windows generated-C++ path-length warnings, SDK package XML compatibility warnings, and a Gradle deprecation notice; the build still completed successfully.
+
+
+## Android connectivity and launch follow-up - 2026-11-28
+- Root cause: restarting the ADB host removed `adb reverse` rules for the app's development API port (`4111`). The mobile client uses `http://127.0.0.1:4111/api` on physical Android development builds. Device logs showed connection refusal at that address. Reapplying the reverse rule restored TCP reachability from both phones.
+- Added `scripts/ensure-mobile-device-reverse.ps1` and documented it in the native runbook. It applies and verifies Metro (`8081`) and API (`4111`) reverse rules across all authorized connected Android devices without clearing app data or restarting Metro.
+- The LG's rebuilt app had been showing a blank white page while using a stale Metro process. Restarted Expo from the native app directory with a cleared Metro cache; Metro bundled the app successfully (1,381 modules). The LG rendered the login screen; the Galaxy rendered its authenticated dashboard.
+- Universal debug APK (163,378,483 bytes) failed to install on the Galaxy because of insufficient storage. Built arm64-only debug APK (56,941,345 bytes) and installed it successfully on both devices while preserving application data.
+- Verified the `4111` and `8081` TCP reverse routes from both devices. The Galaxy dashboard loaded after Metro completed bundling. No credentials were submitted during this follow-up. Full physical workflows remain outstanding.
+- Environment warning: Watchman reported access denied while scanning an Android build cache under the repository root, but Metro completed the JavaScript bundle. Expo also warned that its SDK update is available; no package upgrade was performed.
+
+
+## LG device presence follow-up - 2026-11-28
+- Read-only database inspection found the LG LM-X320 account row is `OFFLINE`, was created from `usb_detected`, has no `installationId` or `deviceFingerprint` in registration metadata, has no `lastSyncAt`, and has zero `device_heartbeats` rows. This is the concrete reason registration alone did not make the phone appear online: the authenticated mobile installation was not tied to that registered device record and no agent heartbeat reached it.
+- Added authenticated `POST /devices/current-installation`. It first resolves an existing installation binding; otherwise it associates the current installation only when exactly one unlinked same-owner Android/iOS device matches normalized brand, model number, and OS. It audits a successful link and refuses ambiguous/no-match cases without changing a device row.
+- Added client resolution for the signed-in app agent and device list. The foreground agent sends a signed, non-location heartbeat every five minutes (retrying after one minute on failure) with only battery, charging, and network type. Backup-source selection no longer overwrites the current-phone identity; successful in-app registration updates that identity.
+- `node -c apps/api/src/routes/devices.js` succeeded. The API was restarted with the new route; an unauthenticated POST received 401, confirming the route is mounted behind auth. Expo Metro bundled the updated mobile app (1,382 modules). No test suite or typecheck was run.
+- Physical link/heartbeat remains unverified: the LG ADB transport repeatedly changed from `device` to `offline` during the reload. The final read-only database check still found the LG row offline with no installation binding or heartbeat. Keep this item open until ADB remains stable and the app agent's successful link and heartbeat are observed.
+
+## LG offline deep-dive and recovery - 2026-11-28
+
+### Verified current state
+- The LG LM-X320 server row exists, was registered from `usb_detected`, had no `registration_metadata.installationId`, no `lastSyncAt`, and zero generic device heartbeat rows at the last database inspection. This means USB registration recorded a device but the running signed-in phone app never completed the identity binding or presence heartbeat.
+- At the current check, `adb devices -l` reports `LMX320969df2b0 offline` and `R9TT703HH0Y device`. The LG cannot currently receive Metro, API reverse tunnels, a rebuilt APK, or log inspection through ADB. The Galaxy still has both reverse mappings (`8081`, `4111`).
+- API port 4111 is listening in this workspace on PID 7980. Its startup predates the new exact model-alias code, so it must be restarted before validating that code. The existing debug APK timestamp is 2026-11-28 22:09 and predates the latest Android resolver changes.
+
+### Code path findings and changes
+- The app's device agent starts only with a signed-in session and only heartbeats while React Native `AppState` is `active`; its presence heartbeat has a five-minute interval and a one-minute retry. Force-stopping, backgrounding for a long period, signing out, or a missing device ID prevents a fresh foreground heartbeat.
+- Expo Device `modelId` is iOS-only and always null on Android. Android exposes `Build.MODEL` through `Device.modelName`; the current resolver nevertheless used `modelId || modelName`, which is adequate only when the registered model tuple matches exactly. Added a comment and explicit Android modelName selection.
+- The USB row is named/modelled `LG LM-X320`, while Android Build.MODEL / Expo Device.modelName reports `LM-X320`. Added an exact `LG LM-X320` alias for this specific LG tuple in the owner-scoped installation resolver. It still requires a unique match for the authenticated owner + Android OS + normalized LG brand; no broad or cross-account matching was introduced.
+- Removed a one-minute negative resolver cache. A transient API error or unmatched result had suppressed future retries; now the foreground agent retries resolution on its subsequent 15-second polls (the API still has its own request timeout/rate limit).
+- A compile error was found in the same command agent: `getOfflineDeviceId()` was used by backup commands but not imported. Added the import from offline sync queue.
+- Generic heartbeat POST stores the heartbeat, sets device status `ONLINE`, updates `lastSyncAt`, and returns 201. It uses authenticated API requests; if a hardware key has already been enrolled, the app signs it. Location permission is not required for the new generic heartbeat.
+- The device list maps the server status field directly; the server does not expire ONLINE automatically in this API route, so a successful first heartbeat should flip the row and persist it ONLINE until some other status writer changes it. The list screen resolves its current ID but does not refresh its existing device list automatically after the first heartbeat, so pull-to-refresh/reopening may be needed to display the change.
+
+### Validation
+- `node --check apps/api/src/routes/devices.js`: passed.
+- `npm.cmd run typecheck -- --pretty false` in `apps/mobile/iSaveCloudApp`: passed after adding the missing import.
+- Live LG install, authenticated link, and heartbeat are not verified because LG ADB remains `offline`; the final live DB status still needs to be queried after the LG returns.
+- The USB reverse script expects ADB state `device` (authorized), then applies API 4111 and Metro 8081. ADB state `offline` must be resolved first; `adb reverse` cannot repair an offline transport.
+
+### Steps to make LG show online
+1. Recover the LG USB session: unlock the phone; keep USB debugging enabled; reconnect the data-capable cable directly to the PC; accept the RSA prompt if displayed. On the PC run `adb kill-server`, `adb start-server`, then `adb devices -l`. If it stays `offline`, unplug/replug, switch the phone USB mode to File transfer, try another cable/USB port, and revoke/re-authorize USB debugging on the phone. Avoid clearing app storage or reinstalling until the connection is authorized.
+2. Restart the API so port 4111 loads the new alias route, then restart/confirm Metro 8081 is serving the updated native JavaScript bundle. Apply `powershell -ExecutionPolicy Bypass -File scripts/ensure-mobile-device-reverse.ps1` only after ADB reports the LG as `device`.
+3. Build/install the refreshed arm64 Android debug APK on the LG if it is not using the current bundle. Launch iSaveCloud, sign into the account that owns the `LG LM-X320` USB record, and leave it open in the foreground with a working network/reverse tunnel. Within the first agent tick (immediate startup or next 15-second poll), installation linking should match the alias and heartbeat should set the record ONLINE; allow up to roughly 30 seconds for API calls.
+4. Reopen or refresh the device list. Confirm database/API values: registration metadata has installationId, status is ONLINE, lastSyncAt is recent, and a device_heartbeats row exists. If installation resolver answers `DEVICE_NOT_FOUND`/`AMBIGUOUS_DEVICE`, inspect the owner-scoped tuple (brand, model_number, os_family) and resolve the duplicate/incorrect registration rather than linking arbitrarily. If API heartbeat returns 404/401, check account ownership/session. If no calls reach API, check reverse 4111 and Metro 8081. If only the screen says offline after DB shows ONLINE, reload the device list/app and inspect stale screen state.
+
+No physical link/heartbeat result is claimed yet. The concrete remaining external blocker is recovering the LG's ADB transport and then running this check-in sequence.
+
+## LG reconnected and check-in observed - 2026-11-28
+- After the owner unplugged/replugged the LG, `adb devices -l` showed LG `device` (transport 14) and Galaxy `device`; the reverse script verified API 4111 and Metro 8081 on both.
+- The LG reported Android brand `lge` and model `LM-X320`. Its app was restarted after tunnels were restored. Logs included earlier connection refusals before tunnel restoration and a 403 from optional hardware-attestation enrollment (step-up required); neither establishes heartbeat failure.
+- Direct read-only query to the API-configured database now shows the owner’s `LG LM-X320` record status `ONLINE`, recent lastSyncAt `2026-11-29T04:14:26Z`, installation ID present, and two heartbeat rows. The LG is now online in server state.
+- Caution: the running API PID 7980 was started before the latest narrow LG alias route code; the observed successful link may have used an earlier already-linked path or other active process/bundle state. The database proves the device is online now. The updated alias remains in source and node syntax check passes; restart API during a safe development maintenance moment before future fresh installation-link validation.
+- Mobile TypeScript check passes after adding the previously missing offline queue helper import. The installed APK timestamp predates the latest source, but Metro was serving updated JS and the observed server state confirms successful install association and heartbeat.

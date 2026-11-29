@@ -112,6 +112,7 @@ function AppContent(): React.JSX.Element {
 
 		const stop = startOfflineSyncMonitor({
 			getToken: async () => session.accessToken,
+			getUserId: () => session.userId || session.user.id,
 			intervalMs: 30_000,
 			maxJobsPerFlush: 30,
 		});

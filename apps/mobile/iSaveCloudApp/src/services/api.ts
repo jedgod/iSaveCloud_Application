@@ -126,7 +126,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions<T> = {
     const data: unknown = response.status === 204 ? undefined : await response.json().catch(() => undefined);
     absorbSessionResponse(cookieMode, data);
     if (!response.ok) {
-      if (__DEV__) console.warn(`[api] ${options.method || 'GET'} ${normalizedPath} returned ${response.status}`, data);
+      // Response bodies may contain identifiers, location, ownership, or account data; keep development diagnostics metadata-only.
+      if (__DEV__) console.warn(`[api] ${options.method || 'GET'} ${normalizedPath} returned ${response.status}`);
       const code = data && typeof data === 'object' && typeof (data as {code?: unknown}).code === 'string' ? (data as {code: string}).code : undefined;
       throw new ApiError(publicErrorMessage(response.status), response.status, code);
     }
@@ -135,7 +136,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions<T> = {
     if (error instanceof ApiError) throw error;
     if (error instanceof Error && error.name === 'AbortError') throw new ApiError('The request timed out.', 408);
     if (error instanceof Error && error.name === 'ZodError') throw new ApiError('Invalid server response.', 502);
-    if (__DEV__) console.error(`[api] ${getApiBase()}${normalizedPath}`, error);
+    if (__DEV__) console.error(`[api] request failed for ${normalizedPath}`, error instanceof Error ? error.message : 'unknown error');
     throw new ApiError('A network error occurred.', 0);
   } finally {
     clearTimeout(timeout);

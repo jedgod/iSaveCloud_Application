@@ -110,7 +110,7 @@ export async function runFolderBackup(input: {
     if (!staged.length) throw new BackupRefusal('None of the files could be read for backup.');
 
     input.onProgress?.(50, 'Requesting the upload session…');
-    const session = await createBackupManifest(token, {deviceId: input.deviceId, clientWrappedKey: await backupKeyFingerprint(key), files: staged, backupId: input.backupId});
+    const session = await createBackupManifest(token, {deviceId: input.deviceId, clientWrappedKey: await backupKeyFingerprint(), files: staged, backupId: input.backupId});
     const byPath = new Map(staged.map(file => [file.path, file]));
     let uploaded = 0;
     for (const entry of session.uploadUrls) {

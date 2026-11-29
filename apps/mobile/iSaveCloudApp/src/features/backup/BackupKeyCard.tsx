@@ -1,11 +1,10 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Alert, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import {exportBackupKeyCode, exportWrappedBackupKeyCode, importBackupKeyCode} from './crypto.service';
+import {exportWrappedBackupKeyCode, importBackupKeyCode} from './crypto.service';
 
 /**
- * Backups are encrypted with a key that exists only on this phone; iSaveCloud's servers never see it. Without it a lost or reset phone cannot open its backups,
- * so the owner can save the key as a recovery code here and type it back in on a new phone.
+ * Backups are encrypted on this phone. The server stores only a passphrase-wrapped recovery key, so the owner can restore it on a new phone without exposing the usable key.
  */
 export default function BackupKeyCard(): React.JSX.Element {
   const [code, setCode] = useState<string | null>(null);
@@ -16,9 +15,6 @@ export default function BackupKeyCard(): React.JSX.Element {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
-  async function show() {
-    try { setCode(await exportBackupKeyCode()); } catch (error) { Alert.alert('Backup key', error instanceof Error ? error.message : 'The key could not be read.'); }
-  }
   async function showProtected() {
     setBusy(true);
     try { setCode(await exportWrappedBackupKeyCode(pass)); setPass(''); } catch (error) { Alert.alert('Backup key', error instanceof Error ? error.message : 'The key could not be protected.'); } finally { setBusy(false); }
@@ -40,7 +36,7 @@ export default function BackupKeyCard(): React.JSX.Element {
   return (
     <View style={styles.card}>
       <Text style={styles.title}>Backup key</Text>
-      <Text style={styles.body}>Your backups are locked with a key that only this phone has. Save it somewhere safe: if you lose or reset this phone without it, the backups cannot be opened by anyone, including us.</Text>
+      <Text style={styles.body}>Protect the key with a strong passphrase and save the recovery code somewhere safe. New backups stay disabled until this step is complete. The server stores only the wrapped key, never the usable key.</Text>
       {code ? (
         <>
           <Text selectable style={styles.code}>{code}</Text>
@@ -51,10 +47,9 @@ export default function BackupKeyCard(): React.JSX.Element {
         </>
       ) : (
         <>
-          <Text style={styles.label}>Protect it with a passphrase (recommended)</Text>
+          <Text style={styles.label}>Set a recovery passphrase (required before backup)</Text>
           <TextInput autoCapitalize="none" autoCorrect={false} onChangeText={setPass} placeholder="Passphrase, 10+ characters" secureTextEntry style={styles.input} value={pass} />
           <Pressable accessibilityRole="button" disabled={pass.length < 10 || busy} onPress={() => void showProtected()} style={[styles.button, (pass.length < 10 || busy) && {opacity: 0.5}]}><Text style={styles.buttonText}>{busy ? 'Working…' : 'Show protected backup key'}</Text></Pressable>
-          <Pressable accessibilityRole="button" onPress={() => void show()}><Text style={styles.link}>Show the plain key instead</Text></Pressable>
         </>
       )}
       <Text style={styles.label}>On a new phone: enter your saved key</Text>
@@ -69,7 +64,6 @@ const styles = StyleSheet.create({
   card: {backgroundColor: '#fff', borderRadius: 14, padding: 16, gap: 10, borderWidth: 1, borderColor: '#E5E7EB'},
   title: {fontSize: 16, fontWeight: '700', color: '#111827'},
   body: {fontSize: 13, color: '#4B5563', lineHeight: 18},
-  link: {fontSize: 12, color: '#2563EB', textDecorationLine: 'underline'},
   label: {fontSize: 13, fontWeight: '600', color: '#111827', marginTop: 6},
   code: {fontFamily: 'monospace', fontSize: 13, color: '#111827', backgroundColor: '#F3F4F6', padding: 10, borderRadius: 8},
   row: {flexDirection: 'row', gap: 8},

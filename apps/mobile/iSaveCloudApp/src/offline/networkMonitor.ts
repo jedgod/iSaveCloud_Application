@@ -4,6 +4,7 @@ import {cleanupOfflineQueue, processOfflineQueue} from './syncQueue';
 
 type StartOptions = {
 	getToken: () => Promise<string | null>;
+	getUserId: () => string;
 	intervalMs?: number;
 	maxJobsPerFlush?: number;
 };
@@ -49,26 +50,34 @@ export function startOfflineSyncMonitor(options: StartOptions): () => void {
 				return;
 			}
 
-			await processOfflineQueue({token, maxJobs: maxJobsPerFlush});
+			await processOfflineQueue({token, userId: options.getUserId(), maxJobs: maxJobsPerFlush});
 			await cleanupOfflineQueue();
+		} catch (error) {
+			if (__DEV__) console.warn('[offline-sync] queue flush failed', error instanceof Error ? error.message : 'unknown error');
 		} finally {
 			syncing = false;
 		}
 	};
 
-	const timer = setInterval(() => {
+	let timer: ReturnType<typeof setInterval> | null = null;
+	const start = () => {
+		if (timer) return;
 		void flush();
-	}, intervalMs);
+		timer = setInterval(() => { void flush(); }, intervalMs);
+	};
+	const stop = () => {
+		if (timer) clearInterval(timer);
+		timer = null;
+	};
 	const appStateSub = AppState.addEventListener('change', state => {
 		if (state === 'active') {
-			void flush();
-		}
+			start();
+		} else stop();
 	});
-
-	void flush();
+	if (AppState.currentState === 'active') start();
 
 	stopCurrent = () => {
-		clearInterval(timer);
+		stop();
 		appStateSub.remove();
 	};
 

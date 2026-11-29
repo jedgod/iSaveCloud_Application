@@ -576,6 +576,92 @@ async function enqueueDeviceCommand(client, { userId, deviceId, command, reason 
   return result.rows[0];
 }
 
+// Bind this authenticated app installation to an existing owner device when the registration was created elsewhere
+// (for example, by USB discovery). The model tuple must identify exactly one unlinked device on the same account.
+router.post('/devices/current-installation', async (req, res) => {
+  const installationId = String(req.body?.installationId || '').trim();
+  const brand = String(req.body?.brand || '').trim().slice(0, 64);
+  const compactBrand = brand.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const brandKey = ['lg', 'lge', 'lgelectronics'].includes(compactBrand) ? 'lg'
+    : compactBrand.startsWith('samsung') ? 'samsung'
+      : compactBrand;
+  const modelNumber = String(req.body?.modelNumber || '').trim().slice(0, 128);
+  const normalizeModel = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const modelAliases = new Set([normalizeModel(modelNumber)]);
+  // USB discovery names this specific LG model "LG LM-X320"; Android's
+  // Build.MODEL / Expo modelName reports "LM-X320". Treat the exact pair as
+  // equivalent while retaining the unique owner + OS + brand match below.
+  if (brandKey === 'lg' && normalizeModel(modelNumber) === 'lmx320') modelAliases.add('lglm-x320');
+  const osFamily = String(req.body?.osFamily || '').trim().toLowerCase();
+  const fingerprint = String(req.body?.deviceFingerprint || '').trim().toLowerCase();
+  if (!/^[a-f0-9-]{36}$/i.test(installationId) || !brand || !modelNumber || !['android', 'ios'].includes(osFamily)) {
+    return res.status(400).json({error: 'A valid installation and device model are required.'});
+  }
+  if (fingerprint && !/^[a-f0-9]{64}$/.test(fingerprint)) {
+    return res.status(400).json({error: 'Device fingerprint is invalid.'});
+  }
+
+  const userId = getUserId(req);
+  const client = await pool.connect();
+  try {
+    await ensureCompatibility(client);
+    await client.query('BEGIN');
+    const alreadyLinked = await client.query(
+      `SELECT id FROM devices
+        WHERE "userId" = $1 AND registration_metadata->>'installationId' = $2
+        LIMIT 1 FOR UPDATE`,
+      [userId, installationId],
+    );
+    if (alreadyLinked.rowCount) {
+      await client.query('COMMIT');
+      return res.json({deviceId: alreadyLinked.rows[0].id, linked: false});
+    }
+
+    const candidates = await client.query(
+      `SELECT id FROM devices
+        WHERE "userId" = $1
+          AND lower(coalesce(os_family, '')) = $2
+          AND (CASE
+            WHEN regexp_replace(lower(coalesce(brand, '')), '[^a-z0-9]', '', 'g') IN ('lg', 'lge', 'lgelectronics') THEN 'lg'
+            WHEN regexp_replace(lower(coalesce(brand, '')), '[^a-z0-9]', '', 'g') LIKE 'samsung%' THEN 'samsung'
+            ELSE regexp_replace(lower(coalesce(brand, '')), '[^a-z0-9]', '', 'g')
+          END) = $3
+          AND regexp_replace(lower(coalesce(model_number, '')), '[^a-z0-9]', '', 'g') = ANY($4::text[])
+          AND coalesce(registration_metadata->>'installationId', '') = ''
+        ORDER BY "createdAt" DESC
+        LIMIT 2 FOR UPDATE`,
+      [userId, osFamily, brandKey, Array.from(modelAliases, normalizeModel)],
+    );
+    if (candidates.rowCount !== 1) {
+      await client.query('ROLLBACK');
+      return res.json({deviceId: null, linked: false, reason: candidates.rowCount > 1 ? 'AMBIGUOUS_DEVICE' : 'DEVICE_NOT_FOUND'});
+    }
+
+    const deviceId = candidates.rows[0].id;
+    const metadataPatch = fingerprint ? {installationId, deviceFingerprint: fingerprint} : {installationId};
+    await client.query(
+      `UPDATE devices
+          SET registration_metadata = COALESCE(registration_metadata, '{}'::jsonb) || $2::jsonb,
+              "updatedAt" = NOW()
+        WHERE id = $1 AND "userId" = $3`,
+      [deviceId, JSON.stringify(metadataPatch), userId],
+    );
+    await insertAuditLog(client, {
+      userId,
+      deviceId,
+      action: 'MOBILE_INSTALLATION_LINKED',
+      metadata: {source: 'unique_owner_model_match'},
+    });
+    await client.query('COMMIT');
+    return res.json({deviceId, linked: true});
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    return res.status(500).json({error: 'Unable to link this app installation.'});
+  } finally {
+    client.release();
+  }
+});
+
 router.get('/devices', async (req, res) => {
   try {
     const result = await pool.query('SELECT * FROM devices WHERE "userId" = $1 ORDER BY "createdAt" DESC', [getUserId(req)]);
@@ -1387,7 +1473,7 @@ router.patch('/devices/:deviceId/settings', async (req, res) => {
   }
 });
 
-router.post('/devices/:deviceId/lock', async (req, res) => {
+router.post('/devices/:deviceId/lock', requireRecentAuthentication, async (req, res) => {
   const client = await pool.connect();
   try {
     await ensureLockSchema(client);
@@ -1596,7 +1682,7 @@ router.get('/devices/:deviceId/activity-log', async (req, res) => {
   }
 });
 
-router.post('/devices/:deviceId/backup-now', async (req, res) => {
+router.post('/devices/:deviceId/backup-now', requireRecentAuthentication, async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -2022,7 +2108,7 @@ router.get('/devices/:deviceId/commands', async (req, res) => {
   }
 });
 
-router.post('/devices/:deviceId/locate', async (req, res) => {
+router.post('/devices/:deviceId/locate', requireRecentAuthentication, async (req, res) => {
   const client = await pool.connect();
   try {
     await ensureLocateSchema(client);

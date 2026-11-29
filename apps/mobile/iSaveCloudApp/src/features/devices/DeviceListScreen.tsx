@@ -27,7 +27,7 @@ import {
   getOwnershipDocuments,
   type OwnershipDocumentRecord,
 } from './ownershipDocument.service';
-import {getOfflineDeviceId} from '../../offline/syncQueue';
+import {resolveCurrentDeviceId} from '../../services/currentDeviceIdentity';
 import {useI18n} from '../../i18n/I18nProvider';
 
 type Props = {
@@ -79,7 +79,7 @@ export default function DeviceListScreen({
   }, [loadDevices]);
 
   const [currentMobileDeviceId, setCurrentMobileDeviceId] = useState('');
-  useEffect(() => { let active = true; void getOfflineDeviceId().then(id => { if (active) setCurrentMobileDeviceId(id || ''); }); return () => { active = false; }; }, [token]);
+  useEffect(() => { let active = true; void resolveCurrentDeviceId().then(id => { if (active) setCurrentMobileDeviceId(id || ''); }).catch(() => undefined); return () => { active = false; }; }, [token]);
   const plan = normalizeMobilePlan(planName);
 
   async function runDeviceAction(action: string, device: RegisteredDevice) {

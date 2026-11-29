@@ -4,6 +4,8 @@ import {getDb} from '../database/localDb';
 import {apiRequest, getApiBase} from '../services/api';
 import {createIdempotencyKey} from '../services/idempotency';
 import {resolveConflict} from './conflictResolver';
+import {tokenVault} from '../security/tokenVault';
+import NativeCrypto from '../../modules/isavecloud-crypto/src';
 
 export type OfflineJobKind = 'location-upload' | 'backup-chunk' | 'audit-event';
 
@@ -16,27 +18,55 @@ type OfflineJobRow = {
 	next_attempt_at: string;
 	created_at: string;
 	updated_at: string;
+	owner_id: string | null;
 };
 
 type QueueOptions = {
 	token?: string;
+	userId?: string;
 	maxJobs?: number;
 };
 
 const OFFLINE_DEVICE_ID_KEY = 'isavecloud.offline.deviceId';
+const OFFLINE_QUEUE_KEY = 'isavecloud.offline.queue-key.v1';
+const ENCRYPTED_PAYLOAD_PREFIX = 'ISCQ01:';
 const MAX_ATTEMPTS = 8;
 const MAX_QUEUE_LENGTH = 2000;
+let queueKeyPromise: Promise<string> | null = null;
+
+class InvalidQueuePayload extends Error {}
 
 function nowIso(): string {
 	return new Date().toISOString();
 }
 
-function parsePayload(payloadJson: string): unknown {
-	try {
-		return JSON.parse(payloadJson);
-	} catch {
-		return null;
+async function getQueueKey(): Promise<string> {
+	if (!queueKeyPromise) {
+		queueKeyPromise = (async () => {
+			const stored = await SecureStore.getItemAsync(OFFLINE_QUEUE_KEY);
+			if (stored) return stored;
+			const key = globalThis.btoa(String.fromCharCode(...Crypto.getRandomBytes(32)));
+			await SecureStore.setItemAsync(OFFLINE_QUEUE_KEY, key, {
+				keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+			});
+			return key;
+		})().catch(error => {
+			queueKeyPromise = null;
+			throw error;
+		});
 	}
+	return queueKeyPromise;
+}
+
+async function encryptPayload(payload: unknown): Promise<string> {
+	const sealed = await NativeCrypto.encryptText(JSON.stringify(payload), await getQueueKey());
+	return `${ENCRYPTED_PAYLOAD_PREFIX}${sealed}`;
+}
+
+async function decryptPayload(payload: string): Promise<unknown> {
+	if (!payload.startsWith(ENCRYPTED_PAYLOAD_PREFIX)) throw new InvalidQueuePayload('Offline queue payload is not encrypted.');
+	const json = await NativeCrypto.decryptText(payload.slice(ENCRYPTED_PAYLOAD_PREFIX.length), await getQueueKey());
+	try { return JSON.parse(json); } catch { throw new InvalidQueuePayload('Offline queue payload is invalid.'); }
 }
 
 function nextAttemptIso(attempts: number): string {
@@ -140,7 +170,14 @@ async function processAuditEvent(
 }
 
 async function processJob(job: OfflineJobRow, token: string): Promise<void> {
-	const payload = parsePayload(job.payload_json);
+	let payload: unknown;
+	try {
+		payload = await decryptPayload(job.payload_json);
+	} catch (error) {
+		if (!(error instanceof InvalidQueuePayload)) throw error;
+		await deleteJob(job.id);
+		return;
+	}
 	if (!payload || typeof payload !== 'object') {
 		await deleteJob(job.id);
 		return;
@@ -203,16 +240,20 @@ export async function getOfflineDeviceId(): Promise<string> {
 }
 
 export async function enqueueJob(kind: OfflineJobKind, payload: unknown) {
+	const session = await tokenVault.load();
+	const ownerId = String(session?.userId || session?.user?.id || '').trim();
+	if (!ownerId) throw new Error('Sign in before queueing offline data.');
 	const database = await getDb();
 	const id = Crypto.randomUUID();
 	const timestamp = nowIso();
 	await database.runAsync(
 		`INSERT INTO offline_jobs
-			(id, kind, payload_json, status, attempts, next_attempt_at, created_at, updated_at)
-		 VALUES (?, ?, ?, 'queued', 0, ?, ?, ?)`,
+			(id, kind, payload_json, owner_id, status, attempts, next_attempt_at, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, 'queued', 0, ?, ?, ?)`,
 		id,
 		kind,
-		JSON.stringify(payload),
+		await encryptPayload(payload),
+		ownerId,
 		timestamp,
 		timestamp,
 		timestamp,
@@ -223,19 +264,24 @@ export async function enqueueJob(kind: OfflineJobKind, payload: unknown) {
 
 export async function processOfflineQueue(options: QueueOptions = {}) {
 	const token = String(options.token || '').trim();
-	if (!token) {
+	const ownerId = String(options.userId || '').trim();
+	if (!token || !ownerId) {
 		return {processed: 0, succeeded: 0, failed: 0};
 	}
 
 	const maxJobs = Math.max(1, Math.min(200, Number(options.maxJobs || 25)));
 	const database = await getDb();
+	// Older rows have no trustworthy owner. Also discard rows left behind by an interrupted sign-out or account switch.
+	await database.runAsync('DELETE FROM offline_jobs WHERE owner_id IS NULL OR owner_id <> ?', ownerId);
 	const jobs = (await database.getAllAsync(
-		`SELECT id, kind, payload_json, status, attempts, next_attempt_at, created_at, updated_at
+		`SELECT id, kind, payload_json, owner_id, status, attempts, next_attempt_at, created_at, updated_at
 		 FROM offline_jobs
 		 WHERE status IN ('queued', 'retrying')
+			 AND owner_id = ?
 			 AND next_attempt_at <= ?
 		 ORDER BY created_at ASC
 		 LIMIT ?`,
+		ownerId,
 		nowIso(),
 		maxJobs,
 	)) as OfflineJobRow[];
@@ -258,6 +304,15 @@ export async function processOfflineQueue(options: QueueOptions = {}) {
 		succeeded,
 		failed,
 	};
+}
+
+/** Removes account-scoped queued events and device association at sign-out. */
+export async function clearOfflineQueue(): Promise<void> {
+	const database = await getDb();
+	await database.runAsync('DELETE FROM offline_jobs');
+	await SecureStore.deleteItemAsync(OFFLINE_DEVICE_ID_KEY).catch(() => undefined);
+	await SecureStore.deleteItemAsync(OFFLINE_QUEUE_KEY).catch(() => undefined);
+	queueKeyPromise = null;
 }
 
 export async function cleanupOfflineQueue(retentionDays = 14): Promise<void> {

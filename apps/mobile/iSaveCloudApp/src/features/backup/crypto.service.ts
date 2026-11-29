@@ -101,12 +101,11 @@ export async function deleteTemporaryBackupFile(uri: string): Promise<void> {
 
 const WRAPPED_KEY_STORE = 'isavecloud.backup-key-wrapped.v1';
 
-/** What the server is given about the backup key: the passphrase-wrapped copy if the owner made one ('wrap1:'), otherwise only a fingerprint ('fp1:'). Never the raw key. */
-export async function backupKeyFingerprint(keyBase64: string): Promise<string> {
+/** What the server is given about the backup key. New backups require the passphrase-wrapped recovery copy; the usable key is never sent. */
+export async function backupKeyFingerprint(): Promise<string> {
   const wrapped = await SecureStore.getItemAsync(WRAPPED_KEY_STORE).catch(() => null);
-  if (wrapped) return `wrap1:${wrapped}`;
-  const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, keyBase64);
-  return `fp1:${digest}`;
+  if (!wrapped) throw new Error('Protect your backup key with a passphrase in Storage & Backup before starting a backup. This lets you restore it on a new phone.');
+  return `wrap1:${wrapped}`;
 }
 
 /** Wraps the backup key with a passphrase the owner chooses and returns a code that is safe to keep anywhere (it is useless without the passphrase). Later backups also send this wrapped copy to the server. */
@@ -117,15 +116,10 @@ export async function exportWrappedBackupKeyCode(passphrase: string): Promise<st
   return `ISCKEY2-${wrapped.replace(/=+$/, '').match(/.{1,6}/g)!.join('-')}`;
 }
 
-/** The backup key as a recovery code the owner writes down or stores in a password manager; grouped so it can be copied by eye. Needed to restore on a new phone. */
-export async function exportBackupKeyCode(): Promise<string> {
-  const key = await getOrCreateBackupKey();
-  return `ISCKEY1-${key.replace(/=+$/, '').match(/.{1,6}/g)!.join('-')}`;
-}
-
 /** Puts a previously exported recovery code on this phone so older backups can be decrypted here. Replaces this phone's key, so the owner must confirm first. */
 export async function importBackupKeyCode(code: string, passphrase?: string): Promise<void> {
   const trimmed = code.trim();
+  if (!/^ISCKEY[12]-/i.test(trimmed)) throw new Error('That recovery code is not valid.');
   const wrapped = /^ISCKEY2-/i.test(trimmed);
   const body = trimmed.replace(/^ISCKEY[12]-/i, '').replace(/[\s-]/g, '');
   const padded = body + '='.repeat((4 - (body.length % 4)) % 4);
@@ -137,5 +131,6 @@ export async function importBackupKeyCode(code: string, passphrase?: string): Pr
   }
   if (!isValidAes256Key(key)) throw new Error('That recovery code is not valid.');
   await SecureStore.setItemAsync(DEVICE_BACKUP_KEY, key, {keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY});
-  await SecureStore.deleteItemAsync(WRAPPED_KEY_STORE).catch(() => undefined);
+  if (wrapped) await SecureStore.setItemAsync(WRAPPED_KEY_STORE, padded);
+  else await SecureStore.deleteItemAsync(WRAPPED_KEY_STORE).catch(() => undefined);
 }

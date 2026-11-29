@@ -11,7 +11,6 @@ import {
   Text,
   View,
 } from 'react-native';
-import {setOfflineDeviceId} from '../offline/syncQueue';
 import {apiRequest} from '../services/api';
 import {runBackup} from '../features/backup/backup.service';
 import BackupFoldersCard from '../features/backup/BackupFoldersCard';
@@ -145,10 +144,6 @@ export function StorageBackupScreen({
   useEffect(() => {
     void refresh();
   }, [refresh]);
-
-  useEffect(() => {
-    if (selectedDevice?.id) void setOfflineDeviceId(selectedDevice.id);
-  }, [selectedDevice?.id]);
 
   const usagePercent = useMemo(() => {
     if (usage.totalBytes <= 0) return 0;

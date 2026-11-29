@@ -198,6 +198,23 @@ describeDb('v11.7 cross-account authorization (real PostgreSQL)', () => {
     expect(failures).toEqual([]);
   }, 300000);
 
+  it('a regular customer cannot access administrator monitoring routes', async () => {
+    const res = await as(B, 'get', '/admin/overview');
+    expect(res.status).toBe(403);
+    expect(JSON.stringify(res.body)).not.toContain(A.email);
+  });
+
+  it('billing checkout uses the authenticated account and ignores caller-supplied owner IDs', async () => {
+    const beforeA = Number((await row(`SELECT count(*)::int AS n FROM billing_events WHERE user_id=$1 AND action='CHECKOUT_STARTED'`, [A.id])).n);
+    const beforeB = Number((await row(`SELECT count(*)::int AS n FROM billing_events WHERE user_id=$1 AND action='CHECKOUT_STARTED'`, [B.id])).n);
+    const res = await as(B, 'post', '/billing/checkout').send({planId: 'pro', email: A.email, userId: A.id, accountId: A.id});
+    expect(res.status).toBe(200);
+    const afterA = Number((await row(`SELECT count(*)::int AS n FROM billing_events WHERE user_id=$1 AND action='CHECKOUT_STARTED'`, [A.id])).n);
+    const afterB = Number((await row(`SELECT count(*)::int AS n FROM billing_events WHERE user_id=$1 AND action='CHECKOUT_STARTED'`, [B.id])).n);
+    expect(afterA).toBe(beforeA);
+    expect(afterB).toBe(beforeB + 1);
+  });
+
   it("B cannot upload a chunk into A's backup", async () => {
     const chunk = crypto.randomBytes(32);
     const res = await as(B, 'post', `/backups/${ids.backup}/chunks`).field('metadata', JSON.stringify({checksum: sha(chunk), chunkIndex: 0, totalChunks: 1})).attach('chunk', chunk, {filename: 'c.bin', contentType: 'application/octet-stream'});
@@ -271,7 +288,7 @@ describeDb('v11.7 cross-account authorization (real PostgreSQL)', () => {
       const backup = uuid();
       await db.query(`INSERT INTO device_backups(id,"userId","deviceId","backupType",status,encrypted,metadata,"sizeBytes","createdAt","updatedAt","completedAt") VALUES($1,$2,$3,'FULL'::"BackupType",'COMPLETED'::"BackupStatus",TRUE,$4::jsonb,10,NOW(),NOW(),NOW())`, [backup, S.id, d, JSON.stringify({objectVerifiedAt: new Date().toISOString()})]);
       const failures = [];
-      for (const [m, p, body] of [['delete', `/backups/${backup}`], ['post', '/backups/restore', {backupId: backup, targetDeviceId: d2}], ['delete', `/devices/${d}/remove`], ['delete', `/devices/${d}`], ['post', `/devices/${d}/wipe`, {verificationCode: 'wipe-code-123456'}], ['patch', `/backups/${backup}/legal-hold`, {enabled: false}]]) {
+      for (const [m, p, body] of [['delete', `/backups/${backup}`], ['post', '/backups/restore', {backupId: backup, targetDeviceId: d2}], ['delete', `/devices/${d}/remove`], ['delete', `/devices/${d}`], ['post', `/devices/${d}/wipe`, {verificationCode: 'wipe-code-123456'}], ['post', `/devices/${d}/lock`, {}], ['post', `/devices/${d}/backup-now`, {}], ['post', `/devices/${d}/locate`, {}], ['post', `/devices/${d}/commands`, {commandType: 'REMOTE_LOCK'}], ['post', '/secure-sharing', {resourceName: 'stale-session-probe'}], ['patch', `/backups/${backup}/legal-hold`, {enabled: false}]]) {
         const r = await as(S, m, p).send(body || {});
         if (![401, 403].includes(r.status)) failures.push(`${m.toUpperCase()} ${label(p)} -> ${r.status}`);
       }

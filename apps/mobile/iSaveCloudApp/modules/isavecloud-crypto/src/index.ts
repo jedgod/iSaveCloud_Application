@@ -22,6 +22,8 @@ export type DecryptResult = {
 };
 
 type NativeCryptoModule = {
+  encryptText(plaintext: string, keyBase64: string): Promise<string>;
+  decryptText(ciphertextBase64: string, keyBase64: string): Promise<string>;
   encryptFile(
     sourceUri: string,
     destinationUri: string,
@@ -40,6 +42,8 @@ function unsupportedOnWeb(): never {
 }
 
 const webFallback: NativeCryptoModule = {
+  encryptText: async () => unsupportedOnWeb(),
+  decryptText: async () => unsupportedOnWeb(),
   encryptFile: async () => unsupportedOnWeb(),
   decryptFile: async () => unsupportedOnWeb(),
 };
@@ -49,6 +53,8 @@ function unavailableInExpoGo(): never {
 }
 
 const expoGoFallback: NativeCryptoModule = {
+  encryptText: async () => unavailableInExpoGo(),
+  decryptText: async () => unavailableInExpoGo(),
   encryptFile: async () => unavailableInExpoGo(),
   decryptFile: async () => unavailableInExpoGo(),
 };
