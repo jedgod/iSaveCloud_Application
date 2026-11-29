@@ -33,6 +33,7 @@ import {LastKnownLocationsPanel} from '@/features/devices/components/LastKnownLo
 import {deviceApi} from '@/features/devices/services/device.api';
 import {deviceLocationApi} from '@/features/devices/services/device-location.api';
 import {deviceMoreApi} from '@/features/devices/services/device-more.api';
+import {describeCommandError, sendDeviceCommand} from '@/features/protection/device-command';
 import {
   deviceLocationPanelApi,
   type LastKnownLocation,
@@ -319,10 +320,7 @@ export default function MyDevicesPage() {
     setBusy(kind);
     try {
       if (kind === 'lock')
-        await deviceMoreApi.lock(target.id, {
-          requirePin: true,
-          triggerLostMode: false,
-        });
+        await sendDeviceCommand(target.id, 'REMOTE_LOCK', 'Lock requested from My Devices');
       if (kind === 'sound')
         await deviceMoreApi.playSiren(target.id, {durationSeconds: 30});
       if (kind === 'backup')
@@ -361,7 +359,7 @@ export default function MyDevicesPage() {
       toast.success(`${labels[kind]} for ${target.name}`);
       await load();
     } catch (error: any) {
-      toast.error(error?.message || t('web.devices.deviceActionFailed'));
+      toast.error(kind === 'lock' ? describeCommandError(error) : error?.message || t('web.devices.deviceActionFailed'));
     } finally {
       setBusy('');
     }
