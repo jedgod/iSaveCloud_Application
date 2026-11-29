@@ -151,3 +151,61 @@ RECOMMENDED RELEASE GATES
 FINAL CONCLUSION
 
 The active native client has strong breadth and meaningful API/native integration, especially around device management, recovery commands, authentication and encrypted backup. However, static evidence confirms incomplete Vault and Sharing data services, a disconnected insecure-looking root scaffold, and an unresolved critical backup key recovery/wrapping question. Prioritize those issues and validate the API/security boundary before treating the app as production complete.
+
+================================================================================
+REMEDIATION STATUS (updated 2026-11-28) - branch feature/patps-arpe, commits 27bbe3a and 4e72602
+================================================================================
+
+DONE
+
+P0 #1 Backup key lifecycle - PARTLY DONE
+- The server no longer stores a raw backup key. It accepts only 'fp1:' (SHA-256 fingerprint) or 'wrap1:' (passphrase-wrapped) and refuses anything else (400 WRAPPED_KEY_REQUIRED).
+- Phone: new "Backup key" card (Storage & Backup). Owner can show the key as a recovery code (ISCKEY1, plain) or protect it with a passphrase (ISCKEY2, scrypt + checksum). Copy clears the clipboard after 60 s. Restore on a new phone by entering the code (+ passphrase).
+- Wrapped copy is sent to the server on later backups (wrap1:). Unit tests: wrap/unwrap, wrong passphrase, tampering, short passphrase (4 pass).
+- NOT DONE: automated test of restore from a clean second phone; key rotation / version migration; behaviour on logout / account deletion; manifests saved before this change may still hold a raw key and were not cleaned.
+
+P0 #2 Vault and Sharing - DONE
+- Both screens and services now say "not available yet"; services throw instead of returning an empty list. No route in the app opened them.
+
+P0 #3 Server authorization review - DONE FOR THE ROUTES BELOW
+- New test apps/api/test/v117-cross-account-authz.integration.test.js: user B attacks user A across every id-taking endpoint (devices, backups, restore jobs, commands, ownership documents, recovery cases, secure files, secure sharing, PATPS). All refused (403/404, or 501/503 for remote alarm and remote wipe, which are switched off for everyone). No data leaked; A's data unchanged. 
+- Holes fixed: PATPS device-scoped routes, ownership-document routes and device routes now check the owner; backup delete requires recent re-authentication.
+- API pools now handle idle-connection errors instead of crashing the process.
+- v114, v115, v116, v117: 28 tests pass.
+
+P1 #5 Root src/ scaffold - LABELLED
+- src/README.md marks it retired; hard-coded RevenueCat fallback key removed from src/revenuecat.ts. Folder not deleted.
+
+P1 #6 Stale data states - DONE
+- usePolling hook: pauses in background, refreshes on return, flags stale after two failures. Dashboard shows an out-of-date banner; recovery map keeps the last location and labels it "not live".
+
+Other fixes
+- App start: a secure-store / cookie restore failure now falls back to sign-in.
+- Recovery secret is cleared from the clipboard after 60 s.
+- IMEI / ICCID: a wrong check digit is reported and never silently rewritten; the 14-digit completion says it was calculated.
+- P2 #10 (partly): dashboard data loading moved out of the 2,000-line screen into useDashboardData.
+
+P0 #4 Release builds - PARTLY DONE
+- Android release APK (arm64) builds successfully. It is signed with the DEBUG key.
+
+LEFT TO DO
+
+P0
+1. Backup key: test a full restore on a second, clean phone; define rotation/versioning and logout / account-deletion behaviour; clean old manifests that may hold raw keys; decide whether the passphrase step should be required rather than optional.
+2. Server authorization: extend the cross-account tests to billing and webhooks, admin routes, and step-up / MFA on every sensitive command; verify commands recheck owner, enrolled key and expiry at execution time; replay and idempotency tests.
+3. Release builds: create a real upload keystore and sign the release; install and test the release APK on a physical Android phone (auth, MFA, push, deep links, biometrics, location consent, native crypto, backup and restore). iOS cannot be built on this Windows PC: needs a Mac or EAS cloud build, Apple credentials and a physical iPhone. Review the generated manifest, cleartext and network policy, and that no production build points at http:// endpoints.
+
+P1
+4. End-to-end journey tests (signup / verification / MFA, recovery, onboarding, registration / dispute, cross-device commands, backup / restore, logout / account switch, billing, push approvals).
+5. Offline job queue: check encryption, retention, idempotency, ownership recheck, expiry, replay.
+6. PII review: retention and redaction of IMEI / EID / ICCID, location, photos, documents, contacts, push and device tokens in logs, analytics and temp files; user controls for location / contacts / photos.
+7. Root src/: delete the retired scaffold (or move it out of build globs).
+8. Dashboard: other polling loops, command queue, offline sync, backup and entitlement screens still need the same stale / error states.
+
+P2
+9. Split DashboardScreen into route components and hooks (still about 2,000 lines).
+10. Localization (several app-level and setup-error strings are English only) and accessibility (screen readers, large text, small screens, permission denial).
+11. Billing strategy: decide web checkout versus native store billing and document store compliance, restore purchases and entitlement source of truth. Rotate the RevenueCat key if it was ever real.
+12. Remove duplicate legacy route / page packs; write the native architecture / runbook and platform matrix.
+
+Vault and Sharing: to ship them, build real encrypted storage, authenticated CRUD, expiry, revocation and audit history, with negative cross-account tests.
