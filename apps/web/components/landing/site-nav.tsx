@@ -128,15 +128,20 @@ export function SiteNav({light}: {light?: boolean}) {
         <Link href="/" className={`${navLink} ${pathname === '/' ? activeCls : ''}`}>Home</Link>
 
         <div className="relative" onPointerEnter={enter} onPointerLeave={leave}>
-          <button
-            type="button"
-            className={`${navLink} ${open || pathname.startsWith('/features') ? activeCls : ''}`}
-            aria-haspopup="true"
-            aria-expanded={open}
-            aria-controls="features-menu"
-            onClick={() => setPinned(value => !value)}>
-            Features <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
-          </button>
+          <div className={`flex items-center rounded-full transition ${open || pathname.startsWith('/features') ? (light ? 'bg-teal-100 text-teal-900' : 'bg-white/15 text-white') : ''}`}>
+            {/* The label goes to the primary Features page; hovering (or the arrow) opens the area menu. */}
+            <Link href="/features" onClick={closeAll} className={`${navLink} !pr-1 hover:!bg-transparent`}>Features</Link>
+            <button
+              type="button"
+              className={`${navLink} !pl-1 !pr-3 hover:!bg-transparent`}
+              aria-label="Show feature areas"
+              aria-haspopup="true"
+              aria-expanded={open}
+              aria-controls="features-menu"
+              onClick={() => setPinned(value => !value)}>
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
+            </button>
+          </div>
           {open ? (
             <div id="features-menu" className="absolute left-1/2 top-full z-40 w-[min(800px,94vw)] -translate-x-1/2 pt-2">
               <div className="grid grid-cols-[170px_1fr] overflow-hidden rounded-2xl border border-indigo-300/30 bg-[#070f45]/95 text-white shadow-[0_24px_70px_rgba(3,6,40,0.7)] backdrop-blur-xl">
@@ -154,10 +159,9 @@ export function SiteNav({light}: {light?: boolean}) {
                     {FEATURE_AREAS.map(area => {
                       const Icon = area.icon;
                       return (
-                        <Link
+                        <a
                           key={area.slug}
                           href={area.href}
-                          onClick={closeAll}
                           className="group flex gap-2.5 border-b border-white/10 px-2 py-2 transition hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#19e3b1] [&:nth-last-child(-n+2)]:border-b-0">
                           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-teal-300/40 bg-[#0b1d5e] text-[#19e3b1] shadow-[0_0_18px_rgba(25,227,177,0.25)]">
                             <Icon className="h-5 w-5" strokeWidth={1.7} />
@@ -167,17 +171,16 @@ export function SiteNav({light}: {light?: boolean}) {
                             <span className="block text-[11.5px] leading-snug text-white/80">{area.menuDescription}</span>
                             <span className="mt-0.5 block text-[10.5px] text-white/60">{area.chips.join('  ·  ')}</span>
                           </span>
-                        </Link>
+                        </a>
                       );
                     })}
                   </div>
-                  <Link
+                  <a
                     href="/features"
-                    onClick={closeAll}
                     className="mt-2 flex items-center justify-between rounded-full border border-teal-300/50 bg-gradient-to-r from-[#0e6f7a]/70 to-[#12c9a6]/80 px-4 py-1.5 text-sm font-bold transition hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white">
                     <span className="flex items-center gap-3"><LayoutGrid className="h-4 w-4" aria-hidden="true" /> Explore All Features</span>
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                  </Link>
+                  </a>
                 </div>
               </div>
             </div>
@@ -215,6 +218,9 @@ export function SiteNav({light}: {light?: boolean}) {
           </button>
           {mobileFeatures ? (
             <div className="px-3 pb-3 pt-2">
+              <Link href="/features" onClick={closeAll} className="mb-4 flex items-center gap-2 text-sm font-bold text-teal-700">
+                Features overview <ArrowRight className="h-4 w-4" />
+              </Link>
               <FeatureColumns onNavigate={closeAll} compact />
               <Link href="/features" onClick={closeAll} className="mt-5 flex items-center gap-2 border-t border-slate-200 pt-3 text-sm font-bold text-teal-700">
                 Explore all features <ArrowRight className="h-4 w-4" />
