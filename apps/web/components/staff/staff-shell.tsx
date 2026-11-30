@@ -197,7 +197,7 @@ export default function StaffShell({
                   <small>{role}{me?.team ? ` · ${me.team}` : ''}</small>
                 </span>
               </div>
-              <Link role="menuitem" href="/settings/profile" onClick={() => setOpen(false)}><UserRound size={16} /> My Profile</Link>
+              <Link role="menuitem" href="/staff/account" onClick={() => setOpen(false)}><UserRound size={16} /> My Account</Link>
               <Link role="menuitem" href="/staff/queue?tab=mine" onClick={() => setOpen(false)}><List size={16} /> My Queue</Link>
               <div className={s.avail} role="group" aria-label="Availability">
                 <span>Availability</span>
@@ -219,7 +219,6 @@ export default function StaffShell({
           <button className={s.profileBtn} aria-haspopup="menu" aria-expanded={open} title={`${name} · ${status[0]}`} onClick={() => { setNote(''); setOpen(!open); }}>
             <span className={s.avatarDot}>
               <span className={a.avatar}>{initials(name)}</span>
-              <i style={{background: status[1]}} />
             </span>
             <span className={s.profileText}>
               <b>{name}</b>

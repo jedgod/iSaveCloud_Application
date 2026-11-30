@@ -227,7 +227,18 @@ function LoginPageContent() {
             className={`relative px-5 py-6 sm:px-10 lg:overflow-y-auto lg:py-8 ${
               isDarkMode ? 'bg-[#111827]' : 'bg-[#f6f8fd]'
             }`}>
-            <div className="flex justify-end gap-4">
+            <div className="flex items-center justify-between gap-4">
+              {/* Fallback: leave the sign-in page and return to the public home page. */}
+              <a
+                href="/"
+                className={`flex items-center gap-2 rounded-none border px-4 py-2.5 text-sm font-semibold shadow-sm transition ${
+                  isDarkMode
+                    ? 'border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                    : 'border-slate-200 bg-white text-slate-900 hover:bg-slate-50'
+                }`}>
+                <span aria-hidden="true">←</span> Back to home
+              </a>
+              <div className="flex gap-4">
               <button
                 type="button"
                 aria-label={t('login.toggleTheme')}
@@ -267,6 +278,7 @@ function LoginPageContent() {
                     </option>
                   ))}
                 </select>
+              </div>
               </div>
             </div>
 

@@ -67,6 +67,9 @@
 .profileText b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .profileText small{color:#a9b8d0;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .profileText small i,.avail i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px}
+@keyframes statusBlink{0%,100%{opacity:1}50%{opacity:.2}}
+.profileText small i{animation:statusBlink 1.4s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.profileText small i{animation:none}}
 .avatarDot{position:relative;flex:none}
 .avatarDot>i{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;border:2px solid #102039}
 .profileMenu{position:absolute;left:10px;right:10px;bottom:calc(100% + 4px);background:#fff;color:#132341;border-radius:10px;box-shadow:0 14px 40px #0b162755;padding:6px;z-index:60;min-width:240px}

@@ -437,9 +437,9 @@ export default function OperationsMenus({
         identity={user}
         items={[
           {
-            label: 'Profile & preferences',
+            label: mode === 'staff' ? 'My account' : 'Profile & preferences',
             icon: <UserRound size={17} />,
-            href: '/settings/profile',
+            href: mode === 'staff' ? '/staff/account' : '/settings/profile',
           },
           {
             label: 'Security & MFA',

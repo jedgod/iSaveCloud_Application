@@ -428,14 +428,8 @@ export default function StaffDashboard() {
         </nav>
         <button
           className={s.team}
-          onClick={() =>
-            show(
-              'Support Team',
-              `${data?.staff.name || 'Verifying staff access'} · ${
-                data?.staff.role || 'Staff'
-              }\nStaff access does not grant administrator or database permissions.`,
-            )
-          }>
+          title="My account"
+          onClick={() => window.location.assign('/staff/account')}>
           <span className={s.avatar}>ST</span>
           <span>Support Team</span>
           <ChevronDown size={15} />

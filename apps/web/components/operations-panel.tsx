@@ -1233,7 +1233,7 @@ export default function OperationsPanel({
             {summary?.user.name} · {summary?.user.role}
           </p>
           <div className={s.actions}>
-            <a href="/settings/profile">Open account settings</a>
+            {String(summary?.user.role || '').toUpperCase() === 'STAFF' ? null : <a href="/admin/settings">Open account settings</a>}
             <button
               onClick={() =>
                 void run(async () => {
