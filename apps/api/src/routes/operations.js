@@ -1,5 +1,5 @@
 const {geographyDatabase} = require('../lib/geo-database');
-const {REGIONS, resolveCountry} = require('../lib/geo');
+const {REGIONS, byCode, resolveCountry} = require('../lib/geo');
 const {Router} = require('express');
 const crypto = require('crypto');
 const {pool} = require('../db');
@@ -328,8 +328,16 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
             )
           : Promise.resolve({rows: []}),
       ]);
+      // Which department permissions this caller holds, so screens can skip views the API would refuse.
+      const ownPermissions = require('../security/operations-permissions');
+      const departments = isAdmin(req)
+        ? [...ownPermissions.PERMISSIONS]
+        : (
+            await database.query(`SELECT to_jsonb(u)->'operations_permissions' AS permissions FROM users u WHERE id::text=$1`, [String(req.auth?.userId || req.user?.id)])
+          ).rows[0]?.permissions;
       // Webhook configuration belongs only to administrators.
       res.json({
+        departments: Array.isArray(departments) ? ['support', ...departments.filter(item => item !== 'support')] : ['support'],
         records: records.rows.filter(
           row => isAdmin(req) || row.kind !== 'webhook',
         ),
@@ -3256,6 +3264,191 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       res.json({status});
     }),
   );
+  // ---- Complaints map: support cases aggregated by customer country, with case routing and escalation ----
+  // Only counts per country are returned for the map; the case list is masked (no names or emails) and every
+  // assign/escalate action goes through PATCH /operations/tickets/:id, which writes the audit trail used for the route trace.
+  const COMPLAINT_DAYS = [30, 90, 365];
+  const complaintRows = async (req, {days, category}) =>
+    (
+      await database.query(
+        `SELECT t.id,t.ticket_no AS no,t.subject,COALESCE(NULLIF(t.category,''),'General') AS category,UPPER(COALESCE(t.status,'OPEN')) AS status,
+          UPPER(COALESCE(t.priority,'MEDIUM')) AS priority,t.assignee_id AS "assigneeId",COALESCE(a.full_name,a.name) AS "assigneeName",
+          t.escalated_at AS "escalatedAt",t.created_at AS "createdAt",t.user_id AS "userId",to_jsonb(u)->'registration_profile'->>'country' AS country
+         FROM support_tickets t
+         LEFT JOIN users u ON u.id::text=t.user_id
+         LEFT JOIN users a ON a.id::text=t.assignee_id
+         WHERE (t.created_at > NOW() - make_interval(days => $1::int) OR UPPER(COALESCE(t.status,'OPEN')) NOT IN ('RESOLVED','CLOSED'))
+           AND ($2::text = '' OR COALESCE(NULLIF(t.category,''),'General') = $2)
+         ORDER BY t.created_at DESC LIMIT 5000`,
+        [days, category],
+      )
+    ).rows;
+  const complaintFilters = req => ({
+    days: COMPLAINT_DAYS.includes(Number(req.query.days)) ? Number(req.query.days) : 90,
+    category: String(req.query.category || '').slice(0, 60),
+  });
+  const complaintShape = row => {
+    const resolved = ['RESOLVED', 'CLOSED'].includes(row.status);
+    const country = resolveCountry(row.country);
+    return {
+      id: row.id,
+      reference: `ISC-${Number(row.no) + 1000}`,
+      subject: row.subject,
+      category: row.category,
+      status: resolved ? 'Resolved' : row.escalatedAt ? 'Escalated' : row.status === 'IN_PROGRESS' ? 'In Progress' : row.status === 'WAITING' ? 'Waiting' : 'Open',
+      priority: ['HIGH', 'URGENT', 'PRIORITY', 'CRITICAL'].includes(row.priority) ? 'High' : row.priority === 'LOW' ? 'Low' : 'Medium',
+      resolved,
+      escalated: Boolean(row.escalatedAt) && !resolved,
+      assigneeId: row.assigneeId || null,
+      assigneeName: row.assigneeName || null,
+      createdAt: row.createdAt,
+      ageHours: Math.max(0, Math.round((Date.now() - new Date(row.createdAt).getTime()) / 3600000)),
+      customer: row.userId ? maskId(row.userId) : '—',
+      countryCode: country?.code || 'UNLOCATED',
+    };
+  };
+  router.get(
+    '/operations/complaints-map',
+    ...route(async (req, res) => {
+      const filters = complaintFilters(req);
+      const cases = (await complaintRows(req, filters)).map(complaintShape);
+      const byCountry = new Map();
+      for (const item of cases) {
+        const entry = byCountry.get(item.countryCode) || {code: item.countryCode, total: 0, open: 0, escalated: 0, unassigned: 0, resolved: 0, ageSum: 0, categories: new Map()};
+        entry.total += 1;
+        if (item.resolved) entry.resolved += 1;
+        else {
+          entry.open += 1;
+          entry.ageSum += item.ageHours;
+          if (item.escalated) entry.escalated += 1;
+          if (!item.assigneeId) entry.unassigned += 1;
+        }
+        entry.categories.set(item.category, (entry.categories.get(item.category) || 0) + 1);
+        byCountry.set(item.countryCode, entry);
+      }
+      const countries = [];
+      let unlocated = 0;
+      let noCountry = null;
+      for (const entry of byCountry.values()) {
+        if (entry.code === 'UNLOCATED') {
+          unlocated = entry.open;
+          noCountry = {code: 'UNLOCATED', name: 'No country on file', region: 'OTHER', regionName: 'Unknown', lat: 0, lng: 0, total: entry.total, open: entry.open, escalated: entry.escalated, unassigned: entry.unassigned, resolved: entry.resolved, avgAgeHours: entry.open ? Math.round(entry.ageSum / entry.open) : 0, topCategories: [...entry.categories.entries()].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([name, count]) => ({name, count}))};
+          continue;
+        }
+        const info = byCode.get(entry.code);
+        countries.push({
+          code: entry.code,
+          name: info.name,
+          region: info.region,
+          regionName: REGIONS[info.region] || info.region,
+          lat: info.lat,
+          lng: info.lng,
+          total: entry.total,
+          open: entry.open,
+          escalated: entry.escalated,
+          unassigned: entry.unassigned,
+          resolved: entry.resolved,
+          avgAgeHours: entry.open ? Math.round(entry.ageSum / entry.open) : 0,
+          topCategories: [...entry.categories.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, count]) => ({name, count})),
+        });
+      }
+      countries.sort((a, b) => b.open - a.open || b.total - a.total);
+      const openCases = cases.filter(item => !item.resolved);
+      res.json({
+        days: filters.days,
+        category: filters.category,
+        categories: [...new Set(cases.map(item => item.category))].sort(),
+        totals: {
+          total: cases.length,
+          open: openCases.length,
+          escalated: openCases.filter(item => item.escalated).length,
+          unassigned: openCases.filter(item => !item.assigneeId).length,
+          unlocated,
+          countries: countries.length,
+        },
+        countries,
+        noCountry,
+        scope: isAdmin(req) ? 'admin' : 'staff',
+      });
+    }),
+  );
+  router.get(
+    '/operations/complaints-map/cases',
+    ...route(async (req, res) => {
+      const filters = complaintFilters(req);
+      const code = String(req.query.countryCode || '').toUpperCase();
+      if (!/^([A-Z]{2}|UNLOCATED)$/.test(code)) throw fail('Choose a country.');
+      const view = ['open', 'escalated', 'unassigned', 'all'].includes(req.query.view) ? req.query.view : 'open';
+      let list = (await complaintRows(req, filters)).map(complaintShape).filter(item => item.countryCode === code);
+      if (view === 'open') list = list.filter(item => !item.resolved);
+      if (view === 'escalated') list = list.filter(item => item.escalated);
+      if (view === 'unassigned') list = list.filter(item => !item.resolved && !item.assigneeId);
+      list.sort((a, b) => Number(b.escalated) - Number(a.escalated) || b.ageHours - a.ageHours);
+      // Administrators can route a case to anyone on the team; staff can only take a case themselves.
+      const me = actor(req);
+      const agents = isAdmin(req)
+        ? (
+            await database.query(
+              `SELECT id::text AS id,COALESCE(full_name,name,email) AS name FROM users
+               WHERE account_deleted_at IS NULL AND UPPER(COALESCE(role,'USER')) IN ('STAFF','ADMIN','SUPER_ADMIN') AND COALESCE(operations_suspended,false)=false ORDER BY 2 LIMIT 200`,
+            )
+          ).rows
+        : [{id: me, name: req.user.full_name || req.user.name || 'Me'}];
+      res.json({countryCode: code, total: list.length, cases: list.slice(0, 60), agents, me, admin: isAdmin(req)});
+    }),
+  );
+  // Route trace: where a case came from and every hand-off since (creation, assignment, escalation, status), from the audit trail.
+  router.get(
+    '/operations/tickets/:id/route',
+    ...route(async (req, res) => {
+      const ticket = (
+        await database.query(
+          `SELECT t.id,t.ticket_no AS no,t.subject,UPPER(COALESCE(t.status,'OPEN')) AS status,t.created_at AS "createdAt",t.escalated_at AS "escalatedAt",
+            t.escalated_by AS "escalatedBy",t.escalation_reason AS "escalationReason",COALESCE(a.full_name,a.name) AS "assigneeName"
+           FROM support_tickets t LEFT JOIN users a ON a.id::text=t.assignee_id WHERE t.id=$1`,
+          [req.params.id],
+        )
+      ).rows[0];
+      if (!ticket) throw fail('Case not found.', 404);
+      const events = (
+        await database.query(
+          `SELECT action,actor_name AS "by",detail,created_at AS "at" FROM operations_audit
+           WHERE target=$1 AND action IN ('Ticket created','Ticket assigned','Ticket unassigned','Ticket escalated','Ticket status changed','Case status updated') ORDER BY created_at LIMIT 100`,
+          [ticket.id],
+        )
+      ).rows;
+      const names = new Map(
+        (
+          await database.query(`SELECT id::text AS id,COALESCE(full_name,name) AS name FROM users WHERE id::text = ANY($1::text[])`, [
+            events.map(event => event.detail?.assigneeId).filter(Boolean),
+          ])
+        ).rows.map(row => [row.id, row.name]),
+      );
+      const steps = [{at: ticket.createdAt, action: 'Case received', by: 'Customer', note: null}];
+      for (const event of events) {
+        if (event.action === 'Ticket created') continue;
+        const detail = event.detail || {};
+        steps.push({
+          at: event.at,
+          action: event.action === 'Ticket assigned' ? 'Assigned' : event.action === 'Ticket unassigned' ? 'Unassigned' : event.action === 'Ticket escalated' ? 'Escalated' : 'Status changed',
+          by: event.by,
+          note:
+            event.action === 'Ticket assigned' ? `To ${names.get(detail.assigneeId) || 'a staff member'}`
+            : event.action === 'Ticket escalated' ? detail.reason || null
+            : detail.status ? String(detail.status).replace('_', ' ').toLowerCase() : null,
+        });
+      }
+      res.json({
+        id: ticket.id,
+        reference: `ISC-${Number(ticket.no) + 1000}`,
+        subject: ticket.subject,
+        status: ticket.status,
+        currentOwner: ticket.assigneeName || null,
+        escalated: Boolean(ticket.escalatedAt),
+        steps,
+      });
+    }),
+  );
   // ---- Global user map (aggregated by country and region; never individual users) ----
   const GEO_METRICS = ['users', 'newRegistrations', 'verified', 'plans'];
   const GEO_STATUSES = ['active', 'suspended'];
@@ -4357,7 +4550,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
     '/operations/cases',
     ...route(async (req, res) => {
       const result = await database.query(
-        `SELECT t.id,t.subject,t.status,t.message,COALESCE(to_jsonb(t)->>'priority','UNASSIGNED') AS priority,t.updated_at AS time,u.email FROM support_tickets t LEFT JOIN users u ON u.id::text=COALESCE(to_jsonb(t)->>'user_id',to_jsonb(t)->>'userId') WHERE ($1='' OR t.id=$1) ORDER BY t.updated_at DESC LIMIT 100`,
+        `SELECT t.id,t.ticket_no AS no,t.subject,t.status,t.message,COALESCE(to_jsonb(t)->>'priority','UNASSIGNED') AS priority,t.updated_at AS time,u.email FROM support_tickets t LEFT JOIN users u ON u.id::text=COALESCE(to_jsonb(t)->>'user_id',to_jsonb(t)->>'userId') WHERE ($1='' OR t.id=$1) ORDER BY t.updated_at DESC LIMIT 100`,
         [String(req.query.id || '').slice(0, 150)],
       );
       res.json({

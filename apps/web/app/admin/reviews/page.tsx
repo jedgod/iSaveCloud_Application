@@ -5,7 +5,7 @@ import u from '../users/users.module.css';
 
 export default function AdminReviews() {
   return (
-    <AdminShell active="security" adminName="Administrator" adminRole="Admin">
+    <AdminShell active="approvals" adminName="Administrator" adminRole="Admin">
       <div className={u.page}>
         <div className={u.heading}>
           <div>

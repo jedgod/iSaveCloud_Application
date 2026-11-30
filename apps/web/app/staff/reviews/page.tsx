@@ -5,7 +5,7 @@ import u from '../../admin/users/users.module.css';
 
 export default function StaffReviews() {
   return (
-    <StaffShell active="communications" name="Support Team" role="Staff">
+    <StaffShell active="reviews" name="Support Team" role="Staff">
       <div className={u.page}>
         <div className={u.heading}>
           <div>

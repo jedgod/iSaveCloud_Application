@@ -56,6 +56,22 @@ const staffModules = [
   'Profile',
   'Knowledge Base',
 ];
+// The API says which department permission is missing; turn that into something a person can act on.
+const friendlyError = (message: string) => {
+  const match = /The (\w+) department permission is required/i.exec(message);
+  return match
+    ? `Your account does not have the ${match[1]} department permission yet. Ask an administrator to grant it under Users & Teams → Department access.`
+    : message;
+};
+const isPermissionError = (reason: unknown) => reason instanceof Error && /department permission is required/i.test(reason.message);
+const REVIEW_TITLES: Record<string, string> = {
+  quota: 'Storage quota request',
+  restore: 'Restored access request',
+  security: 'Security concern',
+  incident: 'Incident escalation',
+};
+// Reviewers identify the account by a masked reference, never the full internal ID.
+const maskAccount = (id: string) => (id.length > 8 ? `${id.slice(0, 4)}••••${id.slice(-4)}` : '••••');
 const initialModule = (title: string) => {
   if (
     /Verify account|storage quota|Restore access|plan & billing|security concern/i.test(
@@ -160,6 +176,7 @@ export default function OperationsPanel({
   const [plan, setPlan] = useState('');
   const [quota, setQuota] = useState('10');
   const [note, setNote] = useState('');
+  const [reviewType, setReviewType] = useState<'security' | 'incident'>('security');
   const [heading, setHeading] = useState('');
   const [email, setEmail] = useState('');
   const [url, setUrl] = useState('');
@@ -171,12 +188,16 @@ export default function OperationsPanel({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [invitation, setInvitation] = useState('');
+  const [info, setInfo] = useState('');
+  const [masked, setMasked] = useState(false);
   const [preview, setPreview] = useState<any>(null);
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
     setLoading(true);
     setRows([]);
     setError('');
+    setInfo('');
+    setMasked(false);
     try {
       const result = await operationsRequest('summary');
       if (version !== loadVersion.current) return;
@@ -189,12 +210,38 @@ export default function OperationsPanel({
       }
       let nextRows: any[] = [];
       if (module === 'Accounts') {
-        const [accounts, catalog] = await Promise.all([
-          operationsRequest(`users?q=${encodeURIComponent(searchTerm)}`),
-          operationsRequest('plans'),
-        ]);
-        nextRows = accounts.users;
-        if (version === loadVersion.current) setPlans(catalog.plans);
+        if (result.admin) {
+          const [accounts, catalog] = await Promise.all([
+            operationsRequest(`users?q=${encodeURIComponent(searchTerm)}`),
+            operationsRequest('plans'),
+          ]);
+          nextRows = accounts.users;
+          if (version === loadVersion.current) setPlans(catalog.plans);
+        } else {
+          // Staff only need to pick a customer to request an action. The full directory needs the directory
+          // permission; without it, fall back to the masked customer search that every staff member can use.
+          const hasDirectory = (result.departments || []).includes('directory');
+          try {
+            if (!hasDirectory) throw new Error('The directory department permission is required.');
+            nextRows = (await operationsRequest(`users?q=${encodeURIComponent(searchTerm)}`)).users;
+          } catch (reason) {
+            if (!isPermissionError(reason)) throw reason;
+            if (version !== loadVersion.current) return;
+            setMasked(true);
+            if (searchTerm.trim().length >= 3) {
+              const found = await operationsRequest(`queue/customers?q=${encodeURIComponent(searchTerm.trim())}`);
+              nextRows = found.customers.map((customer: {id: string; email: string; reference: string}) => ({
+                id: customer.id,
+                email: customer.email,
+                reference: customer.reference,
+                role: 'USER',
+                masked: true,
+              }));
+            } else {
+              setInfo('Search by at least 3 characters of the customer’s email. Results are masked; the full directory needs the directory department permission.');
+            }
+          }
+        }
       } else if (module === 'Cases')
         nextRows = (
           await operationsRequest(
@@ -209,8 +256,16 @@ export default function OperationsPanel({
         nextRows = (await operationsRequest('sessions')).sessions;
       else if (module === 'Invitations')
         nextRows = (await operationsRequest('invitations')).invitations;
-      else if (module === 'Plans')
-        nextRows = (await operationsRequest('plans')).plans;
+      else if (module === 'Plans') {
+        try {
+          if (!result.admin && !(result.departments || []).includes('billing')) throw new Error('The billing department permission is required.');
+          nextRows = (await operationsRequest('plans')).plans;
+        } catch (reason) {
+          if (!isPermissionError(reason)) throw reason;
+          if (version !== loadVersion.current) return;
+          setInfo('Plans are managed by the billing team. You can see a customer’s plan in User Lookup. To manage plans yourself, ask an administrator for the billing department permission.');
+        }
+      }
       else if (module === 'Files')
         nextRows = (await operationsRequest('files')).files;
       if (version === loadVersion.current) setRows(nextRows);
@@ -218,7 +273,7 @@ export default function OperationsPanel({
       if (version !== loadVersion.current) return;
       setError(
         reason instanceof Error
-          ? reason.message
+          ? friendlyError(reason.message)
           : 'Unable to load the workspace.',
       );
     } finally {
@@ -235,6 +290,7 @@ export default function OperationsPanel({
     fn: () => Promise<unknown>,
     success = 'Changes saved.',
     confirmation?: string,
+    kind: 'record' | 'other' = 'other',
   ) => {
     if (busy) return;
     if (confirmation && !window.confirm(confirmation)) return;
@@ -244,6 +300,7 @@ export default function OperationsPanel({
     try {
       await fn();
       setNotice(success);
+      if (kind === 'record') setNote('');
       await load();
       onChanged();
     } catch (reason) {
@@ -262,6 +319,8 @@ export default function OperationsPanel({
       kind === 'message_review'
         ? 'Message submitted to the supervisor review queue. It has not been sent to a customer.'
         : 'Saved to the shared workspace.',
+      undefined,
+      'record',
     );
   const user = rows.find(row => row.id === selected);
   const records = (kinds: string[]) =>
@@ -300,6 +359,11 @@ export default function OperationsPanel({
       {notice && (
         <div className={s.notice} role="status">
           {notice}
+        </div>
+      )}
+      {info && !error && (
+        <div className={s.notice} role="note">
+          {info}
         </div>
       )}
       <div className={s.toolbar}>
@@ -346,23 +410,29 @@ export default function OperationsPanel({
                   <tr key={row.id}>
                     <td>
                       {row.email}
-                      <small>{row.id}</small>
+                      <small>{row.masked ? row.reference : row.id}</small>
                     </td>
                     <td>{row.role}</td>
-                    <td>{row.plan_id}</td>
-                    <td>{row.quotaGb} GB</td>
+                    <td>{row.masked ? '—' : row.plan_id}</td>
+                    <td>{row.masked ? '—' : `${row.quotaGb} GB`}</td>
                     <td>
-                      {row.suspended ? 'Suspended' : 'Enabled'}
-                      <small>
-                        {row.verified ? 'Email verified' : 'Email unverified'}
-                      </small>
+                      {row.masked ? (
+                        '—'
+                      ) : (
+                        <>
+                          {row.suspended ? 'Suspended' : 'Enabled'}
+                          <small>
+                            {row.verified ? 'Email verified' : 'Email unverified'}
+                          </small>
+                        </>
+                      )}
                     </td>
                     <td>
                       <button
                         onClick={() => {
                           setSelected(row.id);
-                          setQuota(String(row.quotaGb));
-                          setPlan(row.plan_id);
+                          setQuota(row.masked ? '10' : String(row.quotaGb));
+                          setPlan(row.plan_id || '');
                           setRole(String(row.role).toUpperCase());
                         }}>
                         Manage
@@ -372,7 +442,7 @@ export default function OperationsPanel({
                 ))}
               </tbody>
             </table>
-            {!rows.length && !loading && <p>No matching accounts.</p>}
+            {!rows.length && !loading && !(masked && searchTerm.trim().length < 3) && <p>No matching accounts.</p>}
           </div>
           {user && (
             <form
@@ -543,7 +613,7 @@ export default function OperationsPanel({
               {rows.map(row => (
                 <tr key={row.id}>
                   <td>
-                    {row.id}
+                    {row.no !== undefined ? `ISC-${Number(row.no) + 1000}` : String(row.id).slice(0, 8)}
                     <small>{row.customer}</small>
                   </td>
                   <td>
@@ -844,12 +914,12 @@ export default function OperationsPanel({
                 <h4>
                   {record.kind === 'message_review'
                     ? record.payload.subject
-                    : `${record.payload.action} request`}
+                    : REVIEW_TITLES[record.payload.action] || `${record.payload.action} request`}
                 </h4>
                 <p>{record.payload.message || record.payload.note}</p>
                 {record.payload.userId && (
                   <p>
-                    Account: {record.payload.userId}
+                    Account: {maskAccount(record.payload.userId)}
                     {record.payload.quotaGb
                       ? ` · Requested quota: ${record.payload.quotaGb} GB`
                       : ''}
@@ -899,10 +969,25 @@ export default function OperationsPanel({
             className={s.form}
             onSubmit={event => {
               event.preventDefault();
-              void createRecord('review', {action: 'security', note});
+              void createRecord('review', {action: reviewType, note});
             }}>
+            <h4>Request a review</h4>
+            <p>
+              Storage quota and restored-access requests are started from the
+              Accounts tab, where you pick the customer. Use this form for
+              anything else that needs a second pair of eyes.
+            </p>
             <label>
-              Escalate a security concern
+              Request type
+              <select
+                value={reviewType}
+                onChange={event => setReviewType(event.target.value as 'security' | 'incident')}>
+                <option value="security">Security concern</option>
+                <option value="incident">Incident escalation</option>
+              </select>
+            </label>
+            <label>
+              What needs review?
               <textarea
                 value={note}
                 onChange={event => setNote(event.target.value)}
@@ -910,7 +995,7 @@ export default function OperationsPanel({
                 required
               />
             </label>
-            <button disabled={busy}>Submit escalation</button>
+            <button disabled={busy}>Submit request</button>
           </form>
         </>
       )}
@@ -1238,7 +1323,7 @@ export default function OperationsPanel({
               onClick={() =>
                 void run(async () => {
                       await operationsRequest('logout', 'POST', {});
-                      await fetch('/api/auth/logout', {method: 'POST'});
+                      await fetch('/api/auth/logout', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
                       authSessionStore.clear();
                   sessionStore.clear();
                   window.location.assign('/login');

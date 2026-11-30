@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardList,
+  Globe,
   CloudUpload,
   CreditCard,
   Database,
@@ -28,6 +29,7 @@ import {
   Save,
   Search,
   Send,
+  Scale,
   ShieldCheck,
   Ticket,
   TriangleAlert,
@@ -69,12 +71,16 @@ const nav = [
   ['Staff Overview', Home, 'overview'],
   ['Customer Queue', List, 'cases'],
   ['User Lookup', Search, 'cases'],
+  ['Ownership Reviews', ShieldCheck, 'cases'],
+  ['Device Disputes', Scale, 'cases'],
   ['Storage Assistance', Database, 'assistance'],
   ['Sharing & Recovery', Users, 'assistance'],
   ['Incident Monitor', TriangleAlert, 'monitor'],
   ['Customer Communications', Mail, 'communications'],
+  ['Request Reviews', ClipboardList, 'communications'],
   ['Knowledge Base', BookOpen, 'assistance'],
   ['Reports', ChartNoAxesColumn, 'impact'],
+  ['Complaints Map', Globe, 'impact'],
   ['Shift Handoff', ClipboardList, 'handoff'],
 ] as const;
 const assistance = [
@@ -376,6 +382,26 @@ export default function StaffDashboard() {
                   window.location.assign('/staff/reports');
                   return;
                 }
+                if (label === 'Ownership Reviews') {
+                  event.preventDefault();
+                  window.location.assign('/staff/ownership-reviews');
+                  return;
+                }
+                if (label === 'Device Disputes') {
+                  event.preventDefault();
+                  window.location.assign('/staff/device-disputes');
+                  return;
+                }
+                if (label === 'Request Reviews') {
+                  event.preventDefault();
+                  window.location.assign('/staff/reviews');
+                  return;
+                }
+                if (label === 'Complaints Map') {
+                  event.preventDefault();
+                  window.location.assign('/staff/complaints-map');
+                  return;
+                }
                 if (label === 'Shift Handoff') {
                   event.preventDefault();
                   window.location.assign('/staff/handoff');
@@ -426,14 +452,6 @@ export default function StaffDashboard() {
             </a>
           ))}
         </nav>
-        <button
-          className={s.team}
-          title="My account"
-          onClick={() => window.location.assign('/staff/account')}>
-          <span className={s.avatar}>ST</span>
-          <span>Support Team</span>
-          <ChevronDown size={15} />
-        </button>
       </aside>
       <header className={s.topbar}>
         <button

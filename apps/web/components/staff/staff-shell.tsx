@@ -1,14 +1,16 @@
 'use client';
 
-import {useEffect, useRef, useState, type ReactNode} from 'react';
+import {useEffect, useState, type ReactNode} from 'react';
 import OperationsMenus from '@/components/operations-menus';
 import Link from 'next/link';
 import {
   BookOpen,
   ChartNoAxesColumn,
+  ClipboardCheck,
   ClipboardList,
   CloudUpload,
   Database,
+  Globe,
   Home,
   List,
   Mail,
@@ -25,9 +27,6 @@ import {
   ShieldCheck,
   UserRound,
 } from 'lucide-react';
-import {authSessionStore} from '@/lib/auth-client';
-import {sessionStore} from '@/lib/auth';
-import {liveRequest} from '@/lib/live-api-client';
 import {initials} from '@/components/admin/admin-shell';
 import a from '../admin/admin-shell.module.css';
 import s from './staff-shell.module.css';
@@ -68,6 +67,7 @@ const navigation = [
     icon: Mail,
     href: '/staff/communications',
   },
+  {key: 'reviews', label: 'Request Reviews', icon: ClipboardCheck, href: '/staff/reviews'},
   {
     key: 'knowledge',
     label: 'Knowledge Base',
@@ -80,6 +80,7 @@ const navigation = [
     icon: ChartNoAxesColumn,
     href: '/staff/reports',
   },
+  {key: 'complaints-map', label: 'Complaints Map', icon: Globe, href: '/staff/complaints-map'},
   {
     key: 'handoff',
     label: 'Shift Handoff',
@@ -87,8 +88,6 @@ const navigation = [
     href: '/staff/handoff',
   },
 ] as const;
-
-const STATUS: Record<string, [string, string]> = {AVAILABLE: ['Available', '#12ad6a'], BUSY: ['Busy', '#e03c43'], AWAY: ['Away', '#f3a500']};
 
 export type StaffNavKey = (typeof navigation)[number]['key'];
 
@@ -112,52 +111,15 @@ export default function StaffShell({
   children: ReactNode;
 }) {
   const [menu, setMenu] = useState(false);
-  const [open, setOpen] = useState(false);
-  const [me, setMe] = useState<{name?: string; status: string; team: string | null; handoffPending: boolean} | null>(null);
-  const [note, setNote] = useState('');
-  const box = useRef<HTMLDivElement>(null);
+  const [me, setMe] = useState<{name?: string} | null>(null);
+  // The signed-in person's own name (pages pass a generic fallback while this loads).
   useEffect(() => {
     fetch('/api/operations/staff-me', {cache: 'no-store'})
       .then(response => (response.ok ? response.json() : null))
       .then(value => value && setMe(value))
       .catch(() => undefined);
   }, []);
-  useEffect(() => {
-    const close = (event: MouseEvent) => box.current && !box.current.contains(event.target as Node) && setOpen(false);
-    const key = (event: KeyboardEvent) => event.key === 'Escape' && setOpen(false);
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', key);
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('keydown', key);
-    };
-  }, []);
-  async function setStatus(status: string) {
-    const before = me;
-    setMe(me ? {...me, status} : me);
-    try {
-      const response = await fetch('/api/operations/staff-me', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({status})});
-      if (!response.ok) throw new Error('failed');
-      setNote(`You are now ${STATUS[status][0].toLowerCase()}.`);
-    } catch {
-      setMe(before);
-      setNote('Could not change availability. Try again.');
-    }
-  }
-  async function signOut() {
-    try {
-      await liveRequest('/auth/logout', {method: 'POST', body: '{}'});
-    } catch {
-      // clear locally regardless
-    } finally {
-      authSessionStore.clear();
-      sessionStore.clear();
-      window.location.assign('/login?signedOut=1');
-    }
-  }
-  // The signed-in person's own name (pages pass a generic fallback while this loads).
   const name = me?.name || fallbackName;
-  const status = STATUS[me?.status ?? 'AVAILABLE'] ?? STATUS.AVAILABLE;
   return (
     <div className={`${a.shell} ${s.shell}`}>
       <aside
@@ -187,47 +149,6 @@ export default function StaffShell({
             );
           })}
         </nav>
-        <div className={s.profileWrap} ref={box}>
-          {open ? (
-            <div className={s.profileMenu} role="menu" aria-label="Staff menu">
-              <div className={s.menuHead}>
-                <span className={a.avatar}>{initials(name)}</span>
-                <span>
-                  <b>{name}</b>
-                  <small>{role}{me?.team ? ` · ${me.team}` : ''}</small>
-                </span>
-              </div>
-              <Link role="menuitem" href="/staff/account" onClick={() => setOpen(false)}><UserRound size={16} /> My Account</Link>
-              <Link role="menuitem" href="/staff/queue?tab=mine" onClick={() => setOpen(false)}><List size={16} /> My Queue</Link>
-              <div className={s.avail} role="group" aria-label="Availability">
-                <span>Availability</span>
-                {Object.entries(STATUS).map(([key, [label, color]]) => (
-                  <button key={key} role="menuitemradio" aria-checked={(me?.status ?? 'AVAILABLE') === key} onClick={() => void setStatus(key)}>
-                    <i style={{background: color}} /> {label}
-                    {(me?.status ?? 'AVAILABLE') === key ? <Check size={14} /> : null}
-                  </button>
-                ))}
-              </div>
-              <Link role="menuitem" href="/staff/handoff" onClick={() => setOpen(false)}><ClipboardList size={16} /> Shift Handoff{me?.handoffPending ? <em>Pending</em> : null}</Link>
-              <Link role="menuitem" href="/settings?tab=Notifications" onClick={() => setOpen(false)}><Bell size={16} /> Notification Preferences</Link>
-              <Link role="menuitem" href="/settings?tab=Security" onClick={() => setOpen(false)}><ShieldCheck size={16} /> Security &amp; MFA</Link>
-              <Link role="menuitem" href="/support" onClick={() => setOpen(false)}><CircleHelp size={16} /> Help &amp; Support</Link>
-              <button role="menuitem" className={s.signOut} onClick={() => void signOut()}><LogOut size={16} /> Sign Out</button>
-              {note ? <div className={s.menuNote} role="status">{note}</div> : null}
-            </div>
-          ) : null}
-          <button className={s.profileBtn} aria-haspopup="menu" aria-expanded={open} title={`${name} · ${status[0]}`} onClick={() => { setNote(''); setOpen(!open); }}>
-            <span className={s.avatarDot}>
-              <span className={a.avatar}>{initials(name)}</span>
-            </span>
-            <span className={s.profileText}>
-              <b>{name}</b>
-              <small>{role}</small>
-              <small><i style={{background: status[1]}} /> {status[0]}{me?.team ? ` · ${me.team}` : ''}</small>
-            </span>
-            <ChevronDown size={16} style={{transform: 'rotate(180deg)'}} />
-          </button>
-        </div>
       </aside>
       {menu ? (
         <div

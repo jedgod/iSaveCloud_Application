@@ -184,6 +184,9 @@ export const sessionStore = {
     }
     void fetch('/api/auth/logout', {
       method: 'POST',
+      // The middleware rejects non-JSON mutating requests with 415, which would leave the cookies in place.
+      headers: {'Content-Type': 'application/json'},
+      body: '{}',
       credentials: 'same-origin',
       keepalive: true,
     });

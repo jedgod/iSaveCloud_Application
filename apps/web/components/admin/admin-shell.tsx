@@ -5,6 +5,7 @@ import OperationsMenus from '@/components/operations-menus';
 import Link from 'next/link';
 import {
   Bell,
+  ClipboardCheck,
   CloudUpload,
   CreditCard,
   Database,
@@ -14,6 +15,7 @@ import {
   Headphones,
   Home,
   Link as LinkIcon,
+  MapPinned,
   Menu,
   Monitor,
   Search,
@@ -29,6 +31,7 @@ const navigation = [
   {key: 'overview', label: 'Overview', icon: Home, href: '/admin/dashboard'},
   {key: 'users', label: 'Users & Teams', icon: Users, href: '/admin/users'},
   {key: 'mapping', label: 'Mapping', icon: Globe, href: '/admin/mapping'},
+  {key: 'complaints-map', label: 'Complaints Map', icon: MapPinned, href: '/admin/complaints-map'},
   {
     key: 'storage',
     label: 'Storage & Plans',
@@ -42,6 +45,7 @@ const navigation = [
     icon: ShieldCheck,
     href: '/admin/security',
   },
+  {key: 'approvals', label: 'Pending Approvals', icon: ClipboardCheck, href: '/admin/reviews'},
   {
     key: 'devices',
     label: 'Devices & Sessions',

@@ -1,0 +1,67 @@
+.page{max-width:1500px;margin:0 auto;padding:4px 0 24px;color:#142039;font-size:13px}
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.head h1{font-size:24px;margin:0}
+.head p{margin:4px 0 0;max-width:680px;color:#5d6d86;font-size:12.5px;line-height:1.45}
+.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.control{display:inline-flex;align-items:center;gap:6px;height:32px;border:1px solid #d6dfec;border-radius:7px;background:#fff;color:#142039;padding:0 10px;font:inherit;font-size:12px;cursor:pointer}
+.alert{margin:0 0 10px;padding:8px 12px;border:1px solid #f1c5c5;background:#fff2f2;color:#a52a2a;border-radius:8px;font-size:12.5px}
+.toast{margin:0 0 10px;padding:8px 12px;border:1px solid #bfe3d3;background:#edfaf4;color:#0a6b4c;border-radius:8px;font-size:12.5px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.kpi{background:#fff;border:1px solid #e1e8f2;border-radius:10px;padding:10px 14px}
+.kpi span{display:block;color:#3c4c68;font-size:12px}
+.kpi b{display:block;font-size:24px;line-height:1.2}
+.kpi small{color:#71819b;font-size:11px}
+.card{background:#fff;border:1px solid #e1e8f2;border-radius:10px;padding:12px 14px;min-width:0}
+.card h2{margin:0 0 8px;font-size:14px;display:flex;align-items:center;gap:6px}
+.mapHead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.mapHead h2{margin:0}
+.tabs{display:flex;border:1px solid #d6dfec;border-radius:8px;overflow:hidden}
+.tabs button{padding:6px 14px;font-size:12px;border:0;background:#f4f7fb;color:#3c4c68;border-right:1px solid #d6dfec;cursor:pointer}
+.tabs button:last-child{border-right:0}
+.tabs button[aria-selected="true"]{background:#e56a1c;color:#fff;font-weight:600}
+.mapWrap{position:relative;margin-bottom:0}
+.map{height:340px;border-radius:8px;background:#e9eff7;z-index:0}
+.bubbleLabel{color:#fff;font:700 10px/16px Inter,Arial,sans-serif;text-align:center;text-shadow:0 0 3px #7a2d06;pointer-events:none}
+.legend{position:absolute;left:10px;bottom:10px;z-index:500;background:#fffffff2;border:1px solid #d6dfec;border-radius:7px;padding:5px 9px;font-size:10px}
+.legend div{display:flex;align-items:center;gap:2px;margin-top:4px;color:#5d6d86}
+.legend i{display:inline-block;width:16px;height:10px}
+.legend span{margin-left:6px}
+.mapNote{position:absolute;right:12px;top:12px;z-index:500;background:#ffffffe0;border-radius:6px;padding:3px 8px;font-size:11px;color:#5d6d86;margin:0}
+.row{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:12px;margin-top:12px;align-items:start}
+.tableWrap{overflow-x:auto}
+.table{width:100%;border-collapse:collapse;font-size:12px;min-width:480px}
+.table th{text-align:left;background:#f6f8fc;padding:6px 8px;font-weight:600;color:#3c4c68;white-space:nowrap}
+.table td{padding:6px 8px;border-top:1px solid #eef2f8;vertical-align:top}
+.table td small{display:block;color:#71819b;font-size:10.5px}
+.table tbody tr:hover,.on{background:#fff6ef}
+.link{background:none;border:0;padding:0;color:#0a56c2;font:inherit;font-weight:600;cursor:pointer;text-align:left}
+.note{color:#71819b;font-size:12px;margin:6px 0;line-height:1.45}
+.cases{list-style:none;margin:0;padding:0;display:grid;gap:8px;max-height:520px;overflow:auto}
+.cases>li{border:1px solid #e6edf6;border-radius:8px;padding:8px 10px}
+.cases p{margin:4px 0;font-size:12.5px}
+.caseTop{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.caseTop small{color:#71819b;font-size:11px}
+.caseOwner{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;color:#3c4c68;font-size:11.5px}
+.actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.actions button,.actions select{height:28px;border:1px solid #d6dfec;border-radius:6px;background:#fff;font:inherit;font-size:11.5px;padding:0 8px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:#142039}
+.actions button:disabled,.actions select:disabled{opacity:.5;cursor:default}
+.pill{display:inline-flex;padding:2px 8px;border-radius:6px;font-weight:600;font-size:10.5px;white-space:nowrap}
+.pRed{background:#fde8e8;color:#b3261e}.pAmber{background:#fff1dc;color:#b86800}.pGray{background:#eceff4;color:#4b5b75}
+.more{display:inline-flex;align-items:center;gap:4px;margin-top:10px;color:#0a56c2;font-weight:600;text-decoration:none;font-size:12px}
+.scrim{position:fixed;inset:0;background:#0b162766;display:grid;place-items:center;padding:16px;z-index:100}
+.dialog{position:relative;width:min(520px,100%);max-height:90vh;overflow:auto;background:#fff;border-radius:12px;padding:18px 20px;box-shadow:0 20px 60px #0b162755;display:grid;gap:10px}
+.dialog h2{margin:0;font-size:16px;display:flex;align-items:center;gap:6px;padding-right:28px}
+.dialog label{display:grid;gap:5px;font-weight:600;font-size:12.5px}
+.dialog textarea{border:1px solid #d6dfec;border-radius:8px;padding:8px;font:inherit;font-weight:400;resize:vertical}
+.close{position:absolute;right:12px;top:12px;border:0;background:none;padding:4px;border-radius:6px;cursor:pointer;color:#5d6d86}
+.dialogActions{display:flex;justify-content:flex-end;gap:8px}
+.dialogActions button{height:34px;padding:0 14px;border-radius:8px;border:1px solid #d6dfec;background:#fff;font:inherit;font-weight:600;cursor:pointer}
+.dialogActions .primary{background:#e56a1c;border-color:#e56a1c;color:#fff}
+.steps{list-style:none;margin:6px 0 0;padding:0 0 0 6px;display:grid;gap:12px;border-left:2px solid #e1e8f2}
+.steps li{position:relative;padding-left:16px}
+.steps i{position:absolute;left:-12px;top:3px;width:10px;height:10px;border-radius:50%;background:#e56a1c;border:2px solid #fff;box-shadow:0 0 0 1px #e56a1c}
+.steps b{display:block;font-size:13px}
+.steps span{display:block;color:#5d6d86;font-size:11.5px}
+.steps small{display:block;color:#3c4c68;font-size:12px;margin-top:2px}
+@media (max-width:1100px){.row{grid-template-columns:minmax(0,1fr)}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){.kpis{grid-template-columns:minmax(0,1fr)}.map{height:260px}}
