@@ -10,7 +10,7 @@ const request = (path: string, init?: RequestInit) => fetch(path, {...init, cred
 
 export default function AdminCatalogPage() {
   return (
-    <AdminShell active="catalog" adminName="Administrator" adminRole="Staff">
+    <AdminShell active="catalog" adminName="Administrator" adminRole="Admin">
       <div className={u.page}>
         <CatalogAdmin request={request} />
       </div>

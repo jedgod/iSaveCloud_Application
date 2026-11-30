@@ -107,7 +107,7 @@ export default function LegalHoldsPage() {
         {error ? <div className={u.error} role="alert">{error}</div> : null}
 
         <form onSubmit={lookup} style={{display: 'flex', gap: 8, flexWrap: 'wrap', margin: '12px 0'}}>
-          <label style={{flex: '1 1 320px'}}>
+          <label style={{flex: '1 1 320px', display: 'flex', flexDirection: 'column', gap: 6, fontWeight: 600, fontSize: 13}}>
             Device id
             <input className={u.field} value={deviceId} onChange={event => setDeviceId(event.target.value)} placeholder="Device id from the Devices page" maxLength={64} autoComplete="off" />
           </label>

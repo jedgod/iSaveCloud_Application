@@ -32,7 +32,21 @@ type DirUser = {
   team: string | null;
   mfa: boolean;
   lastActive: string | null;
+  permissions?: string[];
 };
+
+// Staff always have Support; every other department is granted by a Super Admin and enforced by the API.
+const DEPARTMENTS: [string, string][] = [
+  ['storage', 'Storage'],
+  ['sharing', 'Sharing & Recovery'],
+  ['security', 'Security & Ownership'],
+  ['billing', 'Billing'],
+  ['platform', 'Incidents & Platform'],
+  ['communications', 'Communications'],
+  ['directory', 'Directory'],
+  ['audit', 'Audit & Reports'],
+  ['catalog', 'Device Catalog'],
+];
 type Team = {id: string; name: string; members: number};
 type Invite = {
   id: string;
@@ -107,7 +121,7 @@ async function api(path: string, method = 'GET', body?: unknown) {
 type Dialog =
   | {kind: 'invite'}
   | {kind: 'team'}
-  | {kind: 'details'; user: DirUser}
+  | {kind: 'details'; user: DirUser; grants: string[]}
   | {
       kind: 'confirm';
       title: string;
@@ -734,7 +748,7 @@ export default function UsersAndTeamsPage() {
                                       role="menuitem"
                                       onClick={() => {
                                         setRowMenu(null);
-                                        setDialog({kind: 'details', user});
+                                        setDialog({kind: 'details', user, grants: user.permissions ?? []});
                                       }}>
                                       Account details
                                     </button>
@@ -1172,7 +1186,51 @@ export default function UsersAndTeamsPage() {
                   <dt>Status</dt>
                   <dd>{dialog.user.suspended ? 'Suspended' : 'Active'}</dd>
                 </dl>
+                {roleLabel(dialog.user.role) === 'Staff' && dialog.user.role.toUpperCase() === 'STAFF' ? (
+                  <fieldset style={{border: '1px solid var(--border, #e2e9f2)', borderRadius: 10, padding: '10px 14px', margin: '12px 0 0'}} disabled={busy || me?.role !== 'SUPER_ADMIN'}>
+                    <legend style={{fontWeight: 700, fontSize: 13, padding: '0 6px'}}>Department access</legend>
+                    <p style={{margin: '0 0 8px', fontSize: 12.5}}>
+                      {me?.role === 'SUPER_ADMIN'
+                        ? 'Staff always have Support. Tick the other departments this person may work in; MFA is required to save.'
+                        : 'Staff always have Support. Only a Super Admin can grant other departments, so pages for them show “permission required” until granted.'}
+                    </p>
+                    <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 6}}>
+                      {DEPARTMENTS.map(([key, label]) => (
+                        <label key={key} style={{display: 'flex', gap: 8, alignItems: 'center', fontSize: 13}}>
+                          <input
+                            type="checkbox"
+                            checked={dialog.grants.includes(key)}
+                            onChange={event =>
+                              setDialog({...dialog, grants: event.target.checked ? [...dialog.grants, key] : dialog.grants.filter(item => item !== key)})
+                            }
+                          />
+                          {label}
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                ) : null}
                 <div className={s.dialogActions}>
+                  {me?.role === 'SUPER_ADMIN' && dialog.user.role.toUpperCase() === 'STAFF' ? (
+                    <button
+                      className={s.btn}
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await api(`permissions/${encodeURIComponent(dialog.user.id)}`, 'PATCH', {permissions: dialog.grants});
+                          notify(`Department access saved for ${dialog.user.name}.`);
+                          setDialog(null);
+                          await load();
+                        } catch (e) {
+                          notify(e instanceof Error ? e.message : 'Unable to save department access.');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}>
+                      {busy ? 'Saving…' : 'Save department access'}
+                    </button>
+                  ) : null}
                   <button className={`${s.btn} ${s.primary}`} onClick={() => setDialog(null)} autoFocus>
                     Close
                   </button>

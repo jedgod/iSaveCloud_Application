@@ -19,6 +19,7 @@ import {
   Menu,
   Monitor,
   Search,
+  Scale,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
@@ -70,12 +71,32 @@ const navigation = [
   ['Files & Sharing', Folder],
   ['Security Center', ShieldCheck],
   ['Devices & Sessions', Monitor],
+  ['Ownership Reviews', ShieldCheck],
   ['Billing', CreditCard],
+  ['Device Catalog', Monitor],
   ['Support Tickets', Headphones],
   ['Audit Logs', FileText],
+  ['Legal Holds', Scale],
   ['Integrations', Link],
   ['System Settings', Settings],
 ] as const;
+// Same destinations as the shared AdminShell navigation, so the overview and every other admin page list the same pages.
+const NAV_ROUTES: Record<string, string> = {
+  'Users & Teams': '/admin/users',
+  Mapping: '/admin/mapping',
+  'Storage & Plans': '/admin/storage',
+  'Files & Sharing': '/admin/files',
+  'Security Center': '/admin/security',
+  'Devices & Sessions': '/admin/devices',
+  'Ownership Reviews': '/admin/ownership-reviews',
+  Billing: '/admin/billing',
+  'Device Catalog': '/admin/catalog',
+  'Support Tickets': '/admin/support',
+  'Audit Logs': '/admin/audit',
+  'Legal Holds': '/admin/legal-holds',
+  Integrations: '/admin/integrations',
+  'System Settings': '/admin/settings',
+};
 const controls = [
   [
     'User Access',
@@ -210,14 +231,13 @@ function StorageChart({series}: {series: Overview['storageSeries']}) {
         strokeLinejoin="round"
       />
       {series
-        .filter((_, index) => index % 7 === 0 || index === series.length - 1)
-        .map(point => (
+        .map((point, index) => ({point, index}))
+        // Label every 7th day, and the last day only when it will not collide with the previous label.
+        .filter(({index}) => index % 7 === 0 || (index === series.length - 1 && index % 7 >= 4))
+        .map(({point, index}) => (
           <text
-            key={point.date}
-            x={
-              50 +
-              (series.indexOf(point) / Math.max(series.length - 1, 1)) * 630
-            }
+            key={`${point.date}-${index}`}
+            x={50 + (index / Math.max(series.length - 1, 1)) * 630}
             y="236"
             textAnchor="middle"
             fill="#687994"
@@ -348,33 +368,16 @@ export default function AdminDashboard() {
               key={label}
               className={index === 0 ? s.selected : ''}
               aria-current={index === 0 ? 'page' : undefined}
-              onClick={() =>
-                index === 0
-                  ? (setSearch(''), setMenu(false))
-                  : label === 'Users & Teams'
-                  ? window.location.assign('/admin/users')
-                  : label === 'Files & Sharing'
-                  ? window.location.assign('/admin/files')
-                  : label === 'Storage & Plans'
-                  ? window.location.assign('/admin/storage')
-                  : label === 'Security Center'
-                  ? window.location.assign('/admin/security')
-                  : label === 'Devices & Sessions'
-                  ? window.location.assign('/admin/devices')
-                  : label === 'Billing'
-                  ? window.location.assign('/admin/billing')
-                  : label === 'Support Tickets'
-                  ? window.location.assign('/admin/support')
-                  : label === 'Audit Logs'
-                  ? window.location.assign('/admin/audit')
-                  : label === 'Integrations'
-                  ? window.location.assign('/admin/integrations')
-                  : label === 'Mapping'
-                  ? window.location.assign('/admin/mapping')
-                  : label === 'System Settings'
-                  ? window.location.assign('/admin/settings')
-                  : show(label, '')
-              }>
+              onClick={() => {
+                if (index === 0) {
+                  setSearch('');
+                  setMenu(false);
+                } else if (NAV_ROUTES[label]) {
+                  window.location.assign(NAV_ROUTES[label]);
+                } else {
+                  show(label, '');
+                }
+              }}>
               <Icon size={19} />
               <span>{label}</span>
             </button>

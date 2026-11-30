@@ -21,6 +21,7 @@ import {
   Check,
   CircleHelp,
   LogOut,
+  Scale,
   ShieldCheck,
   UserRound,
 } from 'lucide-react';
@@ -42,6 +43,7 @@ const navigation = [
   {key: 'queue', label: 'Customer Queue', icon: List, href: '/staff/queue'},
   {key: 'lookup', label: 'User Lookup', icon: Search, href: '/staff/lookup'},
   {key: 'ownership', label: 'Ownership Reviews', icon: ShieldCheck, href: '/staff/ownership-reviews'},
+  {key: 'disputes', label: 'Device Disputes', icon: Scale, href: '/staff/device-disputes'},
   {
     key: 'storage',
     label: 'Storage Assistance',
@@ -92,7 +94,7 @@ export type StaffNavKey = (typeof navigation)[number]['key'];
 
 export default function StaffShell({
   active,
-  name,
+  name: fallbackName,
   role,
   alerts = 0,
   search,
@@ -111,7 +113,7 @@ export default function StaffShell({
 }) {
   const [menu, setMenu] = useState(false);
   const [open, setOpen] = useState(false);
-  const [me, setMe] = useState<{status: string; team: string | null; handoffPending: boolean} | null>(null);
+  const [me, setMe] = useState<{name?: string; status: string; team: string | null; handoffPending: boolean} | null>(null);
   const [note, setNote] = useState('');
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -153,6 +155,8 @@ export default function StaffShell({
       window.location.assign('/login?signedOut=1');
     }
   }
+  // The signed-in person's own name (pages pass a generic fallback while this loads).
+  const name = me?.name || fallbackName;
   const status = STATUS[me?.status ?? 'AVAILABLE'] ?? STATUS.AVAILABLE;
   return (
     <div className={`${a.shell} ${s.shell}`}>

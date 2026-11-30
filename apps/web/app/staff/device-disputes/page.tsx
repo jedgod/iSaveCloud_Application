@@ -1,6 +1,7 @@
 'use client';
 import {useCallback, useEffect, useState} from 'react';
 import StaffShell from '@/components/staff/staff-shell';
+import u from '../../admin/users/users.module.css';
 
 type Dispute = {
   id: string;
@@ -25,7 +26,7 @@ export default function DeviceDisputesPage() {
     setError('');
     try {
       const r = await fetch(`/api/staff/ownership-disputes?status=${status}`, {credentials: 'same-origin', cache: 'no-store'});
-      if (!r.ok) throw new Error(r.status === 403 ? 'Staff access is required.' : 'Could not load disputes.');
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || (r.status === 403 ? 'Staff access is required.' : 'Could not load disputes.'));
       setItems((await r.json()).disputes || []);
     } catch (e) {
       setError((e as Error).message);
@@ -60,34 +61,39 @@ export default function DeviceDisputesPage() {
   }
 
   return (
-    <StaffShell active="communications" name="Support Team" role="Staff">
-      <h1>Device Ownership Disputes</h1>
-      <p>Review only. Resolving a dispute is recorded and audited; it does not move the device to another account.</p>
-      <div role="tablist" style={{display: 'flex', gap: 8, margin: '12px 0'}}>
+    <StaffShell active="disputes" name="Support Team" role="Staff">
+      <div className={u.page}>
+      <div className={u.heading}>
+        <div>
+          <h1>Device Ownership Disputes</h1>
+          <p>Review only. Resolving a dispute is recorded and audited; it does not move the device to another account.</p>
+        </div>
+      </div>
+      <div role="tablist" style={{display: 'flex', gap: 8, margin: '12px 0', flexWrap: 'wrap'}}>
         {STATUSES.map((s) => (
-          <button key={s} role="tab" aria-selected={s === status} onClick={() => setStatus(s)} style={{fontWeight: s === status ? 700 : 400}}>
-            {s}
+          <button key={s} role="tab" aria-selected={s === status} onClick={() => setStatus(s)} className={`${u.btn} ${s === status ? u.primary : ''}`}>
+            {s.charAt(0) + s.slice(1).toLowerCase()}
           </button>
         ))}
       </div>
-      {error && <p role="alert">{error}</p>}
-      {items.length === 0 && !error && <p>No {status.toLowerCase()} disputes.</p>}
-      <ul style={{listStyle: 'none', padding: 0}}>
+      {error && <div className={u.error} role="alert">{error}</div>}
+      {items.length === 0 && !error && <p style={{color: '#52627a'}}>No {status.toLowerCase()} disputes.</p>}
+      <ul style={{listStyle: 'none', padding: 0, margin: 0}}>
         {items.map((d) => (
-          <li key={d.id} style={{borderBottom: '1px solid #334155', padding: '12px 0'}}>
+          <li key={d.id} className={u.card} style={{padding: 16, marginBottom: 12}}>
             <strong>{d.id}</strong> — {d.status}
             {d.createdAt ? ` — ${new Date(d.createdAt).toLocaleString()}` : ''}
             {d.claimant && <div>Claimant: {d.claimant} · Current owner: {d.existingOwner || 'unknown'}</div>}
             {d.resolution && <div>Resolution: {d.resolution}</div>}
             <div style={{display: 'flex', gap: 8, marginTop: 8}}>
               {d.status === 'OPEN' && (
-                <button disabled={busy === d.id} onClick={() => post(d.id, 'start-review')}>
+                <button className={`${u.btn} ${u.primary}`} disabled={busy === d.id} onClick={() => post(d.id, 'start-review')}>
                   Start review
                 </button>
               )}
               {d.status === 'REVIEW' &&
                 ['RESOLVED', 'REJECTED'].map((o) => (
-                  <button key={o} disabled={busy === d.id} onClick={() => setResolving({id: d.id, outcome: o, text: ''})}>
+                  <button key={o} className={u.btn} disabled={busy === d.id} onClick={() => setResolving({id: d.id, outcome: o, text: ''})}>
                     {o === 'RESOLVED' ? 'Resolve' : 'Reject'}
                   </button>
                 ))}
@@ -107,13 +113,13 @@ export default function DeviceDisputesPage() {
                     maxLength={1000}
                     value={resolving.text}
                     onChange={(e) => setResolving({...resolving, text: e.target.value})}
-                    style={{display: 'block', width: '100%'}}
+                    className={u.field} style={{display: 'block', width: '100%', margin: '6px 0'}}
                   />
                 </label>
-                <button type="submit" disabled={busy === d.id}>
+                <button type="submit" className={`${u.btn} ${u.primary}`} disabled={busy === d.id}>
                   Confirm {resolving.outcome.toLowerCase()}
                 </button>{' '}
-                <button type="button" onClick={() => setResolving(null)}>
+                <button type="button" className={u.btn} onClick={() => setResolving(null)}>
                   Cancel
                 </button>
               </form>
@@ -121,6 +127,7 @@ export default function DeviceDisputesPage() {
           </li>
         ))}
       </ul>
+      </div>
     </StaffShell>
   );
 }

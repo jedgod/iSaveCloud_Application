@@ -481,7 +481,8 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       u.operations_suspended AS suspended,
       COALESCE((to_jsonb(u)->>'email_verified')::boolean,false) AS verified,
       t.id AS "teamId",t.name AS team,
-      (SELECT max(s.last_used_at) FROM auth_sessions s WHERE s."userId"::text=u.id::text) AS "lastActive"
+      (SELECT max(s.last_used_at) FROM auth_sessions s WHERE s."userId"::text=u.id::text) AS "lastActive",
+      CASE WHEN UPPER(COALESCE(u.role,''))='STAFF' THEN COALESCE(to_jsonb(u)->'operations_permissions','[]'::jsonb) ELSE '[]'::jsonb END AS permissions
       FROM users u
       LEFT JOIN operations_user_teams ut ON ut.user_id=u.id::text
       LEFT JOIN operations_teams t ON t.id=ut.team_id
