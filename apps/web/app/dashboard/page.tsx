@@ -39,6 +39,7 @@ import {getEntitlements, type EntitlementsResponse} from '@/lib/entitlements';
 import type {BackupReadiness, BackupStorageUsage, DeviceBackup} from '@/features/backups/services/backup.api';
 import {useI18n} from '@/components/i18n-provider';
 import {DeviceImage, deviceCategory} from '@/components/device-image';
+import {DashboardDeviceActions} from '@/features/protection/DashboardDeviceActions';
 
 const DeviceMap = dynamic(
   () => import('./device-map').then(module => module.DeviceMap),
@@ -251,7 +252,7 @@ export default function DashboardPage() {
       </section>
 
       <section className="grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[1.3fr_1fr_1fr] xl:gap-3">
-        <DevicesPanel devices={data.devices} />
+        <DevicesPanel devices={data.devices} onChanged={()=>void refresh()}/>
         <LocationsPanel locations={data.locations} mapDevices={mapDevices} deviceNames={deviceNames} />
         <ActivityPanel items={data.activity} />
       </section>
@@ -309,7 +310,7 @@ function MetricCard({icon:Icon,label,value,helper,progress,tone='blue',href,dots
 const ONLINE_STATES = ['ONLINE','SYNCING','LOCKED'];
 const ROW_GRID = 'grid grid-cols-[1.3fr_.55fr_.65fr_.7fr_auto]';
 
-function DevicesPanel({devices}:{devices:ApiDevice[]}){
+function DevicesPanel({devices,onChanged}:{devices:ApiDevice[];onChanged?:()=>void}){
   const {t} = useI18n();
   return (
     <section className={`${panel} flex flex-col overflow-hidden xl:min-h-0`}>
@@ -320,13 +321,13 @@ function DevicesPanel({devices}:{devices:ApiDevice[]}){
           {devices.length ? devices.slice(0,8).map(device=>{
             const online=ONLINE_STATES.includes(String(device.status||'').toUpperCase());
             return (
-              <Link key={device.id} href={`/devices?device=${encodeURIComponent(device.id)}`} className={`${ROW_GRID} items-center border-b border-[#132d48] py-3 text-xs last:border-0 xl:py-1.5`}>
-                <span className="flex min-w-0 items-center gap-3 xl:gap-2"><span className="grid h-8 w-8 shrink-0 place-items-center rounded bg-[#18344e] xl:h-7 xl:w-7"><DeviceImage deviceId={device.id} category={deviceCategory(device.type, (device as {osFamily?: string}).osFamily)} className="h-7 w-7 object-contain xl:h-6 xl:w-6"/></span><span className="min-w-0"><b className="block truncate">{device.name}</b><small className="block truncate text-slate-500">{device.model||device.osFamily||device.os_family||device.type}</small></span></span>
+              <div key={device.id} className={`${ROW_GRID} items-center border-b border-[#132d48] py-3 text-xs last:border-0 xl:py-1.5`}>
+                <Link href={`/devices?device=${encodeURIComponent(device.id)}`} className="flex min-w-0 items-center gap-3 xl:gap-2"><span className="grid h-8 w-8 shrink-0 place-items-center rounded bg-[#18344e] xl:h-7 xl:w-7"><DeviceImage deviceId={device.id} category={deviceCategory(device.type, (device as {osFamily?: string}).osFamily)} className="h-7 w-7 object-contain xl:h-6 xl:w-6"/></span><span className="min-w-0"><b className="block truncate">{device.name}</b><small className="block truncate text-slate-500">{device.model||device.osFamily||device.os_family||device.type}</small></span></Link>
                 <span className={online?'text-green-400':'text-slate-400'}>● {online?t('web.dashboard.online'):t('web.dashboard.offline')}</span>
                 <span className="text-slate-400">{relativeTime(device.lastSyncAt||device.updatedAt)}</span>
-                <span className="flex gap-2 text-green-400"><Shield className="h-4 w-4"/><Lock className="h-4 w-4"/><Settings className="h-4 w-4 text-slate-400"/></span>
-                <ChevronRight className="h-4 w-4 text-slate-400"/>
-              </Link>
+                <DashboardDeviceActions device={{id: device.id, name: device.name}} online={online} onChanged={onChanged}/>
+                <Link href={`/devices?device=${encodeURIComponent(device.id)}`} aria-label={`Open details for ${device.name}`} title="Device details" className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-white/10"><ChevronRight className="h-4 w-4"/></Link>
+              </div>
             );
           }) : <p className="p-8 text-center text-sm text-slate-400 xl:p-4">{t('web.dashboard.noDevicesRegisteredUseAdd')}</p>}
         </div>
