@@ -328,3 +328,206 @@ No physical link/heartbeat result is claimed yet. The concrete remaining externa
 - Connected the screenshot row action to the locate API and now show queued/error feedback plus a busy icon. Map focus reacts to later location-list updates. The foreground device agent now polls, obtains explicit foreground location permission (prompting only after an owner-requested locate), obtains a balanced GPS fix, and sends a device-agent location heartbeat. Added typed command status handling; successful completion is tied to the validated location heartbeat. The heartbeat checks command owner, device, command type, and active status before storing the fix; status updates require the same owner/device command.
 - No background tracking was added. Location requires the target app to be signed in and running in the foreground, location permission granted, reachable API, and a recent owner authentication for the web locate request. The pin first queues a fresh location request; it does not fabricate or reveal a map position until the LG reports a valid fix. The map refreshes locations every 15 seconds.
 - Validation: API `node --check apps/api/src/routes/devices.js`, mobile `npm.cmd run typecheck -- --pretty false`, and web `npx.cmd tsc --noEmit --pretty false` passed. No physical locate command was submitted; the earlier live LG record has no GPS fix as of the read-only check.
+
+LOST MODE DEEP ASSESSMENT — DESKTOP WEB AND MOBILE
+Assessment date: 2026-11-29
+Scope: active desktop web Lost Mode entry points, active Expo mobile Device Triggers and command agent, native Android implementation, and the API command/session paths. Static source review only; no live API, browser, Android/iOS device, or release build was exercised.
+
+EXECUTIVE RESULT
+
+Lost Mode is not one consistent end-to-end feature today. The desktop Recovery Center has a richer case/session workflow and queues a device command, while the mobile Device Triggers Lost Mode action calls a legacy endpoint that is explicitly disabled with HTTP 410. A second desktop entry point in Protection Center uses the secure command path and offers a simpler prompt. On Android, the actual native Lost Mode behavior is a kiosk-style message screen that requires Device Owner provisioning; there is no evidence of equivalent iOS behavior. Several desktop toggles are stored and shown as enabled but are not implemented by the mobile command executor. The implementation therefore must not be represented as universal live tracking, SIM/tamper monitoring, backup preservation, trusted-contact notification, or factory-reset prevention.
+
+PAGE / ENTRY-POINT ASSESSMENT
+
+1. Desktop Recovery Center — apps/web/features/recovery/components/LostModeMenu.tsx
+   - Provides case/device context, owner message, callback number, interval controls, and options for heartbeat, location, network/SIM/tamper detection, factory-reset protection, locking, backup, evidence, contacts, and police workflow.
+   - Calls POST /recovery/cases/:id/lost-mode and GET status. The API persists settings in lost_mode_sessions and queues LOST_MODE_ACTIVATE. The message/callback are consumed by the Android native UI.
+   - UI weakness: its two-column 8/4 layout and full-size modal have no responsive grid breakpoints; narrow desktop/tablet/mobile widths can squeeze or overflow.
+   - Error handling: activate()/stop() use try/finally without a catch in this component. A rejected request can escape with no local actionable error message. Status load failure is converted to null, which appears the same as no session/status unavailable.
+   - State mismatch: the API inserts/updates the session as ACTIVE before the target device acknowledges execution. The API response correctly says the command is queued, but the component tests ACTIVE and renders “Lost Mode Active”; actual device execution may still be pending or later fail/expire.
+   - Stop mismatch: the stop API marks the session STOPPED and recovery case OPEN before the stop command reaches the phone. A disconnected phone can remain in its native Lost Mode UI while desktop reports stopped.
+   - Existing ACTIVE-session idempotency blocks issuing a new activation, even if its last command failed or expired. Recovery requires an explicit state reconciliation/retry path.
+
+2. Desktop Protection Center — apps/web/features/protection/ProtectionMoreMenu.tsx
+   - Offers a compact Lost Mode dialog and invokes sendDeviceCommand(..., 'LOST_MODE', ...), with wording that activation starts on next check-in.
+   - This is a separate flow from the case/session UI: message and callback fields only; no shared session status, stop action, or settings are evident in this entry component. Confirm the secure-command route and its execution/status reporting are the sole authority; avoid having two command systems produce conflicting state.
+
+3. Mobile Recovery Center / Device Triggers — apps/mobile/iSaveCloudApp/src/components/recovery/DeviceTriggersPanel.tsx and features/recovery/deviceTriggers.service.ts
+   - Device picker and explicit confirmation are present; the Dashboard intent tries to select another device for Lost Mode because a phone cannot command itself. There is an error explanation for same-device refusal and step-up.
+   - Lost Mode calls activateLostMode() in services/devices.service.ts, which POSTs /devices/:id/commands. apps/api/src/routes/devices.js immediately returns HTTP 410 from that endpoint (“Legacy command issuance is disabled. Use the verified secure-command route.”). As wired, the mobile Device Triggers Lost Mode button is broken and cannot enqueue the action. The catch will record a generic/refused row if the API error lacks a recognized code.
+   - A proper replacement must use the same authenticated, step-up-protected secure Lost Mode workflow as the desktop, with a recovery case/session or a deliberate case-free equivalent; simply removing the 410 guard would bypass current security/queue invariants.
+   - Mobile “supportsLostMode” is hard-coded true for every listed device in devices.service.ts. This falsely advertises capability for unmanaged Android, iOS, offline, unverified, and other unsupported devices. Derive from server capability/attestation plus platform/enrollment, and present “requires Android Device Owner enrollment” where appropriate.
+   - Mobile reporting maps command completion to “Performed” on generic COMPLETED/ACK/DONE statuses. Acknowledgment is not proof the lost UI actually entered kiosk mode. Use a verified execution receipt and distinguish accepted, queued, applied, failed, and expired.
+
+PROCESS / DEVICE EXECUTION
+
+- The app command agent polls commands every 15 seconds only while the mobile app is active/foregrounded; it stops its timer when the app backgrounds. A desktop request therefore is not immediate/reliable when iSaveCloud is stopped, suspended, offline, force-closed, or the device is asleep. The UI should say pending delivery until the device checks in. Android boot receiver only relaunches the kiosk UI if local Lost Mode state is enabled; it does not provide a persistent authenticated command poller.
+- Agent handles LOST_MODE_ACTIVATE and LOST_MODE_STOP, checks canEnableLockTask, then calls native enable/disable. This is a real execution path only for supported Android builds and Device Owner provisioning. The current mobile app declares iOS in other control/capability types, but native deviceControl rejects Lost Mode on non-Android; there is no iOS Lost Mode implementation shown.
+- Native Android DeviceControlModule checks Device Owner before enabling, allowlists the app for Lock Task, saves the enabled flag/message/callback in SharedPreferences and starts LostModeActivity. Activity displays a basic message and tries startLockTask. This is Android kiosk behavior, not a platform-wide remote lock/Find My equivalent. Test actual Device Owner provisioning, lock task allowlisting, app background/boot, power cycle, and stop/recovery behavior on release APKs.
+- The mobile agent consumes only ownerMessage and callbackNumber from LOST_MODE_ACTIVATE. It ignores aggressiveHeartbeat, continuousLocation, interval values, captureNetworkChanges, simChangeDetection, tamperDetection, disableFactoryReset, lockDevice, preserveBackup, evidenceTimelineEnabled, notifyTrustedContacts, and generatePoliceCase. These values are persisted and appear as enabled options in desktop Recovery Center, but the Android executor does not enact them. Some requested/evidence rows are only server records, not proof of downstream action.
+- The desktop LostModeMenu status check only runs when opened; no polling/subscription is visible. Status can become stale while the command is queued, executed, failed, or stopped.
+
+SECURITY / SAFETY REVIEW
+
+- Positive: Recovery Center activation and stop routes require recent authentication, scope recovery-case access to the caller, prevent same-device activation, serialize case activation, and record audit/security/evidence rows. Native activation requires Android Device Owner. Mobile action has explicit confirmation and uses a step-up wrapper, though its target API is retired.
+- Do not set device status to LOCKED / Lost Mode merely because a command was queued or a signature-free client event says it was accepted. Server command result verification and the case lost-mode status report must be authoritative and tied to the enrolled target device, command ID, nonce, expiry, and forward-only state transition.
+- Stop is a high-impact action and needs recent authentication/step-up, ownership checks, audit, retry/expiry, and state reconciliation equivalent to activation. Verify exact stop endpoint policy and races (activate vs stop; stop then stale activation delivered).
+- Validate and bound owner message/callback length and content; render as plain text in native UI. Avoid leaking phone number/message in push, logs, or broad audit metadata. Consider abusive/false-loss reports and provide an auditable owner recovery path.
+- Android kiosk mode can restrict the person holding the phone. Explain Device Owner requirement and exit/unlock process before activation; ensure a failed/expired stop cannot strand the legitimate owner indefinitely. Do not claim factory reset is blocked unless the Device Owner policy is actually set and server reports verified readback.
+- Location collection must be explicit, visible, permissioned, frequency-bounded, stoppable, and retained according to policy. Current “continuous location” option is not implemented in the lost-mode executor; never imply tracking is active solely from its selected toggle.
+
+PRIORITIZED GAPS AND RECOMMENDATIONS
+
+P0 — correctness / user-facing safety
+1. Repair mobile Device Triggers: replace its POST /devices/:id/commands legacy call with the secure, step-up-protected Lost Mode session/command route; ensure a case is opened or explicitly required before issue. Handle 410 safely now (clear refusal, do not claim requested/performed).
+2. Make capability reporting honest: remove hard-coded supportsLostMode: true and use trusted server capability data, Android platform, fresh enrollment/attestation, push/agent readiness, and Device Owner flag. A self-reported capability alone is not security proof.
+3. Separate QUEUED/DELIVERED/ACKNOWLEDGED/APPLIED/FAILED/EXPIRED/STOP_PENDING/STOPPED. Do not set user-visible ACTIVE or STOPPED until the target agent reports the corresponding verified result. Implement activation retry/reconciliation after failure/expiry and resolve activate/stop races.
+4. Mark desktop Lost Mode options as “not supported yet” or hide them until the corresponding agent actions exist. At minimum state plainly that current native behavior shows a recovery screen only on Device Owner Android; background location, heartbeat acceleration, reset blocking, backup, contacts, SIM/tamper detection and police workflow are not triggered by the current mobile executor.
+
+P1 — integration / usability
+5. Use one shared Lost Mode domain workflow across desktop Recovery Center, desktop Protection Center, and mobile. Avoid separate status stores/command meanings; add stop/status to the compact Protection Center flow or direct users to the canonical case page.
+6. Add loading, status-unavailable, API failure, stale/pending, and retry UI to LostModeMenu. Catch errors and announce them accessibly. Refresh command and session status while open.
+7. Add responsive breakpoints to desktop modal and verify keyboard navigation, focus containment, confirmation text, and screen reader labels for every toggle/input.
+8. Improve command agent availability: document foreground-only delivery and implement a supported push/background wake strategy if timely Lost Mode is a product requirement. FCM/APNs wake is not itself execution proof; keep queue/expiry/result reporting.
+9. Add Device Owner enrollment diagnostics and capability display before enabling. Show platform-specific outcome and last check-in; clearly disable unsupported/unmanaged devices.
+
+P2 — verification / maintainability
+10. Add API/client contract tests for 410 migration, unauthorized/cross-account requests, same-device and disputed devices, missing/stale attestation, step-up expiry, command replay/expiry, duplicate tap, stopped session, and invalid status transitions.
+11. Add physical-device acceptance coverage: Android non-Device-Owner refuses without state change; Device Owner enters lock task and displays message/callback; stop command restores normal use; offline/background/force-stop/reboot behavior is accurately reflected; iOS path refuses without claiming success.
+12. Audit audit/evidence records so “requested” and “verified applied” are distinct. Avoid creating evidence artifacts that imply notifications, backup, or tracking actually occurred when they were only requested.
+
+FILES / WIRING EVIDENCE
+- Desktop: apps/web/features/recovery/components/LostModeMenu.tsx; apps/web/features/recovery/services/lost-mode.api.ts; apps/web/features/protection/ProtectionMoreMenu.tsx.
+- API: apps/api/src/routes/recovery.js (case Lost Mode session/queue/status); apps/api/src/routes/devices.js (/devices/:id/commands returns 410; agent pull commands); apps/api/src/routes/secure-commands.js (secure device command/result path).
+- Mobile: apps/mobile/iSaveCloudApp/src/components/recovery/DeviceTriggersPanel.tsx; src/features/recovery/deviceTriggers.service.ts; src/services/devices.service.ts; src/services/deviceCommandAgent.ts; src/native/deviceControl.ts.
+- Android native: apps/mobile/iSaveCloudApp/android/app/src/main/java/com/isavecloud/mobile/devicecontrol/DeviceControlModule.kt, LostModeActivity.kt, BootCompletedReceiver.kt.
+
+ANDROID ENTERPRISE / ANTI-TAMPER CONTROL ASSESSMENT — 2026-11-30
+Scope: review of the active iSaveCloud_FS_NATIVE web/API/mobile Android paths for Fully Managed enrollment, Device Owner, reset/uninstall/OEM-unlock/FRP policy, hardware identity, Verified Boot, and integrity/attestation. This is a source review; no real Android Enterprise enterprise binding, production enrollment, OEM reset, or server-side attestation certificate was exercised during this review.
+
+EXECUTIVE RESULT
+
+The system does not yet prioritize these controls as a complete, enforceable Android Enterprise lifecycle. It has a meaningful Device Owner-only native control foundation and Android hardware-key attestation scaffolding, but the application is not wired to Google Android Management API (AMAPI) enterprise enrollment/policy provisioning in the reviewed app paths. A service account, API enablement, and the Android Management User IAM role alone do not enroll a device or create an enterprise/policy. Most proposed policy controls are absent or partial. Do not present registered Android devices as Fully Managed or protected against reset/uninstall unless the target device reports a verified Device Owner state and policy readback.
+
+CONTROL-BY-CONTROL FINDINGS
+
+1. Android Enterprise Fully Managed provisioning — NOT IMPLEMENTED end to end in the app.
+   - Source review found no active AMAPI enterprise binding, enrollment-token/QR generation, policy CRUD, enrollment callback handling, or AMAPI device synchronization in apps/api or apps/mobile/iSaveCloudApp.
+   - The native module checks Android Device Owner status, but that is a platform capability check, not an enrollment flow. The Android Management API project/service-account setup performed in Google Cloud does not itself wire credentials or API calls into iSaveCloud.
+   - Recommendation: choose one control plane before further implementation. For Google-managed Fully Managed devices, complete Google Android Enterprise registration/approval and enterprise binding, store service-account credentials server-side via workload identity/secret management, then implement AMAPI enterprise, enrollment-token, policy, device, command, and Pub/Sub lifecycle. Never ship a service-account JSON/private key in web/mobile assets. If AMAPI access is unavailable, treat DPC/device-owner provisioning as a controlled development-only path and clearly label its enrollment/support limits; do not advertise self-service production Fully Managed enrollment.
+
+2. Device Owner enrollment — PARTIAL, no production provisioning/onboarding wiring found.
+   - Android DeviceControlModule reports isDeviceOwnerApp() and correctly gates Lost Mode / Device Owner-only operations. FormatProtectionManager.activate() checks Device Owner before applying policy. Ordinary device-admin activation (ACTION_ADD_DEVICE_ADMIN) is also present; that is legacy admin and does not grant Device Owner privileges.
+   - Recommendation: make enrollment a first-class state machine: not enrolled → provisioning pending → owner verified → policy pending → policy verified → degraded/revoked. Collect signed server-verifiable evidence; do not infer management from ordinary admin activation or a user-entered claim. Provide an explicit exit/recovery process and test on factory-reset lab devices and supported OEM/API versions.
+
+3. DISALLOW_FACTORY_RESET — PARTIAL native support exists, gated by Device Owner.
+   - FormatProtectionManager sets, clears, and reads back DISALLOW_FACTORY_RESET. DeviceControlModule's reported readback is based on OS restriction state. This is an actual local control on eligible Device Owner builds, but it is not proof that AMAPI policy is applied to all enrolled devices or that the restriction remains applied after restart/re-enrollment.
+   - Recommendation: expose distinct queued/applied/verified/failed states; reconcile policy after boot, enrollment, policy update, and command retry. Keep owner consent and a documented recovery path. Explain the limitation: it cannot stop every recovery-mode, OEM, hardware, or firmware reset and should not be described as theft-proof.
+
+4. setUninstallBlocked() — NOT FOUND in active Android native wiring.
+   - The app can open normal admin activation but no setUninstallBlocked call was found. Preventing uninstall requires suitable Device Owner/profile-owner authority and a deliberate allowlist/owner-recovery strategy.
+   - Recommendation: implement through the selected policy control plane (prefer AMAPI application policy for AMAPI-managed devices, or native DevicePolicyManager for the separate DPC path). Read back/report enforcement and ensure app updates, support recovery, and enterprise release are possible. Never block uninstall on personally owned/unmanaged devices.
+
+5. DISALLOW_OEM_UNLOCK — NOT FOUND in active policy wiring.
+   - Recommendation: add only where API level, ownership mode, OEM, and policy permit it; treat unsupported/rejected as an explicit capability result, not success. This setting is not a substitute for Verified Boot, and may not reverse a bootloader state that was already unlocked.
+
+6. Factory Reset Protection policies — NOT FOUND as an implemented policy flow.
+   - No explicit FRP account/policy management or verified FRP readback was located in the reviewed application paths. A factory-reset restriction and FRP are separate controls.
+   - Recommendation: confirm platform/API/Google-account prerequisites and supported provisioning mode first. Configure only through the supported Android Enterprise/DPC path, do not transmit recovery credentials through clients or logs, and provide an owner-accessible account recovery process. Test reset/reprovision behavior on each supported OEM; do not state FRP is active based solely on enrollment.
+
+7. Hardware-backed device identity — FOUNDATION EXISTS; server acceptance must be verified.
+   - Android native code generates a P-256 signing key in AndroidKeyStore with an attestation challenge, requests StrongBox when available, exports the certificate chain, and rejects a missing/short chain. Mobile enrollment sends evidence to the server challenge/enroll endpoints. The API includes R6 attestation and signed-agent flows in source/tests.
+   - This proves a code path exists, not that every enrolled device has StrongBox (fallback is possible), that every chain proves hardware security level, or that attestation is fresh and tied to the exact account/device/policy. UI copy should say hardware-backed only after server verification of the certificate security level. Mark unsupported hardware explicitly and apply a risk policy rather than silently downgrading.
+
+8. Android Verified Boot — NOT CLEARLY ENFORCED as a server authorization gate in the reviewed app/UI paths.
+   - Hardware key attestation can carry verified-boot/root-of-trust claims, but existence of an attested key is not by itself evidence that iSaveCloud parses and enforces boot state, device lock state, patch level, and security level. No explicit app-level verified-boot policy gate was found in the targeted path review.
+   - Recommendation: inspect and harden the server certificate-chain verifier to parse the Android attestation extension and validate verifiedBootState/deviceLocked, OS/vendor/boot patch levels, key security level, challenge freshness, app/package identity where applicable, revocation, and algorithm bounds. Fail closed for high-risk remote actions on compromised/unlocked/unknown devices, with transparent limited-function handling. Do not trust client-supplied booleans.
+
+9. Device integrity and attestation — PARTIAL / not a single consistent policy gate.
+   - R6 key attestation and R7 signed command/trust layers exist in the codebase, while the native scanner/capability reporting also exists. These layers should not be confused with Android Play Integrity verdicts or with verified boot. The review found no evidence that all enrollment and high-risk action paths require a fresh, server-verified integrity verdict.
+   - Recommendation: define one server-owned trust decision combining attested-key verification, freshness/replay protection, app/device binding, boot integrity, patch/security signals, and (if product eligibility permits) Play Integrity. Specify which actions require which trust tier; enforce on the server for enroll, policy changes, lock/Lost Mode, location, and key rotation. Recheck/revoke on stale evidence, key loss, ownership transfer, reset, or integrity downgrade. Keep an audit trail of evidence source and decision reason, without storing unnecessary personal/device secrets.
+
+PRIORITIZED DELIVERY PLAN
+
+P0 — Correct product claims and gate sensitive controls now.
+- Distinguish ordinary account/device registration from Android Device Owner and Google-managed Fully Managed enrollment in UI and API responses.
+- For every protection, return capability + policy status from server-verified native readback: unsupported, enrollment required, queued, applied, verified, failed, stale. Never label a queued action active.
+- Gate Lost Mode and anti-reset controls on currently enrolled/trusted device capabilities. Do not imply factory reset, uninstall, OEM unlock, FRP, or boot integrity protection unless individually verified.
+
+P1 — Complete a supported enrollment control plane.
+- Decide Google AMAPI (requires the Android Enterprise registration/approval and enterprise binding path) versus a maintained custom DPC. Avoid operating both as competing sources of policy truth.
+- Implement enrollment-token/QR, policy application/readback, device lifecycle webhooks/Pub/Sub, credential rotation, deprovisioning, ownership transfer, and failure/retry reconciliation. Keep API credentials server-side.
+
+P2 — Implement policy controls with recovery safeguards.
+- Add uninstall block, reset restriction, OEM-unlock restriction where supported, and FRP only through the chosen control plane; provide owner consent, staged rollout, audit, device-specific support matrix, rollback, and lost-account recovery.
+- Test fresh provisioning, reconnect/reboot, policy drift, offline commands, app update, policy removal, normal reset paths, recovery-mode/OEM behavior, and deprovisioning on representative devices. Test LG/Samsung separately because OEM support and UX vary.
+
+P3 — Make trust/attestation an explicit backend contract.
+- Review R6 server certificate parsing and R7 action authorization; verify root-of-trust and boot state at the server, freshness, key ownership, rotation/revocation, Android security patch policy, and unsupported-device behavior. Add Play Integrity only as a separate signal with documented privacy/availability requirements.
+- Add integration tests for accepted/rejected attestation states and real-device qualification before marking the feature production-ready.
+
+ACCEPTANCE CRITERIA
+
+- A freshly enrolled supported device is server-confirmed as Device Owner/Fully Managed under exactly one declared management authority.
+- Each claimed policy has server-visible desired state plus device-confirmed applied state and can be reconciled after offline/reboot events.
+- Remote high-impact commands fail closed if enrollment, policy, attestation, ownership, or freshness requirements are unmet, and return a precise user-actionable reason.
+- Recovery/deprovisioning is demonstrated without relying on a secret stored only on the managed device; expected OEM reset limitations are documented.
+- Security UI and marketing distinguish account registration, ordinary admin, Device Owner, AMAPI Fully Managed, hardware key attestation, Verified Boot, and Play Integrity rather than collapsing them into one "protected" indicator.
+
+FOLLOW-UP CONFIRMATION — isavecloud-mdm AND ANDROID ENTERPRISE (2026-11-30)
+
+IMPORTANT CORRECTION TO THE PRECEDING ANDROID ASSESSMENT
+The earlier conclusion in this file that no Android Management API (AMAPI) integration exists is superseded. Review of the separate `isavecloud-mdm` service found an implemented AMAPI integration. The correct status is: substantial service implementation exists in source and has passing typecheck/unit coverage; production readiness and complete protection-control coverage are NOT confirmed. The service's own `docs/PRODUCTION_CLOSURE.md` explicitly says real-provider/device steps remain open. No live Google enterprise, registered physical Android device, actual enrollment, or production service deployment was verified here.
+
+WHAT IS IMPLEMENTED IN SOURCE
+
+- Enterprise binding: `isavecloud-mdm/src/mdm/android/android-mdm.service.ts` has signup URL and enterprise completion methods; service-account credentials are loaded through a secret-reference factory (`amapi.port.ts`), rather than a client-bundled credential. Tenant-specific Android enterprise configuration is persisted.
+- Enrollment: creates a per-enrollment baseline policy and one-time, 30-minute QR/token for work-profile or Fully Managed enrollment; the session ID is carried as provider additional data and later links provider readback to the account. BYOD requires the current consent version; plan entitlement and device capacity are checked.
+- Fully Managed: `baselinePolicy(ANDROID_FULLY_MANAGED)` in `android-policy.ts` includes `factoryResetDisabled: true`; enrollment maps company ownership to `PERSONAL_USAGE_DISALLOWED`. The service requires provider-reported `DEVICE_OWNER` and matching policy before `POLICY_VERIFIED`.
+- BYOD privacy: the work-profile policy avoids the device-wide factory-reset restriction, limits password scope to the profile, disables unnecessary reporting, and safe provider state is minimized. Serial is only persisted for company ownership. Command catalog/capability logic blocks whole-device actions for BYOD; integration coverage asserts those blocks.
+- Provider lifecycle: Pub/Sub push uses a Google OIDC token verifier tied to configured audience and service-account email (`pubsub-auth.ts`); device state readback, policy reconciliation, dedupe, outbox trust events, command operation polling, and bounded command catalog are present.
+- Risky commands: existing MDM command workflow has approval/step-up coverage for erase; Android dispatch maps lock/reboot/Lost Mode/retire/erase to AMAPI operations. `SENT` and provider operation completion are distinct states.
+
+REQUESTED CONTROL MATRIX — CURRENT STATUS
+
+- Android Enterprise Fully Managed provisioning: IMPLEMENTED in service flow (enterprise signup/binding + enrollment token + provider-driven enrollment), but production account approval, real enterprise binding, real device QR setup and live provider verification are environment prerequisites still to demonstrate.
+- Device Owner enrollment: IMPLEMENTED as an AMAPI/provider readback condition; not the old local `ACTION_ADD_DEVICE_ADMIN` flow. `isavecloud-mdm` expects `managementMode=DEVICE_OWNER` for company full management.
+- `DISALLOW_FACTORY_RESET`: IMPLEMENTED through AMAPI policy `factoryResetDisabled: true` only for company fully managed/dedicated policy. This blocks reset through Settings; it is not a guarantee against recovery-mode/OEM/hardware reset.
+- `setUninstallBlocked()`: no native call exists in this AMAPI service. AMAPI has policy controls such as `uninstallAppsDisabled` and managed-app install types; the current baseline does not set them. Decide whether to block all user app uninstalls on company-owned devices or only protect iSaveCloud through an appropriate managed-app install policy; do not impose device-wide uninstall restrictions on BYOD.
+- `DISALLOW_OEM_UNLOCK`: no field/native restriction found in the AMAPI policy or Android service. If required, confirm whether AMAPI supports the needed behavior for the selected enrollment modes; otherwise custom DPC/DevicePolicyManager would be a separate management authority and should not be mixed casually with AMAPI.
+- Factory Reset Protection: not configured by baseline policy (`frpAdminEmails` absent). `RetireDevice` passes `WIPE_DATA_FLAG_PRESERVE_RESET_PROTECTION_DATA` for company-owned devices, but that flag is not a complete FRP policy/account configuration. No approved FRP admin account list, readback, or reset/reprovision test was found.
+- Hardware-backed device identity: AMAPI Android Management Policy/device reporting itself is the primary management authority here; this service does not require the separate app's R6 Android key-attestation enrollment in order to mark the MDM provider policy verified. Do not conflate provider-reported device-owner/policy state with cryptographic hardware-key attestation.
+- Android Verified Boot: no explicit verified-boot/root-of-trust check is in the AMAPI port, stored safe state, or `reconcileState`. AMAPI `securityPosture` is also absent from the `AmapiDevice` type and reconciliation logic. This remains NOT ENFORCED as an iSaveCloud authorization gate in this service.
+- Device integrity / attestation: provider `policyCompliant` is checked, but server trust does not evaluate `securityPosture`, non-compliance details, verified boot, patch posture, Play Integrity verdicts, or a fresh attested hardware key. These are separate signals and should be explicitly integrated before claiming device integrity enforcement.
+
+IMPORTANT CODE-REVIEW GAPS TO CLOSE BEFORE PRODUCTION
+
+P0 — Enterprise binding lacks a tenant-role authorization check in the reviewed flow.
+`AndroidMdmController` protects signup and completion with `@RequireStepUp`, but the service/controller path does not require OWNER/ADMIN membership before creating or replacing a tenant's enterprise binding. `PlatformAuthGuard` supports tenant members and the `x-mdm-tenant` selection path. A stepped-up non-owner member may therefore be able to initiate or replace the shared enterprise configuration. Enforce an explicit authorized membership role in both methods (and audit denied attempts); test an ordinary member is denied and the actual owner/admin succeeds.
+
+P1 — Pub/Sub delivery can become permanently dropped on a transient handler/database failure.
+`handleNotification()` inserts `mdmProviderEvent` before reconciliation/operation processing; duplicate IDs are skipped regardless of `processedAt`. If the process fails after the insert but before `processedAt`, Pub/Sub redelivery is acknowledged as a duplicate and the event is not retried. Use transactional processing where possible, or track PROCESSING/FAILED/PROCESSED with a retry lease and only acknowledge completed/terminally handled events. Add a test that injects failure after event claim and proves retry succeeds.
+
+P1 — Readback validation is not fully fail-closed for ownership and device state.
+`reconcileState()` validates ownership only when provider ownership is present; an absent ownership field may still become `POLICY_VERIFIED`. Require exact expected ownership for policy verification, or document/test an authoritative provider invariant. Also explicitly map all provider states (including finance-deactivated/migration states) to degraded/blocked rather than letting unknown states fall through to ACTIVE. Base freshness on provider timestamps; `capabilitiesAt` is currently set to processing time even when `lastStatusReportTime` is absent, which can make old provider facts appear freshly verified.
+
+P1 — Policy verification checks policy identity/version and `policyCompliant`, but the policy/readback data model is incomplete for detailed enforcement.
+The AMAPI adapter/readback type should include `appliedState`, `nonComplianceDetails`, `securityPosture`, `apiLevel`, and provider timestamps as needed. Explain specific non-compliant settings to the owner/admin and fail closed for high-risk commands when policy is stale, unsupported or non-compliant.
+
+P2 — Requested controls need separate policy and recovery design.
+Implement app uninstall protection (scope carefully), OEM unlock only if supported, and FRP account configuration through the selected enterprise policy. Add admin recovery, offboarding, provider-key rotation, reset/reprovision behavior, audit, and cross-OEM verification. The `safeBootDisabled` baseline field is deprecated by Google's policy reference; migrate to its supported `advancedSecurityOverrides.developerSettings` behavior and test compatibility on supported Android versions.
+
+VALIDATION RUN FOR THIS REVIEW
+
+- `npm.cmd run typecheck` in `isavecloud-mdm`: passed (exit code 0).
+- `npm.cmd run test:unit -- --runInBand` in `isavecloud-mdm`: passed, 7 suites / 81 tests.
+- Android integration test (`npx.cmd jest --runInBand test/integration/android.e2e.spec.ts`) was started against the service test harness, but it had not emitted completion/results during this review; treat integration verification as PENDING, not passed. These integration tests use a fake AMAPI provider and real PostgreSQL; even a pass would not replace real Google/physical-device qualification.
+
+OVERALL CONFIRMATION
+
+`isavecloud-mdm` is a substantial, structurally sound AMAPI implementation with good tenant-scoped design, ownership-specific policy, consent, state reconciliation, OIDC Pub/Sub authentication, command lifecycle, and unit tests. It is not yet a complete implementation of all requested controls and must not yet be called production-ready or fully attested/Verified-Boot-protected. Close P0 enterprise membership authorization and P1 event retry/fail-closed readback issues first, then complete FRP/uninstall policy and live Google + Samsung/LG device qualification.
+
+VALIDATION UPDATE (2026-11-30, later run)
+- Correction: the Android integration test did complete with a setup failure, not a test result. Jest failed before loading the suite because `lodash/get` could not be resolved from the shared dependency path under `C:/dev/isavecloud-mdm-deps/node_modules/@nestjs/config`. Zero integration tests ran. Repair the dependency installation/resolution and rerun before claiming integration coverage.
+- Google's current AMAPI policy reference confirms `factoryResetDisabled`, `uninstallAppsDisabled`, `frpAdminEmails`, and `wipeAction.preserveFrp` are distinct policy controls; this repo's baseline does not configure uninstall protection or FRP admin emails. Google docs: https://developers.google.com/android/management/reference/rest/v1/enterprises.policies
+- Google's AMAPI device resource exposes applied policy, policy compliance, non-compliance details, and `securityPosture`; the local `AmapiDevice` type/reconciler currently consumes only a subset. Google docs: https://developers.google.com/android/management/reference/rest/v1/enterprises.devices and https://developers.google.com/android/management/understanding-security-posture

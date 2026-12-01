@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
 import {Alert} from 'react-native';
 
+import LandingScreen from './screens/LandingScreen';
 import LoginScreen from './screens/LoginScreen';
 import CreateAccountScreen from './screens/CreateAccountScreen';
 import VerifyAccountScreen from './screens/VerifyAccountScreen';
@@ -16,6 +17,7 @@ type Props = {
 };
 
 type Step =
+  | {name: 'landing'}
   | {name: 'login'}
   | {name: 'create'}
   | {name: 'verify'; email: string; verificationToken?: string}
@@ -31,9 +33,12 @@ type Step =
 
 export default function AuthScreen({onAuthenticated}: Props): React.JSX.Element {
   const {t} = useI18n();
-  const [step, setStep] = useState<Step>({name: 'login'});
+  // The landing page is the first screen a signed-out visitor sees; it leads to account creation or sign-in.
+  const [step, setStep] = useState<Step>({name: 'landing'});
 
   switch (step.name) {
+    case 'landing':
+      return <LandingScreen onGetStarted={() => setStep({name: 'create'})} onSignIn={() => setStep({name: 'login'})} />;
     case 'create':
       return (
         <CreateAccountScreen
@@ -96,6 +101,7 @@ export default function AuthScreen({onAuthenticated}: Props): React.JSX.Element 
           }
           onNavigateCreate={() => setStep({name: 'create'})}
           onNavigateForgot={() => setStep({name: 'forgot'})}
+          onBackToWelcome={() => setStep({name: 'landing'})}
         />
       );
   }

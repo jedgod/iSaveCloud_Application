@@ -45,10 +45,12 @@ type Props = {
   onMfaRequired: (challenge: MfaChallenge) => void;
   onNavigateCreate: () => void;
   onNavigateForgot: () => void;
+  /** Returns to the welcome (landing) screen. */
+  onBackToWelcome?: () => void;
 };
 
-export default function LoginScreen({onAuthenticated, onMfaRequired, onNavigateCreate, onNavigateForgot}: Props): React.JSX.Element {
-  const {t} = useI18n();
+export default function LoginScreen({onAuthenticated, onMfaRequired, onNavigateCreate, onNavigateForgot, onBackToWelcome}: Props): React.JSX.Element {
+  const {t, tx} = useI18n();
   const passwordRef = useRef<TextInput>(null);
 
   const {
@@ -101,6 +103,12 @@ export default function LoginScreen({onAuthenticated, onMfaRequired, onNavigateC
             contentContainerStyle={styles.scrollContent}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}>
+            {onBackToWelcome ? (
+              <Pressable accessibilityRole="button" onPress={onBackToWelcome} hitSlop={10} style={styles.backRow}>
+                <Ionicons name="chevron-back" size={18} color="#D1D9E7" />
+                <Text style={styles.backText}>{tx('Back')}</Text>
+              </Pressable>
+            ) : null}
             <View style={styles.hero}>
               <View style={styles.heroTopRow}>
                 <View style={styles.heroCopy}>
@@ -237,6 +245,8 @@ const styles = StyleSheet.create({
     borderRadius: 120,
     backgroundColor: 'rgba(4, 92, 121, 0.20)',
   },
+  backRow: {flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 10, paddingBottom: 6, alignSelf: 'flex-start'},
+  backText: {color: '#D1D9E7', fontSize: 13.5, fontWeight: '600'},
   hero: {paddingHorizontal: 12, gap: 12},
   heroTopRow: {flexDirection: 'row', alignItems: 'center', minHeight: IS_SMALL ? 150 : 172},
   heroCopy: {flex: 1.16, zIndex: 2},
