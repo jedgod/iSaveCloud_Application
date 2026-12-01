@@ -122,14 +122,15 @@ export async function apiRequest<T>(path: string, options: RequestOptions<T> = {
       body: bodyText,
     });
     let response = await run();
-    if(response.status===401&&options.retryAfterRefresh!==false&&canRefresh(cookieMode,stored)&&(cookieMode?Boolean(stored?.accessToken):true)){stored=await refreshSession();response=await run();}
+    const isCredentialRequest=/^\/auth\/(login|register|forgot|reset)/.test(normalizedPath);
+    if(response.status===401&&!isCredentialRequest&&options.retryAfterRefresh!==false&&canRefresh(cookieMode,stored)&&(cookieMode?Boolean(stored?.accessToken):true)){stored=await refreshSession();response=await run();}
     const data: unknown = response.status === 204 ? undefined : await response.json().catch(() => undefined);
     absorbSessionResponse(cookieMode, data);
     if (!response.ok) {
       // Response bodies may contain identifiers, location, ownership, or account data; keep development diagnostics metadata-only.
       if (__DEV__) console.warn(`[api] ${options.method || 'GET'} ${normalizedPath} returned ${response.status}`);
       const code = data && typeof data === 'object' && typeof (data as {code?: unknown}).code === 'string' ? (data as {code: string}).code : undefined;
-      throw new ApiError(publicErrorMessage(response.status), response.status, code);
+      throw new ApiError(isCredentialRequest&&response.status===401?'Wrong email or password.':publicErrorMessage(response.status), response.status, code);
     }
     return options.schema ? options.schema.parse(data) : data as T;
   } catch (error) {

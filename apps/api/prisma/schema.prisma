@@ -74,7 +74,9 @@ enum RecoveryCaseType {
 }
 
 enum LostModeStatus {
+  PENDING
   ACTIVE
+  STOPPING
   STOPPED
   FAILED
 }
@@ -261,7 +263,7 @@ model LostModeSession {
   heartbeatIntervalSeconds Int            @default(30)
   locationIntervalSeconds  Int            @default(30)
 
-  activatedAt              DateTime       @default(now())
+  activatedAt              DateTime?
   stoppedAt                DateTime?
   stopReason               String?
   createdAt                DateTime       @default(now())

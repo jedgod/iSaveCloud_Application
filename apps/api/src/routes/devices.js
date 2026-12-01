@@ -307,6 +307,7 @@ function mapDevice(row) {
     deviceImageUrl: safeImageReference(row.device_image_url) || undefined,
     customImageUrl: safeImageReference(row.custom_image_url) || undefined,
     trustStatus: row.trust_status || undefined,
+    capabilityReport: row.capability_report || undefined,
     status: row.status,
     ...deviceDisk(row, snapshot),
     lastSyncAt: row.lastSyncAt ? row.lastSyncAt.toISOString() : undefined,

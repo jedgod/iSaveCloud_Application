@@ -21,6 +21,7 @@ export type TriggerIntent = {id: 'LOST_MODE' | 'CASE'; nonce: number};
 type Props = {
   accessToken?: string | null;
   activeCaseId?: string | null;
+  activeCaseDeviceId?: string | null;
   onProtection: () => void;
   onChanged?: () => void;
   intent?: TriggerIntent | null;
@@ -79,7 +80,7 @@ function FixBlock({fix, name}: {fix: DeviceFix; name: string}) {
  * "Device Triggers": pick a device and an action, Save performs it, and the table below shows what has been issued. Commands are queued by the server (so "In-Queue"
  * until the device acts on them); the rows for notices, cases, protection and enrollment are kept for this visit only.
  */
-export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, onChanged, intent, onIntentHandled}: Props) {
+export function DeviceTriggersPanel({accessToken, activeCaseId, activeCaseDeviceId, onProtection, onChanged, intent, onIntentHandled}: Props) {
   const token = accessToken ?? '';
   const {runWithStepUp, stepUpModalProps} = useStepUp(token);
   const [devices, setDevices] = useState<MobileDevice[]>([]);
@@ -128,7 +129,7 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
     if (!device || !token) return;
     setBusy(true); setMessage('');
     try {
-      const outcome = await runTrigger({token, deviceId: device.id, deviceName: device.displayName, trigger: id, activeCaseId, caseInput, runWithStepUp, openProtection: onProtection, isThisPhone: device.isCurrentInstallation});
+      const outcome = await runTrigger({token, deviceId: device.id, deviceName: device.displayName, trigger: id, activeCaseId, activeCaseDeviceId, supportsLostMode: device.supportsLostMode, caseInput, runWithStepUp, openProtection: onProtection, isThisPhone: device.isCurrentInstallation});
       setMessage(outcome.message);
       if (outcome.local) {
         await recordLocalHistory(device.id, outcome.local);
@@ -152,11 +153,14 @@ export function DeviceTriggersPanel({accessToken, activeCaseId, onProtection, on
     if (!intent || !devices.length) return;
     const wanted = TRIGGERS.find(item => item.id === intent.id);
     if (!wanted) { onIntentHandled?.(); return; }
+    const caseDevice = intent.id === 'LOST_MODE' && activeCaseDeviceId
+      ? devices.find(item => item.id === activeCaseDeviceId)
+      : undefined;
     const other = devices.find(item => !item.isCurrentInstallation);
-    setDevice(current => (current && !current.isCurrentInstallation ? current : other ?? current ?? devices[0] ?? null));
+    setDevice(current => caseDevice ?? (current && !current.isCurrentInstallation ? current : other ?? current ?? devices[0] ?? null));
     setTrigger(wanted); setOpen(true); setAutoStart(wanted.id);
     onIntentHandled?.();
-  }, [intent, devices, onIntentHandled]);
+  }, [intent, devices, activeCaseDeviceId, onIntentHandled]);
 
   function save() {
     if (!device) { setMessage('Select a device first.'); return; }

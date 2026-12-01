@@ -8,6 +8,7 @@ const { resolveUserId } = require('../lib/request-user');
 const { requireAuth } = require('../middleware/auth');
 const { ensureOnce } = require('../lib/schema-once');
 const { requireRecentAuthentication } = require('../lib/recent-auth');
+const { requestMdmLostMode } = require('./mdm-bridge');
 const { policeReportGate } = require('../lib/police-report-gate');
 const { checkRecoveryCaseCreationAllowed } = require('../lib/entitlements');
 const { getCurrentDeviceId, isBlockedSameDeviceCommand } = require('../lib/same-device');
@@ -618,6 +619,37 @@ async function loadRecoveryCase(client, caseId, userId) {
 async function loadLostModeSession(client, recoveryCaseId) {
   const result = await client.query('SELECT * FROM lost_mode_sessions WHERE recovery_case_id = $1', [recoveryCaseId]);
   return result.rows[0] || null;
+}
+
+async function reconcileLostModeExpiry(client, recoveryCaseId) {
+  await client.query(
+    `UPDATE device_commands
+        SET status = 'EXPIRED', failed_at = COALESCE(failed_at, NOW()),
+            failure_reason = COALESCE(failure_reason, 'Command expired before device confirmation')
+      WHERE command IN ('LOST_MODE_ACTIVATE','LOST_MODE_STOP')
+        AND status IN ('QUEUED','SENT') AND expires_at <= NOW()
+        AND payload->>'recoveryCaseId' = $1`,
+    [recoveryCaseId],
+  );
+  await client.query(
+    `UPDATE lost_mode_sessions s
+        SET status = CASE WHEN c.command = 'LOST_MODE_ACTIVATE' THEN 'FAILED'::"LostModeStatus" ELSE 'ACTIVE'::"LostModeStatus" END,
+            stopped_at = NULL,
+            activated_at = CASE WHEN c.command = 'LOST_MODE_STOP' THEN s.activated_at ELSE NULL END
+       FROM device_commands c
+      WHERE c.payload->>'sessionId' = s.id
+        AND c.payload->>'recoveryCaseId' = $1
+        AND c.status = 'EXPIRED'
+        AND ((c.command = 'LOST_MODE_ACTIVATE' AND s.status = 'PENDING')
+          OR (c.command = 'LOST_MODE_STOP' AND s.status = 'STOPPING'))`,
+    [recoveryCaseId],
+  );
+  await client.query(
+    `UPDATE recovery_cases SET status = 'OPEN'
+      WHERE id = $1 AND status = 'LOST_MODE_ACTIVE'
+        AND EXISTS (SELECT 1 FROM lost_mode_sessions WHERE recovery_case_id = $1 AND status = 'FAILED')`,
+    [recoveryCaseId],
+  );
 }
 
 // Once per process on its own connection: an ALTER inside the request transaction takes an ACCESS EXCLUSIVE lock
@@ -2814,8 +2846,9 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
       return;
     }
 
+    await reconcileLostModeExpiry(client, recoveryCaseId);
     const existingSession = await loadLostModeSession(client, recoveryCaseId);
-    if (existingSession && String(existingSession.status).toUpperCase() === 'ACTIVE') {
+    if (existingSession && ['ACTIVE', 'PENDING', 'STOPPING'].includes(String(existingSession.status).toUpperCase())) {
       // Idempotent replay: report the existing activation instead of creating a second command.
       const lastCommand = await client.query(
         "SELECT * FROM device_commands WHERE user_id = $1 AND device_id = $2 AND command = 'LOST_MODE_ACTIVATE' ORDER BY issued_at DESC LIMIT 1",
@@ -2823,30 +2856,33 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
       );
       await client.query('ROLLBACK');
       res.status(200).json({
-        alreadyActive: true,
+        alreadyActive: String(existingSession.status).toUpperCase() === 'ACTIVE',
+        pending: String(existingSession.status).toUpperCase() !== 'ACTIVE',
         session: mapLostModeSession(existingSession),
         command: lastCommand.rows[0] ? mapCommand(lastCommand.rows[0]) : null,
-        message: 'Lost Mode is already active for this case.',
+        message: String(existingSession.status).toUpperCase() === 'ACTIVE'
+          ? 'Lost Mode is active for this case.'
+          : `Lost Mode is ${String(existingSession.status).toLowerCase()} for this case.`,
       });
       return;
     }
 
     const settings = {
-      aggressiveHeartbeat: toBooleanOrDefault(req.body?.aggressiveHeartbeat, true),
-      continuousLocation: toBooleanOrDefault(req.body?.continuousLocation, true),
-      captureNetworkChanges: toBooleanOrDefault(req.body?.captureNetworkChanges, true),
-      simChangeDetection: toBooleanOrDefault(req.body?.simChangeDetection, true),
-      tamperDetection: toBooleanOrDefault(req.body?.tamperDetection, true),
-      disableFactoryReset: toBooleanOrDefault(req.body?.disableFactoryReset, true),
+      aggressiveHeartbeat: false,
+      continuousLocation: false,
+      captureNetworkChanges: false,
+      simChangeDetection: false,
+      tamperDetection: false,
+      disableFactoryReset: false,
       lockDevice: toBooleanOrDefault(req.body?.lockDevice, true),
-      preserveBackup: toBooleanOrDefault(req.body?.preserveBackup, true),
+      preserveBackup: false,
       evidenceTimelineEnabled: toBooleanOrDefault(req.body?.evidenceTimelineEnabled, true),
-      notifyTrustedContacts: toBooleanOrDefault(req.body?.notifyTrustedContacts, true),
-      generatePoliceCase: toBooleanOrDefault(req.body?.generatePoliceCase, true),
-      ownerMessage: typeof req.body?.ownerMessage === 'string' ? req.body.ownerMessage : null,
-      callbackNumber: typeof req.body?.callbackNumber === 'string' ? req.body.callbackNumber : null,
-      heartbeatIntervalSeconds: toBoundedIntOrDefault(req.body?.heartbeatIntervalSeconds, 30, 15, 3600),
-      locationIntervalSeconds: toBoundedIntOrDefault(req.body?.locationIntervalSeconds, 30, 15, 3600),
+      notifyTrustedContacts: false,
+      generatePoliceCase: false,
+      ownerMessage: typeof req.body?.ownerMessage === 'string' ? req.body.ownerMessage.slice(0, 200) : null,
+      callbackNumber: typeof req.body?.callbackNumber === 'string' ? req.body.callbackNumber.slice(0, 32) : null,
+      heartbeatIntervalSeconds: 30,
+      locationIntervalSeconds: 30,
     };
 
     const sessionId = existingSession?.id || createId();
@@ -2862,17 +2898,17 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
           activated_at, stopped_at, stop_reason
         )
         VALUES (
-          $1, $2, $3, $4, 'ACTIVE',
+          $1, $2, $3, $4, 'PENDING',
           $5, $6, $7,
           $8, $9, $10, $11,
           $12, $13, $14,
           $15, $16, $17,
           $18, $19,
-          NOW(), NULL, NULL
+          NULL, NULL, NULL
         )
         ON CONFLICT (recovery_case_id)
         DO UPDATE SET
-          status = 'ACTIVE',
+          status = 'PENDING',
           aggressive_heartbeat = EXCLUDED.aggressive_heartbeat,
           continuous_location = EXCLUDED.continuous_location,
           capture_network_changes = EXCLUDED.capture_network_changes,
@@ -2888,7 +2924,7 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
           callback_number = EXCLUDED.callback_number,
           heartbeat_interval_seconds = EXCLUDED.heartbeat_interval_seconds,
           location_interval_seconds = EXCLUDED.location_interval_seconds,
-          activated_at = NOW(),
+          activated_at = NULL,
           stopped_at = NULL,
           stop_reason = NULL
       `,
@@ -2958,20 +2994,14 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
 
     await client.query(
       `
-        UPDATE recovery_cases
-        SET status = 'LOST_MODE_ACTIVE',
-            type = 'STOLEN',
+      UPDATE recovery_cases
+        SET type = 'STOLEN',
             lost_mode_triggered_from = $2,
             lost_mode_target_device_id = $3,
             police_report_ready = $4
         WHERE id = $1
       `,
-      [
-        recoveryCaseId,
-        'desktop_web',
-        recoveryCase.device_id,
-        Boolean(settings.generatePoliceCase),
-      ],
+      [recoveryCaseId, 'desktop_web', recoveryCase.device_id, false],
     );
 
     await client.query(
@@ -3047,9 +3077,14 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
     );
     await client.query('COMMIT');
 
+    // MDM-managed device: also ask the MDM service for the real device command (Apple Lost Mode / Android START_LOST_MODE). Never fails this request,
+    // and the session only becomes ACTIVE when the device confirms through the signed bridge (apps/api/src/routes/mdm-bridge.js).
+    const mdm = await requestMdmLostMode({ pool, req, userId, legacyDeviceId: recoveryCase.device_id, recoveryCaseId, enable: true, message: session.owner_message, phoneNumber: session.callback_number });
+
     res.json({
       session: mapLostModeSession(session),
       command: mapCommand(commandResult.rows[0]),
+      ...(mdm.managed ? { mdm } : {}),
       message: 'Lost Mode command queued; device execution has not yet been confirmed.',
     });
   } catch (error) {
@@ -3063,7 +3098,7 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
 router.post('/recovery/cases/:id/lost-mode/stop', requireRecentAuthentication, async (req, res) => {
   const userId = getUserId(req);
   const recoveryCaseId = String(req.params.id || '').trim();
-  const reason = typeof req.body?.reason === 'string' ? req.body.reason : 'User stopped Lost Mode';
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : 'User stopped Lost Mode';
   const client = await getClient();
 
   try {
@@ -3077,7 +3112,21 @@ router.post('/recovery/cases/:id/lost-mode/stop', requireRecentAuthentication, a
     }
 
     const session = await loadLostModeSession(client, recoveryCaseId);
-    if (!session || String(session.status).toUpperCase() !== 'ACTIVE') {
+    if (session && String(session.status).toUpperCase() === 'STOPPING') {
+      const pendingStop = await client.query(
+        "SELECT * FROM device_commands WHERE user_id = $1 AND device_id = $2 AND command = 'LOST_MODE_STOP' AND status IN ('QUEUED','SENT','ACKNOWLEDGED','RUNNING') ORDER BY issued_at DESC LIMIT 1",
+        [userId, recoveryCase.device_id],
+      );
+      await client.query('ROLLBACK');
+      res.status(200).json({
+        alreadyStopping: true,
+        session: mapLostModeSession(session),
+        command: pendingStop.rows[0] ? mapCommand(pendingStop.rows[0]) : null,
+        message: 'Lost Mode stop is already waiting for device confirmation.',
+      });
+      return;
+    }
+    if (!session || !['ACTIVE', 'PENDING'].includes(String(session.status).toUpperCase())) {
       await client.query('ROLLBACK');
       res.status(400).json({ error: 'Lost Mode is not active for this case' });
       return;
@@ -3086,8 +3135,8 @@ router.post('/recovery/cases/:id/lost-mode/stop', requireRecentAuthentication, a
     const sessionResult = await client.query(
       `
         UPDATE lost_mode_sessions
-        SET status = 'STOPPED',
-            stopped_at = NOW(),
+        SET status = 'STOPPING',
+            stopped_at = NULL,
             stop_reason = $1
         WHERE recovery_case_id = $2
         RETURNING *
@@ -3119,8 +3168,6 @@ router.post('/recovery/cases/:id/lost-mode/stop', requireRecentAuthentication, a
       ],
     );
 
-    await client.query('UPDATE recovery_cases SET status = $1 WHERE id = $2', ['OPEN', recoveryCaseId]);
-
     await client.query(
       `
         INSERT INTO recovery_evidence (id, recovery_case_id, device_id, type, title, description, metadata)
@@ -3130,9 +3177,9 @@ router.post('/recovery/cases/:id/lost-mode/stop', requireRecentAuthentication, a
         createId(),
         recoveryCaseId,
         recoveryCase.device_id,
-        'LOST_MODE_STOPPED',
-        'Lost Mode stopped',
-        reason,
+        'LOST_MODE_STOP_REQUESTED',
+        'Lost Mode stop requested',
+        'Lost Mode will stop when the device confirms the queued command.',
         JSON.stringify({
           sessionId: stoppedSession.id,
           commandId,
@@ -3142,15 +3189,18 @@ router.post('/recovery/cases/:id/lost-mode/stop', requireRecentAuthentication, a
 
     await recordSecurityEvent(
       client,
-      { userId, deviceId: recoveryCase.device_id, commandId, action: 'LOST_MODE_STOPPED', severity: 'CRITICAL', metadata: { recoveryCaseId } },
+      { userId, deviceId: recoveryCase.device_id, commandId, action: 'LOST_MODE_STOP_REQUESTED', severity: 'CRITICAL', metadata: { recoveryCaseId } },
       { strict: true },
     );
     await client.query('COMMIT');
 
+    const mdm = await requestMdmLostMode({ pool, req, userId, legacyDeviceId: recoveryCase.device_id, recoveryCaseId, enable: false });
+
     res.json({
       session: mapLostModeSession(stoppedSession),
       command: mapCommand(commandResult.rows[0]),
-      message: 'Lost Mode stop command queued.',
+      ...(mdm.managed ? { mdm } : {}),
+      message: 'Lost Mode stop command queued; the device has not confirmed it yet.',
     });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -3171,6 +3221,8 @@ router.get('/recovery/cases/:id/lost-mode', async (req, res) => {
       res.status(404).json({ error: 'Recovery case not found' });
       return;
     }
+
+    await reconcileLostModeExpiry(client, recoveryCaseId);
 
     const [session, commandsResult] = await Promise.all([
       loadLostModeSession(client, recoveryCaseId),
@@ -3273,6 +3325,36 @@ router.post('/device-agent/lost-mode-status', async (req, res) => {
       ? await client.query('SELECT 1 FROM recovery_cases WHERE id = $1 AND user_id = $2', [recoveryCaseId, ownerId])
       : { rowCount: 0 };
     if (recoveryCaseId && caseOwned.rowCount > 0) {
+      const action = String(command.command || '').toUpperCase();
+      const sessionId = String(command.payload?.sessionId || '');
+      if (action === 'LOST_MODE_ACTIVATE' && ['COMPLETED', 'FAILED'].includes(status)) {
+        const applied = status === 'COMPLETED';
+        const sessionUpdate = await client.query(
+          `UPDATE lost_mode_sessions
+              SET status = $1, activated_at = CASE WHEN $1 = 'ACTIVE' THEN NOW() ELSE NULL END
+            WHERE recovery_case_id = $2 AND id = $3 AND status IN ('PENDING','FAILED')`,
+          [applied ? 'ACTIVE' : 'FAILED', recoveryCaseId, sessionId],
+        );
+        if (applied && sessionUpdate.rowCount > 0) {
+          await client.query("UPDATE recovery_cases SET status = 'LOST_MODE_ACTIVE' WHERE id = $1 AND status NOT IN ('RECOVERED','CLOSED')", [recoveryCaseId]);
+        } else if (!applied && sessionUpdate.rowCount > 0) {
+          await client.query("UPDATE recovery_cases SET status = 'OPEN' WHERE id = $1 AND status = 'LOST_MODE_ACTIVE'", [recoveryCaseId]);
+        }
+      } else if (action === 'LOST_MODE_STOP' && ['COMPLETED', 'FAILED'].includes(status)) {
+        const stopped = status === 'COMPLETED';
+        await client.query(
+          `UPDATE lost_mode_sessions
+              SET status = CASE WHEN $1 THEN 'STOPPED'::"LostModeStatus"
+                                WHEN status = 'STOPPING' THEN 'ACTIVE'::"LostModeStatus"
+                                ELSE status END,
+                  stopped_at = CASE WHEN $1 THEN NOW() ELSE NULL END
+            WHERE recovery_case_id = $2 AND id = $3 AND status IN ('STOPPING','FAILED')`,
+          [stopped, recoveryCaseId, sessionId],
+        );
+        if (stopped) {
+          await client.query("UPDATE recovery_cases SET status = 'OPEN' WHERE id = $1 AND status = 'LOST_MODE_ACTIVE'", [recoveryCaseId]);
+        }
+      }
       await client.query(
         `
           INSERT INTO recovery_evidence (id, recovery_case_id, device_id, type, title, description, metadata)
@@ -3476,8 +3558,8 @@ router.patch('/recovery/cases/:caseId/recovered', async (req, res) => {
     // A recovered device must not stay locked: end an active Lost Mode session and queue the unlock for the device agent.
     let stopCommandId = null;
     const lostSession = await client.query(
-      `UPDATE lost_mode_sessions SET status = 'STOPPED', stopped_at = NOW(), stop_reason = $2
-       WHERE recovery_case_id = $1 AND status = 'ACTIVE' RETURNING *`,
+      `UPDATE lost_mode_sessions SET status = 'STOPPING', stopped_at = NULL, stop_reason = $2
+       WHERE recovery_case_id = $1 AND status IN ('ACTIVE','PENDING') RETURNING *`,
       [recoveryCase.id, 'Device marked as recovered'],
     );
     if (lostSession.rowCount > 0) {

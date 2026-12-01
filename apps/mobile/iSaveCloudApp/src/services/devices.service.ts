@@ -7,6 +7,10 @@ type ApiDevice = Record<string, unknown>;
 function mapDevice(device: ApiDevice): MobileDevice {
   const status = String(device.status || '').toUpperCase();
   const trust = String(device.trustStatus || '').toUpperCase();
+  const osFamily = String(device.osFamily || device.platform || '');
+  const capabilities = device.capabilityReport && typeof device.capabilityReport === 'object'
+    ? device.capabilityReport as Record<string, unknown>
+    : {};
   return {
     id: String(device.id),
     uniqueDeviceId: String(device.secureDeviceId || device.id),
@@ -14,7 +18,7 @@ function mapDevice(device: ApiDevice): MobileDevice {
     manufacturer: device.brand ? String(device.brand) : null,
     model: device.model ? String(device.model) : null,
     modelNumber: device.modelNumber ? String(device.modelNumber) : null,
-    platform: /ios|iphone/i.test(String(device.osFamily || '')) ? 'ios' : 'android',
+    platform: /ios|iphone/i.test(osFamily) ? 'ios' : 'android',
     osVersion: device.osVersion ? String(device.osVersion) : null,
     connectionStatus: status === 'ONLINE' || status === 'ACTIVE' ? 'ONLINE' : status === 'OFFLINE' ? 'OFFLINE' : 'UNKNOWN',
     trustStatus: trust === 'VERIFIED' || trust === 'TRUSTED' ? 'VERIFIED' : 'PENDING_VERIFICATION',
@@ -24,7 +28,7 @@ function mapDevice(device: ApiDevice): MobileDevice {
     imageUrl: device.deviceImageUrl ? String(device.deviceImageUrl) : null,
     isCurrentInstallation: Boolean((device.registrationMetadata as any)?.isCurrentInstallation),
     supportsRemoteLock: Boolean(device.remoteLockEnabled),
-    supportsLostMode: true,
+    supportsLostMode: /android/i.test(osFamily) && capabilities.canLostMode === true && capabilities.isDeviceOwner === true,
     supportsAlarm: true,
     supportsBackup: true,
   };

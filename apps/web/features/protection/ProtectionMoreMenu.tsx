@@ -83,7 +83,7 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
           <>
           <Item caps={effective} onBlocked={setBlocked} icon={LocateFixed} label="Locate Device" capKey="locate" onClick={() => setSheet('locate')} />
           <Item caps={effective} onBlocked={setBlocked} icon={Lock} label="Lock Device" capKey="lock" onClick={() => setDialog('lock')} />
-          <Item caps={effective} onBlocked={setBlocked} icon={ShieldAlert} label="Activate Lost Mode" capKey="lostMode" onClick={() => setDialog('lost')} />
+          <Item caps={effective} onBlocked={setBlocked} icon={ShieldAlert} label="Manage Lost Mode" onClick={() => router.push('/recovery')} />
           <Item caps={effective} onBlocked={setBlocked} icon={Siren} label="Play Alarm" capKey="playAlarm" onClick={() => undefined} />
           <Item caps={effective} onBlocked={setBlocked} icon={CloudUpload} label="Backup Now" capKey="backupNow" onClick={() => setDialog('backup')} />
           <Item caps={effective} onBlocked={setBlocked} icon={RefreshCw} label="Refresh Device Status" onClick={() => { onChanged(); loadCaps(); toast.success('Showing the latest status the device has reported.'); }} />
@@ -165,8 +165,6 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
           : <p className="text-xs text-slate-400">No security events recorded for this device. Display and language preference changes are in Activity &amp; Audit.</p>)} />
       <PhotosSheet open={sheet === 'photos'} deviceId={device.id} onClose={() => setSheet(null)} />
       <LocateSheet open={sheet === 'locate'} deviceId={device.id} support={cap('locate')} onClose={() => setSheet(null)} />
-      <LostModeDialog open={dialog === 'lost'} busy={busy} deviceName={device.name} onClose={() => setDialog(null)}
-        onActivate={(message, callbackNumber) => run(() => sendDeviceCommand(device.id, 'LOST_MODE', 'Lost Mode requested from the Protection Center', {...(message ? {message} : {}), ...(callbackNumber ? {callbackNumber} : {})}), 'Lost Mode requested. It starts when the device next checks in.')} />
     </>
   );
 }

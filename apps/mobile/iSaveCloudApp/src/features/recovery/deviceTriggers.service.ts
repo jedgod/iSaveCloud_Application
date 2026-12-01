@@ -2,14 +2,14 @@
 // shown in the "Trigger Action Performed" table. Nothing here talks to the device directly: commands are queued by the server and the device acts on them.
 import {apiRequest} from '../../services/api';
 import {ApiError} from '../../services/api-errors';
-import {activateLostMode, playDeviceAlarm, requestDeviceBackup, requestDeviceLocation, requestRemoteLock} from '../../services/devices.service';
+import {playDeviceAlarm, requestDeviceBackup, requestDeviceLocation, requestRemoteLock} from '../../services/devices.service';
 import {loadDeviceDetails, type DeviceCommandRow} from '../../services/deviceDetails.service';
 import {enrollDeviceKey} from '../../services/deviceEnrollment';
 import {thisDeviceId} from '../../security/deviceKey';
 import {currentBatteryPercent} from '../../services/battery';
 import * as Location from 'expo-location';
 
-export type TriggerId = 'LOCATE' | 'LOCK' | 'LOST_MODE' | 'PLAY_ALARM' | 'BACKUP' | 'PROTECTION' | 'ENROLLMENT' | 'NOTIFY' | 'CASE' | 'OWNERSHIP' | 'TRANSFER' | 'DETAILS' | 'PHOTOS';
+export type TriggerId = 'LOCATE' | 'LOCK' | 'LOST_MODE' | 'STOP_LOST_MODE' | 'PLAY_ALARM' | 'BACKUP' | 'PROTECTION' | 'ENROLLMENT' | 'NOTIFY' | 'CASE' | 'OWNERSHIP' | 'TRANSFER' | 'DETAILS' | 'PHOTOS';
 /** Triggers that open a sheet on the phone (the panel owns those) instead of calling the server straight away. */
 export const SHEET_TRIGGERS: ReadonlySet<TriggerId> = new Set<TriggerId>(['OWNERSHIP', 'TRANSFER', 'DETAILS', 'PHOTOS']);
 
@@ -19,6 +19,7 @@ export const TRIGGERS: TriggerDef[] = [
   {id: 'LOCATE', label: 'Locate', purpose: 'Locate Phone'},
   {id: 'LOCK', label: 'Lock', purpose: 'Lock Phone', confirm: 'Lock this device remotely?'},
   {id: 'LOST_MODE', label: 'Lost Mode', purpose: 'Lost Mode', confirm: 'Put this device in lost mode?'},
+  {id: 'STOP_LOST_MODE', label: 'Stop Lost Mode', purpose: 'Stop Lost Mode', confirm: 'Stop Lost Mode on this device?'},
   {id: 'PLAY_ALARM', label: 'Play Alarm', purpose: 'Sound Alarm', confirm: 'Sound the alarm on this device?'},
   {id: 'BACKUP', label: 'Backup', purpose: 'Data Backup', confirm: 'Start a backup of this device now?'},
   {id: 'NOTIFY', label: 'Notify', purpose: 'Issue Notice', confirm: 'Send an alert e-mail to your trusted contacts about the open case?'},
@@ -38,13 +39,13 @@ export type DeviceFix = {latitude: number; longitude: number; accuracy: number |
 export type TriggerOutcome = {message: string; local?: TriggerRow; fix?: DeviceFix};
 export type CaseInput = {type: 'MISSING' | 'STOLEN'; description: string};
 
-const COMMAND_TRIGGER: Record<string, TriggerId> = {LOCATE_DEVICE: 'LOCATE', REMOTE_LOCK: 'LOCK', LOST_MODE: 'LOST_MODE', PLAY_ALARM: 'PLAY_ALARM', BACKUP_DEVICE: 'BACKUP'};
+const COMMAND_TRIGGER: Record<string, TriggerId> = {LOCATE_DEVICE: 'LOCATE', REMOTE_LOCK: 'LOCK', LOST_MODE: 'LOST_MODE', LOST_MODE_ACTIVATE: 'LOST_MODE', LOST_MODE_STOP: 'STOP_LOST_MODE', PLAY_ALARM: 'PLAY_ALARM', BACKUP_DEVICE: 'BACKUP'};
 const byId = (id: TriggerId) => TRIGGERS.find(item => item.id === id) as TriggerDef;
 
 export function statusOf(command: DeviceCommandRow): TriggerStatus {
   const status = String(command.status || '').toUpperCase();
   if (command.failedAt || /FAIL|REJECT|EXPIRE|CANCEL/.test(status)) return 'Failed';
-  if (command.completedAt || /COMPLET|ACK|DONE|SUCCE|PERFORM/.test(status)) return 'Performed';
+  if (command.completedAt || /COMPLET|DONE|SUCCE|PERFORM/.test(status)) return 'Performed';
   return 'In-Queue';
 }
 
@@ -132,6 +133,7 @@ export function explainRow(row: TriggerRow): string {
     case 'Locate': return `A location request was sent to the device.${queued || ' The device reports its position when it next checks in.'}`;
     case 'Lock': return `A remote lock was requested for the device.${queued || ' It locks when the device picks the command up.'}`;
     case 'Lost Mode': return `Lost mode was requested for the device.${queued || ' Tracking and protection start when the device picks the command up.'}`;
+    case 'Stop Lost Mode': return `A Lost Mode stop was requested.${queued || ' The device reported that Lost Mode has stopped.'}`;
     case 'Play Alarm': return `An alarm was requested on the device.${queued}`;
     case 'Backup': return `An encrypted backup of the device was requested. You can download it to a registered device any time from your backups.${queued}`;
     case 'Notify': return 'Your trusted contacts were notified by e-mail about the open recovery case.';
@@ -219,6 +221,8 @@ type Run = {
   deviceName: string;
   trigger: TriggerId;
   activeCaseId?: string | null;
+  activeCaseDeviceId?: string | null;
+  supportsLostMode?: boolean;
   caseInput?: CaseInput;
   runWithStepUp: <T>(action: () => Promise<T>) => Promise<T>;
   openProtection: () => void;
@@ -248,7 +252,19 @@ export async function runTrigger(run: Run): Promise<TriggerOutcome> {
   switch (trigger) {
     case 'LOCATE': return locate(run);
     case 'LOCK': await run.runWithStepUp(() => requestRemoteLock(token, deviceId)); return {message: 'Lock requested. It runs when the device next checks in.'};
-    case 'LOST_MODE': await run.runWithStepUp(() => activateLostMode(token, deviceId)); return {message: 'Lost mode requested.'};
+    case 'LOST_MODE': {
+      if (!run.activeCaseId) throw new Error('Open a missing or stolen case for this device before starting Lost Mode.');
+      if (run.activeCaseDeviceId && run.activeCaseDeviceId !== deviceId) throw new Error('Select the device listed on the open recovery case before starting Lost Mode.');
+      if (!run.supportsLostMode) throw new Error('Lost Mode requires an Android device with verified Device Owner enrollment. Open iSaveCloud on that phone and complete managed enrollment first.');
+      await run.runWithStepUp(() => apiRequest(`/recovery/cases/${encodeURIComponent(run.activeCaseId as string)}/lost-mode`, {method: 'POST', token, body: {}}));
+      return {message: 'Lost Mode is queued. It becomes active after the device confirms it.'};
+    }
+    case 'STOP_LOST_MODE': {
+      if (!run.activeCaseId) throw new Error('There is no open recovery case for this device.');
+      if (run.activeCaseDeviceId && run.activeCaseDeviceId !== deviceId) throw new Error('Select the device listed on the open recovery case before stopping Lost Mode.');
+      await run.runWithStepUp(() => apiRequest(`/recovery/cases/${encodeURIComponent(run.activeCaseId as string)}/lost-mode/stop`, {method: 'POST', token, body: {reason: 'Owner requested Lost Mode stop from the mobile app.'}}));
+      return {message: 'Lost Mode stop is queued. The device remains protected until it confirms the stop.'};
+    }
     case 'PLAY_ALARM': await run.runWithStepUp(() => playDeviceAlarm(token, deviceId)); return {message: 'Alarm requested.'};
     case 'BACKUP': await run.runWithStepUp(() => requestDeviceBackup(token, deviceId)); return {message: 'Backup requested.'};
     case 'PROTECTION':

@@ -260,6 +260,9 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   // Opt-in HttpOnly-cookie sessions for browser clients (Expo web): refresh token only in the cookie, CSRF-protected logout.
   app.use(['/api/auth', '/api/v1/auth'], createCookieSessionMiddleware({allowedOrigins}));
 
+  // iSaveCloud MDM service -> platform events. HMAC service authentication (not a user session), so it sits before the session-guarded routers.
+  app.use('/api/internal/mdm', require('./routes/mdm-bridge').createMdmBridgeRouter({pool: require('./db').pool}));
+
   app.use('/', healthRoutes);
   app.use('/', dbRoutes);
   // Token-authenticated object upload/download for the local backup store (inactive unless OBJECT_STORAGE_DRIVER=local). The signed link is the credential, so this sits BEFORE the session-guarded routers.

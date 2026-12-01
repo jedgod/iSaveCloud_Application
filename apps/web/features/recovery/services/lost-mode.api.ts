@@ -1,21 +1,8 @@
 import {liveRequest} from '@/lib/live-api-client';
 
 export type LostModePayload = {
-  aggressiveHeartbeat?: boolean;
-  continuousLocation?: boolean;
-  captureNetworkChanges?: boolean;
-  simChangeDetection?: boolean;
-  tamperDetection?: boolean;
-  disableFactoryReset?: boolean;
-  lockDevice?: boolean;
-  preserveBackup?: boolean;
-  evidenceTimelineEnabled?: boolean;
-  notifyTrustedContacts?: boolean;
-  generatePoliceCase?: boolean;
   ownerMessage?: string;
   callbackNumber?: string;
-  heartbeatIntervalSeconds?: number;
-  locationIntervalSeconds?: number;
 };
 
 export const lostModeApi = {

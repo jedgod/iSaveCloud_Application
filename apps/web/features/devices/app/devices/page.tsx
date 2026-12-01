@@ -342,11 +342,7 @@ export default function MyDevicesPage() {
               })
             )?.id;
           if (!caseId) throw new Error(t('web.devices.unableToCreateRecoveryCase'));
-          await recoveryApi.activateLostMode(caseId, {
-            lockDevice: true,
-            continuousLocation: true,
-            preserveBackup: true,
-          });
+          await recoveryApi.activateLostMode(caseId, {});
         }
       }
       const labels: Record<string, string> = {
@@ -441,6 +437,12 @@ export default function MyDevicesPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-4 xl:gap-3">
+          {/* One device-management experience: enrolled (MDM-managed) phones and tablets live on their own page, with capability-aware actions. */}
+          <Link
+            href="/devices/managed"
+            className="inline-flex items-center gap-2 rounded-xl border border-blue-500/30 bg-blue-500/10 px-4 py-2.5 text-xs font-bold text-blue-200 hover:bg-blue-500/20 xl:px-3 xl:py-1.5">
+            <ShieldCheck size={16} aria-hidden="true" /> Managed devices
+          </Link>
           <div className="hidden items-center gap-3 rounded-xl border border-emerald-500/10 bg-emerald-500/5 px-4 py-2.5 sm:flex xl:px-3 xl:py-1">
             <ShieldCheck
               className={stats.secure ? 'text-emerald-400' : 'text-amber-400'}

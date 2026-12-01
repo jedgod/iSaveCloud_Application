@@ -389,7 +389,7 @@ export default function RecoveryPage() {
         reason: 'Stopped from recovery dashboard',
       });
       await refresh();
-      toast.success(t('web.recovery.lostModeStopped'));
+      toast.success('Lost Mode stop queued. The device remains in Lost Mode until it confirms the stop.');
     } catch (error) {
       toast.error(`Stop lost mode failed: ${describeCommandError(error)}`);
     } finally {
@@ -418,9 +418,9 @@ export default function RecoveryPage() {
     setBusyAction('lost');
     try {
       const message = lostModeMessage.trim();
-      await recoveryApi.activateLostMode(activeCase.id, message ? {message} : {});
+      await recoveryApi.activateLostMode(activeCase.id, message ? {ownerMessage: message} : {});
       await refresh();
-      toast.success('Lost Mode requested. The device switches to it when it next checks in.');
+      toast.success('Lost Mode queued. It becomes active after the Android Device Owner app confirms it.');
       setLostModeOpen(false);
     } catch (error) {
       toast.error(describeCommandError(error));
@@ -793,12 +793,12 @@ export default function RecoveryPage() {
         <StolenDeviceResponseCenter deviceId={activeCase?.deviceId} open={responseOpen} onClose={() => setResponseOpen(false)} />
 
         <Dialog open={lostModeOpen} onOpenChange={setLostModeOpen}>
-          <DialogContent className="max-w-md rounded-2xl border border-slate-700 bg-slate-950 text-white">
+          <DialogContent className="max-w-md rounded-2xl border border-slate-700 bg-slate-950 text-white" aria-describedby="lost-mode-description">
             <DialogHeader>
               <DialogTitle>Enable Lost Mode</DialogTitle>
             </DialogHeader>
-            <p className="mt-2 text-sm text-slate-300">
-              Asks the device to lock and show your message the next time it checks in, and to report its location. You may be asked to confirm your two-step code first. The device is not in Lost Mode until it reports back.
+            <p id="lost-mode-description" className="mt-2 text-sm text-slate-300">
+              Queues the recovery screen for the managed Android app. The target must be enrolled as Android Device Owner, online, and running iSaveCloud to receive the command. The device is not in Lost Mode until it confirms activation. Live location, backup, contact alerts, SIM/tamper monitoring, and factory reset prevention are not enabled by this command.
             </p>
             <label className="mt-3 block text-xs text-slate-400" htmlFor="lost-mode-message">Message shown on the device (optional)</label>
             <Textarea id="lost-mode-message" value={lostModeMessage} maxLength={200} onChange={event => setLostModeMessage(event.target.value)} placeholder="This phone is lost. Please call …" className="mt-1 border-slate-700 bg-slate-900 text-white" />

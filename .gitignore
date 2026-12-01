@@ -118,3 +118,7 @@ apps/api/storage/
 # Local runtime data: uploaded ownership documents and test-upload leftovers (personal / generated, never committed)
 /storage/
 /data_upload_c-tainer/
+
+# Local Google service-account keys: never commit
+iSaveCloud-ggle.cloud/
+*-516205-*.json

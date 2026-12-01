@@ -291,6 +291,7 @@ export function RecoveryCenterScreen({
           <DeviceTriggersPanel
             accessToken={accessToken}
             activeCaseId={data.activeCase?.id}
+            activeCaseDeviceId={data.activeCase?.deviceId}
             onProtection={() => onNavigate?.("PROTECTION")}
             onChanged={() => void load(true, true)}
             intent={intent}
