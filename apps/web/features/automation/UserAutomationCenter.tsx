@@ -306,28 +306,19 @@ function Donut({total}: {total: number}): React.JSX.Element {
   );
 }
 
-/** Decorative: a shield above a screen of linked workflow steps, and a phone. Pure SVG, so no image asset is needed. */
+/** Decorative illustration cropped from the approved design; the left edge fades into the banner. */
 function HeroArt(): React.JSX.Element {
   return (
-    <svg viewBox="0 0 260 130" aria-hidden="true" focusable="false" className="hidden h-[112px] w-auto shrink-0 lg:block">
-      <defs>
-        <linearGradient id="automation-hero-glow" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#8b5cf6" />
-          <stop offset="1" stopColor="#3b82f6" />
-        </linearGradient>
-      </defs>
-      <ellipse cx="125" cy="120" rx="108" ry="8" fill="#6d28d9" opacity=".35" />
-      <rect x="40" y="40" width="170" height="70" rx="8" fill="#0b1f3a" stroke="url(#automation-hero-glow)" strokeWidth="2" />
-      <rect x="28" y="110" width="194" height="6" rx="3" fill="#162b4a" />
-      <rect x="62" y="58" width="34" height="14" rx="4" fill="#1d4ed8" opacity=".9" />
-      <rect x="108" y="82" width="34" height="14" rx="4" fill="#7c3aed" />
-      <rect x="154" y="58" width="34" height="14" rx="4" fill="#0ea5e9" opacity=".9" />
-      <path d="M96 65h6v24h6M142 89h6V65h6" fill="none" stroke="#93c5fd" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M125 4l22 8v14c0 14-9 22-22 28-13-6-22-14-22-28V12z" fill="url(#automation-hero-glow)" />
-      <path d="M114 26l8 8 14-16" fill="none" stroke="#fff" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
-      <rect x="216" y="34" width="30" height="62" rx="6" fill="#0b1f3a" stroke="url(#automation-hero-glow)" strokeWidth="2" />
-      <circle cx="231" cy="65" r="7" fill="none" stroke="#93c5fd" strokeWidth="2" />
-    </svg>
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src="/automation/hero-art.png"
+      alt=""
+      aria-hidden="true"
+      width={900}
+      height={462}
+      decoding="async"
+      className="pointer-events-none hidden h-[118px] w-auto shrink-0 select-none [mask-image:linear-gradient(to_right,transparent,#000_14%)] lg:block"
+    />
   );
 }
 
