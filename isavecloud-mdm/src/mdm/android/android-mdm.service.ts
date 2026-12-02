@@ -4,7 +4,7 @@ import {createHash, randomUUID} from 'crypto';
 import {hostname} from 'os';
 import {AuditService} from '../../common/audit.service';
 import {OutboxService} from '../../common/outbox.service';
-import {PrismaService} from '../../common/prisma.service';
+import {PrismaService, ProviderEventLeaseFence, Tx} from '../../common/prisma.service';
 import {EntitlementsService} from '../../entitlements/entitlements.service';
 import {CommandLifecycleService} from '../commands/command-lifecycle.service';
 import {enrollmentAllowedFor} from '../domain/command-catalog';
@@ -125,9 +125,9 @@ export class AndroidMdmService {
     try {
       await this.eventLeases.withHeartbeat(claim.lease, async () => {
         if (type === 'COMMAND' || (data as {done?: boolean})?.done !== undefined) {
-          await this.onOperation(enterprise, data as {name?: string; done?: boolean; error?: {code?: number; message?: string}});
+          await this.onOperation(enterprise, data as {name?: string; done?: boolean; error?: {code?: number; message?: string}}, claim.lease);
         } else if (type === 'ENROLLMENT' || type === 'STATUS_REPORT') {
-          await this.reconcile(enterprise, data as AmapiDevice);
+          await this.reconcile(enterprise, data as AmapiDevice, claim.lease);
         }
       });
       await this.eventLeases.complete(claim.lease);
@@ -147,7 +147,7 @@ export class AndroidMdmService {
     return true;
   }
 
-  async reconcile(enterpriseName: string | undefined, remote: AmapiDevice): Promise<ManagedDevice | null> {
+  async reconcile(enterpriseName: string | undefined, remote: AmapiDevice, lease?: ProviderEventLeaseFence): Promise<ManagedDevice | null> {
     if (!remote?.name) return null;
     const config = await this.configForEnterprise(enterpriseName ?? remote.name.split('/devices/')[0]);
     if (!config) {
@@ -155,7 +155,7 @@ export class AndroidMdmService {
       return null;
     }
     const tenantId = config.tenantId;
-    return this.prisma.asTenant(tenantId, async tx => {
+    const persist = async (tx: Tx) => {
       let device = await tx.managedDevice.findFirst({where: {platform: 'ANDROID', externalId: remote.name}});
       if (!device) {
         const session = remote.enrollmentTokenData ? await tx.mdmEnrollmentSession.findFirst({where: {id: remote.enrollmentTokenData, tenantId, platform: 'ANDROID', consumedAt: null, expiresAt: {gt: new Date()}}}) : null;
@@ -194,16 +194,17 @@ export class AndroidMdmService {
         });
       }
       return updated;
-    });
+    };
+    return lease ? this.prisma.asTenantWithEventLease(tenantId, lease, persist) : this.prisma.asTenant(tenantId, persist);
   }
 
-  private async onOperation(enterprise: string | undefined, operation: {name?: string; done?: boolean; error?: {code?: number; message?: string}}) {
+  private async onOperation(enterprise: string | undefined, operation: {name?: string; done?: boolean; error?: {code?: number; message?: string}}, lease?: ProviderEventLeaseFence) {
     if (!operation.name || !operation.done) return;
     const command = await this.prisma.asSystem(tx => tx.mdmCommand.findFirst({where: {providerOperation: operation.name}}));
     if (!command) return;
     await this.lifecycle.applyResult(
       command.tenantId, command.deviceId, command.commandUuid,
-      operation.error ? {kind: 'error', errorCode: String(operation.error.code ?? 'PROVIDER_ERROR'), errorMessage: operation.error.message} : {kind: 'acknowledged', response: {operation: operation.name}},
+      operation.error ? {kind: 'error', errorCode: String(operation.error.code ?? 'PROVIDER_ERROR'), errorMessage: operation.error.message} : {kind: 'acknowledged', response: {operation: operation.name}}, new Date(), lease,
     );
   }
 

@@ -36,7 +36,7 @@ describe('Android Enterprise end to end (real PostgreSQL, fake Android Managemen
     const issued = w.amapi.tokens[w.amapi.tokens.length - 1];
     const device: AmapiDevice = {
       name: `${enterprises.get(user.id)}/devices/${name}`, state: 'ACTIVE', managementMode: kind === 'COMPANY' ? 'DEVICE_OWNER' : 'PROFILE_OWNER', ownership: kind === 'COMPANY' ? 'COMPANY_OWNED' : 'PERSONALLY_OWNED',
-      enrollmentTokenData: issued.additionalData, policyName: issued.policyName, appliedPolicyName: issued.policyName, appliedPolicyVersion: '1', policyCompliant: true, securityPosture: {devicePosture: 'SECURE'},
+      enrollmentTokenData: issued.additionalData, policyName: issued.policyName, appliedPolicyName: issued.policyName, appliedPolicyVersion: '1', policyCompliant: true, securityPosture: {devicePosture: 'SECURE'}, lastStatusReportTime: new Date().toISOString(),
       hardwareInfo: {model: 'Pixel 9', manufacturer: 'Google', serialNumber: 'ANDROID-SERIAL-9'}, softwareInfo: {androidVersion: '15'}, ...remote,
     };
     w.amapi.devices.set(device.name, device);
@@ -257,7 +257,7 @@ describe('Android Enterprise end to end (real PostgreSQL, fake Android Managemen
       const r = await row('liar-1');
       expect(r).toMatchObject({status: 'BLOCKED', enrollment_state: 'DEGRADED'});
       const audit = (await w.sys.query(`SELECT reason FROM mdm.audit_event WHERE device_id=$1 AND action='android.state_mismatch'`, [r.id])).rows;
-      expect(audit[0].reason).toMatch(/Ownership claimed COMPANY/);
+      expect(audit[0].reason).toMatch(/Expected ownership COMPANY_OWNED/);
       const res = await http().post('/api/mdm/commands').set('authorization', user.auth).send({deviceId: r.id, type: 'DeviceLock'});
       expect(res.status).toBe(409);
     });
@@ -304,6 +304,10 @@ describe('Android Enterprise end to end (real PostgreSQL, fake Android Managemen
       expect(winner.state).toBe('CLAIMED');
       if (winner.state !== 'CLAIMED') throw new Error('Expected one worker to hold the event lease');
       const stale = winner.lease;
+      const beforeRenewal = (await w.sys.query(`SELECT lease_expires_at FROM mdm.provider_event WHERE id=$1`, [eventId])).rows[0].lease_expires_at as Date;
+      expect(await leases.renew(stale)).toBe(true);
+      const afterRenewal = (await w.sys.query(`SELECT lease_expires_at FROM mdm.provider_event WHERE id=$1`, [eventId])).rows[0].lease_expires_at as Date;
+      expect(afterRenewal.getTime()).toBeGreaterThan(beforeRenewal.getTime());
 
       await w.sys.query(`UPDATE mdm.provider_event SET lease_expires_at=NOW()-INTERVAL '1 second' WHERE id=$1`, [eventId]);
       const recovered = await leases.claim(eventId, 'STATUS_REPORT', 'integration-worker-c');
@@ -316,8 +320,38 @@ describe('Android Enterprise end to end (real PostgreSQL, fake Android Managemen
       const finalClaim = await leases.claim(eventId, 'STATUS_REPORT', 'integration-worker-d');
       expect(finalClaim.state).toBe('CLAIMED');
       if (finalClaim.state !== 'CLAIMED') throw new Error('Recovered event could not be reclaimed');
+      const fenceUser = await w.makeUser();
+      await http().get('/api/mdm/devices').set('authorization', fenceUser.auth);
+      const tenant = (await w.sys.query(`SELECT id, name FROM mdm.tenant WHERE organization_id=$1`, [fenceUser.id])).rows[0];
+      const originalTenantName = tenant.name as string;
+      await expect(w.prisma.asTenantWithEventLease(tenant.id, finalClaim.lease, async tx => {
+        await tx.mdmTenant.update({where: {id: tenant.id}, data: {name: 'MUST_ROLL_BACK'}});
+        await tx.$executeRaw`SELECT set_config('app.system', 'on', true)`;
+        await tx.$executeRaw`UPDATE mdm.provider_event SET lease_expires_at = clock_timestamp() - INTERVAL '1 second' WHERE id = ${eventId}`;
+      })).rejects.toThrow(/LEASE_LOST_BEFORE_COMMIT/);
+      expect((await w.sys.query(`SELECT name FROM mdm.tenant WHERE id=$1`, [tenant.id])).rows[0].name).toBe(originalTenantName);
       await leases.complete(finalClaim.lease);
       expect((await leases.claim(eventId, 'STATUS_REPORT', 'integration-worker-e')).state).toBe('PROCESSED');
+    });
+
+    it('backs off retries, rejects early redelivery, and dead-letters after the attempt limit', async () => {
+      const leases = w.app.get(AndroidEventLeaseService);
+      const eventId = `retry-${randomUUID()}`;
+      const first = await leases.claim(eventId, 'STATUS_REPORT', 'retry-worker-a');
+      expect(first.state).toBe('CLAIMED');
+      if (first.state !== 'CLAIMED') throw new Error('Expected initial retry event claim');
+      expect(await leases.fail(first.lease, new Error('temporary provider error'), true)).toBe('RETRY');
+      const row = (await w.sys.query(`SELECT status, next_attempt_at > clock_timestamp() AS future FROM mdm.provider_event WHERE id=$1`, [eventId])).rows[0];
+      expect(row).toMatchObject({status: 'RETRY', future: true});
+      expect((await leases.claim(eventId, 'STATUS_REPORT', 'retry-worker-b')).state).toBe('RETRY_LATER');
+
+      await w.sys.query(`UPDATE mdm.provider_event SET attempt_count=max_attempts-1, next_attempt_at=clock_timestamp()-INTERVAL '1 second' WHERE id=$1`, [eventId]);
+      const last = await leases.claim(eventId, 'STATUS_REPORT', 'retry-worker-c');
+      expect(last.state).toBe('CLAIMED');
+      if (last.state !== 'CLAIMED') throw new Error('Expected final allowed attempt');
+      expect(await leases.fail(last.lease, new Error('still failing'), true)).toBe('DEAD_LETTER');
+      expect((await w.sys.query(`SELECT status, attempt_count FROM mdm.provider_event WHERE id=$1`, [eventId])).rows[0]).toMatchObject({status: 'DEAD_LETTER', attempt_count: 8});
+      expect((await leases.claim(eventId, 'STATUS_REPORT', 'retry-worker-d')).state).toBe('DEAD_LETTER');
     });
 
     it('rejects missing or invalid push credentials and malformed messages', async () => {

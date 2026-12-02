@@ -2,7 +2,7 @@ import {Injectable, Optional} from '@nestjs/common';
 import type {MdmCommand} from '../../generated/client';
 import {AuditService} from '../../common/audit.service';
 import {OutboxService} from '../../common/outbox.service';
-import {PrismaService, Tx} from '../../common/prisma.service';
+import {PrismaService, ProviderEventLeaseFence, Tx} from '../../common/prisma.service';
 import {MetricsService} from '../../ops/metrics.service';
 
 export type DeviceResult =
@@ -57,9 +57,9 @@ export class CommandLifecycleService {
   }
 
   /** Applies a result reported by the device (Apple) or provider (Android). Returns false when it was ignored as a replay or an unknown command. */
-  async applyResult(tenantId: string, deviceId: string, commandUuid: string, result: DeviceResult, now = new Date()): Promise<boolean> {
+  async applyResult(tenantId: string, deviceId: string, commandUuid: string, result: DeviceResult, now = new Date(), eventLease?: ProviderEventLeaseFence): Promise<boolean> {
     const pending: ResultMetric[] = [];
-    const accepted = await this.prisma.asTenant(tenantId, async tx => {
+    const persist = async (tx: Tx) => {
       pending.length = 0; // a retried transaction must not double-collect
       // The command must belong to THIS device. A device cannot complete another device's command by guessing its UUID.
       const command = await tx.mdmCommand.findFirst({where: {commandUuid, deviceId}});
@@ -76,7 +76,10 @@ export class CommandLifecycleService {
       }
       await this.finish(tx, command, 'ERROR', {errorCode: result.errorCode, errorMessage: result.errorMessage, response: result.response}, pending);
       return true;
-    });
+    };
+    const accepted = eventLease
+      ? await this.prisma.asTenantWithEventLease(tenantId, eventLease, persist)
+      : await this.prisma.asTenant(tenantId, persist);
     this.count(pending);
     return accepted;
   }

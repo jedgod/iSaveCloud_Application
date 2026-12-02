@@ -37,18 +37,18 @@ export class AndroidEventLeaseService {
     }
     const token = randomUUID();
     return this.prisma.asSystem(async tx => {
-      await tx.mdmProviderEvent.upsert({
-        where: {id: eventId},
-        create: {id: eventId, source: 'android-pubsub', eventType: eventType || 'UNKNOWN'},
-        update: {},
-      });
+      await tx.$executeRaw`
+        INSERT INTO mdm.provider_event (id, source, event_type)
+        VALUES (${eventId}, 'android-pubsub', ${eventType || 'UNKNOWN'})
+        ON CONFLICT (id) DO NOTHING
+      `;
 
       // Serialize claims in PostgreSQL. The lease token fences out a worker
       // whose lease expired and was reclaimed by another request.
       const rows = await tx.$queryRaw<EventRow[]>`
         SELECT status, attempt_count, max_attempts,
-               lease_expires_at > NOW() AS lease_active,
-               next_attempt_at <= NOW() AS retry_ready
+               lease_expires_at > clock_timestamp() AS lease_active,
+               next_attempt_at <= clock_timestamp() AS retry_ready
           FROM mdm.provider_event
          WHERE id = ${eventId}
          FOR UPDATE
@@ -64,7 +64,7 @@ export class AndroidEventLeaseService {
           UPDATE mdm.provider_event
              SET status = 'DEAD_LETTER', lease_owner = NULL,
                  lease_token = NULL, lease_expires_at = NULL,
-                 updated_at = NOW()
+                 updated_at = clock_timestamp()
            WHERE id = ${eventId}
         `;
         return {state: 'DEAD_LETTER'};
@@ -74,8 +74,8 @@ export class AndroidEventLeaseService {
         UPDATE mdm.provider_event
            SET status = 'PROCESSING', attempt_count = attempt_count + 1,
                lease_owner = ${owner}, lease_token = ${token}::uuid,
-               lease_expires_at = NOW() + (${LEASE_MS} * INTERVAL '1 millisecond'),
-               processing_started_at = NOW(), updated_at = NOW(),
+               lease_expires_at = clock_timestamp() + (${LEASE_MS} * INTERVAL '1 millisecond'),
+               processing_started_at = clock_timestamp(), updated_at = clock_timestamp(),
                last_error_code = NULL
          WHERE id = ${eventId}
          RETURNING lease_expires_at
@@ -88,10 +88,10 @@ export class AndroidEventLeaseService {
   async renew(lease: AndroidEventLease): Promise<boolean> {
     const rows = await this.prisma.asSystem(tx => tx.$queryRaw<Array<{id: string}>>`
       UPDATE mdm.provider_event
-         SET lease_expires_at = NOW() + (${LEASE_MS} * INTERVAL '1 millisecond'), updated_at = NOW()
+         SET lease_expires_at = clock_timestamp() + (${LEASE_MS} * INTERVAL '1 millisecond'), updated_at = clock_timestamp()
        WHERE id = ${lease.eventId} AND lease_owner = ${lease.owner}
          AND lease_token = ${lease.token}::uuid AND status = 'PROCESSING'
-         AND lease_expires_at > NOW()
+         AND lease_expires_at > clock_timestamp()
        RETURNING id
     `);
     return rows.length === 1;
@@ -123,12 +123,12 @@ export class AndroidEventLeaseService {
   async complete(lease: AndroidEventLease): Promise<void> {
     const rows = await this.prisma.asSystem(tx => tx.$queryRaw<Array<{id: string}>>`
       UPDATE mdm.provider_event
-         SET status = 'PROCESSED', processed_at = NOW(), lease_owner = NULL,
+         SET status = 'PROCESSED', processed_at = clock_timestamp(), lease_owner = NULL,
              lease_token = NULL, lease_expires_at = NULL, last_error_code = NULL,
-             updated_at = NOW()
+             updated_at = clock_timestamp()
        WHERE id = ${lease.eventId} AND lease_owner = ${lease.owner}
          AND lease_token = ${lease.token}::uuid AND status = 'PROCESSING'
-         AND lease_expires_at > NOW()
+         AND lease_expires_at > clock_timestamp()
        RETURNING id
     `);
     if (rows.length !== 1) throw new Error('ANDROID_EVENT_LEASE_LOST_BEFORE_COMPLETION');
@@ -150,18 +150,14 @@ export class AndroidEventLeaseService {
       const status = !retryable || attempts >= maximum ? 'DEAD_LETTER' : 'RETRY';
       const delay = Math.min(1000 * 2 ** Math.max(0, attempts - 1), MAX_BACKOFF_MS);
       const errorCode = error instanceof Error ? error.name : 'PROCESSING_ERROR';
-      await tx.mdmProviderEvent.update({
-        where: {id: lease.eventId},
-        data: {
-          status,
-          nextAttemptAt: new Date(Date.now() + delay),
-          leaseOwner: null,
-          leaseToken: null,
-          leaseExpiresAt: null,
-          lastErrorCode: errorCode.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 100),
-          updatedAt: new Date(),
-        },
-      });
+      await tx.$executeRaw`
+        UPDATE mdm.provider_event
+           SET status = ${status}, next_attempt_at = clock_timestamp() + (${delay} * INTERVAL '1 millisecond'),
+               lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
+               last_error_code = ${errorCode.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 100)},
+               updated_at = clock_timestamp()
+         WHERE id = ${lease.eventId}
+      `;
       return status;
     });
   }
@@ -172,9 +168,9 @@ export class AndroidEventLeaseService {
       const changed = await tx.$executeRaw`
         UPDATE mdm.provider_event
            SET status = CASE WHEN attempt_count >= max_attempts THEN 'DEAD_LETTER' ELSE 'RETRY' END,
-               next_attempt_at = NOW(), lease_owner = NULL, lease_token = NULL,
-               lease_expires_at = NULL, last_error_code = 'LEASE_EXPIRED', updated_at = NOW()
-         WHERE status = 'PROCESSING' AND lease_expires_at <= NOW()
+               next_attempt_at = clock_timestamp(), lease_owner = NULL, lease_token = NULL,
+               lease_expires_at = NULL, last_error_code = 'LEASE_EXPIRED', updated_at = clock_timestamp()
+         WHERE status = 'PROCESSING' AND lease_expires_at <= clock_timestamp()
       `;
       return Number(changed);
     });
