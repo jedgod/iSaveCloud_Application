@@ -16,6 +16,7 @@ import {
   Smartphone,
   Users,
   RotateCcw,
+  Workflow,
 } from 'lucide-react';
 import {getCurrentUser} from '@/lib/current-user';
 import {UserProfileDropdown} from '@/components/account/user-profile-dropdown';
@@ -29,6 +30,7 @@ const items: ReadonlyArray<{
 }> = [
   {icon: Home, labelKey: 'nav.dashboard', href: '/dashboard'},
   {icon: ShieldHalf, labelKey: 'nav.protection', href: '/protection'},
+  {icon: Workflow, labelKey: 'nav.automation', href: '/automation'},
   {icon: ShieldCheck, labelKey: 'nav.registerDevice', href: '/register-device'},
   {icon: Smartphone, labelKey: 'nav.devices', href: '/devices'},
   {icon: RotateCcw, labelKey: 'nav.recovery', href: '/recovery'},
@@ -48,9 +50,9 @@ export default function Sidebar(): React.JSX.Element {
     currentUser.role.toUpperCase(),
   );
   const pageItems: typeof items = [
-    ...items.slice(0, 10),
+    ...items.slice(0, 11),
     {icon: Shield, labelKey: 'nav.vault', href: '/vault'},
-    ...items.slice(10),
+    ...items.slice(11),
   ];
   const visibleItems = databaseAdmin
     ? [
