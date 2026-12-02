@@ -25,7 +25,7 @@ export type DeviceFacts = {
 /** Facts older than this must be refreshed (DeviceInformation / provider sync) before a high-impact command is offered. */
 export const CAPABILITY_MAX_AGE_MS = 24 * 3600_000;
 
-const VERIFIED_STATES: EnrollmentState[] = ['OWNER_VERIFIED', 'POLICY_PENDING', 'POLICY_VERIFIED'];
+const VERIFIED_STATES: EnrollmentState[] = ['OWNER_VERIFIED', 'POLICY_VERIFIED'];
 
 export function fullControl(facts: DeviceFacts): boolean {
   if (facts.platform === 'ANDROID') return facts.ownership === 'COMPANY' && facts.androidManagementMode === 'DEVICE_OWNER';

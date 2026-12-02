@@ -4,7 +4,7 @@ import type {AmapiDevice} from '../../src/mdm/android/amapi.port';
 const desired = {name: 'enterprises/E/policies/isavecloud-fully-managed', version: '3'};
 const company = {enrollmentType: 'ANDROID_FULLY_MANAGED', ownership: 'COMPANY'} as const;
 const byod = {enrollmentType: 'ANDROID_WORK_PROFILE', ownership: 'PERSONAL'} as const;
-const remote = (over: Partial<AmapiDevice> = {}): AmapiDevice => ({name: 'enterprises/E/devices/D', state: 'ACTIVE', managementMode: 'DEVICE_OWNER', ownership: 'COMPANY_OWNED', policyCompliant: true, appliedPolicyName: desired.name, appliedPolicyVersion: '3', ...over});
+const remote = (over: Partial<AmapiDevice> = {}): AmapiDevice => ({name: 'enterprises/E/devices/D', state: 'ACTIVE', managementMode: 'DEVICE_OWNER', ownership: 'COMPANY_OWNED', policyCompliant: true, securityPosture: {devicePosture: 'SECURE'}, appliedPolicyName: desired.name, appliedPolicyVersion: '3', ...over});
 
 describe('Android enrollment state machine is driven by provider readback', () => {
   it('provisioning -> owner verified -> policy pending -> policy verified', () => {
@@ -69,7 +69,7 @@ describe('Android policies and stored provider state', () => {
   it('only a small safe subset of the provider device resource is ever stored', () => {
     const noisy = {...remote(), networkInfo: {imei: '123'}, applicationReports: [{packageName: 'dating.app'}], memoryInfo: {}, userName: 'enterprises/E/users/1', lastKnownLocation: {lat: 1}, hardwareInfo: {serialNumber: 'SN'}} as AmapiDevice;
     const stored = safeProviderState(noisy);
-    expect(Object.keys(stored).sort()).toEqual(['androidVersion', 'appliedPolicyName', 'appliedPolicyVersion', 'managementMode', 'policyCompliant', 'state']);
+    expect(Object.keys(stored).sort()).toEqual(['androidVersion', 'appliedPolicyName', 'appliedPolicyVersion', 'managementMode', 'policyCompliant', 'securityPosture', 'state']);
     expect(JSON.stringify(stored)).not.toMatch(/imei|dating|serial|lat/i);
   });
 });

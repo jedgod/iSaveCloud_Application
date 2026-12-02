@@ -30,9 +30,19 @@ export class AndroidMdmService {
     @Inject(AMAPI_FACTORY) private readonly amapi: AmapiFactory,
   ) {}
 
+  /** Enterprise binding changes the management authority for every device in a tenant, so approvers cannot perform it. */
+  private async requireTenantOwner(actor: {userId: string; tenantId: string}) {
+    const member = await this.prisma.asTenant(actor.tenantId, tx => tx.mdmTenantMember.findFirst({
+      where: {tenantId: actor.tenantId, userId: actor.userId},
+      select: {role: true},
+    }));
+    if (member?.role !== 'OWNER') throw new ForbiddenException('Only the tenant owner can configure Android Enterprise.');
+  }
+
   // --------------------------------------------------------------------------- enterprise binding (company admin, once per tenant)
 
   async startEnterpriseSignup(actor: {userId: string; tenantId: string}) {
+    await this.requireTenantOwner(actor);
     const client = await this.client(actor.tenantId, true);
     const project = process.env.ANDROID_GCP_PROJECT_ID;
     if (!project) throw new ServiceUnavailableException('ANDROID_GCP_PROJECT_ID is not configured');
@@ -42,6 +52,7 @@ export class AndroidMdmService {
   }
 
   async completeEnterpriseSignup(actor: {userId: string; tenantId: string}, input: {signupUrlName: string; enterpriseToken: string}) {
+    await this.requireTenantOwner(actor);
     const project = process.env.ANDROID_GCP_PROJECT_ID;
     const serviceAccountRef = process.env.ANDROID_SERVICE_ACCOUNT_SECRET_REF;
     if (!project || !serviceAccountRef) throw new ServiceUnavailableException('Android Enterprise is not configured on this deployment');
@@ -99,13 +110,17 @@ export class AndroidMdmService {
 
   /** Entry point for a decoded Pub/Sub notification. Returns false if it was a duplicate. */
   async handleNotification(messageId: string, attributes: Record<string, string>, data: unknown): Promise<boolean> {
-    const first = await this.prisma.asSystem(async tx => {
-      const existing = await tx.mdmProviderEvent.findUnique({where: {id: messageId}});
-      if (existing) return false;
-      await tx.mdmProviderEvent.create({data: {id: messageId, source: 'android-pubsub'}});
-      return true;
+    const shouldProcess = await this.prisma.asSystem(async tx => {
+      // Only a completed event is a duplicate. If a prior attempt failed before
+      // processedAt was written, let Pub/Sub redelivery resume the work.
+      const event = await tx.mdmProviderEvent.upsert({
+        where: {id: messageId},
+        create: {id: messageId, source: 'android-pubsub'},
+        update: {},
+      });
+      return event.processedAt === null;
     });
-    if (!first) return false; // Pub/Sub is at-least-once: processing is idempotent by message id
+    if (!shouldProcess) return false;
     const type = attributes['notificationType'];
     const enterprise = attributes['enterprise'] ?? (data as {name?: string})?.name?.split('/devices/')[0];
     if (type === 'COMMAND' || (data as {done?: boolean})?.done !== undefined) {
@@ -144,10 +159,12 @@ export class AndroidMdmService {
       const result = reconcileState(device, remote, desired);
       const company = device.ownership === 'COMPANY';
       const before = device.enrollmentState;
+      const reportedAt = remote.lastStatusReportTime ? new Date(remote.lastStatusReportTime) : null;
+      const lastStatusReportTime = reportedAt && Number.isFinite(reportedAt.getTime()) ? reportedAt : null;
       const updated = await tx.managedDevice.update({
         where: {id: device.id},
         data: {
-          enrollmentState: result.enrollmentState, status: result.status, capabilitiesAt: new Date(), lastCheckinAt: remote.lastStatusReportTime ? new Date(remote.lastStatusReportTime) : new Date(),
+          enrollmentState: result.enrollmentState, status: result.status, capabilitiesAt: lastStatusReportTime, lastCheckinAt: lastStatusReportTime,
           // Minimised: hardware identifiers only for company-owned devices; nothing personal is read into the database for BYOD.
           model: remote.hardwareInfo?.model, manufacturer: remote.hardwareInfo?.manufacturer, serialNumber: company ? remote.hardwareInfo?.serialNumber : null,
           osVersion: remote.softwareInfo?.androidVersion, isSupervised: false, providerState: safeProviderState(remote) as object,

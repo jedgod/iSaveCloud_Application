@@ -29,10 +29,38 @@ export function baselinePolicy(kind: 'ANDROID_WORK_PROFILE' | 'ANDROID_FULLY_MAN
 export const POLICY_IDS = {ANDROID_WORK_PROFILE: 'isavecloud-work-profile', ANDROID_FULLY_MANAGED: 'isavecloud-fully-managed', ANDROID_DEDICATED: 'isavecloud-dedicated'} as const;
 
 /** The only provider fields that are ever stored, and only these. Personal-device network, memory, application and location data is never read into the database. */
-export type SafeProviderState = {state?: string; managementMode?: string; appliedPolicyName?: string; appliedPolicyVersion?: string; policyCompliant?: boolean; androidVersion?: string};
+export type SafeProviderState = {
+  state?: string;
+  appliedState?: string;
+  managementMode?: string;
+  appliedPolicyName?: string;
+  appliedPolicyVersion?: string;
+  policyCompliant?: boolean;
+  securityPosture?: string;
+  securityRisks?: string[];
+  nonCompliance?: {settingName?: string; reason?: string}[];
+  lastStatusReportTime?: string;
+  lastPolicySyncTime?: string;
+  androidVersion?: string;
+};
 
 export function safeProviderState(device: AmapiDevice): SafeProviderState {
-  return {state: device.state, managementMode: device.managementMode, appliedPolicyName: device.appliedPolicyName, appliedPolicyVersion: device.appliedPolicyVersion, policyCompliant: device.policyCompliant, androidVersion: device.softwareInfo?.androidVersion};
+  const state: SafeProviderState = {
+    state: device.state,
+    appliedState: device.appliedState,
+    managementMode: device.managementMode,
+    appliedPolicyName: device.appliedPolicyName,
+    appliedPolicyVersion: device.appliedPolicyVersion,
+    policyCompliant: device.policyCompliant,
+    securityPosture: device.securityPosture?.devicePosture,
+    securityRisks: device.securityPosture?.postureDetails?.map(detail => detail.securityRisk).filter((risk): risk is string => Boolean(risk)),
+    // Keep only policy identifiers/reasons; never retain raw provider payloads or app/network/location details.
+    nonCompliance: device.nonComplianceDetails?.map(detail => ({settingName: detail.settingName, reason: detail.nonComplianceReason})),
+    lastStatusReportTime: device.lastStatusReportTime,
+    lastPolicySyncTime: device.lastPolicySyncTime,
+    androidVersion: device.softwareInfo?.androidVersion,
+  };
+  return Object.fromEntries(Object.entries(state).filter(([, value]) => value !== undefined)) as SafeProviderState;
 }
 
 export type Reconciled = {
@@ -49,16 +77,21 @@ export type Reconciled = {
 export function reconcileState(device: Pick<ManagedDevice, 'enrollmentType' | 'ownership'>, remote: AmapiDevice, desiredPolicy: {name: string; version?: string} | null): Reconciled {
   if (remote.state === 'DELETED') return {enrollmentState: 'REVOKED', status: 'RETIRED'};
   if (remote.state === 'PROVISIONING') return {enrollmentState: 'PROVISIONING_PENDING', status: 'ENROLLING'};
-  if (remote.state === 'DISABLED') return {enrollmentState: 'DEGRADED', status: 'BLOCKED'};
+  if (remote.state !== 'ACTIVE' && remote.state !== 'LOST') return {enrollmentState: 'DEGRADED', status: 'BLOCKED', mismatch: `Provider state ${remote.state ?? 'unknown'} is not active`};
+  if (remote.appliedState && remote.appliedState !== 'ACTIVE' && remote.appliedState !== 'LOST') return {enrollmentState: 'DEGRADED', status: 'BLOCKED', mismatch: `Applied provider state ${remote.appliedState} is not active`};
 
   const expectedMode = device.enrollmentType === 'ANDROID_WORK_PROFILE' ? 'PROFILE_OWNER' : 'DEVICE_OWNER';
   const expectedOwnership = device.ownership === 'PERSONAL' ? 'PERSONALLY_OWNED' : 'COMPANY_OWNED';
   if (remote.managementMode !== expectedMode) return {enrollmentState: 'DEGRADED', status: 'BLOCKED', mismatch: `Expected ${expectedMode} but the device reports ${remote.managementMode ?? 'none'}`};
   // A device that says it is personally owned can never be treated as company-owned (and the reverse): the claim made at enrollment must match the device.
-  if (remote.ownership && remote.ownership !== expectedOwnership) return {enrollmentState: 'DEGRADED', status: 'BLOCKED', mismatch: `Ownership claimed ${device.ownership} but the device reports ${remote.ownership}`};
+  if (remote.ownership !== expectedOwnership) return {enrollmentState: 'DEGRADED', status: 'BLOCKED', mismatch: `Expected ownership ${expectedOwnership} but the device reports ${remote.ownership ?? 'none'}`};
 
   const status: ManagedDevice['status'] = remote.state === 'LOST' ? 'LOST' : remote.policyCompliant === false ? 'NONCOMPLIANT' : 'ACTIVE';
+  const posture = remote.securityPosture?.devicePosture;
+  if (posture === 'AT_RISK' || posture === 'POTENTIALLY_COMPROMISED') return {enrollmentState: 'DEGRADED', status: 'NONCOMPLIANT', mismatch: `Android security posture is ${posture}`};
+  // Missing or unspecified posture is not an integrity pass. Wait for an AMAPI report before enabling device controls.
+  if (posture !== 'SECURE') return {enrollmentState: 'POLICY_PENDING', status};
   const applied = remote.appliedPolicyName && desiredPolicy && remote.appliedPolicyName === desiredPolicy.name && (!desiredPolicy.version || Number(remote.appliedPolicyVersion) >= Number(desiredPolicy.version));
-  if (!applied) return {enrollmentState: 'POLICY_PENDING', status};
-  return {enrollmentState: remote.policyCompliant === false ? 'DEGRADED' : 'POLICY_VERIFIED', status};
+  if (!applied || remote.policyCompliant !== true) return {enrollmentState: 'POLICY_PENDING', status};
+  return {enrollmentState: 'POLICY_VERIFIED', status};
 }

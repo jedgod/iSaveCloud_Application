@@ -35,7 +35,7 @@ describe('Android Enterprise end to end (real PostgreSQL, fake Android Managemen
     const issued = w.amapi.tokens[w.amapi.tokens.length - 1];
     const device: AmapiDevice = {
       name: `${enterprises.get(user.id)}/devices/${name}`, state: 'ACTIVE', managementMode: kind === 'COMPANY' ? 'DEVICE_OWNER' : 'PROFILE_OWNER', ownership: kind === 'COMPANY' ? 'COMPANY_OWNED' : 'PERSONALLY_OWNED',
-      enrollmentTokenData: issued.additionalData, policyName: issued.policyName, appliedPolicyName: issued.policyName, appliedPolicyVersion: '1', policyCompliant: true,
+      enrollmentTokenData: issued.additionalData, policyName: issued.policyName, appliedPolicyName: issued.policyName, appliedPolicyVersion: '1', policyCompliant: true, securityPosture: {devicePosture: 'SECURE'},
       hardwareInfo: {model: 'Pixel 9', manufacturer: 'Google', serialNumber: 'ANDROID-SERIAL-9'}, softwareInfo: {androidVersion: '15'}, ...remote,
     };
     w.amapi.devices.set(device.name, device);

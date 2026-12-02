@@ -11,8 +11,12 @@ export type AmapiDevice = {
   appliedPolicyName?: string;
   appliedPolicyVersion?: string;
   policyCompliant?: boolean;
-  enrollmentTokenData?: string;
+  securityPosture?: {devicePosture?: string; postureDetails?: {securityRisk?: string}[]};
+  nonComplianceDetails?: {settingName?: string; nonComplianceReason?: string}[];
+  appliedState?: string;
   lastStatusReportTime?: string;
+  lastPolicySyncTime?: string;
+  enrollmentTokenData?: string;
   hardwareInfo?: {model?: string; manufacturer?: string; serialNumber?: string};
   softwareInfo?: {androidVersion?: string};
 };
