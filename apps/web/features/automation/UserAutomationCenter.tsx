@@ -306,7 +306,7 @@ function Donut({total}: {total: number}): React.JSX.Element {
   );
 }
 
-/** Decorative illustration cropped from the approved design; the left edge fades into the banner. */
+/** Decorative illustration cropped from the approved design with a transparent background. */
 function HeroArt(): React.JSX.Element {
   return (
     // eslint-disable-next-line @next/next/no-img-element
@@ -314,10 +314,10 @@ function HeroArt(): React.JSX.Element {
       src="/automation/hero-art.png"
       alt=""
       aria-hidden="true"
-      width={900}
-      height={462}
+      width={768}
+      height={449}
       decoding="async"
-      className="pointer-events-none hidden h-[118px] w-auto shrink-0 select-none [mask-image:linear-gradient(to_right,transparent,#000_14%)] lg:block"
+      className="pointer-events-none hidden h-[124px] w-auto shrink-0 select-none lg:block"
     />
   );
 }
