@@ -11,6 +11,7 @@ import {AppShell} from '@/components/app-shell';
 import {
   AUTOMATION_CATEGORIES, AUTOMATION_STATS, AUTOMATION_TABS, CONNECTED_MODULES, RECENT_AUTOMATIONS, WORKFLOW_TEMPLATES, categoryPercent, donutSegments, totalAutomations,
 } from './automation-data';
+import {AutomationMenuDialogs, AutomationRowMenu, useRecentAutomations} from './AutomationRowMenu';
 import type {ModuleKind, RecentKind, StatKey, TabKey, TemplateKind, Tone, WorkflowTemplate} from './automation-data';
 
 const panel = 'rounded-xl border border-[#1b3b59] bg-[#07192d] shadow-[0_12px_35px_rgba(0,0,0,.16)]';
@@ -32,11 +33,12 @@ const TAB_ICON: Record<TabKey, ElementType> = {overview: LayoutGrid, builder: Wo
 const RECENT_ICON: Record<RecentKind, ElementType> = {theft: Crosshair, sim: Smartphone, backup: CloudUpload, login: KeyRound, recovery: Check};
 const TEMPLATE_ICON: Record<TemplateKind, ElementType> = {theft: Smartphone, login: ShieldCheck, backup: Cloud, family: Users};
 const MODULE_ICON: Record<ModuleKind, ElementType> = {protection: ShieldHalf, devices: Smartphone, recovery: MapPin, backups: CloudUpload, family: Users, activity: Activity};
-const STATUS_TONE = {Executed: 'green', Pending: 'amber', Failed: 'red'} as const;
+const STATUS_TONE = {Executed: 'green', Pending: 'amber', Failed: 'red', Running: 'blue', Disabled: 'violet'} as const;
 
 export default function UserAutomationCenter(): React.JSX.Element {
   const [tab, setTab] = useState<TabKey>('overview');
   const [template, setTemplate] = useState<WorkflowTemplate | null>(null);
+  const recent = useRecentAutomations(RECENT_AUTOMATIONS);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const baseId = useId();
   const total = totalAutomations();
@@ -186,7 +188,7 @@ export default function UserAutomationCenter(): React.JSX.Element {
                 <button type="button" onClick={() => setTab('history')} className="text-xs! font-semibold! text-sky-300 hover:text-sky-200">View All</button>
               </div>
               <ul className="flex flex-1 flex-col divide-y divide-white/5">
-                {RECENT_AUTOMATIONS.map(item => {
+                {recent.rows.map(item => {
                   const Icon = RECENT_ICON[item.kind];
                   return (
                     <li key={item.id} className="flex min-h-[46px] flex-1 items-center gap-3 px-3 py-1">
@@ -198,14 +200,12 @@ export default function UserAutomationCenter(): React.JSX.Element {
                         <p className="truncate text-xs text-slate-400">{item.detail}</p>
                       </div>
                       <span className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${TONE[STATUS_TONE[item.status]].pill}`}>
-                        {item.status === 'Executed' ? <Check aria-hidden="true" className="h-3 w-3" /> : item.status === 'Pending' ? <Hourglass aria-hidden="true" className="h-3 w-3" /> : <CircleX aria-hidden="true" className="h-3 w-3" />}
+                        {item.status === 'Executed' ? <Check aria-hidden="true" className="h-3 w-3" /> : item.status === 'Pending' || item.status === 'Running' ? <Hourglass aria-hidden="true" className="h-3 w-3" /> : <CircleX aria-hidden="true" className="h-3 w-3" />}
                         {item.status}
                       </span>
                       <span className="hidden w-[62px] shrink-0 text-right text-xs text-slate-300 xl:block 2xl:hidden">{item.time.replace('Today, ', '')}</span>
                       <span className="hidden w-[104px] shrink-0 text-right text-xs text-slate-300 2xl:block">{item.time}</span>
-                      <Link href="/activity" aria-label={`Open ${item.title} in Activity & Audit`} title="Open in Activity & Audit" className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white">
-                        <EllipsisVertical aria-hidden="true" className="h-4 w-4" />
-                      </Link>
+                      <AutomationRowMenu row={item} onSelect={recent.select} />
                     </li>
                   );
                 })}
@@ -271,6 +271,7 @@ export default function UserAutomationCenter(): React.JSX.Element {
           <Placeholder title={activeTab.label} description={activeTab.description} template={tab === 'builder' ? template : null} onBackToOverview={() => setTab('overview')} />
         )}
       </div>
+      <AutomationMenuDialogs state={recent} />
     </AppShell>
   );
 }
