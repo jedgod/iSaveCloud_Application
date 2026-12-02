@@ -310,8 +310,14 @@ describe('Android Enterprise end to end (real PostgreSQL, fake Android Managemen
       expect(recovered.state).toBe('CLAIMED');
       if (recovered.state !== 'CLAIMED') throw new Error('Expired lease was not recovered');
       await expect(leases.complete(stale)).rejects.toThrow(/LEASE_LOST/);
-      await leases.complete(recovered.lease);
-      expect((await leases.claim(eventId, 'STATUS_REPORT', 'integration-worker-d')).state).toBe('PROCESSED');
+      await w.sys.query(`UPDATE mdm.provider_event SET lease_expires_at=NOW()-INTERVAL '1 second' WHERE id=$1`, [eventId]);
+      expect(await leases.recoverExpired()).toBe(1);
+      expect((await w.sys.query(`SELECT status, last_error_code FROM mdm.provider_event WHERE id=$1`, [eventId])).rows[0]).toMatchObject({status: 'RETRY', last_error_code: 'LEASE_EXPIRED'});
+      const finalClaim = await leases.claim(eventId, 'STATUS_REPORT', 'integration-worker-d');
+      expect(finalClaim.state).toBe('CLAIMED');
+      if (finalClaim.state !== 'CLAIMED') throw new Error('Recovered event could not be reclaimed');
+      await leases.complete(finalClaim.lease);
+      expect((await leases.claim(eventId, 'STATUS_REPORT', 'integration-worker-e')).state).toBe('PROCESSED');
     });
 
     it('rejects missing or invalid push credentials and malformed messages', async () => {

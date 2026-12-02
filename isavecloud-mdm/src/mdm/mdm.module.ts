@@ -10,6 +10,7 @@ import {HttpPlatformBridge, PLATFORM_BRIDGE} from '../platform/platform-bridge.c
 import {AMAPI_FACTORY, GoogleAmapiFactory} from './android/amapi.port';
 import {AndroidMdmController} from './android/android-mdm.controller';
 import {AndroidEventLeaseService} from './android/android-event-lease.service';
+import {AndroidEventRecoveryService} from './android/android-event-recovery.service';
 import {AndroidMdmService} from './android/android-mdm.service';
 import {GooglePushVerifier, PUBSUB_VERIFIER} from './android/pubsub-auth';
 import {APNS_TRANSPORT, Http2ApnsTransport} from './apple/apns.client';
@@ -28,7 +29,7 @@ import {WorkersService} from './workers/workers.service';
 @Module({
   controllers: [AppleProtocolController, EnrollmentController, AndroidMdmController, CommandsController, DevicesController, MembersController, HealthController],
   providers: [
-    PrismaService, AuditService, OutboxService, SecretCipher, EntitlementsService, CommandLifecycleService, AppleMdmService, AndroidEventLeaseService, AndroidMdmService, MdmCommandsService, DispatcherService, WorkersService, ExpiryMonitorService,
+    PrismaService, AuditService, OutboxService, SecretCipher, EntitlementsService, CommandLifecycleService, AppleMdmService, AndroidEventLeaseService, AndroidEventRecoveryService, AndroidMdmService, MdmCommandsService, DispatcherService, WorkersService, ExpiryMonitorService,
     GoogleAmapiFactory, BullDispatchQueue, InlineDispatchQueue,
     {provide: SECRET_PROVIDER, useClass: DefaultSecretProvider},
     {provide: AMAPI_FACTORY, inject: [GoogleAmapiFactory], useFactory: (factory: GoogleAmapiFactory) => factory.create},

@@ -1,4 +1,4 @@
-import {Injectable, Logger} from '@nestjs/common';
+import {BadRequestException, Injectable, Logger} from '@nestjs/common';
 import {randomUUID} from 'crypto';
 import {PrismaService} from '../../common/prisma.service';
 
@@ -32,6 +32,9 @@ export class AndroidEventLeaseService {
   constructor(private readonly prisma: PrismaService) {}
 
   async claim(eventId: string, eventType: string, owner: string): Promise<AndroidEventClaim> {
+    if (!eventId || eventId.length > 255 || !owner || owner.length > 255) {
+      throw new BadRequestException('Invalid Android provider event id or worker id');
+    }
     const token = randomUUID();
     return this.prisma.asSystem(async tx => {
       await tx.mdmProviderEvent.upsert({
@@ -160,6 +163,20 @@ export class AndroidEventLeaseService {
         },
       });
       return status;
+    });
+  }
+
+  /** Requeue crashed workers once their lease expires; the next Pub/Sub delivery can claim them. */
+  async recoverExpired(): Promise<number> {
+    return this.prisma.asSystem(async tx => {
+      const changed = await tx.$executeRaw`
+        UPDATE mdm.provider_event
+           SET status = CASE WHEN attempt_count >= max_attempts THEN 'DEAD_LETTER' ELSE 'RETRY' END,
+               next_attempt_at = NOW(), lease_owner = NULL, lease_token = NULL,
+               lease_expires_at = NULL, last_error_code = 'LEASE_EXPIRED', updated_at = NOW()
+         WHERE status = 'PROCESSING' AND lease_expires_at <= NOW()
+      `;
+      return Number(changed);
     });
   }
 }

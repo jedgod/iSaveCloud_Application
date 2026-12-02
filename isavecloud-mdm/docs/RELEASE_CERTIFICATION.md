@@ -23,6 +23,7 @@ Assessment date: 2026-11-30. Environment: Windows 11, Node 22, PostgreSQL 18 (th
 * **`android.e2e`**: fake Android Management API and signed Pub/Sub pushes: enterprise binding, work-profile vs fully-managed enrollment, state read back from the provider, trust events, commands and operation results, polling fallback, erase with dual approval, ownership/mode mismatch blocked, unknown device ignored, session single-use, push authentication and de-duplication.
 * **`security.e2e`**: authentication failures, revoked/deleted/suspended accounts, mixed session ids, header spoofing, tenant isolation and IDOR, approver limits, step-up, dispute freeze, dispatch-time re-checks (suspension, lost verification), input abuse (including a missing id that would have matched "any device"), idempotency, cancellation, audit coverage and chain integrity.
 * **`queue.spec`** (real Redis): BullMQ wiring, retry with backoff, bounded attempts, dead-letter queue, de-duplication per wake round.
+* **Android event lease** (`android.e2e`, real PostgreSQL): concurrent claims, single winner, expired-lease recovery, stale-token fencing and replay after completion. The lease migration must be applied in the tested environment for this evidence to be current.
 
 ### Defects found by this testing and fixed
 1. A command request without a `deviceId` was treated by Prisma as "no filter" and acted on the user's first device. All ids, enums and parameters are now validated before use.
@@ -59,4 +60,5 @@ These need things this repository and this machine do not have. Each is a **[ ]*
 * Local port: the documented default is 3600; that port was already in use on the development machine, so the live run used 3690 and `apps/web/.env.local` gained `MDM_SERVICE_URL=http://localhost:3690`.
 
 ## 4. Migration status
+The additive `20261201000100_android_event_leases` migration is pending release. It extends `mdm.provider_event`; it does not create a second event ledger. The new integration case is authored but was not executable in the implementation environment because no PostgreSQL `DATABASE_URL` was configured. Do not mark PostgreSQL concurrency or full MDM certification as passed until the migration and `test/integration/android.e2e.spec.ts` run against the dedicated integration database.
 The repository's `20261129000000_lost_mode_command_lifecycle` migration is **applied to the development database** (it had a UTF-8 byte-order mark that made PostgreSQL reject it; the BOM was removed and a guard test added). **It has not been applied anywhere else**: staging and production still need `prisma migrate deploy` through the normal release process.

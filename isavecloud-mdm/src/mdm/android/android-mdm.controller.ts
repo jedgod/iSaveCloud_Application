@@ -41,7 +41,7 @@ export class AndroidMdmController {
   async events(@Req() req: Request, @Body() body: PushBody) {
     await this.verifier.verify(req.headers.authorization);
     const message = body?.message;
-    if (!message?.messageId || !message.data) throw new BadRequestException('Malformed push message');
+    if (typeof message?.messageId !== 'string' || message.messageId.length < 1 || message.messageId.length > 255 || !message.data) throw new BadRequestException('Malformed push message');
     let data: unknown;
     try {
       data = JSON.parse(Buffer.from(message.data, 'base64').toString('utf8'));
