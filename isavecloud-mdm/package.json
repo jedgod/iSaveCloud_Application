@@ -16,7 +16,8 @@
     "test:unit": "jest --runInBand test/unit",
     "test:integration": "jest --runInBand test/integration",
     "certify": "node certification/run.js",
-    "ops:health": "node scripts/check-health.js"
+    "ops:health": "node scripts/check-health.js",
+    "ops:dr:restore": "node scripts/restore-dr-drill.js"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.15",

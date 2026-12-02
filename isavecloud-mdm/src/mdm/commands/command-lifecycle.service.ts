@@ -10,6 +10,9 @@ export type DeviceResult =
   | {kind: 'error'; errorCode?: string; errorMessage?: string; response?: Record<string, unknown>}
   | {kind: 'not_now'};
 
+/** A terminal result waiting to be counted once its transaction has committed. */
+type ResultMetric = {platform: string; command: string; outcome: string};
+
 /** Commands whose outcome the Recovery pipeline must hear about even when no recovery case id was supplied. */
 const RECOVERY_RELEVANT = new Set(['EnableLostMode', 'DisableLostMode', 'DeviceLock', 'EraseDevice', 'PlayLostModeSound']);
 export const RECOVERY_TOPIC = 'recovery.command_result';
@@ -32,7 +35,9 @@ export class CommandLifecycleService {
 
   /** Hands the oldest due command to a device that has just checked in. Atomic: two simultaneous check-ins cannot both receive it. */
   async claimNext(tenantId: string, deviceId: string, now = new Date()): Promise<MdmCommand | null> {
-    return this.prisma.asTenant(tenantId, async tx => {
+    const pending: ResultMetric[] = [];
+    const claimed = await this.prisma.asTenant(tenantId, async tx => {
+      pending.length = 0; // a retried transaction must not double-collect
       for (;;) {
         const candidate = await tx.mdmCommand.findFirst({
           where: {deviceId, status: 'QUEUED', OR: [{nextAttemptAt: null}, {nextAttemptAt: {lte: now}}]},
@@ -40,59 +45,75 @@ export class CommandLifecycleService {
         });
         if (!candidate) return null;
         if (candidate.expiresAt <= now) {
-          await this.finish(tx, candidate, 'EXPIRED', {errorCode: 'EXPIRED', errorMessage: 'Not delivered before it expired'});
+          await this.finish(tx, candidate, 'EXPIRED', {errorCode: 'EXPIRED', errorMessage: 'Not delivered before it expired'}, pending);
           continue;
         }
-        const claimed = await tx.mdmCommand.updateMany({where: {id: candidate.id, status: 'QUEUED'}, data: {status: 'SENT', sentAt: now, attempts: {increment: 1}}});
-        if (claimed.count === 1) return {...candidate, status: 'SENT', sentAt: now};
+        const taken = await tx.mdmCommand.updateMany({where: {id: candidate.id, status: 'QUEUED'}, data: {status: 'SENT', sentAt: now, attempts: {increment: 1}}});
+        if (taken.count === 1) return {...candidate, status: 'SENT', sentAt: now} as MdmCommand;
       }
     });
+    this.count(pending);
+    return claimed;
   }
 
   /** Applies a result reported by the device (Apple) or provider (Android). Returns false when it was ignored as a replay or an unknown command. */
   async applyResult(tenantId: string, deviceId: string, commandUuid: string, result: DeviceResult, now = new Date()): Promise<boolean> {
-    return this.prisma.asTenant(tenantId, async tx => {
+    const pending: ResultMetric[] = [];
+    const accepted = await this.prisma.asTenant(tenantId, async tx => {
+      pending.length = 0; // a retried transaction must not double-collect
       // The command must belong to THIS device. A device cannot complete another device's command by guessing its UUID.
       const command = await tx.mdmCommand.findFirst({where: {commandUuid, deviceId}});
       if (!command) return false;
       if (!['SENT', 'DISPATCHING'].includes(command.status)) return false; // replay or late response: terminal states are final
       if (result.kind === 'not_now') {
         await tx.mdmCommand.update({where: {id: command.id}, data: {status: 'QUEUED', nextAttemptAt: new Date(now.getTime() + 5 * 60_000)}});
-        return true;
+        return true; // requeued, not a result: nothing is counted
       }
       if (result.kind === 'acknowledged') {
-        await this.finish(tx, command, 'ACKNOWLEDGED', {response: result.response});
+        await this.finish(tx, command, 'ACKNOWLEDGED', {response: result.response}, pending);
         await this.applyDeviceEffects(tx, command, now);
         return true;
       }
-      await this.finish(tx, command, 'ERROR', {errorCode: result.errorCode, errorMessage: result.errorMessage, response: result.response});
+      await this.finish(tx, command, 'ERROR', {errorCode: result.errorCode, errorMessage: result.errorMessage, response: result.response}, pending);
       return true;
     });
+    this.count(pending);
+    return accepted;
   }
 
   /** Marks queued commands past their expiry; returns how many. Run on a schedule so a stale lock or erase can never fire late. */
   async expireDue(now = new Date()): Promise<number> {
-    return this.prisma.asSystem(async tx => {
+    const pending: ResultMetric[] = [];
+    const expired = await this.prisma.asSystem(async tx => {
+      pending.length = 0; // a retried transaction must not double-collect
       const due = await tx.mdmCommand.findMany({where: {status: {in: ['QUEUED', 'AWAITING_APPROVAL', 'DISPATCHING', 'SENT']}, expiresAt: {lte: now}}, take: 200});
       for (const command of due) {
         await tx.$executeRaw`SELECT set_config('app.tenant_id', ${command.tenantId}, true)`;
-        await this.finish(tx, command, 'EXPIRED', {errorCode: 'EXPIRED', errorMessage: 'Expired before a device result was received'});
+        await this.finish(tx, command, 'EXPIRED', {errorCode: 'EXPIRED', errorMessage: 'Expired before a device result was received'}, pending);
       }
       return due.length;
     });
+    this.count(pending);
+    return expired;
   }
 
-  private async finish(tx: Tx, command: MdmCommand, status: 'ACKNOWLEDGED' | 'ERROR' | 'EXPIRED' | 'CANCELLED', detail: {response?: Record<string, unknown>; errorCode?: string; errorMessage?: string}) {
+  /** Increments the result counter. Called only AFTER the transaction that changed the rows has committed, so a rollback never leaves a phantom count. */
+  private count(pending: ResultMetric[]): void {
+    if (!this.metrics) return;
+    for (const item of pending) this.metrics.commandResults.inc(item);
+  }
+
+  private async finish(tx: Tx, command: MdmCommand, status: 'ACKNOWLEDGED' | 'ERROR' | 'EXPIRED' | 'CANCELLED', detail: {response?: Record<string, unknown>; errorCode?: string; errorMessage?: string}, pending: ResultMetric[] = []) {
     const done = await tx.mdmCommand.updateMany({
       where: {id: command.id, status: {notIn: ['ACKNOWLEDGED', 'ERROR', 'EXPIRED', 'CANCELLED']}},
       data: {status, completedAt: new Date(), response: (detail.response as object) ?? undefined, errorCode: detail.errorCode?.slice(0, 80), errorMessage: detail.errorMessage?.slice(0, 300)},
     });
     if (done.count === 0) return;
-    // Counted only when the guarded transition actually happened, so a replayed or late result is never counted twice.
-    // Labels are platform, command type and outcome only; no device or tenant identifiers.
+    // Recorded only when the guarded transition actually happened (a replayed or late result changes nothing), but INCREMENTED by the
+    // caller after commit. Labels are platform, command type and outcome only; no device or tenant identifiers.
     if (this.metrics) {
       const device = await tx.managedDevice.findUnique({where: {id: command.deviceId}, select: {platform: true}});
-      this.metrics.commandResults.inc({platform: device?.platform ?? 'UNKNOWN', command: command.commandType, outcome: status});
+      pending.push({platform: device?.platform ?? 'UNKNOWN', command: command.commandType, outcome: status});
     }
     await this.audit.record(tx, {tenantId: command.tenantId, deviceId: command.deviceId, actorId: 'device', action: `command.${command.commandType}`, outcome: status === 'ACKNOWLEDGED' ? 'SUCCEEDED' : 'FAILED', reason: detail.errorCode, correlationId: command.correlationId ?? command.commandUuid, metadata: {commandUuid: command.commandUuid, status}});
     if (command.recoveryCaseId || RECOVERY_RELEVANT.has(command.commandType)) {

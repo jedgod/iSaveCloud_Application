@@ -15,6 +15,28 @@ Result of a completed run: evidence for **one of four** certification classes (`
 | The iSaveCloud mobile app is **not installed** by this enrollment. | Fine for MDM. Do not expect the app on the phone after the reset. |
 | Production must not be used. | `CERT_FORBIDDEN_HOSTS` must contain the production host. The harness refuses anything not allow-listed and retyped. |
 
+## 0a. Outcome of the first attempt (2026-12-01) and what it means for the next phone
+
+The LG LM-X320 (Android 10) was erased and reached its setup screens, but **could not be enrolled**: it had no QR scanner behind the six-tap gesture, and its setup flow gave no usable "Add your Google Account" step for the `afw#` token method. Setup finished without enrollment, which closed the window for setup-time provisioning. The Google enterprise, Pub/Sub subscription and tunnel were all working; this was a **device** limitation, not a service one. Nothing was enrolled, so no certification evidence was produced.
+
+Choose the replacement phone for these properties, and record them before any reset:
+
+| Property | Why |
+|---|---|
+| **Make and exact model**, **Android version** (11 or newer preferred) | Lost Mode is documented for Android 11+ (verify in the current Android Management API docs); the LG's Android 10 could not have passed those steps |
+| Has the **six-tap QR scanner** on its welcome screen, or a Google sign-in step that accepts `afw#<token>` | Without one of these there is no setup-time enrollment path |
+| Google Play services | Enrollment installs Google's device-policy app from Google Play |
+| **No Google account and no screen lock** before the reset | A leftover account triggers Factory Reset Protection |
+| Dedicated test phone, backed up | The reset cannot be undone |
+
+## 0b. Owner authorization record
+
+Do not trigger or perform any erase until this is recorded, and the device's ownership and enrollment mode have been checked. Keep the record with the certification report.
+
+> I confirm that I own this device or am authorized to manage it. I understand that a factory reset will erase its local data, and I explicitly approve the reset and enrollment into iSaveCloud MDM.
+
+Record: owner name, date, device make and model, serial (last four characters is enough), Android version, and that the statement above was read and accepted. An instruction to "go ahead" given in a chat is not a substitute for this record. The person performing the reset checks the model number on the device itself first, because more than one phone may be connected to the same computer.
+
 ## 1. Prepare the phone (before erasing)
 
 1. Back up photos or files you want. Note the phone is `LMX320969df2b0` (serial for adb).
