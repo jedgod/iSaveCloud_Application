@@ -1,6 +1,7 @@
-import {BadRequestException, ForbiddenException, Inject, Injectable, Logger, ServiceUnavailableException} from '@nestjs/common';
+import {BadRequestException, ForbiddenException, HttpException, Inject, Injectable, Logger, ServiceUnavailableException} from '@nestjs/common';
 import type {AndroidEnterpriseConfig, ManagedDevice, MdmCommand} from '../../generated/client';
 import {createHash, randomUUID} from 'crypto';
+import {hostname} from 'os';
 import {AuditService} from '../../common/audit.service';
 import {OutboxService} from '../../common/outbox.service';
 import {PrismaService} from '../../common/prisma.service';
@@ -9,11 +10,13 @@ import {CommandLifecycleService} from '../commands/command-lifecycle.service';
 import {enrollmentAllowedFor} from '../domain/command-catalog';
 import {CONSENT_VERSION, consentText} from '../apple/enrollment-profile';
 import {AMAPI_FACTORY, AmapiDevice, AmapiFactory, AndroidManagementPort} from './amapi.port';
+import {AndroidEventLeaseService} from './android-event-lease.service';
 import {baselinePolicy, POLICY_IDS, reconcileState, safeProviderState} from './android-policy';
 
 export const TRUST_TOPIC = 'device.trust';
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 const ENROLLMENT_TTL_SECONDS = 30 * 60;
+const EVENT_WORKER_ID = `${hostname()}:${process.pid}:${randomUUID()}`;
 
 export type AndroidEnrollmentRequest = {ownership: 'PERSONAL' | 'COMPANY'; enrollmentType: 'ANDROID_WORK_PROFILE' | 'ANDROID_FULLY_MANAGED'; consentVersion?: string};
 
@@ -28,6 +31,7 @@ export class AndroidMdmService {
     private readonly entitlements: EntitlementsService,
     private readonly lifecycle: CommandLifecycleService,
     @Inject(AMAPI_FACTORY) private readonly amapi: AmapiFactory,
+    private readonly eventLeases: AndroidEventLeaseService,
   ) {}
 
   /** Enterprise binding changes the management authority for every device in a tenant, so approvers cannot perform it. */
@@ -110,25 +114,36 @@ export class AndroidMdmService {
 
   /** Entry point for a decoded Pub/Sub notification. Returns false if it was a duplicate. */
   async handleNotification(messageId: string, attributes: Record<string, string>, data: unknown): Promise<boolean> {
-    const shouldProcess = await this.prisma.asSystem(async tx => {
-      // Only a completed event is a duplicate. If a prior attempt failed before
-      // processedAt was written, let Pub/Sub redelivery resume the work.
-      const event = await tx.mdmProviderEvent.upsert({
-        where: {id: messageId},
-        create: {id: messageId, source: 'android-pubsub'},
-        update: {},
-      });
-      return event.processedAt === null;
-    });
-    if (!shouldProcess) return false;
     const type = attributes['notificationType'];
     const enterprise = attributes['enterprise'] ?? (data as {name?: string})?.name?.split('/devices/')[0];
-    if (type === 'COMMAND' || (data as {done?: boolean})?.done !== undefined) {
-      await this.onOperation(enterprise, data as {name?: string; done?: boolean; error?: {code?: number; message?: string}});
-    } else if (type === 'ENROLLMENT' || type === 'STATUS_REPORT') {
-      await this.reconcile(enterprise, data as AmapiDevice);
+    const claim = await this.eventLeases.claim(messageId, type || 'UNKNOWN', EVENT_WORKER_ID);
+    if (claim.state === 'PROCESSED' || claim.state === 'DEAD_LETTER') return false;
+    if (claim.state !== 'CLAIMED') {
+      // A 5xx asks Pub/Sub to redeliver after the durable backoff/lease window.
+      throw new ServiceUnavailableException({code: 'ANDROID_EVENT_NOT_CLAIMED', state: claim.state});
     }
-    await this.prisma.asSystem(tx => tx.mdmProviderEvent.update({where: {id: messageId}, data: {processedAt: new Date()}}));
+    try {
+      await this.eventLeases.withHeartbeat(claim.lease, async () => {
+        if (type === 'COMMAND' || (data as {done?: boolean})?.done !== undefined) {
+          await this.onOperation(enterprise, data as {name?: string; done?: boolean; error?: {code?: number; message?: string}});
+        } else if (type === 'ENROLLMENT' || type === 'STATUS_REPORT') {
+          await this.reconcile(enterprise, data as AmapiDevice);
+        }
+      });
+      await this.eventLeases.complete(claim.lease);
+      return true;
+    } catch (error) {
+      const status = await this.eventLeases.fail(claim.lease, error, this.isRetryableNotificationError(error));
+      if (status === 'DEAD_LETTER') return false;
+      throw new ServiceUnavailableException({code: status === 'LEASE_LOST' ? 'ANDROID_EVENT_LEASE_LOST' : 'ANDROID_EVENT_RETRY_SCHEDULED'});
+    }
+  }
+
+  private isRetryableNotificationError(error: unknown): boolean {
+    if (error instanceof HttpException) {
+      const status = error.getStatus();
+      return status === 429 || status >= 500;
+    }
     return true;
   }
 

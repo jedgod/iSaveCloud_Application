@@ -1,6 +1,7 @@
 import request from 'supertest';
 import {randomUUID} from 'crypto';
 import type {AmapiDevice} from '../../src/mdm/android/amapi.port';
+import {AndroidEventLeaseService} from '../../src/mdm/android/android-event-lease.service';
 import {CONSENT_VERSION} from '../../src/mdm/apple/enrollment-profile';
 import {DispatcherService} from '../../src/mdm/commands/dispatcher.service';
 import {WorkersService} from '../../src/mdm/workers/workers.service';
@@ -291,6 +292,28 @@ describe('Android Enterprise end to end (real PostgreSQL, fake Android Managemen
   });
 
   describe('Pub/Sub push endpoint', () => {
+    it('serializes concurrent claims, recovers an expired lease, and fences the stale worker', async () => {
+      const leases = w.app.get(AndroidEventLeaseService);
+      const eventId = `lease-${randomUUID()}`;
+      const [first, concurrent] = await Promise.all([
+        leases.claim(eventId, 'STATUS_REPORT', 'integration-worker-a'),
+        leases.claim(eventId, 'STATUS_REPORT', 'integration-worker-b'),
+      ]);
+      expect([first.state, concurrent.state].sort()).toEqual(['BUSY', 'CLAIMED']);
+      const winner = first.state === 'CLAIMED' ? first : concurrent;
+      expect(winner.state).toBe('CLAIMED');
+      if (winner.state !== 'CLAIMED') throw new Error('Expected one worker to hold the event lease');
+      const stale = winner.lease;
+
+      await w.sys.query(`UPDATE mdm.provider_event SET lease_expires_at=NOW()-INTERVAL '1 second' WHERE id=$1`, [eventId]);
+      const recovered = await leases.claim(eventId, 'STATUS_REPORT', 'integration-worker-c');
+      expect(recovered.state).toBe('CLAIMED');
+      if (recovered.state !== 'CLAIMED') throw new Error('Expired lease was not recovered');
+      await expect(leases.complete(stale)).rejects.toThrow(/LEASE_LOST/);
+      await leases.complete(recovered.lease);
+      expect((await leases.claim(eventId, 'STATUS_REPORT', 'integration-worker-d')).state).toBe('PROCESSED');
+    });
+
     it('rejects missing or invalid push credentials and malformed messages', async () => {
       const body = {message: {messageId: randomUUID(), data: Buffer.from('{}').toString('base64'), attributes: {}}};
       expect((await http().post('/api/mdm/android/events').send(body)).status).toBe(401);

@@ -384,11 +384,24 @@ model MdmTenantMember {
 
 /// De-duplication of provider notifications (Pub/Sub delivers at least once).
 model MdmProviderEvent {
-  id          String    @id
-  source      String
-  receivedAt  DateTime @db.Timestamptz(3) @default(now()) @map("received_at")
-  processedAt DateTime? @db.Timestamptz(3) @map("processed_at")
+  id                  String    @id
+  source              String
+  eventType           String    @default("UNKNOWN") @map("event_type")
+  status              String    @default("PENDING")
+  attemptCount        Int       @default(0) @map("attempt_count")
+  maxAttempts         Int       @default(8) @map("max_attempts")
+  leaseOwner          String?   @map("lease_owner")
+  leaseToken          String?   @db.Uuid @map("lease_token")
+  leaseExpiresAt      DateTime? @db.Timestamptz(3) @map("lease_expires_at")
+  nextAttemptAt       DateTime  @db.Timestamptz(3) @default(now()) @map("next_attempt_at")
+  lastErrorCode       String?   @map("last_error_code")
+  processingStartedAt DateTime? @db.Timestamptz(3) @map("processing_started_at")
+  receivedAt          DateTime  @db.Timestamptz(3) @default(now()) @map("received_at")
+  processedAt         DateTime? @db.Timestamptz(3) @map("processed_at")
+  updatedAt           DateTime  @db.Timestamptz(3) @default(now()) @map("updated_at")
 
+  @@index([status, nextAttemptAt])
+  @@index([status, leaseExpiresAt])
   @@map("provider_event")
   @@schema("mdm")
 }
