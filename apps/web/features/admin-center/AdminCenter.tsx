@@ -5,7 +5,7 @@ import {useCallback, useEffect, useId, useMemo, useState} from 'react';
 import type {ElementType} from 'react';
 import {
   Activity, Bell, CalendarDays, ChartColumn, Check, ChevronDown, Cloud, Contact, Crown, Database, EllipsisVertical, FileText, KeyRound, Layers, LayoutGrid, Lock, MapPin, Network, RefreshCw, Scale,
-  ScrollText, Server, Settings, ShieldCheck, TriangleAlert, UserCog, UserRound, Users, UsersRound,
+  ScrollText, Server, Settings, ShieldCheck, TriangleAlert, UserCog, UserRound, Users, UsersRound, Workflow,
 } from 'lucide-react';
 import {AppShell} from '@/components/app-shell';
 import {useWorkspace} from '@/components/workspace-context';
@@ -14,7 +14,7 @@ import WorldMap from './WorldMap';
 import {donutArcs, formatWhen} from '../staff-management/staff-data';
 import {
   ADMIN_SECTIONS, CHECK_HINTS, DEFAULT_RANGE, LOADING_SOURCES, QUICK_ACTIONS, RANGE_OPTIONS, accessSummary, alertTrend, buildKpis, canViewAdminCenter, chartGeometry, dataOf, formatDay, healthTiles, isAdminOverview,
-  isDevicesOverview, isDirectory, isMdmHealth, isSecurityOverview, isSettingsOverview, overallHealth, postureChecks, postureScore, recentSecurityEvents, severityTotals,
+  isDevicesOverview, isDirectory, isMdmHealth, isSecurityOverview, isSettingsOverview, isWorkspaceOverview, overallHealth, postureChecks, postureScore, recentSecurityEvents, severityTotals,
 } from './admin-data';
 import type {EventTone, HealthState, Kpi, KpiKey, Sources, SourceKey, Tone} from './admin-data';
 
@@ -35,7 +35,7 @@ const HEALTH_DOT: Record<HealthState, string> = {ok: 'bg-emerald-400', warn: 'bg
 const HEALTH_TEXT: Record<HealthState, string> = {ok: 'text-emerald-300', warn: 'text-amber-300', down: 'text-rose-300', unknown: 'text-slate-400'};
 
 const KPI_ICON: Record<KpiKey, ElementType> = {users: Users, staff: UsersRound, devices: Layers, alerts: TriangleAlert, storage: Database};
-const SECTION_ICON: Record<string, ElementType> = {overview: LayoutGrid, users: UserRound, staff: Network, security: ShieldCheck, compliance: Scale, operations: Activity, reports: ChartColumn, system: Server, settings: Settings};
+const SECTION_ICON: Record<string, ElementType> = {overview: LayoutGrid, users: UserRound, staff: Network, automation: Workflow, security: ShieldCheck, compliance: Scale, operations: Activity, reports: ChartColumn, system: Server, settings: Settings};
 const ACTION_ICON: Record<string, ElementType> = {users: Users, staff: Contact, roles: UserCog, alerts: TriangleAlert, ip: MapPin, reports: ChartColumn, settings: Settings, audit: ScrollText};
 const HEALTH_ICON: Record<string, ElementType> = {api: Server, database: Database, storage: Cloud, mdm: Layers};
 const EVENT_ICON: Record<'signin' | 'file' | 'other', ElementType> = {signin: KeyRound, file: FileText, other: ShieldCheck};
@@ -49,9 +49,10 @@ const SOURCE_URLS: Record<SourceKey, (days: number) => string> = {
   devices: days => `/api/operations/devices-overview?days=${days}`,
   settings: () => '/api/operations/settings-overview',
   mdm: () => '/api/mdm/health',
+  workspace: () => '/api/admin/workspace/overview',
 };
 const SOURCE_GUARD: Record<SourceKey, (value: unknown) => boolean> = {
-  overview: isAdminOverview, directory: isDirectory, security: isSecurityOverview, devices: isDevicesOverview, settings: isSettingsOverview, mdm: isMdmHealth,
+  overview: isAdminOverview, directory: isDirectory, security: isSecurityOverview, devices: isDevicesOverview, settings: isSettingsOverview, mdm: isMdmHealth, workspace: isWorkspaceOverview,
 };
 
 async function fetchSource(key: SourceKey, days: number, signal: AbortSignal): Promise<unknown> {
@@ -113,6 +114,7 @@ export default function AdminCenter(): React.JSX.Element {
   const failed = (Object.keys(sources) as SourceKey[]).filter(key => sources[key].state === 'error');
   const security = dataOf(sources.security);
   const devices = dataOf(sources.devices);
+  const workspace = dataOf(sources.workspace);
 
   const kpis = useMemo(() => buildKpis(sources, days), [sources, days]);
   const checks = useMemo(() => postureChecks(sources), [sources]);
@@ -161,8 +163,8 @@ export default function AdminCenter(): React.JSX.Element {
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-lg font-bold tracking-tight">Admin Center</h1>
               <span className="rounded-full border border-violet-400/40 bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200">System Administration</span>
-              <span role="status" className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${loading ? 'border-slate-500/40 bg-slate-500/10 text-slate-300' : failed.length === 6 ? 'border-rose-400/40 bg-rose-400/10 text-rose-300' : 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300'}`}>
-                {loading ? 'Loading…' : failed.length === 6 ? 'Unavailable' : `Live data${updatedAt ? ` · updated ${formatWhen(new Date(updatedAt).toISOString()).replace('Today, ', '')}` : ''}`}
+              <span role="status" className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${loading ? 'border-slate-500/40 bg-slate-500/10 text-slate-300' : failed.length === Object.keys(SOURCE_URLS).length ? 'border-rose-400/40 bg-rose-400/10 text-rose-300' : 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300'}`}>
+                {loading ? 'Loading…' : failed.length === Object.keys(SOURCE_URLS).length ? 'Unavailable' : `Live data${updatedAt ? ` · updated ${formatWhen(new Date(updatedAt).toISOString()).replace('Today, ', '')}` : ''}`}
               </span>
             </div>
             <p className="text-xs text-slate-400 xl:truncate">Full control, security, and operational management for iSaveCloud.</p>
@@ -198,13 +200,13 @@ export default function AdminCenter(): React.JSX.Element {
         </div>
       </header>
 
-      {failed.length > 0 && failed.length < 6 && !loading ? (
+      {failed.length > 0 && failed.length < Object.keys(SOURCE_URLS).length && !loading ? (
         <div role="status" className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-100">
           Some data could not be loaded ({failed.map(key => key === 'mdm' ? 'device management' : key).join(', ')}). The panels that depend on it say so.
           <button type="button" onClick={refresh} className="ml-2 rounded-md border border-amber-300/40 px-2 py-0.5 text-[11px]! font-semibold! hover:bg-white/10">Try again</button>
         </div>
       ) : null}
-      {failed.length === 6 && !loading ? (
+      {failed.length === Object.keys(SOURCE_URLS).length && !loading ? (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-100">
           <span className="flex items-center gap-2"><TriangleAlert aria-hidden="true" className="h-4 w-4 shrink-0" /> The admin data could not be loaded. Check your connection and try again.</span>
           <button type="button" onClick={refresh} className="rounded-md border border-rose-300/40 px-2.5 py-1 text-xs! font-semibold! hover:bg-white/10">Try again</button>
@@ -234,6 +236,22 @@ export default function AdminCenter(): React.JSX.Element {
             </div>
           );
         })}
+      </section>
+
+      <section aria-label="Administrative workflow summary" className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+        {[
+          ['Staff', workspace?.staff.total],
+          ['Active workflows', workspace?.workflows.enabled],
+          ['Runs · 30 days', workspace?.executions.total],
+          ['Failed runs', workspace?.executions.failed],
+          ['Pending approvals', workspace?.pendingApprovals],
+          ['Events · 24 hours', workspace?.eventsLast24Hours],
+        ].map(([label, value]) => (
+          <Link key={String(label)} href={label === 'Staff' ? '/admin/staff' : label === 'Pending approvals' ? '/admin/automation' : '/admin/analytics'} className={`${panel} px-3 py-2 hover:border-violet-400/50`}>
+            <span className="block text-xl font-bold">{typeof value === 'number' ? value.toLocaleString('en-US') : loading ? '…' : '—'}</span>
+            <span className="block truncate text-[11px] text-slate-300">{label}</span>
+          </Link>
+        ))}
       </section>
 
       <nav aria-label="Admin sections" className="flex gap-1.5 overflow-x-auto pb-0.5">

@@ -1,6 +1,7 @@
 'use client';
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import Link from 'next/link';
 import {
   Ban,
   ChevronDown,
@@ -14,6 +15,7 @@ import {
   Search,
   UserPlus,
   Users,
+  Workflow,
 } from 'lucide-react';
 import AdminShell, {initials} from '@/components/admin/admin-shell';
 import {containDialogFocus} from '@/lib/dialog-focus';
@@ -468,6 +470,9 @@ export default function UsersAndTeamsPage() {
             <p>Manage accounts, roles, teams, and access</p>
           </div>
           <div className={s.actions}>
+            <Link href="/admin/automation" className={s.btn}><Workflow size={16} /> Workflow &amp; Automation</Link>
+            <Link href="/admin/staff" className={s.btn}><Users size={16} /> Staff Management</Link>
+            <Link href="/admin/analytics" className={s.btn}>System Analytics</Link>
             <button
               className={`${s.btn} ${s.primary}`}
               onClick={() => {

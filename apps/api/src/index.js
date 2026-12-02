@@ -17,6 +17,7 @@ const {structuredLog} = require('./middleware/structured-log');
 const {requireContentLengthWithin} = require('./security/upload-limits');
 const dbRoutes = require('./routes/db');
 const adminRoutes = require('./routes/admin');
+const {createAdminWorkspaceRouter} = require('./routes/admin-workspace');
 const staffRoutes = require('./routes/staff');
 const {createOperationsRouter, operationalPolicy} = require('./routes/operations');
 const {createTopbarRouter} = require('./routes/operations-topbar');
@@ -278,6 +279,7 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   app.use(['/api/v1', '/api'], trustedDeviceRoutes);
   app.use(['/api/v1', '/api'], pushMfaRoutes);
   app.use(['/api/v1', '/api'], adminRoutes);
+  app.use(['/api/v1', '/api'], createAdminWorkspaceRouter());
   app.use(['/api/v1', '/api'], staffRoutes);
   app.use(['/api/v1', '/api'], createTopbarRouter());
   app.use(['/api/v1', '/api'], createOperationsRouter());

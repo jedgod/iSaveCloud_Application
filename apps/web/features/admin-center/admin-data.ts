@@ -50,11 +50,12 @@ export type DevicesOverview = {
 export type SettingsOverview = {status: {environment?: string; release?: string; database: {ok: boolean; responseMs?: number}; storage: {configured: boolean}; backup: {status: string; at: string} | null}};
 export type MdmHealth = {ok: boolean; deadOutbox?: number; credentialsOk?: boolean; migrations?: number};
 
+export type WorkspaceOverview = {users: {total: number; active: number}; staff: {total: number; active: number}; workflows: {total: number; enabled: number}; executions: {total: number; completed: number; failed: number}; pendingApprovals: number; eventsLast24Hours: number};
 export type Remote<T> = {state: 'loading'} | {state: 'ready'; data: T} | {state: 'error'; message: string; status?: number};
-export type SourceKey = 'overview' | 'directory' | 'security' | 'devices' | 'settings' | 'mdm';
-export type Sources = {overview: Remote<AdminOverview>; directory: Remote<DirectoryResponse>; security: Remote<SecurityOverview>; devices: Remote<DevicesOverview>; settings: Remote<SettingsOverview>; mdm: Remote<MdmHealth>};
+export type SourceKey = 'overview' | 'directory' | 'security' | 'devices' | 'settings' | 'mdm' | 'workspace';
+export type Sources = {overview: Remote<AdminOverview>; directory: Remote<DirectoryResponse>; security: Remote<SecurityOverview>; devices: Remote<DevicesOverview>; settings: Remote<SettingsOverview>; mdm: Remote<MdmHealth>; workspace: Remote<WorkspaceOverview>};
 
-export const LOADING_SOURCES: Sources = {overview: {state: 'loading'}, directory: {state: 'loading'}, security: {state: 'loading'}, devices: {state: 'loading'}, settings: {state: 'loading'}, mdm: {state: 'loading'}};
+export const LOADING_SOURCES: Sources = {overview: {state: 'loading'}, directory: {state: 'loading'}, security: {state: 'loading'}, devices: {state: 'loading'}, settings: {state: 'loading'}, mdm: {state: 'loading'}, workspace: {state: 'loading'}};
 
 export function dataOf<T>(remote: Remote<T>): T | null {
   return remote.state === 'ready' ? remote.data : null;
@@ -68,6 +69,7 @@ export const isSecurityOverview = (value: unknown): value is SecurityOverview =>
 export const isDevicesOverview = (value: unknown): value is DevicesOverview => isObject(value) && isObject(value.kpis) && Array.isArray(value.devices) && Array.isArray(value.riskSessions);
 export const isSettingsOverview = (value: unknown): value is SettingsOverview => isObject(value) && isObject(value.status) && isObject((value.status as Record<string, unknown>).database);
 export const isMdmHealth = (value: unknown): value is MdmHealth => isObject(value) && typeof value.ok === 'boolean';
+export const isWorkspaceOverview = (value: unknown): value is WorkspaceOverview => isObject(value) && isObject(value.users) && isObject(value.staff) && isObject(value.workflows) && isObject(value.executions) && typeof value.pendingApprovals === 'number' && typeof value.eventsLast24Hours === 'number';
 
 // ---- formatting
 export function formatBytes(value: number | string | null | undefined): string {
@@ -351,6 +353,7 @@ export const ADMIN_SECTIONS: ReadonlyArray<{key: string; label: string; href: st
   {key: 'overview', label: 'Overview', href: '/admin/admin-center'},
   {key: 'users', label: 'User Management', href: '/admin/users'},
   {key: 'staff', label: 'Staff', href: '/admin/staff'},
+  {key: 'automation', label: 'Workflow & Automation', href: '/admin/automation'},
   {key: 'security', label: 'Security', href: '/admin/security'},
   {key: 'compliance', label: 'Compliance', href: '/admin/audit'},
   // The admin and staff workspaces do not share pages, so these point at admin pages, not at /staff/*.

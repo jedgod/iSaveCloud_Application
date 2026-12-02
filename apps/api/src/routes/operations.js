@@ -6,6 +6,7 @@ const {pool} = require('../db');
 const {requireAuth} = require('../middleware/auth');
 const {maskEmail} = require('./staff');
 const {schemaSql, defaults} = require('../lib/operations-schema');
+const {recordWorkspaceEvent} = require('../services/admin-workspace-events');
 const ADMIN = ['ADMIN', 'SUPER_ADMIN'];
 const STAFF = [...ADMIN, 'STAFF'];
 const STATUSES = [
@@ -455,6 +456,25 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
         }
         await audit(db, req, `Account ${body.action} changed`, req.params.id, {
           value: body.value,
+        });
+        const targetRole = String(target.role || 'USER').toUpperCase();
+        const eventType = body.action === 'role'
+          ? 'USER_ROLE_CHANGED'
+          : body.action === 'access'
+          ? (body.value ? 'USER_ACCESS_RESTORED' : 'USER_SUSPENDED')
+          : body.action === 'team'
+          ? (targetRole === 'STAFF' ? 'STAFF_ASSIGNED' : 'USER_TEAM_CHANGED')
+          : null;
+        if (eventType) await recordWorkspaceEvent(db, {
+          eventType,
+          sourceModule: 'USER_MANAGEMENT',
+          actorId: actor(req),
+          targetId: req.params.id,
+          payload: body.action === 'role'
+            ? {previousRole: targetRole, role: String(body.value)}
+            : body.action === 'access'
+            ? {suspended: !body.value}
+            : {teamChanged: true},
         });
       });
       res.json({ok: true});
@@ -4876,6 +4896,13 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
           [id, email, role, hash(token), actor(req)],
         );
         await audit(db, req, 'Invitation created', id, {role});
+        await recordWorkspaceEvent(db, {
+          eventType: 'USER_INVITED',
+          sourceModule: 'USER_MANAGEMENT',
+          actorId: actor(req),
+          targetId: id,
+          payload: {role},
+        });
       });
       res.status(201).json({id, token, expiresInHours: 24});
     }, true),
@@ -4991,6 +5018,13 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
           );
           await audit(db, req, 'Invitation accepted', invite.id, {
             role: invite.role,
+          });
+          await recordWorkspaceEvent(db, {
+            eventType: 'USER_ROLE_CHANGED',
+            sourceModule: 'INVITATIONS',
+            actorId: actor(req),
+            targetId: actor(req),
+            payload: {role: invite.role},
           });
           return invite.role;
         });

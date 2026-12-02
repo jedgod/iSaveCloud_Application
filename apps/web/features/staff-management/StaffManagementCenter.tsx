@@ -180,9 +180,15 @@ export default function StaffManagementCenter(): React.JSX.Element {
             <CircleHelp aria-hidden="true" className="h-4 w-4" /> Help
           </Link>
           {staffView ? null : (
+            <>
+            <Link href="/admin/users" className={ghostButton}><Users aria-hidden="true" className="h-4 w-4" /> Users &amp; Teams</Link>
+            <Link href="/admin/automation" className={ghostButton}><ArrowRight aria-hidden="true" className="h-4 w-4" /> Workflows</Link>
+            <Link href="/admin/analytics" className={ghostButton}><ChartColumn aria-hidden="true" className="h-4 w-4" /> Reports</Link>
+            <Link href="/admin/admin-center" className={ghostButton}><LayoutGrid aria-hidden="true" className="h-4 w-4" /> Admin Center</Link>
             <Link href="/admin/audit" className={ghostButton}>
             <ScrollText aria-hidden="true" className="h-4 w-4" /> Audit Logs
           </Link>
+            </>
           )}
           <button type="button" onClick={refresh} disabled={loading} aria-label="Refresh staff data" title="Refresh" className={`${ghostButton} px-2.5 disabled:opacity-50`}>
             <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
