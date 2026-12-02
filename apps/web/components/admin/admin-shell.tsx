@@ -4,10 +4,12 @@ import {useState, type ReactNode} from 'react';
 import OperationsMenus from '@/components/operations-menus';
 import Link from 'next/link';
 import {
+  BarChart3,
   Bell,
   ClipboardCheck,
   CloudUpload,
   CreditCard,
+  Crown,
   Database,
   FileText,
   Globe,
@@ -23,13 +25,17 @@ import {
   Scale,
   ShieldCheck,
   Users,
+  UsersRound,
+  Workflow,
 } from 'lucide-react';
 import s from './admin-shell.module.css';
 
 // Pages that exist today have an href; the rest are listed but not yet available.
 const navigation = [
   {key: 'overview', label: 'Overview', icon: Home, href: '/admin/dashboard'},
+  {key: 'admin-center', label: 'Admin Center', icon: Crown, href: '/admin/admin-center'},
   {key: 'users', label: 'Users & Teams', icon: Users, href: '/admin/users'},
+  {key: 'staff', label: 'Staff Management', icon: UsersRound, href: '/admin/staff'},
   {key: 'mapping', label: 'Mapping', icon: Globe, href: '/admin/mapping'},
   {key: 'complaints-map', label: 'Complaints Map', icon: MapPinned, href: '/admin/complaints-map'},
   {
@@ -45,6 +51,7 @@ const navigation = [
     icon: ShieldCheck,
     href: '/admin/security',
   },
+  {key: 'automation', label: 'Workflow & Automation', icon: Workflow, href: '/admin/automation'},
   {key: 'approvals', label: 'Pending Approvals', icon: ClipboardCheck, href: '/admin/reviews'},
   {
     key: 'devices',
@@ -61,6 +68,7 @@ const navigation = [
     icon: Headphones,
     href: '/admin/support',
   },
+  {key: 'analytics', label: 'System Analytics', icon: BarChart3, href: '/admin/analytics'},
   {key: 'audit', label: 'Audit Logs', icon: FileText, href: '/admin/audit'},
   {key: 'legal-holds', label: 'Legal Holds', icon: Scale, href: '/admin/legal-holds'},
   {

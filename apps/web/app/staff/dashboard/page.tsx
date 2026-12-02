@@ -35,6 +35,7 @@ import {
   TriangleAlert,
   UserCheck,
   Users,
+  UsersRound,
   X,
 } from 'lucide-react';
 import OperationsMenus from '@/components/operations-menus';
@@ -82,6 +83,7 @@ const nav = [
   ['Reports', ChartNoAxesColumn, 'impact'],
   ['Complaints Map', Globe, 'impact'],
   ['Shift Handoff', ClipboardList, 'handoff'],
+  ['Staff Management', UsersRound, 'overview'],
 ] as const;
 const assistance = [
   [
@@ -405,6 +407,11 @@ export default function StaffDashboard() {
                 if (label === 'Shift Handoff') {
                   event.preventDefault();
                   window.location.assign('/staff/handoff');
+                  return;
+                }
+                if (label === 'Staff Management') {
+                  event.preventDefault();
+                  window.location.assign('/staff/staff-management');
                   return;
                 }
                 if (label === 'Customer Communications') {

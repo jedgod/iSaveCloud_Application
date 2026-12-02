@@ -26,6 +26,7 @@ import {
   Scale,
   ShieldCheck,
   UserRound,
+  UsersRound,
 } from 'lucide-react';
 import {initials} from '@/components/admin/admin-shell';
 import a from '../admin/admin-shell.module.css';
@@ -87,6 +88,7 @@ const navigation = [
     icon: ClipboardList,
     href: '/staff/handoff',
   },
+  {key: 'staff-management', label: 'Staff Management', icon: UsersRound, href: '/staff/staff-management'},
 ] as const;
 
 export type StaffNavKey = (typeof navigation)[number]['key'];
