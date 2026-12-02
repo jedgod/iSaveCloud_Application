@@ -1,6 +1,7 @@
 {
   "nav.dashboard": "Painel",
   "nav.protection": "Centro de proteção",
+  "nav.automation": "Central de automação",
   "nav.registerDevice": "Registrar dispositivo",
   "nav.devices": "Meus dispositivos",
   "nav.recovery": "Dispositivo perdido / roubado",

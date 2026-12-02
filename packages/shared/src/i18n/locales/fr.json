@@ -1,6 +1,7 @@
 {
   "nav.dashboard": "Tableau de bord",
   "nav.protection": "Centre de protection",
+  "nav.automation": "Centre d'automatisation",
   "nav.registerDevice": "Enregistrer un appareil",
   "nav.devices": "Mes appareils",
   "nav.recovery": "Appareil perdu / volé",

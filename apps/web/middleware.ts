@@ -18,6 +18,7 @@ const PROTECTED_ROUTE_MIN_PLAN: Array<
 > = [
   ['/dashboard', 'free'],
   ['/protection', 'free'],
+  ['/automation', 'free'],
   ['/billing', 'free'],
   ['/devices', 'free'],
   ['/files', 'free'],
@@ -351,6 +352,7 @@ export const config = {
     '/api/auth/:path*',
     '/dashboard/:path*',
     '/protection/:path*',
+    '/automation/:path*',
     '/billing/:path*',
     '/devices/:path*',
     '/files/:path*',

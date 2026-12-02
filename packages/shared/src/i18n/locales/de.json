@@ -1,6 +1,7 @@
 {
   "nav.dashboard": "Dashboard",
   "nav.protection": "Schutzzentrum",
+  "nav.automation": "Automatisierungscenter",
   "nav.registerDevice": "Gerät registrieren",
   "nav.devices": "Meine Geräte",
   "nav.recovery": "Verlorenes / gestohlenes Gerät",
