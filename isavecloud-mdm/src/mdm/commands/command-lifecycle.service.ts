@@ -1,8 +1,9 @@
-import {Injectable} from '@nestjs/common';
+import {Injectable, Optional} from '@nestjs/common';
 import type {MdmCommand} from '../../generated/client';
 import {AuditService} from '../../common/audit.service';
 import {OutboxService} from '../../common/outbox.service';
 import {PrismaService, Tx} from '../../common/prisma.service';
+import {MetricsService} from '../../ops/metrics.service';
 
 export type DeviceResult =
   | {kind: 'acknowledged'; response?: Record<string, unknown>}
@@ -21,7 +22,13 @@ export const RECOVERY_TOPIC = 'recovery.command_result';
  */
 @Injectable()
 export class CommandLifecycleService {
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly outbox: OutboxService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    private readonly outbox: OutboxService,
+    // Optional so tests and tools can build the lifecycle without the metrics module; production always has it (OpsModule is global).
+    @Optional() private readonly metrics?: MetricsService,
+  ) {}
 
   /** Hands the oldest due command to a device that has just checked in. Atomic: two simultaneous check-ins cannot both receive it. */
   async claimNext(tenantId: string, deviceId: string, now = new Date()): Promise<MdmCommand | null> {
@@ -81,6 +88,12 @@ export class CommandLifecycleService {
       data: {status, completedAt: new Date(), response: (detail.response as object) ?? undefined, errorCode: detail.errorCode?.slice(0, 80), errorMessage: detail.errorMessage?.slice(0, 300)},
     });
     if (done.count === 0) return;
+    // Counted only when the guarded transition actually happened, so a replayed or late result is never counted twice.
+    // Labels are platform, command type and outcome only; no device or tenant identifiers.
+    if (this.metrics) {
+      const device = await tx.managedDevice.findUnique({where: {id: command.deviceId}, select: {platform: true}});
+      this.metrics.commandResults.inc({platform: device?.platform ?? 'UNKNOWN', command: command.commandType, outcome: status});
+    }
     await this.audit.record(tx, {tenantId: command.tenantId, deviceId: command.deviceId, actorId: 'device', action: `command.${command.commandType}`, outcome: status === 'ACKNOWLEDGED' ? 'SUCCEEDED' : 'FAILED', reason: detail.errorCode, correlationId: command.correlationId ?? command.commandUuid, metadata: {commandUuid: command.commandUuid, status}});
     if (command.recoveryCaseId || RECOVERY_RELEVANT.has(command.commandType)) {
       const device = await tx.managedDevice.findUnique({where: {id: command.deviceId}, select: {legacyDeviceId: true, userId: true}});

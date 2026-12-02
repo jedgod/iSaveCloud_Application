@@ -95,6 +95,35 @@ describe('Android Enterprise end to end (real PostgreSQL, fake Android Managemen
       expect((await cmd(created.body.id)).status).toBe('ACKNOWLEDGED');
     });
 
+    it('metrics: the acknowledged lock is counted once the provider confirmed it, and the scrape endpoint is authenticated', async () => {
+      const original = process.env.MDM_METRICS_TOKEN;
+      process.env.MDM_METRICS_TOKEN = 'm'.repeat(40);
+      try {
+        const counted = async () => {
+          const res = await http().get('/api/mdm/ops/metrics').set('authorization', `Bearer ${'m'.repeat(40)}`);
+          expect(res.status).toBe(200);
+          const hit = /isavecloud_mdm_command_results_total\{platform="ANDROID",command="DeviceLock",outcome="ACKNOWLEDGED"\} (\d+)/.exec(res.text);
+          return {text: res.text, value: hit ? Number(hit[1]) : 0};
+        };
+        const before = await counted();
+        const created = await http().post('/api/mdm/commands').set('authorization', user.auth).send({deviceId, type: 'DeviceLock'});
+        await w.app.get(DispatcherService).dispatch(created.body.id);
+        expect((await counted()).value).toBe(before.value); // SENT is not a result: nothing is counted yet
+        const sent = await cmd(created.body.id);
+        await push({name: sent.provider_operation, done: true}, {notificationType: 'COMMAND'});
+        const after = await counted();
+        expect(after.value).toBe(before.value + 1);
+        await push({name: sent.provider_operation, done: true}, {notificationType: 'COMMAND'}); // a replayed result must not count twice
+        expect((await counted()).value).toBe(before.value + 1);
+        expect(after.text).not.toContain(deviceId); // no identifiers in the exposition
+        expect((await http().get('/api/mdm/ops/metrics')).status).toBe(401);
+        expect((await http().get('/api/mdm/ops/metrics').set('authorization', 'Bearer wrong')).status).toBe(401);
+        expect((await http().get('/api/mdm/ops/metrics').set('authorization', user.auth)).status).toBe(401); // a platform user token is not the metrics token
+      } finally {
+        if (original === undefined) delete process.env.MDM_METRICS_TOKEN; else process.env.MDM_METRICS_TOKEN = original;
+      }
+    });
+
     it('Lost Mode maps to START_LOST_MODE with the owner\'s message, and the device is LOST only after the provider confirms', async () => {
       const created = await http().post('/api/mdm/commands').set('authorization', user.auth).send({deviceId, type: 'EnableLostMode', params: {message: 'Lost - call me', phoneNumber: '555-0100'}});
       await w.app.get(DispatcherService).dispatch(created.body.id);

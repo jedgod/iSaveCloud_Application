@@ -1,0 +1,79 @@
+# Prometheus alert rules for the iSaveCloud MDM service.
+# Scrape config (use a mounted secret for the token; never commit it, and scrape over the private network):
+#
+#   scrape_configs:
+#     - job_name: isavecloud-mdm
+#       scrape_interval: 30s
+#       metrics_path: /api/mdm/ops/metrics
+#       static_configs:
+#         - targets: ['mdm:3600']        # the port the service listens on (PORT)
+#       authorization:
+#         type: Bearer
+#         credentials_file: /run/secrets/mdm_metrics_token
+#
+# These rules are untested against a live Prometheus until the service is scraped in staging; treat thresholds as starting points.
+groups:
+  - name: isavecloud-mdm
+    interval: 30s
+    rules:
+      - alert: MdmServiceDown
+        expr: up{job="isavecloud-mdm"} == 0
+        for: 2m
+        labels: {severity: critical, service: isavecloud-mdm}
+        annotations:
+          summary: "iSaveCloud MDM service is unavailable"
+          description: "Prometheus cannot scrape the MDM service."
+
+      - alert: MdmHighHttpErrorRate
+        expr: |
+          (
+            sum(rate(isavecloud_mdm_http_requests_total{job="isavecloud-mdm", status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(isavecloud_mdm_http_requests_total{job="isavecloud-mdm"}[5m])), 0.001)
+          ) > 0.05
+        for: 5m
+        labels: {severity: critical, service: isavecloud-mdm}
+        annotations:
+          summary: "MDM HTTP server error rate is high"
+          description: "More than 5% of requests are returning 5xx responses."
+
+      - alert: MdmHighRequestLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(isavecloud_mdm_http_request_duration_seconds_bucket{job="isavecloud-mdm"}[5m]))
+          ) > 2
+        for: 10m
+        labels: {severity: warning, service: isavecloud-mdm}
+        annotations:
+          summary: "MDM request latency is elevated"
+          description: "The 95th percentile request latency exceeds two seconds."
+
+      - alert: MdmProviderErrors
+        expr: |
+          sum by (provider) (increase(isavecloud_mdm_provider_errors_total{job="isavecloud-mdm"}[10m])) > 5
+        for: 2m
+        labels: {severity: warning, service: isavecloud-mdm}
+        annotations:
+          summary: "MDM provider errors detected"
+          description: "Repeated Apple or Google provider errors in the last ten minutes."
+
+      - alert: MdmCommandFailureRate
+        expr: |
+          (
+            sum(increase(isavecloud_mdm_command_results_total{job="isavecloud-mdm", outcome=~"ERROR|EXPIRED"}[30m]))
+            /
+            clamp_min(sum(increase(isavecloud_mdm_command_results_total{job="isavecloud-mdm"}[30m])), 1)
+          ) > 0.5
+        for: 15m
+        labels: {severity: warning, service: isavecloud-mdm}
+        annotations:
+          summary: "Most MDM commands are failing or expiring"
+          description: "More than half of the commands that finished in the last 30 minutes ended in ERROR or EXPIRED."
+
+      - alert: MdmProcessMemoryHigh
+        expr: isavecloud_mdm_process_resident_memory_bytes{job="isavecloud-mdm"} > 800000000
+        for: 10m
+        labels: {severity: warning, service: isavecloud-mdm}
+        annotations:
+          summary: "MDM process memory usage is high"
+          description: "MDM process resident memory exceeds 800 MB."

@@ -1,4 +1,4 @@
-import {Inject, Injectable, Logger} from '@nestjs/common';
+import {Inject, Injectable, Logger, Optional} from '@nestjs/common';
 import type {AppleMdmServer, ManagedDevice, MdmCommand} from '../../generated/client';
 import {AuditService} from '../../common/audit.service';
 import {SecretCipher} from '../../common/crypto/secret-cipher';
@@ -9,6 +9,7 @@ import {evaluateCapability} from '../domain/capabilities';
 import {COMMAND_CATALOG} from '../domain/command-catalog';
 import {APNS_TRANSPORT, ApnsTransport, classifyApns} from '../apple/apns.client';
 import {AndroidMdmService} from '../android/android-mdm.service';
+import {MetricsService} from '../../ops/metrics.service';
 import {CommandLifecycleService} from './command-lifecycle.service';
 import {factsOf} from './commands.service';
 
@@ -32,6 +33,8 @@ export class DispatcherService {
     private readonly android: AndroidMdmService,
     @Inject(APNS_TRANSPORT) private readonly apns: ApnsTransport,
     @Inject(SECRET_PROVIDER) private readonly secrets: SecretProvider,
+    // Optional so tests and tools can build the dispatcher without the metrics module; production always has it (OpsModule is global).
+    @Optional() private readonly metrics?: MetricsService,
   ) {}
 
   /** Throws RetryableDispatchError for failures worth retrying; every other outcome is recorded on the command and returns normally. */
@@ -49,6 +52,7 @@ export class DispatcherService {
       try {
         await this.android.dispatch(command, device);
       } catch (error) {
+        this.recordProviderError('ANDROID', error instanceof RetryableDispatchError ? 'ANDROID_RETRYABLE' : 'ANDROID_PROVIDER_ERROR');
         if (error instanceof RetryableDispatchError) throw error;
         // Provider/transport errors (network, 5xx, quota) are retried; the queue gives up after its bounded attempts.
         throw new RetryableDispatchError((error as Error).message);
@@ -56,6 +60,11 @@ export class DispatcherService {
       return;
     }
     await this.wakeApple(command, device, device.appleServer);
+  }
+
+  /** Provider error counters carry only the provider and a fixed error category, never identifiers or provider messages. */
+  private recordProviderError(provider: 'APPLE' | 'ANDROID', errorType: string): void {
+    this.metrics?.providerErrors.inc({provider, error_type: errorType.slice(0, 64)});
   }
 
   private async recheck(command: MdmCommand, device: ManagedDevice, feature: string | undefined, now: Date): Promise<{code: string; message: string} | null> {
@@ -87,11 +96,16 @@ export class DispatcherService {
       await tx.mdmCommand.updateMany({where: {id: command.id, status: 'QUEUED'}, data: {attempts: {increment: 1}, lastWakeAt: new Date()}});
       await this.audit.record(tx, {tenantId: command.tenantId, deviceId: device.id, actorId: 'system', action: 'apns.wake', outcome: outcome === 'accepted' ? 'SUCCEEDED' : 'FAILED', reason: outcome === 'accepted' ? undefined : result.reason ?? String(result.status), correlationId: command.correlationId ?? undefined});
     });
-    if (outcome === 'retry') throw new RetryableDispatchError(`APNs ${result.status} ${result.reason ?? ''}`.trim());
+    if (outcome === 'retry') {
+      this.recordProviderError('APPLE', 'APNS_RETRY');
+      throw new RetryableDispatchError(`APNs ${result.status} ${result.reason ?? ''}`.trim());
+    }
     if (outcome === 'device_gone') {
+      this.recordProviderError('APPLE', 'APNS_DEVICE_GONE');
       await this.prisma.asTenant(device.tenantId, tx => tx.managedDevice.update({where: {id: device.id}, data: {status: 'NONCOMPLIANT', pushTokenEnc: null, pushMagicEnc: null}}));
       return void (await this.fail(command, 'DEVICE_UNREACHABLE', 'APNs reports the device token is no longer valid'));
     }
+    if (outcome === 'rejected') this.recordProviderError('APPLE', 'APNS_REJECTED');
     if (outcome === 'rejected') return void (await this.fail(command, 'APNS_REJECTED', `APNs rejected the wake-up (${result.reason ?? result.status}). The MDM push certificate or topic needs attention.`));
   }
 

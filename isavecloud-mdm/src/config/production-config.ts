@@ -20,6 +20,8 @@ export function configProblems(env: NodeJS.ProcessEnv = process.env): string[] {
   need('PLATFORM_SERVICE_TOKEN_SECRET_REF', 'bridge signing secret');
   if (env.REDIS_URL === undefined) problems.push('REDIS_URL is required in production (durable command queue)');
   if (env.ALLOW_DEV_AUTH === 'true') problems.push('ALLOW_DEV_AUTH must not be set in production');
+  need('MDM_METRICS_TOKEN', 'bearer token that authenticates the Prometheus metrics endpoint');
+  if (env.MDM_METRICS_TOKEN && env.MDM_METRICS_TOKEN.length < 32) problems.push('MDM_METRICS_TOKEN must be at least 32 characters');
   if (env.ANDROID_SERVICE_ACCOUNT_SECRET_REF) {
     need('PUBSUB_PUSH_AUDIENCE', 'Pub/Sub push token audience');
     need('PUBSUB_PUSH_SERVICE_ACCOUNT', 'Pub/Sub push service account');

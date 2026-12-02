@@ -34,7 +34,7 @@ describe('access token verification (same format as the iSaveCloud API)', () => 
 
 describe('production configuration fails closed', () => {
   const good = {
-    NODE_ENV: 'production', DATABASE_URL: 'postgres://x', JWT_SECRET: 'j'.repeat(40), PUBLIC_MDM_BASE_URL: 'https://mdm.example.com', APP_BASE_URL: 'https://app.example.com',
+    NODE_ENV: 'production', DATABASE_URL: 'postgres://x', MDM_METRICS_TOKEN: 'm'.repeat(40), JWT_SECRET: 'j'.repeat(40), PUBLIC_MDM_BASE_URL: 'https://mdm.example.com', APP_BASE_URL: 'https://app.example.com',
     MDM_DATA_KEY_REF: 'gcp-secret://projects/p/secrets/k/versions/1', PLATFORM_INTERNAL_API_URL: 'https://api.example.com', PLATFORM_SERVICE_TOKEN_SECRET_REF: 'gcp-secret://projects/p/secrets/s/versions/1', REDIS_URL: 'redis://r',
   } as NodeJS.ProcessEnv;
   it('is satisfied by a complete configuration and ignores development', () => {
@@ -50,6 +50,11 @@ describe('production configuration fails closed', () => {
     expect(text).toMatch(/KMS-protected/);
     expect(text).toMatch(/REDIS_URL/);
     expect(text).toMatch(/ALLOW_DEV_AUTH/);
+  });
+  it('requires an authenticated metrics endpoint in production', () => {
+    const {MDM_METRICS_TOKEN: _omitted, ...withoutToken} = good;
+    expect(configProblems(withoutToken as NodeJS.ProcessEnv).join()).toMatch(/MDM_METRICS_TOKEN is required/);
+    expect(configProblems({...good, MDM_METRICS_TOKEN: 'short'}).join()).toMatch(/MDM_METRICS_TOKEN must be at least 32/);
   });
   it('requires Pub/Sub push auth settings once Android is configured', () => {
     expect(configProblems({...good, ANDROID_SERVICE_ACCOUNT_SECRET_REF: 'x'}).join()).toMatch(/PUBSUB_PUSH_AUDIENCE/);
