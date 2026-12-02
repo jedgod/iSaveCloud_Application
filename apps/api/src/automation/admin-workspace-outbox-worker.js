@@ -2,13 +2,14 @@
 
 const crypto = require('crypto');
 const {pool: defaultPool} = require('../db');
+const {handlers: defaultHandlers} = require('./admin-workspace-actions');
 
 const LEASE_SECONDS = 60;
 const MAX_ATTEMPTS = 8;
 const POLL_INTERVAL = 1500;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function createWorker({pool = defaultPool, workerId = process.env.ADMIN_WORKSPACE_WORKER_ID || crypto.randomUUID(), handlers = {}} = {}) {
+function createWorker({pool = defaultPool, workerId = process.env.ADMIN_WORKSPACE_WORKER_ID || crypto.randomUUID(), handlers = defaultHandlers} = {}) {
   async function claimOutboxEvent() {
     const client = await pool.connect();
     try {
@@ -47,7 +48,7 @@ function createWorker({pool = defaultPool, workerId = process.env.ADMIN_WORKSPAC
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const result = await client.query(`SELECT q.id AS queue_id,r.id AS run_id,r.workflow_id,w.actions,r.attempts FROM admin_workflow_queue q JOIN admin_workflow_runs r ON r.id=q.run_id JOIN admin_workflows w ON w.id=r.workflow_id WHERE ((q.status='PENDING' AND q.available_at<=NOW()) OR (q.status='PROCESSING' AND q.lease_until<NOW())) AND r.status IN ('QUEUED','APPROVED','RUNNING') ORDER BY q.available_at FOR UPDATE OF q,r SKIP LOCKED LIMIT 1`);
+      const result = await client.query(`SELECT q.id AS queue_id,r.id AS run_id,r.workflow_id,w.actions,r.attempts,r.trigger_event_id FROM admin_workflow_queue q JOIN admin_workflow_runs r ON r.id=q.run_id JOIN admin_workflows w ON w.id=r.workflow_id WHERE ((q.status='PENDING' AND q.available_at<=NOW()) OR (q.status='PROCESSING' AND q.lease_until<NOW())) AND r.status IN ('QUEUED','APPROVED','RUNNING') ORDER BY q.available_at FOR UPDATE OF q,r SKIP LOCKED LIMIT 1`);
       if (!result.rowCount) { await client.query('COMMIT'); return null; }
       const run = result.rows[0];
       const leaseOwner = `${workerId}:${crypto.randomUUID()}`;
@@ -63,14 +64,15 @@ function createWorker({pool = defaultPool, workerId = process.env.ADMIN_WORKSPAC
     const results = [];
     let error = null;
     try {
+      const event = run.trigger_event_id ? (await pool.query('SELECT id,event_type,source_module,actor_id,target_id,payload FROM admin_workspace_events WHERE id=$1', [run.trigger_event_id])).rows[0] || null : null;
       for (const action of run.actions || []) {
         const handler = handlers[action.type];
         if (typeof handler !== 'function') throw Object.assign(new Error(`Action handler is not configured: ${action.type}`), {code: 'ACTION_HANDLER_NOT_CONFIGURED'});
-        results.push({type: action.type, result: await handler({action, runId: run.run_id, workflowId: run.workflow_id, workerId, idempotencyKey: `workflow-run:${run.run_id}:${action.type}`, pool})});
+        results.push({type: action.type, result: await handler({action, runId: run.run_id, workflowId: run.workflow_id, workerId, event, idempotencyKey: `workflow-run:${run.run_id}:${action.type}`, pool})});
       }
     } catch (cause) { error = cause; }
 
-    const terminal = Boolean(error) && (error.code === 'ACTION_HANDLER_NOT_CONFIGURED' || run.attempts >= MAX_ATTEMPTS);
+    const terminal = Boolean(error) && (['ACTION_HANDLER_NOT_CONFIGURED','ACTION_NO_TARGET'].includes(error.code) || run.attempts >= MAX_ATTEMPTS);
     const client = await pool.connect();
     try {
       await client.query('BEGIN');

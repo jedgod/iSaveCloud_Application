@@ -5,8 +5,8 @@ const {requireAuth} = require('../middleware/auth');
 const {schemaSql} = require('../lib/operations-schema');
 
 const ADMIN = ['ADMIN', 'SUPER_ADMIN', 'DATABASE_ADMIN'];
-const TRIGGERS = ['USER_CREATED', 'USER_INVITED', 'USER_ROLE_CHANGED', 'USER_SUSPENDED', 'USER_ACCESS_RESTORED', 'USER_TEAM_CHANGED', 'STAFF_ASSIGNED', 'SECURITY_ALERT', 'BACKUP_FAILED', 'DEVICE_REPORTED_STOLEN', 'SUPPORT_TICKET_OPENED'];
-const ACTIONS = ['CREATE_SECURITY_CASE', 'NOTIFY_USER', 'NOTIFY_STAFF', 'REQUEST_BACKUP', 'CREATE_AUDIT_REPORT', 'REVOKE_SESSION'];
+const TRIGGERS = ['USER_INVITED', 'USER_ROLE_CHANGED', 'USER_SUSPENDED', 'USER_ACCESS_RESTORED', 'USER_TEAM_CHANGED', 'STAFF_ASSIGNED'];
+const ACTIONS = ['CREATE_SECURITY_CASE', 'CREATE_AUDIT_REPORT', 'REVOKE_SESSION'];
 const fail = (message, status = 400) => Object.assign(new Error(message), {status});
 const actorId = req => String(req.user?.id || req.auth?.userId || '');
 
@@ -212,7 +212,7 @@ function createAdminWorkspaceRouter(database = pool, authenticate = requireAuth)
       await db.query(`INSERT INTO admin_workflow_queue(id,run_id) VALUES($1,$2) ON CONFLICT(run_id) DO NOTHING`, [crypto.randomUUID(), req.params.id]);
       await audit(db, req, 'Workflow run approved', 'WORKFLOW_RUN', req.params.id);
     });
-    res.json({ok: true, status: 'APPROVED', note: 'Approval recorded and queued. A configured workflow action handler is required for execution.'});
+    res.json({ok: true, status: 'APPROVED', note: 'Approval recorded and queued for the workflow worker.'});
   }));
 
   router.post('/admin/workspace/runs/:id/decision', wrap(async (req, res) => {

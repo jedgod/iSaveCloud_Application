@@ -9,8 +9,8 @@ type Run = {id: string; workflowId: string; workflowName: string; status: string
 type EventRow = {id: string; type: string; source: string; actorId: string | null; targetId: string | null; time: string; outboxStatus?: string};
 type Data = {workflows: Workflow[]; runs: Run[]; events: EventRow[]};
 type Tab = 'overview' | 'workflows' | 'approvals' | 'events';
-const triggers = ['USER_CREATED','USER_INVITED','USER_ROLE_CHANGED','USER_SUSPENDED','USER_ACCESS_RESTORED','USER_TEAM_CHANGED','STAFF_ASSIGNED','SECURITY_ALERT','BACKUP_FAILED','DEVICE_REPORTED_STOLEN','SUPPORT_TICKET_OPENED'];
-const actions = ['CREATE_SECURITY_CASE','NOTIFY_USER','NOTIFY_STAFF','REQUEST_BACKUP','CREATE_AUDIT_REPORT','REVOKE_SESSION'];
+const triggers = ['USER_INVITED','USER_ROLE_CHANGED','USER_SUSPENDED','USER_ACCESS_RESTORED','USER_TEAM_CHANGED','STAFF_ASSIGNED'];
+const actions = ['CREATE_SECURITY_CASE','CREATE_AUDIT_REPORT','REVOKE_SESSION'];
 const card = 'rounded-xl border border-[#1b3b59] bg-[#07192d] p-4';
 const button = 'inline-flex items-center justify-center rounded-lg border border-[#31516d] px-3 py-2 text-sm font-semibold text-slate-100 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50';
 
@@ -95,7 +95,7 @@ export default function AutomationCenter(): React.JSX.Element {
         <div><p className="text-xs font-semibold uppercase tracking-[.16em] text-violet-300">Admin workspace</p><h1 className="mt-1 text-2xl font-bold">Workflow &amp; Automation</h1><p className="mt-1 max-w-3xl text-sm text-slate-300">Connect account and staff events to governed workflow requests, approvals, audit history, and reports.</p></div>
         <nav aria-label="Connected administration pages" className="flex flex-wrap gap-2"><Link className={button} href="/admin/users">Users &amp; Teams</Link><Link className={button} href="/admin/staff">Staff Management</Link><Link className={button} href="/admin/analytics">System Analytics</Link><Link className={button} href="/admin/admin-center">Admin Center</Link><button className={button} type="button" onClick={refresh} disabled={loading}>Refresh</button></nav>
       </header>
-      <div role="status" className="rounded-lg border border-amber-400/40 bg-amber-500/10 p-3 text-sm text-amber-100"><strong>Execution boundary:</strong> The durable outbox worker can be run separately. Workflow actions fail closed unless an authorized, idempotent handler is configured; approval alone does not issue device commands, send notifications, or perform account actions.</div>
+      <div role="status" className="rounded-lg border border-amber-400/40 bg-amber-500/10 p-3 text-sm text-amber-100"><strong>Execution boundary:</strong> Approved runs are executed by the separate workflow worker. Supported actions are opening a security case, recording an audit report, and revoking the target user's sessions; nothing else is performed, and runs without the required target fail visibly.</div>
       {error ? <p role="alert" className="rounded-lg border border-rose-400/40 bg-rose-500/10 p-3 text-sm text-rose-100">{error}</p> : null}
       {notice ? <p role="status" className="rounded-lg border border-emerald-400/40 bg-emerald-500/10 p-3 text-sm text-emerald-100">{notice}</p> : null}
       <section aria-label="Workflow totals" className="grid grid-cols-2 gap-3 md:grid-cols-4"><Metric label="Workflows" value={loading ? '—' : data.workflows.length}/><Metric label="Active" value={loading ? '—' : active}/><Metric label="Awaiting approval" value={loading ? '—' : pending.length}/><Metric label="Recorded events" value={loading ? '—' : data.events.length}/></section>
