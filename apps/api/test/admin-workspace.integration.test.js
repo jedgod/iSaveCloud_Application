@@ -30,3 +30,10 @@ test('rejects unrecognized or unsafe workflow actions', async () => {
   const {app} = fixture();
   await request(app).post('/admin/workspace/workflows').send({name: 'Invalid action', triggerType: 'USER_CREATED', actions: [{type: 'DELETE_DATABASE'}]}).expect(400);
 });
+
+test('does not gate or intercept routes outside /admin/workspace', async () => {
+  const {app, database} = fixture();
+  app.get('/me/entitlements', (_req, res) => res.json({ok: true}));
+  await request(app).get('/me/entitlements').set('x-role', 'user').expect(200);
+  expect(database.connect).not.toHaveBeenCalled();
+});

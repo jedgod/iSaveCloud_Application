@@ -60,8 +60,8 @@ function createAdminWorkspaceRouter(database = pool, authenticate = requireAuth)
     res.set('Cache-Control', 'private, no-store');
     next();
   };
-  router.use(authenticate, admin, async (_req, _res, next) => { try { await ensure(); next(); } catch { next(Object.assign(new Error('Administrative workspace is unavailable.'), {status: 503})); } });
-  router.use((error, _req, res, _next) => res.status(error.status || 503).json({error: error.message || 'The request could not be completed.'}));
+  router.use('/admin/workspace', authenticate, admin, async (_req, _res, next) => { try { await ensure(); next(); } catch { next(Object.assign(new Error('Administrative workspace is unavailable.'), {status: 503})); } });
+  router.use('/admin/workspace', (error, _req, res, _next) => res.status(error.status || 503).json({error: error.message || 'The request could not be completed.'}));
 
   const tx = async work => {
     const client = await database.connect();
