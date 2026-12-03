@@ -135,4 +135,24 @@ suite('user automations on PostgreSQL', () => {
     const list = await request(app).get('/automation-approvals').set(as('adm', 'ADMIN')).expect(200);
     expect(list.body.escalated.map(e => e.id)).toContain(target);
   });
+
+  test('execution trends count a run as successful only when its handler confirmed it', async () => {
+    const user = 'trend-user';
+    await pool.query(`INSERT INTO users(id,role) VALUES($1,'user')`, [user]);
+    const id = await create('backup', user);
+    const run = (status, extra = '') => pool.query(`INSERT INTO user_automation_runs(id,automation_id,user_id,status,origin,completed_at${extra ? ',handler,confirmed_at' : ''}) VALUES($1,$2,$3,$4,'TRIGGER',${['EXECUTED', 'FAILED', 'CANCELLED'].includes(status) ? 'NOW()' : 'NULL'}${extra ? ",'BACKUP_RETRY',NOW()" : ''})`, [require('crypto').randomUUID(), id, user, status]);
+    await run('EXECUTED', 'confirmed');
+    await run('FAILED'); await run('PENDING'); await run('RUNNING'); await run('CANCELLED');
+    // Marking a run executed without a handler confirmation is refused by the database itself.
+    await expect(run('EXECUTED')).rejects.toThrow(/user_automation_runs_executed_confirmed/);
+
+    const trends = (await request(app).get('/automation-trends?days=7').set(as(user)).expect(200)).body;
+    expect(trends.series).toHaveLength(7);
+    expect(trends.totals).toEqual({confirmed: 1, failed: 1, cancelled: 1, inFlight: 2, unverified: 0});
+    expect(trends.successRate).toBe(50);
+    const other = (await request(app).get('/automation-trends?days=30').set(as('u2')).expect(200)).body;
+    expect(other.series).toHaveLength(30);
+    expect(other.totals.confirmed).toBe(0);
+    expect((await request(app).get('/automation-trends?days=5').set(as(user)).expect(200)).body.days).toBe(7);
+  });
 });

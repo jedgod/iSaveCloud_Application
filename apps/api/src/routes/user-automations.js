@@ -94,12 +94,36 @@ function createUserAutomationsRouter(database = pool, authenticate = requireAuth
   }
 
   router.use('/automations', authenticate, (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
+  router.use('/automation-trends', authenticate, (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
   router.use('/automation-approvals', authenticate, (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
 
   router.get('/automations', wrap(async (req, res) => {
     const archived = req.query.include === 'archived';
     const rows = (await database.query(`${LIST_SQL} WHERE a.user_id=$1 AND a.state ${archived ? "IN ('ACTIVE','PAUSED','ARCHIVED')" : "IN ('ACTIVE','PAUSED')"} ORDER BY a.updated_at DESC LIMIT 100`, [actor(req)])).rows;
     res.json({automations: rows.map(view), kinds: Object.entries(KINDS).map(([kind, [title, detail]]) => ({kind, title, detail}))});
+  }));
+
+  // Execution trends come only from real run records. A run counts as executed only when its action handler confirmed it
+  // (status EXECUTED with a handler and confirmed_at); queued, running or merely "EXECUTED" without confirmation never count.
+  router.get('/automation-trends', wrap(async (req, res) => {
+    const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 7;
+    const rows = (await database.query(`
+      SELECT to_char(d, 'YYYY-MM-DD') AS day,
+        COUNT(r.id) FILTER (WHERE r.status='EXECUTED' AND r.handler IS NOT NULL AND r.confirmed_at IS NOT NULL)::int AS confirmed,
+        COUNT(r.id) FILTER (WHERE r.status='FAILED')::int AS failed,
+        COUNT(r.id) FILTER (WHERE r.status='CANCELLED')::int AS cancelled,
+        COUNT(r.id) FILTER (WHERE r.status IN ('PENDING','RUNNING'))::int AS "inFlight",
+        COUNT(r.id) FILTER (WHERE r.status='EXECUTED' AND (r.handler IS NULL OR r.confirmed_at IS NULL))::int AS unverified
+      FROM generate_series(CURRENT_DATE - ($2::int - 1), CURRENT_DATE, INTERVAL '1 day') AS d
+      LEFT JOIN user_automation_runs r ON r.user_id=$1 AND COALESCE(r.completed_at, r.created_at)::date = d::date
+      GROUP BY d ORDER BY d`, [actor(req), days])).rows;
+    const totals = rows.reduce((sum, row) => ({
+      confirmed: sum.confirmed + row.confirmed, failed: sum.failed + row.failed, cancelled: sum.cancelled + row.cancelled,
+      inFlight: sum.inFlight + row.inFlight, unverified: sum.unverified + row.unverified,
+    }), {confirmed: 0, failed: 0, cancelled: 0, inFlight: 0, unverified: 0});
+    const finished = totals.confirmed + totals.failed;
+    res.json({days, series: rows, totals, successRate: finished ? Math.round((totals.confirmed / finished) * 1000) / 10 : null,
+      basis: 'Counts runs only. A run is a success only after its action handler confirms completion.'});
   }));
 
   router.post('/automations', wrap(async (req, res) => {

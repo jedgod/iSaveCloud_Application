@@ -21,7 +21,7 @@ type Pending = {row: AutomationRow; action: MenuAction};
 type Notice = {tone: 'ok' | 'wait' | 'error'; text: string};
 
 /** Every request goes to the service; nothing on screen changes until the service confirms it. */
-async function call<T>(path: string, init?: {method: string; body: unknown}): Promise<T> {
+export async function call<T>(path: string, init?: {method: string; body: unknown}): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method: init?.method ?? 'GET',
     cache: 'no-store',
@@ -93,13 +93,15 @@ export function useAutomations() {
     closeView: () => setView(null), closeConfirm: () => { setConfirm(null); setFormError(''); }, dismissNotice: () => setNotice(null)};
 }
 
-export function AutomationRowMenu({row, onSelect}: {row: AutomationRow; onSelect: (row: AutomationRow, action: MenuAction) => void}): React.JSX.Element {
+export type PopupItem = {id: string; label: string; hint: string; available: boolean; danger?: boolean; approval?: boolean; heading: string};
+
+/** One ⋮ menu for any list row: fixed-position, kept on screen, keyboard accessible. Unavailable items are shown disabled, never faked. */
+export function PopupMenu({title, caption, items, onPick}: {title: string; caption: string; items: PopupItem[]; onPick: (id: string) => void}): React.JSX.Element {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState({top: 0, left: 0});
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
-  const items = buildMenu(row.kind, row.status);
 
   const close = useCallback((restoreFocus: boolean) => {
     setOpen(false);
@@ -115,7 +117,7 @@ export function AutomationRowMenu({row, onSelect}: {row: AutomationRow; onSelect
     const below = anchor.bottom + 4;
     const top = below + box.height > window.innerHeight - 8 ? Math.max(8, anchor.top - box.height - 4) : below;
     setPos({top, left});
-    menu.current.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    menu.current.querySelector<HTMLElement>('[role="menuitem"]')?.focus({preventScroll: true});
   }, [open]);
 
   useEffect(() => {
@@ -124,13 +126,18 @@ export function AutomationRowMenu({row, onSelect}: {row: AutomationRow; onSelect
       const target = event.target as Node;
       if (!menu.current?.contains(target) && !button.current?.contains(target)) setOpen(false);
     };
-    const onScroll = () => setOpen(false);
+    // Scrolling inside the menu itself (or focus moving within it) must not close it; only the page moving away does.
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && menu.current?.contains(event.target)) return;
+      setOpen(false);
+    };
+    const onResize = () => setOpen(false);
     document.addEventListener('mousedown', onPointer);
-    window.addEventListener('resize', onScroll);
+    window.addEventListener('resize', onResize);
     window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('mousedown', onPointer);
-      window.removeEventListener('resize', onScroll);
+      window.removeEventListener('resize', onResize);
       window.removeEventListener('scroll', onScroll, true);
     };
   }, [open]);
@@ -157,7 +164,7 @@ export function AutomationRowMenu({row, onSelect}: {row: AutomationRow; onSelect
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        aria-label={`Actions for ${row.title}`}
+        aria-label={`Actions for ${title}`}
         onClick={() => setOpen(value => !value)}
         className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white"
       >
@@ -168,24 +175,24 @@ export function AutomationRowMenu({row, onSelect}: {row: AutomationRow; onSelect
           ref={menu}
           id={id}
           role="menu"
-          aria-label={`${row.title} actions`}
+          aria-label={`${title} actions`}
           onKeyDown={onKeyDown}
           style={{position: 'fixed', top: pos.top, left: pos.left}}
           className="z-50 max-h-[min(70vh,520px)] w-[300px] overflow-y-auto rounded-xl border border-[#1b3b59] bg-[#0a2036] py-1.5 shadow-[0_18px_45px_rgba(0,0,0,.5)]"
         >
-          <p className="px-3 pb-1 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Automation actions · {row.status}</p>
+          <p className="px-3 pb-1 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">{caption}</p>
           {items.map(item => {
-            const heading = item.group !== lastGroup;
-            lastGroup = item.group;
+            const heading = item.heading !== lastGroup;
+            lastGroup = item.heading;
             return (
               <div key={item.id}>
-                {heading ? <p className="mt-1 border-t border-white/5 px-3 pb-0.5 pt-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">{item.group === 'specific' ? row.title : GROUP_LABEL[item.group]}</p> : null}
+                {heading ? <p className="mt-1 border-t border-white/5 px-3 pb-0.5 pt-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">{item.heading}</p> : null}
                 <button
                   type="button"
                   role="menuitem"
                   tabIndex={-1}
                   aria-disabled={!item.available}
-                  onClick={() => { if (!item.available) return; close(false); onSelect(row, item); }}
+                  onClick={() => { if (!item.available) return; close(false); onPick(item.id); }}
                   className={`flex w-full flex-col items-start px-3 py-1.5 text-left focus:outline-none ${item.available ? 'hover:bg-white/10 focus:bg-white/10' : 'cursor-not-allowed opacity-45'} ${item.danger ? 'text-rose-300' : 'text-slate-100'}`}
                 >
                   <span className="text-[13px] font-semibold">{item.label}{item.approval && item.available ? <span className="ml-1.5 rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-300">needs approval</span> : null}</span>
@@ -200,7 +207,13 @@ export function AutomationRowMenu({row, onSelect}: {row: AutomationRow; onSelect
   );
 }
 
-function Modal({title, onClose, children, footer}: {title: string; onClose: () => void; children: React.ReactNode; footer: React.ReactNode}): React.JSX.Element {
+export function AutomationRowMenu({row, onSelect}: {row: AutomationRow; onSelect: (row: AutomationRow, action: MenuAction) => void}): React.JSX.Element {
+  const menu = buildMenu(row.kind, row.status);
+  const items = menu.map(item => ({id: item.id, label: item.label, hint: item.hint, available: item.available, danger: item.danger, approval: item.approval, heading: item.group === 'specific' ? row.title : GROUP_LABEL[item.group]}));
+  return <PopupMenu title={row.title} caption={`Automation actions · ${row.status}`} items={items} onPick={id => { const action = menu.find(item => item.id === id); if (action) onSelect(row, action); }} />;
+}
+
+export function Modal({title, onClose, children, footer}: {title: string; onClose: () => void; children: React.ReactNode; footer: React.ReactNode}): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useEffect(() => {
