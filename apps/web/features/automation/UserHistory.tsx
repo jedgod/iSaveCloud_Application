@@ -184,6 +184,15 @@ export function UserHistory(): React.JSX.Element {
                 <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${PILL[detail.data.execution.status === 'Successful' ? 'Successful' : detail.data.execution.status]}`}>{detail.data.execution.status === 'Successful' ? 'Completed' : detail.data.execution.status}</span>
                 <span className="text-xs text-slate-400">{detail.data.execution.category}{detail.data.execution.deviceName ? ` · ${detail.data.execution.deviceName}` : ''} · Execution ID {detail.data.execution.id.slice(0, 8)}</span>
               </div>
+              {detail.data.execution.status === 'Failed' ? (
+                <div className="space-y-1 rounded-lg border border-rose-400/30 bg-rose-500/10 p-2.5 text-xs text-rose-100">
+                  <p className="flex items-center gap-1.5 text-sm font-bold"><CircleX aria-hidden="true" className="h-4 w-4" /> Failed</p>
+                  <p><strong>Reason:</strong> {detail.data.execution.errorMessage ?? 'The service did not give a reason.'}</p>
+                  <p><strong>Recovery options:</strong> open this automation’s ⋮ menu in Automations and choose “Retry execution”, or “Escalate to administrator” if it keeps failing.</p>
+                  <p><strong>Retry eligibility:</strong> a failed run can be retried once you confirm. Sensitive actions are never retried automatically; each retry is checked for authorization and recorded.</p>
+                  <p>Need help? <a href="/support" className="font-semibold underline">Contact support</a>.</p>
+                </div>
+              ) : null}
               {!detail.data.execution.completed ? <p className="rounded-lg border border-amber-400/30 bg-amber-500/10 p-2 text-xs text-amber-100">This execution is not shown as completed. A request being queued or accepted is not a result: it is completed only after its action handler confirms it.</p> : null}
               <ol className="space-y-0">
                 {detail.data.timeline.map((stage, index, all) => {

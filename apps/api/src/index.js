@@ -24,6 +24,7 @@ const {createUserAuthorizationsRouter} = require('./routes/user-authorizations')
 const {createUserHistoryRouter} = require('./routes/user-history');
 const {createUserIntegrationsRouter} = require('./routes/user-integrations');
 const {createUserSettingsRouter} = require('./routes/user-settings');
+const {createUserDashboardRouter} = require('./routes/user-dashboard');
 const staffRoutes = require('./routes/staff');
 const {createOperationsRouter, operationalPolicy} = require('./routes/operations');
 const {createTopbarRouter} = require('./routes/operations-topbar');
@@ -292,6 +293,7 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   app.use(['/api/v1', '/api'], createUserHistoryRouter());
   app.use(['/api/v1', '/api'], createUserIntegrationsRouter());
   app.use(['/api/v1', '/api'], createUserSettingsRouter());
+  app.use(['/api/v1', '/api'], createUserDashboardRouter());
   app.use(['/api/v1', '/api'], staffRoutes);
   app.use(['/api/v1', '/api'], createTopbarRouter());
   app.use(['/api/v1', '/api'], createOperationsRouter());

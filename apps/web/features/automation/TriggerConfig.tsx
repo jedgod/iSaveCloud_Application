@@ -12,8 +12,10 @@ const heading = 'text-[10px] font-bold uppercase tracking-wider text-slate-400';
  * Everything a person can set on one trigger: when it fires, which registered devices it covers, how often and in which time window.
  * Used by the Triggers tab and by the Workflow Builder, so both edit the same trigger settings.
  */
-export function TriggerConfig({item, trigger, schedule, devices, devicesError, disabled, onTrigger, onSchedule}: {
+export function TriggerConfig({item, trigger, schedule, devices, devicesError, disabled, part = 'all', onTrigger, onSchedule}: {
   item: Item; trigger: Step; schedule?: Schedule; devices: DeviceOption[] | null; devicesError?: string; disabled?: boolean;
+  /** 'when' shows only when it occurs; 'limits' shows only device, frequency and time window; 'all' shows everything. */
+  part?: 'all' | 'when' | 'limits';
   onTrigger: (next: Step) => void; onSchedule: (next: Schedule) => void;
 }): React.JSX.Element {
   const id = useId();
@@ -33,6 +35,7 @@ export function TriggerConfig({item, trigger, schedule, devices, devicesError, d
 
   return (
     <div className="space-y-3">
+      {part !== 'limits' ? (
       <section className="space-y-1">
         <h4 className={heading}>When it occurs</h4>
         {isSchedule ? (
@@ -59,8 +62,9 @@ export function TriggerConfig({item, trigger, schedule, devices, devicesError, d
           </label>
         )) : null}
       </section>
+      ) : null}
 
-      {item.deviceScoped ? (
+      {part !== 'when' && item.deviceScoped ? (
         <section className="space-y-1" aria-labelledby={`${id}-devices`}>
           <h4 id={`${id}-devices`} className={heading}>Which device</h4>
           <label className="flex items-center gap-2 text-sm"><input type="radio" name={`${id}-scope`} disabled={disabled} checked={!chosen} onChange={() => setSettings({devices: undefined})} /> All my registered devices</label>
@@ -79,7 +83,7 @@ export function TriggerConfig({item, trigger, schedule, devices, devicesError, d
         </section>
       ) : null}
 
-      {!isSchedule ? (
+      {part !== 'when' && !isSchedule ? (
         <>
           <section className="space-y-1">
             <h4 className={heading}>Frequency</h4>

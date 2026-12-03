@@ -8,9 +8,9 @@ import {
   KeyRound, Layers, LayoutGrid, MapPin, Play, Plus, Radio, ScrollText, Settings, ShieldCheck, ShieldHalf, Smartphone, Users, Workflow, Zap,
 } from 'lucide-react';
 import {AppShell} from '@/components/app-shell';
-import {
-  AUTOMATION_CATEGORIES, AUTOMATION_STATS, AUTOMATION_TABS, CONNECTED_MODULES, WORKFLOW_TEMPLATES, categoryPercent, donutSegments, totalAutomations,
-} from './automation-data';
+import {AUTOMATION_TABS, CONNECTED_MODULES} from './automation-data';
+import {AutomationWizard} from './AutomationWizard';
+import {DashboardLists, DashboardOverview, DashboardStats, Recommendations, useDashboard} from './DashboardPanels';
 import {ExecutionTrends} from './ExecutionTrends';
 import {MyAutomations} from './MyAutomations';
 import {WorkflowBuilder} from './WorkflowBuilder';
@@ -54,6 +54,9 @@ export default function UserAutomationCenter(): React.JSX.Element {
   const [editId, setEditId] = useState<string | null>(null);
   const [seed, setSeed] = useState<BuilderSeed | null>(null);
   const seedKey = seed ? seed.name : '';
+  const [builderMode, setBuilderMode] = useState<'wizard' | 'canvas'>('wizard');
+  const [wizardTemplate, setWizardTemplate] = useState<string | null>(null);
+  const dash = useDashboard();
   const recent = useAutomations();
   // The date and time format chosen in Settings applies to every automation page, so load it once here.
   useEffect(() => { call<{settings: {general: {timeZone: string | null; dateFormat: 'locale' | 'ymd' | 'dmy' | 'mdy'; timeFormat: 'locale' | '12h' | '24h'}}}>('/automation-settings').then(out => setAutomationFormat(out.settings.general)).catch(() => undefined); }, []);
@@ -61,15 +64,13 @@ export default function UserAutomationCenter(): React.JSX.Element {
   const [recentAll, setRecentAll] = useState(false);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const baseId = useId();
-  const total = totalAutomations();
   const activeTab = AUTOMATION_TABS.find(item => item.key === tab) ?? AUTOMATION_TABS[0];
 
-  const openBuilder = (picked?: WorkflowTemplate) => {
-    setTemplate(picked ?? null);
-    setEditId(null);
-    setSeed(null);
-    setTab('builder');
+  // Create buttons start the guided wizard; editing an existing workflow or choosing a trigger opens the advanced canvas.
+  const startWizard = (templateId: string | null) => {
+    setWizardTemplate(templateId); setTemplate(null); setEditId(null); setSeed(null); setBuilderMode('wizard'); setTab('builder');
   };
+  const openBuilder = () => startWizard(null);
 
   // Arrow keys, Home and End move between tabs (the WAI-ARIA tabs pattern); only the selected tab is in the tab order.
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -97,11 +98,6 @@ export default function UserAutomationCenter(): React.JSX.Element {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl font-bold tracking-tight xl:text-[22px]">Automation Center</h1>
-              <span
-                title="The automation engine is not connected yet. Every figure and workflow on this page is sample content that shows the design."
-                className="rounded-full border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-300">
-                Preview · sample data
-              </span>
             </div>
             <p className="text-xs text-slate-400 xl:truncate">
               Create, manage, and monitor intelligent workflows that connect your devices, security, backups, recovery, and family protection.
@@ -121,26 +117,7 @@ export default function UserAutomationCenter(): React.JSX.Element {
         </div>
       </header>
 
-      <section aria-label="Automation summary" className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
-        {AUTOMATION_STATS.map(stat => {
-          const Icon = STAT_ICON[stat.key];
-          return (
-            <div key={stat.key} className={`${panel} flex items-center gap-3 px-3 py-2`}>
-              <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${TONE[stat.tone].bubble}`}>
-                <Icon aria-hidden="true" className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <p className="text-2xl font-bold leading-none">{stat.value}</p>
-                <p className="mt-1 truncate text-[11px] text-slate-300">{stat.label}</p>
-                <span className={`mt-1 inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-semibold ${TONE[stat.tone].pill}`}>
-                  {stat.trend === 'up' ? <ArrowUp aria-hidden="true" className="h-2.5 w-2.5" /> : null}
-                  {stat.badge}
-                </span>
-              </div>
-            </div>
-          );
-        })}
-      </section>
+      <DashboardStats data={dash.data} />
 
       <div role="tablist" aria-label="Automation sections" className="flex gap-1.5 overflow-x-auto pb-0.5">
         {AUTOMATION_TABS.map((item, index) => {
@@ -170,28 +147,8 @@ export default function UserAutomationCenter(): React.JSX.Element {
 
       <div id={`${baseId}-panel`} role="tabpanel" aria-labelledby={`${baseId}-tab-${tab}`} className="min-h-0 flex-1 xl:overflow-y-auto">
         {tab === 'overview' ? (
-          <div className="grid gap-2.5 xl:min-h-full xl:grid-cols-12 xl:grid-rows-[auto_1fr] xl:gap-2">
-            <section aria-labelledby={`${baseId}-overview`} className={`${panel} px-3 py-2 xl:col-span-4`}>
-              <h2 id={`${baseId}-overview`} className="text-sm font-bold">Automation Overview</h2>
-              <div className="flex items-center gap-3">
-                <Donut total={total} />
-                <div aria-hidden="true" className="self-stretch border-l border-white/15" />
-                <div className="min-w-0 flex-1">
-                <h3 className="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Automations by category</h3>
-                <ul className="space-y-1 text-xs">
-                  {AUTOMATION_CATEGORIES.map(category => (
-                    <li key={category.key} className="grid grid-cols-[1fr_auto] items-center gap-3">
-                      <span className="flex min-w-0 items-center gap-2 text-slate-200">
-                        <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{backgroundColor: category.color}} />
-                        <span className="truncate">{category.label}</span>
-                      </span>
-                      <span className="shrink-0 text-right tabular-nums text-slate-300">{category.count} ({categoryPercent(category.count, total)}%)</span>
-                    </li>
-                  ))}
-                </ul>
-                </div>
-              </div>
-            </section>
+          <div className="grid gap-2.5 xl:grid-cols-12 xl:gap-2">
+            <DashboardOverview data={dash.data} id={`${baseId}-overview`} />
 
             <section className={`${panel} relative overflow-hidden bg-[radial-gradient(ellipse_at_80%_40%,rgba(124,58,237,.35),transparent_60%)] p-3 xl:col-span-3`}>
               <HeroArt />
@@ -271,31 +228,7 @@ export default function UserAutomationCenter(): React.JSX.Element {
             </section>
 
             <div className="flex flex-col gap-2.5 xl:col-span-6 xl:gap-2">
-              <section aria-labelledby={`${baseId}-templates`} className={`${panel} flex flex-1 flex-col p-3`}>
-                <div className="flex items-center justify-between">
-                  <h2 id={`${baseId}-templates`} className="text-sm font-bold">Workflow Template Library</h2>
-                  <button type="button" onClick={() => openBuilder()} className="text-xs! font-semibold! text-sky-300 hover:text-sky-200">View All</button>
-                </div>
-                <ul className="mt-2 grid flex-1 gap-2 sm:grid-cols-2">
-                  {WORKFLOW_TEMPLATES.map(item => {
-                    const Icon = TEMPLATE_ICON[item.kind];
-                    return (
-                      <li key={item.id} className="flex">
-                        <button type="button" onClick={() => openBuilder(item)} className="flex w-full items-center gap-3 rounded-lg border border-[#1b3b59] bg-[#091f36] px-3 py-2 text-left hover:border-violet-400/60 hover:bg-white/5">
-                          <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${TONE[item.tone].bubble}`}>
-                            <Icon aria-hidden="true" className="h-[18px] w-[18px]" />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-semibold">{item.title}</span>
-                            <span title={item.detail} className="block truncate text-xs text-slate-400">{item.detail}</span>
-                          </span>
-                          <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-400" />
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
+              <Recommendations data={dash.data} onUse={templateId => startWizard(templateId)} onAll={() => startWizard(null)} />
 
               <section aria-labelledby={`${baseId}-modules`} className={`${panel} p-3`}>
                 <div className="flex items-center justify-between">
@@ -322,9 +255,21 @@ export default function UserAutomationCenter(): React.JSX.Element {
                 </ul>
               </section>
             </div>
+
+            <DashboardLists data={dash.data} go={next => setTab(next)} />
           </div>
         ) : tab === 'builder' ? (
-          <WorkflowBuilder key={`${template?.kind ?? 'blank'}:${editId ?? ''}:${seedKey}`} initialTemplateKind={template?.kind ?? null} initialWorkflowId={editId} seed={seed} onOpenApprovals={() => setTab('approvals')} />
+          <div className="space-y-2">
+            <div role="group" aria-label="Creation mode" className="flex gap-1">
+              {(['wizard', 'canvas'] as const).map(mode => <button key={mode} type="button" aria-pressed={builderMode === mode} onClick={() => setBuilderMode(mode)} className={`rounded-lg border px-3 py-1 text-xs font-semibold ${builderMode === mode ? 'border-violet-400 bg-violet-600 text-white' : 'border-[#31516d] text-slate-300 hover:bg-white/10'}`}>{mode === 'wizard' ? 'Guided wizard' : 'Advanced canvas'}</button>)}
+            </div>
+            {builderMode === 'wizard' ? (
+              <AutomationWizard key={`wiz:${wizardTemplate ?? ''}:${seedKey}`} initialTemplateId={wizardTemplate} onOpenCanvas={next => { setSeed(next); setEditId(null); setTemplate(null); setBuilderMode('canvas'); }}
+                onOpenApprovals={() => setTab('approvals')} onOpenIntegrations={() => setTab('integrations')} onFinished={() => { void dash.reload(); setTab('automations'); }} />
+            ) : (
+              <WorkflowBuilder key={`${template?.kind ?? 'blank'}:${editId ?? ''}:${seedKey}`} initialTemplateKind={template?.kind ?? null} initialWorkflowId={editId} seed={seed} onOpenApprovals={() => setTab('approvals')} />
+            )}
+          </div>
         ) : tab === 'settings' ? (
           <UserSettings onOpenTab={next => setTab(next)} />
         ) : tab === 'integrations' ? (
@@ -334,46 +279,15 @@ export default function UserAutomationCenter(): React.JSX.Element {
         ) : tab === 'approvals' ? (
           <UserAuthorizations />
         ) : tab === 'triggers' ? (
-          <TriggerSetup onContinue={next => { setSeed(next); setEditId(null); setTemplate(null); setTab('builder'); }} />
+          <TriggerSetup onContinue={next => { setSeed(next); setEditId(null); setTemplate(null); setBuilderMode('canvas'); setTab('builder'); }} />
         ) : tab === 'automations' ? (
-          <MyAutomations recent={recent} onCreate={() => { setEditId(null); openBuilder(); }} onEditWorkflow={id => { setEditId(id); setSeed(null); setTemplate(null); setTab('builder'); }} />
+          <MyAutomations recent={recent} onCreate={() => { setEditId(null); openBuilder(); }} onEditWorkflow={id => { setEditId(id); setSeed(null); setTemplate(null); setBuilderMode('canvas'); setTab('builder'); }} />
         ) : (
           <Placeholder title={activeTab.label} description={activeTab.description} template={null} onBackToOverview={() => setTab('overview')} />
         )}
       </div>
       <AutomationMenuDialogs state={recent} />
     </AppShell>
-  );
-}
-
-function Donut({total}: {total: number}): React.JSX.Element {
-  const radius = 44;
-  const circumference = 2 * Math.PI * radius;
-  const segments = donutSegments(AUTOMATION_CATEGORIES, radius);
-  const label = `${total} automations: ${AUTOMATION_CATEGORIES.map(item => `${item.label} ${item.count}`).join(', ')}`;
-  return (
-    <div className="relative h-[136px] w-[136px] shrink-0">
-      <svg viewBox="0 0 120 120" role="img" aria-label={label} className="h-full w-full -rotate-90">
-        <circle cx="60" cy="60" r={radius} fill="none" stroke="#10233b" strokeWidth="12" />
-        {segments.map(segment => (
-          <circle
-            key={segment.key}
-            cx="60"
-            cy="60"
-            r={radius}
-            fill="none"
-            stroke={segment.color}
-            strokeWidth="12"
-            strokeDasharray={`${segment.length} ${circumference - segment.length}`}
-            strokeDashoffset={-segment.offset}
-          />
-        ))}
-      </svg>
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 grid place-content-center text-center">
-        <span className="text-3xl font-bold leading-none">{total}</span>
-        <span className="text-[10px] text-slate-300">Automations</span>
-      </div>
-    </div>
   );
 }
 
