@@ -46,7 +46,7 @@ function createStepUpResolver(pool) {
   };
 }
 
-function createR7({ pool, requireUser, requireSignedAgent, resolveStepUp, rateLimit, requireStaff, getCurrentDeviceId, checkpointKey = null }) {
+function createR7({ pool, requireUser, requireSignedAgent, requireDeviceAgent = requireSignedAgent, resolveStepUp, rateLimit, requireStaff, getCurrentDeviceId, checkpointKey = null }) {
   for (const [k, v] of Object.entries({ pool, requireUser, requireSignedAgent, resolveStepUp, rateLimit, requireStaff })) if (!v) throw new Error(`Missing R7 integration dependency: ${k}`);
   const r = express.Router();
   r.use(rateLimit);
@@ -80,17 +80,17 @@ function createR7({ pool, requireUser, requireSignedAgent, resolveStepUp, rateLi
     if (!req.verifiedDevice?.deviceId || !req.verifiedDevice?.keyId) throw httpError(403, 'ATTESTATION_REQUIRED', 'Unverified device');
     return req.verifiedDevice;
   };
-  r.post('/agent/commands/pull', requireSignedAgent, wrap(async (req, res) => {
+  r.post('/agent/commands/pull', requireDeviceAgent, wrap(async (req, res) => {
     res.json({ commands: await pull({ pool, deviceId: needDevice(req).deviceId }) });
   }));
-  r.post('/agent/commands/:commandId/ack', requireSignedAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
+  r.post('/agent/commands/:commandId/ack', requireDeviceAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
     const device = needDevice(req);
     if (!isUuid(req.params.commandId)) throw httpError(404, 'NOT_FOUND');
     res.json(await acknowledge({ pool, deviceId: device.deviceId, commandId: req.params.commandId, receiptHash: req.body?.receiptHash, outcome: req.body?.outcome, resultCode: req.body?.resultCode, verifiedKeyId: device.keyId }));
   }));
   // Signed execution evidence for a command the device already acknowledged (R6 signature, hardware-attested key). The server judges the
   // evidence; only a "verified" verdict can complete an automation that asked for the lock. A failure to tell automations never hides the result.
-  r.post('/agent/commands/:commandId/result', requireSignedAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
+  r.post('/agent/commands/:commandId/result', requireDeviceAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
     const device = needDevice(req);
     if (!isUuid(req.params.commandId)) throw httpError(404, 'NOT_FOUND');
     const out = await recordCommandResult({ pool, deviceId: device.deviceId, commandId: req.params.commandId, evidence: req.body?.evidence, verifiedKeyId: device.keyId });

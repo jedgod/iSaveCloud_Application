@@ -4,6 +4,7 @@ import com.isavecloud.agent.r6.R6Canonical.sha256Hex
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -116,15 +117,16 @@ class R6RequestSignerTest {
         assertEquals(chain, JSONObject(body.getString("evidence")).getJSONArray("chain").let { a -> (0 until a.length()).map { a.getString(it) } })
     }
 
-    @Test fun signedApiSendsTheSignedBytesWithAllR6HeadersAndTheOwnerSession() {
+    @Test fun signedApiSendsTheSignedBytesWithAllR6HeadersAndNoAccountToken() {
         val pair = keyPair()
         val sent = mutableListOf<Triple<String, Map<String, String>, ByteArray>>()
         val transport = HttpTransport { url, headers, body -> sent.add(Triple(url, headers, body)); 200 to "{\"commands\":[]}" }
-        val api = R6SignedAgentApi("https://api.example.test/", R6RequestSigner("key-1", "dev-1", softwareKey(pair), clock), AuthTokenProvider { "owner-token" }, transport)
+        val api = R6SignedAgentApi("https://api.example.test/", R6RequestSigner("key-1", "dev-1", softwareKey(pair), clock), transport)
         api.post("/api/v1/r7/agent/commands/pull", JSONObject())
         val (url, headers, body) = sent.single()
         assertEquals("https://api.example.test/api/v1/r7/agent/commands/pull", url)
-        assertEquals("Bearer owner-token", headers["Authorization"])
+        assertNull("the agent must not carry an owner login token", headers["Authorization"])
+        assertNull(headers.keys.firstOrNull { it.equals("authorization", ignoreCase = true) })
         assertEquals("application/json", headers["Content-Type"])
         // The signature covers exactly the bytes that were sent.
         val message = R6Canonical.message("POST", "/api/v1/r7/agent/commands/pull", "dev-1", headers["x-r6-timestamp"]!!, headers["x-r6-nonce"]!!, body)
@@ -134,7 +136,7 @@ class R6RequestSignerTest {
 
     @Test fun signedApiReportsServerRefusalsWithTheirCode() {
         val transport = HttpTransport { _, _, _ -> 403 to "{\"code\":\"BAD_DEVICE_SIGNATURE\",\"error\":\"Device signature is invalid\"}" }
-        val api = R6SignedAgentApi("https://api.example.test", R6RequestSigner("key-1", "dev-1", softwareKey(keyPair()), clock), AuthTokenProvider { "t" }, transport)
+        val api = R6SignedAgentApi("https://api.example.test", R6RequestSigner("key-1", "dev-1", softwareKey(keyPair()), clock), transport)
         try { api.post("/a", JSONObject()); fail("a 403 must throw") } catch (e: AgentApiException) {
             assertEquals(403, e.status)
             assertEquals("BAD_DEVICE_SIGNATURE", e.code)

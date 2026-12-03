@@ -335,7 +335,7 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   app.use(r6.errorHandler);
   // R7 zero-trust gateway: owner commands, R6-signed device queue, risk, incidents, evidence metadata, audit verification.
   const r7 = createR7({
-    pool: dbPool, requireUser: r6RequireAuth, requireSignedAgent: r6.requireSignedAgent, resolveStepUp: createStepUpResolver(dbPool),
+    pool: dbPool, requireUser: r6RequireAuth, requireSignedAgent: r6.requireSignedAgent, requireDeviceAgent: r6.requireDeviceAgent, resolveStepUp: createStepUpResolver(dbPool),
     rateLimit: createRateLimiter({windowMs: 60_000, max: Math.max(10, Number(process.env.R7_RATE_LIMIT_MAX || 120)), keyFn: req => String(req.ip || 'unknown')}),
     requireStaff: r7RequireAdmin, getCurrentDeviceId: r7CurrentDevice,
     // Optional: signs periodic checkpoints of the audit chain (R7_CHECKPOINT_PRIVATE_KEY_PEM / _FILE). Without a key those endpoints answer 503.

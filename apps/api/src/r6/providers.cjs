@@ -61,6 +61,7 @@ function createConfiguredVerifiers(env = process.env) {
       android: createAndroidAdapter({ roots: androidRoots, allowedCertDigests: digests, requireStrongBox: env.R6_ANDROID_REQUIRE_STRONGBOX === 'true', verifyIntegrity, isRevoked: revocationChecker(env) }),
       ios: createAppleAdapter({ roots: appleRoots, allowDevelopment: env.R6_IOS_ALLOW_DEVELOPMENT === 'true' && env.NODE_ENV !== 'production' }),
     }),
+    // The enrollment-authorized agent path passes its own application (package + digests) per request; these are the legacy single-app settings.
     expectedAppIds: { android: env.R6_ANDROID_APP_ID || 'com.isavecloud.mobile', ios: env.R6_IOS_APP_ID || '' },
   };
 }

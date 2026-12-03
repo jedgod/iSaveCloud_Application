@@ -119,7 +119,11 @@ async function verifyAndroidKeyAttestation(p) {
   if (kd.rootOfTrust.verifiedBootState !== VERIFIED_BOOT.VERIFIED || !kd.rootOfTrust.deviceLocked) throw reject('ATTESTATION_BOOT_NOT_VERIFIED', 'Device is not in a verified, locked boot state');
   if (!kd.applicationId || !kd.applicationId.packages.includes(p.expectedPackage) || kd.applicationId.packages.length !== 1) throw reject('ATTESTATION_WRONG_APP', 'Key was not created by the expected app');
   const allowed = (p.allowedCertDigests || []).map((d) => d.toLowerCase());
-  if (allowed.length && !kd.applicationId.digests.some((d) => allowed.includes(d))) throw reject('ATTESTATION_WRONG_SIGNER', 'App signing certificate is not allowed');
+  // An approved application identity (p.exactDigests) must be signed ONLY by registered certificates: every attested digest has to be listed, and there must be one.
+  if (p.exactDigests) {
+    const attested = kd.applicationId.digests;
+    if (!allowed.length || !attested.length || !attested.every((d) => allowed.includes(d))) throw reject('ATTESTATION_WRONG_SIGNER', 'App signing certificate is not allowed');
+  } else if (allowed.length && !kd.applicationId.digests.some((d) => allowed.includes(d))) throw reject('ATTESTATION_WRONG_SIGNER', 'App signing certificate is not allowed');
   // Google's status list covers the leaf and the intermediates: every certificate in the chain is checked.
   if (p.isRevoked) for (const c of certs) if (await p.isRevoked(c.serialNumber.toLowerCase())) throw reject('ATTESTATION_REVOKED', 'An attestation certificate is revoked');
 
@@ -143,7 +147,7 @@ function createAndroidAdapter({ roots, allowedCertDigests, requireStrongBox = fa
     }
     const key = await verifyAndroidKeyAttestation({
       chain: evidence.chain, challenge: input.challenge, publicKeyPem: input.publicKeyPem, expectedPackage: input.expectedAppId,
-      allowedCertDigests, roots, requireStrongBox, isRevoked,
+      allowedCertDigests: input.allowedCertDigests || allowedCertDigests, exactDigests: Array.isArray(input.allowedCertDigests), roots, requireStrongBox, isRevoked,
     });
     // Play Integrity (when configured) is an additional device/app-genuineness signal; it does not replace key attestation.
     if (verifyIntegrity) await verifyIntegrity({ token: evidence.integrityToken, challenge: input.challenge, expectedPackage: input.expectedAppId });
