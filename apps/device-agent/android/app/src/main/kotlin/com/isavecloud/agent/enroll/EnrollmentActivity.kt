@@ -7,6 +7,8 @@ import android.content.Context
 import com.isavecloud.agent.DeviceCommandDispatcher
 import com.isavecloud.agent.DeviceProtectionController
 import com.isavecloud.agent.SharedPreferencesHandledCommands
+import com.isavecloud.agent.hardening.DevicePolicyHardeningAdmin
+import com.isavecloud.agent.hardening.HardeningSync
 import com.isavecloud.agent.r6.R6RequestSigner
 import com.isavecloud.agent.r6.R6SignedAgentApi
 import android.content.pm.ApplicationInfo
@@ -38,6 +40,7 @@ class EnrollmentActivity : Activity() {
     private lateinit var go: Button
     private lateinit var link: Button
     private lateinit var commands: Button
+    private lateinit var hardening: Button
     private lateinit var progress: ProgressBar
     private lateinit var status: TextView
 
@@ -60,6 +63,7 @@ class EnrollmentActivity : Activity() {
         go = Button(this).apply { text = "Enroll this device"; setOnClickListener { submit() } }
         link = Button(this).apply { text = "Check signed connection"; setOnClickListener { checkLink() } }
         commands = Button(this).apply { text = "Check for lock commands"; setOnClickListener { checkCommands() } }
+        hardening = Button(this).apply { text = "Sync anti-theft hardening"; setOnClickListener { syncHardening() } }
         progress = ProgressBar(this).apply { visibility = View.GONE; isIndeterminate = true }
         status = TextView(this)
 
@@ -72,7 +76,7 @@ class EnrollmentActivity : Activity() {
             addView(label("Device ID")); addView(device)
             addView(label("Authorization code")); addView(code)
             addView(label("Server")); addView(server)
-            addView(go); addView(link); addView(commands); addView(progress); addView(status)
+            addView(go); addView(link); addView(commands); addView(hardening); addView(progress); addView(status)
         }
         setContentView(ScrollView(this).apply { addView(column) })
         showCurrentState()
@@ -113,6 +117,23 @@ class EnrollmentActivity : Activity() {
                 "Handled $handled command(s)."
             } catch (e: Exception) { "Could not complete the check (${e.javaClass.simpleName}: ${e.message?.take(120)})." }
             runOnUiThread { commands.isEnabled = true; progress.visibility = View.GONE; status.text = message }
+        }
+    }
+
+    /** Applies the owner's hardening policy (Device Owner only), reads each restriction back from Android and reports both. It never wipes or resets anything. */
+    private val NL = System.lineSeparator()
+
+    private fun syncHardening() {
+        val state = store.load() ?: run { status.text = "This device is not enrolled yet."; return }
+        hardening.isEnabled = false; progress.visibility = View.VISIBLE; status.text = "Syncing the hardening policy…"
+        worker.execute {
+            val message = try {
+                val signer = R6RequestSigner(state.keyId, state.deviceId, KeystoreDeviceKey(this).signingKey(state.keyAlias))
+                val outcome = HardeningSync(R6SignedAgentApi(state.baseUrl, signer, UrlConnectionTransport()), DevicePolicyHardeningAdmin(this)).syncOnce()
+                "Policy version ${outcome.version}:" + NL + outcome.restrictions.entries.joinToString(NL) { (name, r) -> "$name: accepted=${r.first}, read back=${r.second}" } +
+                    NL + "Factory reset protection: ${outcome.frpState}"
+            } catch (e: Exception) { "Could not sync the policy (${e.javaClass.simpleName}: ${e.message?.take(120)})." }
+            runOnUiThread { hardening.isEnabled = true; progress.visibility = View.GONE; status.text = message }
         }
     }
 

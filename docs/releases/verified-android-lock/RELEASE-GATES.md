@@ -9,6 +9,7 @@ Last updated with commit `c2b3715` plus the migration validation commit that fol
 | 3 | Android build and signing | Build passed. Signer verified against the real server verifier. Hardware backing not demonstrated. | 17 JVM tests and 4 emulator instrumentation tests. See `HARDWARE-KEY-SIGNING.md`. Server now supports the separately registered agent app and device-key authentication (synthetic attestation in tests). Enrollment screen and client written (27 JVM tests; emulator correctly refuses without secure hardware). Open: a physical device, real Google attestation, and a signed request from the app to a running server. |
 | 4a | Physical enrollment and signed request | Passed on a test server with a debug-signed test identity (TEE key, no StrongBox, no release identity) | `DEVICE-TEST-REPORT.md` |
 | 4b | Native lock on a managed Device Owner device | Pending | Needs a fully managed Android device with a secure lock credential. |
+| 4c | Anti-theft hardening policy | Implemented; emulator verified under Device Owner. Physical device pending. | `ANTI-THEFT-HARDENING.md` |
 | 5 | Per-device capability display | Not started | |
 | 6 | Apple MDM | Future | Needs a real MDM service, APNs, Apple enrollment and command delivery. |
 

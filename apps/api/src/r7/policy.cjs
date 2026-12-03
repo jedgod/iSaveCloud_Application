@@ -1,7 +1,8 @@
 'use strict';
 // Pure authorization policy for owner-issued device commands. No I/O, so every rule is unit-testable.
 const ACTIONS = new Set(['REQUEST_LOCATION', 'ENABLE_LOST_MODE', 'STOP_LOST_MODE', 'LOCK_DEVICE']);
-const SENSITIVE = new Set(['LOCK_DEVICE', 'ENABLE_LOST_MODE', 'STOP_LOST_MODE']);
+const HARDENING_ACTIONS = new Set(['SET_THEFT_HARDENING']); // not queue commands: applied through the hardening policy, never through r7.commands
+const SENSITIVE = new Set(['LOCK_DEVICE', 'ENABLE_LOST_MODE', 'STOP_LOST_MODE', 'SET_THEFT_HARDENING']);
 const ATTESTATION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const STEP_UP_MAX_AGE_MS = 5 * 60 * 1000;
 const HIGH_RISK = 80;
@@ -10,10 +11,13 @@ const HIGH_RISK = 80;
  * device.last_verified_at is refreshed whenever the device proves possession of its hardware-attested key (a valid signed
  * request), so trust stays fresh while the device is in use and goes stale when it falls silent. attested_at is the fallback.
  */
-function evaluate({ actor, device, action, stepUp, disputed = false, now = Date.now() }) {
+function evaluate(args) { return evaluateWith(ACTIONS, args); }
+function evaluateHardening(args) { return evaluateWith(HARDENING_ACTIONS, args); }
+
+function evaluateWith(allowedActions, { actor, device, action, stepUp, disputed = false, now = Date.now() }) {
   if (!actor?.id || !device || device.owner_id !== actor.id) return { allow: false, code: 'OWNER_REQUIRED' };
   if (actor.suspended || actor.deleted) return { allow: false, code: 'ACCOUNT_RESTRICTED' };
-  if (!ACTIONS.has(action)) return { allow: false, code: 'ACTION_UNSUPPORTED' };
+  if (!allowedActions.has(action)) return { allow: false, code: 'ACTION_UNSUPPORTED' };
   if (disputed) return { allow: false, code: 'OWNERSHIP_DISPUTED' };
   if (device.state !== 'verified' || !device.r6_key_id) return { allow: false, code: 'ATTESTATION_REQUIRED' };
   const fresh = device.last_verified_at || device.attested_at;
@@ -28,4 +32,4 @@ function evaluate({ actor, device, action, stepUp, disputed = false, now = Date.
   return { allow: true, code: 'ALLOW' };
 }
 
-module.exports = { evaluate, ACTIONS, SENSITIVE, HIGH_RISK };
+module.exports = { evaluate, evaluateHardening, ACTIONS, SENSITIVE, HIGH_RISK };

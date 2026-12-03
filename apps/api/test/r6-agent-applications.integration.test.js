@@ -290,6 +290,37 @@ describeDb('R6 separately registered agent identities (real PostgreSQL)', () => 
       expect((await authorize(u, d, 'com.isavecloud.agent2')).body.code).toBe('AGENT_APPLICATION_NOT_APPROVED');
     });
 
+    it('hardening policy end to end: owner requests, the key-authenticated agent pulls and reports, the owner sees requested vs read-back', async () => {
+      const u = await createUser(); const d = await createDevice(u.id);
+      await db.query(`UPDATE auth_sessions SET mfa_verified_at = now() WHERE "userId"=$1`, [u.id]);
+      const dev = await enrolledAgent(u, d);
+      const base = `/api/v1/r7/devices/${d}/hardening`;
+      expect((await as(u, 'put', base).send({restrictions: ['DISALLOW_WIPE_DATA']})).status).toBe(400);
+      const put = await as(u, 'put', base).send({restrictions: ['DISALLOW_FACTORY_RESET', 'DISALLOW_SAFE_BOOT']});
+      expect(put.status).toBe(202);
+      const asked = await as(u, 'get', base);
+      expect(asked.body.restrictions).toEqual({DISALLOW_FACTORY_RESET: 'requested', DISALLOW_SAFE_BOOT: 'requested'});
+
+      expect((await anon('post', '/api/v1/r7/agent/hardening/pull')).status).toBe(401); // no key, no policy
+      const pulled = await deviceRequest(dev, 'POST', '/api/v1/r7/agent/hardening/pull');
+      expect(pulled.status).toBe(200);
+      expect(pulled.body).toMatchObject({version: 1, apply: ['DISALLOW_FACTORY_RESET', 'DISALLOW_SAFE_BOOT'], remove: []});
+
+      const report = {version: 1, managementMode: 'DEVICE_OWNER', apiLevel: 33, observedAt: new Date().toISOString(), frp: {state: 'not_configured', readBack: false},
+        restrictions: {DISALLOW_FACTORY_RESET: {accepted: true, readBack: true}, DISALLOW_SAFE_BOOT: {accepted: true, readBack: false}}};
+      const sent = await deviceRequest(dev, 'POST', '/api/v1/r7/agent/hardening/report', {report});
+      expect(sent.status).toBe(200);
+      const after = await as(u, 'get', base);
+      expect(after.body.restrictions).toEqual({DISALLOW_FACTORY_RESET: 'readback_confirmed', DISALLOW_SAFE_BOOT: 'applied_unconfirmed'});
+      expect(after.body.note).toMatch(/cannot prevent every recovery-mode/);
+
+      // another owner cannot read or change it; a device without a key for this device cannot report
+      const other = await createUser();
+      await db.query(`UPDATE auth_sessions SET mfa_verified_at = now() WHERE "userId"=$1`, [other.id]);
+      expect((await as(other, 'get', base)).status).toBe(404);
+      expect((await as(other, 'put', base).send({restrictions: []})).status).toBe(403);
+    });
+
     it('a key from the original app (no agent application) cannot use the device-only route, and the owner-session route still works for it', async () => {
       const u = await createUser(); const d = await createDevice(u.id);
       const ch = await as(u, 'post', '/api/v1/device-agent/attestation/challenge').send({deviceId: d});

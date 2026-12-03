@@ -13,6 +13,7 @@
 const express = require('express');
 const { enqueue, pull, acknowledge } = require('./commands.cjs');
 const { recordCommandResult } = require('./command-results.cjs');
+const hardening = require('./hardening.cjs');
 const { reportDeviceRisk } = require('./trust.cjs');
 const { verifyChain, appendAudit } = require('./audit.cjs');
 const { newId, httpError, transaction } = require('./util.cjs');
@@ -64,6 +65,14 @@ function createR7({ pool, requireUser, requireSignedAgent, requireDeviceAgent = 
     res.status(202).json({ id: out.id, status: out.state, expiresAt: out.expires_at });
   }));
 
+  // Anti-theft hardening: the owner requests (MFA step-up, attested device); the signed device reports what Android returned. See r7/hardening.cjs.
+  r.put('/devices/:deviceId/hardening', requireUser, resolveStepUp, express.json({ limit: '4kb' }), wrap(async (req, res) => {
+    res.status(202).json(await hardening.request({ pool, actor: actorOf(req), deviceId: req.params.deviceId, restrictions: req.body?.restrictions, frpAccounts: req.body?.frpAccounts, stepUp: req.stepUp }));
+  }));
+  r.get('/devices/:deviceId/hardening', requireUser, wrap(async (req, res) => {
+    res.json(await hardening.status({ pool, actor: actorOf(req), deviceId: req.params.deviceId }));
+  }));
+
   r.get('/devices/:deviceId/trust', requireUser, wrap(async (req, res) => {
     const q = await pool.query('SELECT device_id,state,risk_score,attested_at,last_verified_at FROM r7.device_trust WHERE device_id=$1 AND owner_id=$2', [req.params.deviceId, String(req.user.id)]);
     if (!q.rowCount) return res.status(404).json({ code: 'NOT_FOUND' });
@@ -101,6 +110,13 @@ function createR7({ pool, requireUser, requireSignedAgent, requireDeviceAgent = 
       } catch (error) { console.error('[r7] automation was not told about the command result:', error.message); }
     }
     res.json({ outcome: out.outcome, reasons: out.reasons });
+  }));
+  r.post('/agent/hardening/pull', requireDeviceAgent, wrap(async (req, res) => {
+    res.json(await hardening.forAgent({ pool, deviceId: needDevice(req).deviceId }));
+  }));
+  r.post('/agent/hardening/report', requireDeviceAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
+    const device = needDevice(req);
+    res.json({ verdict: await hardening.recordReport({ pool, deviceId: device.deviceId, report: req.body?.report, verifiedKeyId: device.keyId }) });
   }));
   // Device protection settings: the device fetches what the owner chose and reports what it really applied (only a report for the current version confirms anything).
   r.post('/agent/protection-settings/pull', requireSignedAgent, wrap(async (req, res) => {
