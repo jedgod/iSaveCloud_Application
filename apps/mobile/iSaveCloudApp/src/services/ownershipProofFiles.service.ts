@@ -9,9 +9,10 @@ export const OWNERSHIP_PROOF_DIRECTORY = 'ownership-proofs';
 /** Deletes every locally cached ownership-proof file. Best effort and never throws, so a failed cleanup cannot block sign-out. Returns whether the folder is gone. */
 export function clearOwnershipProofFiles(): boolean {
   let clean = true;
-  for (const base of [Paths.document, Paths.cache]) {
+  // Resolve each base inside the try: on web, expo-file-system has no native module and even reading Paths.document throws.
+  for (const base of [() => Paths.document, () => Paths.cache]) {
     try {
-      const directory = new Directory(base, OWNERSHIP_PROOF_DIRECTORY);
+      const directory = new Directory(base(), OWNERSHIP_PROOF_DIRECTORY);
       if (directory.exists) directory.delete();
     } catch {
       clean = false;

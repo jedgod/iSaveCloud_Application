@@ -14,6 +14,7 @@ import type {OwnershipDocumentDraft} from './receipt.types';
 import {normalizePurchaseDate, validateOwnershipDocuments} from './receipt.validation';
 import {useI18n} from '../../i18n/I18nProvider';
 import {rememberCurrentDeviceId} from '../../services/currentDeviceIdentity';
+import {currentMobilePlatform} from '../../services/devicePlatform';
 import {createRegistrationPairing, handleRegistrationLink, parseNfcPairingLink, recordRegistrationLocation, REGISTRATION_CONSENT_TEXT} from './registrationLocation.service';
 import {nfcState, nfcStateMessage, openNfcSettings, readPairingTag, writePairingTag, type NfcState} from '../../services/nfc.service';
 
@@ -241,7 +242,7 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
     try {
       const detected = await detectCurrentMobileDevice();
       setPayload(current => ({...current, ...detected}));
-      setMessage(`${Platform.OS === 'ios' ? 'iOS' : 'Android'} device detected successfully.`);
+      setMessage(`${currentMobilePlatform() === 'ios' ? 'iOS' : 'Android'} device detected successfully.`);
     } catch (error) {
       Alert.alert(t('m.registerDeviceScreen.deviceDetectionFailed'), error instanceof Error ? error.message : t('m.createAccountScreen.pleaseTryAgain'));
     } finally {
@@ -382,7 +383,7 @@ export default function RegisterDeviceScreen({onRegistered, scrollable = false, 
 
 function DetectStep({loading, onContinue, onRetry, payload}: {loading: boolean; onContinue: () => void; onRetry: () => void; payload: DeviceRegistrationPayload}) {
   const {t} = useI18n();
-  return <>{<Heading eyebrow={`${Platform.OS} Auto Detect`} title={loading ? t('m.registerDeviceScreen.detectingThisDevice') : t('m.registerDeviceScreen.reviewDetectedDetails')} body={t('m.registerDeviceScreen.onlyInformationPermittedByThe')} />}{loading ? <ActivityIndicator size="large" color="#2563ff" /> : <DetectedSummary compact payload={payload} />}<ActionButton label={t('web.advanced.continue')} icon="arrow-forward" disabled={loading} onPress={onContinue} />{!loading ? <ActionButton label={t('m.registerDeviceScreen.detectAgain')} icon="refresh-outline" variant="outline" onPress={onRetry} /> : null}</>;
+  return <>{<Heading eyebrow={`${currentMobilePlatform() ?? Platform.OS} Auto Detect`} title={loading ? t('m.registerDeviceScreen.detectingThisDevice') : t('m.registerDeviceScreen.reviewDetectedDetails')} body={t('m.registerDeviceScreen.onlyInformationPermittedByThe')} />}{loading ? <ActivityIndicator size="large" color="#2563ff" /> : <DetectedSummary compact payload={payload} />}<ActionButton label={t('web.advanced.continue')} icon="arrow-forward" disabled={loading} onPress={onContinue} />{!loading ? <ActionButton label={t('m.registerDeviceScreen.detectAgain')} icon="refresh-outline" variant="outline" onPress={onRetry} /> : null}</>;
 }
 
 function DetectedSummary({compact = false, payload}: {compact?: boolean; payload: DeviceRegistrationPayload}) {

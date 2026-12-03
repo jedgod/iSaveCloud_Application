@@ -189,6 +189,9 @@ export async function pollDeviceCommandsOnce(options: {waitForBackups?: boolean;
 
 
 export function startDeviceCommandAgent(): () => void {
+  // The agent acts for this phone with a hardware-backed key held in SecureStore; a browser (the Expo web build, e.g. Safari
+  // on an iPhone over the LAN) has neither, so every poll and heartbeat would fail. Registration still works from the web build.
+  if (Platform.OS === 'web') return () => undefined;
   let stopped = false;
   // Once per app session, enroll this phone's hardware-attested key (needs a recent step-up; otherwise it is retried next session).
   let nextEnrollmentAttempt = 0;
