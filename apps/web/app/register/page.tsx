@@ -17,7 +17,7 @@ import {
   type RegistrationTextFieldName,
 } from '@isavecloud/shared';
 import {useI18n} from '@/components/i18n-provider';
-import {REGISTRATION_CITY_FALLBACKS, REGISTRATION_COUNTRIES, REGISTRATION_DIALING_CODES, REGISTRATION_LANGUAGES} from '@/lib/registration-options';
+import {REGISTRATION_CITY_FALLBACKS, REGISTRATION_COUNTRIES, REGISTRATION_DIALING_CODES, REGISTRATION_LANGUAGES, REGISTRATION_STATE_FALLBACKS} from '@/lib/registration-options';
 
 // Mirrors the mobile CreateAccountScreen: same three steps, same fields, same
 // validation schema and same request payload (all from @isavecloud/shared).
@@ -51,30 +51,44 @@ export default function CreateAccountPage() {
   });
   const selectedCountry = watch('country');
   const selectedDialingCode = watch('countryCode');
+  const [stateOptions, setStateOptions] = useState<string[]>([]);
   const [cityOptions, setCityOptions] = useState<string[]>([]);
-  const [citiesLoading, setCitiesLoading] = useState(false);
-  const [citiesError, setCitiesError] = useState('');
+  const [locationsLoading, setLocationsLoading] = useState(false);
+  const [locationsError, setLocationsError] = useState('');
+  const [manualState, setManualState] = useState(false);
   const [manualCity, setManualCity] = useState(false);
 
   useEffect(() => {
     const country = REGISTRATION_COUNTRIES.find(item => item.name === selectedCountry);
     setValue('countryCode', country ? REGISTRATION_DIALING_CODES[country.code] || '' : '', {shouldValidate: false});
+    setValue('stateProvince', '');
     setValue('city', '');
+    setManualState(false);
     setManualCity(false);
+    setStateOptions([]);
     setCityOptions([]);
-    setCitiesError('');
+    setLocationsError('');
     if (!selectedCountry) return;
     const controller = new AbortController();
-    setCitiesLoading(true);
+    setLocationsLoading(true);
     fetch(`/api/registration/cities?country=${encodeURIComponent(selectedCountry)}`, {cache: 'no-store', signal: controller.signal})
       .then(async response => {
         const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.error || 'City choices are temporarily unavailable.');
-        return result as {cities?: string[]};
+        if (!response.ok) throw new Error(result.error || 'Location choices are temporarily unavailable.');
+        return result as {stateProvinces?: string[]; cities?: string[]};
       })
-      .then(result => { if (!controller.signal.aborted) setCityOptions(result.cities?.length ? result.cities : (REGISTRATION_CITY_FALLBACKS[selectedCountry] || [])); })
-      .catch(error => { if (!controller.signal.aborted) { setCityOptions(REGISTRATION_CITY_FALLBACKS[selectedCountry] || []); setCitiesError(error instanceof Error ? error.message : 'City choices are temporarily unavailable.'); } })
-      .finally(() => { if (!controller.signal.aborted) setCitiesLoading(false); });
+      .then(result => {
+        if (controller.signal.aborted) return;
+        setStateOptions(result.stateProvinces?.length ? result.stateProvinces : (REGISTRATION_STATE_FALLBACKS[selectedCountry] || []));
+        setCityOptions(result.cities?.length ? result.cities : (REGISTRATION_CITY_FALLBACKS[selectedCountry] || []));
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        setStateOptions(REGISTRATION_STATE_FALLBACKS[selectedCountry] || []);
+        setCityOptions(REGISTRATION_CITY_FALLBACKS[selectedCountry] || []);
+        setLocationsError(error instanceof Error ? error.message : 'Location choices are temporarily unavailable.');
+      })
+      .finally(() => { if (!controller.signal.aborted) setLocationsLoading(false); });
     return () => controller.abort();
   }, [selectedCountry, setValue]);
 
@@ -148,21 +162,27 @@ export default function CreateAccountPage() {
       );
     }
 
-    if (field.name === 'city') {
+    if (field.name === 'stateProvince' || field.name === 'city') {
+      const locationField = field.name;
+      const isState = locationField === 'stateProvince';
+      const options = isState ? stateOptions : cityOptions;
+      const manualEntry = isState ? manualState : manualCity;
+      const setManualEntry = isState ? setManualState : setManualCity;
+      const canUseManualEntry = Boolean(selectedCountry) && !locationsLoading && options.length === 0;
       return (
-        <div key={field.name}>
-          <label htmlFor="reg-city" className="mb-1.5 block text-xs font-semibold">{tx(field.label)}</label>
-          {manualCity || (Boolean(selectedCountry) && !citiesLoading && cityOptions.length === 0) ? (
-            <input id="reg-city" type="text" autoComplete="address-level2" placeholder="Enter your city" aria-invalid={error ? true : undefined} className="w-full rounded-none border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500" {...register('city')} />
+        <div key={locationField}>
+          <label htmlFor={`reg-${locationField}`} className="mb-1.5 block text-xs font-semibold">{tx(field.label)}</label>
+          {manualEntry || canUseManualEntry ? (
+            <input id={`reg-${locationField}`} type="text" autoComplete={isState ? 'address-level1' : 'address-level2'} placeholder={isState ? 'Enter your state or province' : 'Enter your city'} aria-invalid={error ? true : undefined} className="w-full rounded-none border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500" {...register(locationField)} />
           ) : (
-            <select id="reg-city" aria-invalid={error ? true : undefined} disabled={!selectedCountry || citiesLoading} className="w-full rounded-none border bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100" {...register('city', {onChange: event => { const useManual = event.target.value === '__manual__'; setManualCity(useManual); if (useManual) setValue('city', '', {shouldValidate: false}); }})}>
-              <option value="">{citiesLoading ? 'Loading cities…' : selectedCountry ? 'Select a city' : 'Select a country first'}</option>
-              {cityOptions.map(city => <option key={city} value={city}>{city}</option>)}
-              <option value="__manual__">My city is not listed — enter it</option>
+            <select id={`reg-${locationField}`} aria-invalid={error ? true : undefined} disabled={!selectedCountry || locationsLoading} className="w-full rounded-none border bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100" {...register(locationField, {onChange: event => { const useManual = event.target.value === '__manual__'; setManualEntry(useManual); if (useManual) setValue(locationField, '', {shouldValidate: false}); }})}>
+              <option value="">{locationsLoading ? `Loading ${isState ? 'states and provinces' : 'cities'}…` : selectedCountry ? `Select ${isState ? 'a state or province' : 'a city'}` : 'Select a country first'}</option>
+              {options.map(option => <option key={option} value={option}>{option}</option>)}
+              <option value="__manual__">Not listed — enter it manually</option>
             </select>
           )}
-          {manualCity ? <input aria-label="Enter city not listed" autoComplete="address-level2" placeholder="Enter your city" className="mt-2 w-full rounded-none border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500" {...register('city')} /> : null}
-          {citiesError ? <p className="mt-1 text-xs text-amber-700">{citiesError} You can enter your city manually.</p> : null}
+          {manualEntry ? <p className="mt-1 text-xs text-slate-500">Enter the {isState ? 'state or province' : 'city'} for {selectedCountry}.</p> : null}
+          {locationsError ? <p className="mt-1 text-xs text-amber-700">{locationsError} You can enter this location manually.</p> : null}
           {error ? <p className="mt-1 text-xs font-medium text-red-600">{tx(error)}</p> : null}
         </div>
       );
