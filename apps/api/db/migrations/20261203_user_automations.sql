@@ -180,4 +180,126 @@ CREATE TRIGGER trg_user_authorizations_guard
   BEFORE UPDATE OR DELETE ON user_authorizations
   FOR EACH ROW EXECUTE FUNCTION user_authorization_guard();
 
+-- ---------------------------------------------------------------------------------------------------------------------
+-- Automation engine: events, executions, steps, state transitions and in-app notifications.
+-- Runs are the single execution record read by the dashboard, History and the worker.
+-- ---------------------------------------------------------------------------------------------------------------------
+ALTER TABLE user_automation_runs ALTER COLUMN automation_id DROP NOT NULL;
+ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS workflow_id TEXT;
+ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS workflow_version INTEGER;
+ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS workflow_snapshot JSONB;
+ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS event_id TEXT;
+ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS retry_of TEXT;
+ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS idempotency_root TEXT;
+ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS lease_owner TEXT;
+ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;
+ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ;
+ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS max_attempts INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS retry_delay_seconds INTEGER NOT NULL DEFAULT 300;
+ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS sensitive BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS approval_id TEXT;
+ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS error_code VARCHAR(60);
+DO $$
+DECLARE name TEXT;
+BEGIN
+  FOR name IN SELECT conname FROM pg_constraint WHERE conrelid = 'user_automation_runs'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%PENDING%RUNNING%' AND conname <> 'user_automation_runs_state' LOOP
+    EXECUTE format('ALTER TABLE user_automation_runs DROP CONSTRAINT %I', name);
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_automation_runs_state' AND conrelid = 'user_automation_runs'::regclass) THEN
+    ALTER TABLE user_automation_runs ADD CONSTRAINT user_automation_runs_state CHECK (status IN ('PENDING','RUNNING','EXECUTED','FAILED','CANCELLED','AWAITING_APPROVAL','REJECTED','EXPIRED'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_automation_runs_subject' AND conrelid = 'user_automation_runs'::regclass) THEN
+    ALTER TABLE user_automation_runs ADD CONSTRAINT user_automation_runs_subject CHECK (automation_id IS NOT NULL OR workflow_id IS NOT NULL);
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_user_automation_runs_claim ON user_automation_runs(next_attempt_at) WHERE workflow_id IS NOT NULL AND status IN ('PENDING','RUNNING');
+CREATE INDEX IF NOT EXISTS idx_user_automation_runs_workflow ON user_automation_runs(workflow_id, created_at DESC);
+-- One logical execution per workflow per event, whatever happens to the event delivery.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_automation_runs_one_per_event ON user_automation_runs(workflow_id, event_id) WHERE workflow_id IS NOT NULL AND event_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS user_automation_events (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  event_type VARCHAR(60) NOT NULL,
+  source VARCHAR(40) NOT NULL,
+  idempotency_key VARCHAR(200) NOT NULL,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  status VARCHAR(20) NOT NULL DEFAULT 'RECEIVED' CHECK (status IN ('RECEIVED','MATCHED','NO_MATCH','FAILED')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  matched_count INTEGER NOT NULL DEFAULT 0,
+  processed_at TIMESTAMPTZ,
+  last_error VARCHAR(300),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT user_automation_events_dedupe UNIQUE (user_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS idx_user_automation_events_pending ON user_automation_events(created_at) WHERE status = 'RECEIVED';
+
+CREATE OR REPLACE FUNCTION user_automation_event_guard() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'events cannot be deleted' USING ERRCODE = '42501'; END IF;
+  IF NEW.user_id <> OLD.user_id OR NEW.event_type <> OLD.event_type OR NEW.idempotency_key <> OLD.idempotency_key OR NEW.payload <> OLD.payload OR NEW.source <> OLD.source THEN
+    RAISE EXCEPTION 'an event cannot be rewritten' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS trg_user_automation_event_guard ON user_automation_events;
+CREATE TRIGGER trg_user_automation_event_guard BEFORE UPDATE OR DELETE ON user_automation_events FOR EACH ROW EXECUTE FUNCTION user_automation_event_guard();
+
+CREATE TABLE IF NOT EXISTS user_automation_run_steps (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES user_automation_runs(id) ON DELETE RESTRICT,
+  position INTEGER NOT NULL,
+  action_type VARCHAR(60) NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','COMPLETED','FAILED')),
+  idempotency_key VARCHAR(240) NOT NULL,
+  result JSONB,
+  error_code VARCHAR(60),
+  error_message VARCHAR(300),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  started_at TIMESTAMPTZ,
+  finished_at TIMESTAMPTZ,
+  CONSTRAINT user_automation_run_steps_position UNIQUE (run_id, position)
+);
+
+-- Every state change of an execution, in order. Append-only.
+CREATE TABLE IF NOT EXISTS user_automation_run_events (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  from_status VARCHAR(20),
+  to_status VARCHAR(20) NOT NULL,
+  actor VARCHAR(80) NOT NULL,
+  detail JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_user_automation_run_events_run ON user_automation_run_events(run_id, created_at);
+DROP TRIGGER IF EXISTS trg_user_automation_run_events_immutable ON user_automation_run_events;
+CREATE TRIGGER trg_user_automation_run_events_immutable BEFORE UPDATE OR DELETE ON user_automation_run_events FOR EACH ROW EXECUTE FUNCTION user_automation_records_immutable();
+
+CREATE TABLE IF NOT EXISTS user_automation_notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  title VARCHAR(160) NOT NULL,
+  body VARCHAR(500) NOT NULL DEFAULT '',
+  channel VARCHAR(20) NOT NULL DEFAULT 'IN_APP',
+  run_id TEXT,
+  idempotency_key VARCHAR(240) NOT NULL UNIQUE,
+  read_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_user_automation_notifications_user ON user_automation_notifications(user_id, created_at DESC);
+
+-- A request to approve one execution of a workflow (used when the person chose "ask me first").
+DO $$
+DECLARE name TEXT;
+BEGIN
+  FOR name IN SELECT conname FROM pg_constraint WHERE conrelid = 'user_authorizations'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%ENABLE_WORKFLOW%' AND conname <> 'user_authorizations_action_allowed' LOOP
+    EXECUTE format('ALTER TABLE user_authorizations DROP CONSTRAINT %I', name);
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_authorizations_action_allowed' AND conrelid = 'user_authorizations'::regclass) THEN
+    ALTER TABLE user_authorizations ADD CONSTRAINT user_authorizations_action_allowed CHECK (action IN ('ENABLE_WORKFLOW','CONTACT_RECOVERY_CONFIRMATION','APPROVE_EXECUTION'));
+  END IF;
+END $$;
+
 COMMIT;

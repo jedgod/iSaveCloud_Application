@@ -5,13 +5,17 @@ const path = require('path');
 const {Router} = require('express');
 const {pool} = require('../db');
 const {requireAuth} = require('../middleware/auth');
+const {TRIGGERS} = require('../automation/user-workflow-catalog');
 
 const MIGRATION = path.join(__dirname, '../../db/migrations/20261203_user_automations.sql');
 const CATEGORY = {theft: 'Device Protection', sim: 'Security & Account', backup: 'Cloud Storage & Backup', recovery: 'Device Protection', login: 'Security & Account'};
-const STATUS = {PENDING: 'Pending', RUNNING: 'Pending', EXECUTED: 'Successful', FAILED: 'Failed', CANCELLED: 'Cancelled'};
-const STATUS_FILTER = {successful: ['EXECUTED'], failed: ['FAILED'], pending: ['PENDING', 'RUNNING'], cancelled: ['CANCELLED']};
+const STATUS = {PENDING: 'Pending', RUNNING: 'Pending', AWAITING_APPROVAL: 'Pending', EXECUTED: 'Successful', FAILED: 'Failed', CANCELLED: 'Cancelled', REJECTED: 'Cancelled', EXPIRED: 'Cancelled'};
+const STATUS_FILTER = {successful: ['EXECUTED'], failed: ['FAILED'], pending: ['PENDING', 'RUNNING', 'AWAITING_APPROVAL'], cancelled: ['CANCELLED', 'REJECTED', 'EXPIRED']};
 const SECURITY_SQL = `(l.outcome IN ('DENIED','PENDING_APPROVAL','FAILED','UNAVAILABLE') OR l.action LIKE 'authorization.%' OR l.action IN ('revoke-sessions','escalate','workflow.activate','workflow.pause','workflow.resume'))`;
 const PAGE = 20;
+const TRIGGER_TYPE = "r.workflow_snapshot->'definition'->'trigger'->>'type'";
+const TITLE = "COALESCE(a.title, r.workflow_snapshot->>'name')";
+const categoryOf = row => CATEGORY[row.kind] || TRIGGERS[row.trigger_type]?.group || 'Other';
 
 const fail = (status, message) => Object.assign(new Error(message), {status});
 const actor = req => String(req.user?.id ?? req.auth?.userId ?? '');
@@ -22,7 +26,7 @@ const day = value => (/^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(v
  * A stage is only "done" when a real record proves it, so a request the service accepted is never presented as a completed action.
  */
 function timeline(run, deviceOwned, auditRows) {
-  const finished = ['EXECUTED', 'FAILED', 'CANCELLED'].includes(run.status);
+  const finished = ['EXECUTED', 'FAILED', 'CANCELLED', 'REJECTED', 'EXPIRED'].includes(run.status);
   const ahead = finished ? 'not_recorded' : 'pending';
   const origin = {TRIGGER: 'Started by a trigger event.', RETRY: 'Retried by you.', MANUAL: 'Started manually.'}[run.origin] || 'Started.';
   const stages = [
@@ -40,12 +44,20 @@ function timeline(run, deviceOwned, auditRows) {
   } else if (run.status === 'FAILED') {
     stages.push({key: 'acknowledged', label: 'Execution confirmed', state: 'failed', at: null, detail: run.error_message || 'The execution failed.'});
     stages.push({key: 'completed', label: 'Completed', state: 'failed', at: run.completed_at, detail: 'Not completed.'});
-  } else if (run.status === 'CANCELLED') {
-    stages.push({key: 'acknowledged', label: 'Execution confirmed', state: 'stopped', at: null, detail: 'Cancelled before it was confirmed.'});
-    stages.push({key: 'completed', label: 'Completed', state: 'stopped', at: run.completed_at, detail: 'Cancelled. Nothing was completed.'});
+  } else if (['CANCELLED', 'REJECTED', 'EXPIRED'].includes(run.status)) {
+    const why = {CANCELLED: 'Cancelled', REJECTED: 'Rejected before it ran', EXPIRED: 'The approval expired'}[run.status];
+    stages.push({key: 'acknowledged', label: 'Execution confirmed', state: 'stopped', at: null, detail: `${why}. It was not confirmed.`});
+    stages.push({key: 'completed', label: 'Completed', state: 'stopped', at: run.completed_at, detail: `${why}. Nothing was completed.`});
   } else {
     stages.push({key: 'acknowledged', label: 'Execution confirmed', state: 'pending', at: null, detail: 'Waiting for the action handler to confirm.'});
     stages.push({key: 'completed', label: 'Completed', state: 'pending', at: null, detail: 'Not completed yet.'});
+  }
+  if (run.approval_id || ['AWAITING_APPROVAL', 'REJECTED', 'EXPIRED'].includes(run.status)) {
+    const approval = run.status === 'AWAITING_APPROVAL' ? {state: 'pending', detail: 'Waiting for your approval. Nothing runs until you approve.'}
+      : run.status === 'REJECTED' ? {state: 'stopped', detail: 'You rejected this execution.'}
+      : run.status === 'EXPIRED' ? {state: 'stopped', detail: 'The approval expired before you decided.'}
+      : {state: 'done', detail: 'You approved this execution.'};
+    stages.splice(3, 0, {key: 'approval', label: 'Approval', at: null, ...approval});
   }
   stages.push({key: 'audit', label: 'Audit record created', ...(auditRows.length
     ? {state: 'done', at: auditRows[0].createdAt, detail: `${auditRows.length} audit record(s) for this execution.`}
@@ -88,16 +100,20 @@ function createUserHistoryRouter(database = pool, authenticate = requireAuth) {
     if (from) push('COALESCE(r.completed_at, r.created_at) >= ?::date', from);
     if (to) push(`COALESCE(r.completed_at, r.created_at) < (?::date + INTERVAL '1 day')`, to);
     const q = String(req.query.q || '').trim().slice(0, 80);
-    if (q) push(`a.title ILIKE ('%' || ? || '%')`, q);
+    if (q) push(`${TITLE} ILIKE ('%' || ? || '%')`, q);
     if (req.query.deviceId) push('r.device_id = ?', String(req.query.deviceId));
     const kinds = Object.keys(CATEGORY).filter(kind => CATEGORY[kind] === req.query.category);
-    if (req.query.category) { params.push(kinds.length ? kinds : ['none']); where.push(`a.kind = ANY($${params.length}::text[])`); }
+    if (req.query.category) {
+      const triggerIds = Object.keys(TRIGGERS).filter(id => TRIGGERS[id].group === req.query.category);
+      params.push(kinds.length ? kinds : ['none']); params.push(triggerIds.length ? triggerIds : ['none']);
+      where.push(`(a.kind = ANY($${params.length - 1}::text[]) OR ${TRIGGER_TYPE} = ANY($${params.length}::text[]))`);
+    }
     if (req.query.handler) push('r.handler = ?', String(req.query.handler));
     const statuses = STATUS_FILTER[String(req.query.status || '')];
     if (!skipStatus && statuses) { params.push(statuses); where.push(`r.status = ANY($${params.length}::text[])`); }
     return {params, where: where.join(' AND ')};
   }
-  const RUN_FROM = `FROM user_automation_runs r JOIN user_automations a ON a.id=r.automation_id LEFT JOIN devices d ON d.id=r.device_id AND d."userId"=r.user_id`;
+  const RUN_FROM = `FROM user_automation_runs r LEFT JOIN user_automations a ON a.id=r.automation_id LEFT JOIN devices d ON d.id=r.device_id AND d."userId"=r.user_id`;
 
   router.get('/automation-history', wrap(async (req, res) => {
     const section = ['executions', 'security', 'audit'].includes(req.query.section) ? req.query.section : 'executions';
@@ -116,10 +132,10 @@ function createUserHistoryRouter(database = pool, authenticate = requireAuth) {
       const filters = runFilters(req, false);
       const total = Number((await database.query(`SELECT COUNT(*) AS n ${RUN_FROM} WHERE ${filters.where}`, filters.params)).rows[0].n);
       const rows = (await database.query(
-        `SELECT r.id,r.status,r.origin,r.attempts,r.error_message,r.created_at,r.completed_at,r.handler,r.confirmed_at,r.device_id,d.name AS device_name,a.id AS automation_id,a.title,a.kind
+        `SELECT r.id,r.status,r.origin,r.attempts,r.error_message,r.created_at,r.completed_at,r.handler,r.confirmed_at,r.device_id,d.name AS device_name,a.id AS automation_id,r.workflow_id,${TITLE} AS title,a.kind,${TRIGGER_TYPE} AS trigger_type
            ${RUN_FROM} WHERE ${filters.where} ORDER BY COALESCE(r.completed_at, r.created_at) DESC, r.id LIMIT ${PAGE} OFFSET ${offset}`, filters.params)).rows;
       return res.json({section, total, offset, pageSize: PAGE, counts: tally, facets, items: rows.map(row => ({
-        id: row.id, automationId: row.automation_id, automation: row.title, category: CATEGORY[row.kind], deviceName: row.device_name || null, origin: row.origin, attempts: row.attempts,
+        id: row.id, automationId: row.automation_id, workflowId: row.workflow_id, automation: row.title, category: categoryOf(row), deviceName: row.device_name || null, origin: row.origin, attempts: row.attempts,
         // Successful only when the handler confirmed it; an EXECUTED row without confirmation is shown as pending.
         status: row.status === 'EXECUTED' && !(row.handler && row.confirmed_at) ? 'Pending' : STATUS[row.status],
         errorMessage: row.error_message, startedAt: row.created_at, completedAt: row.completed_at, handler: row.handler,
@@ -151,8 +167,8 @@ function createUserHistoryRouter(database = pool, authenticate = requireAuth) {
   router.get('/automation-history/export', wrap(async (req, res) => {
     const me = actor(req);
     const executions = (await database.query(
-      `SELECT r.id,a.title AS automation,r.status,r.origin,r.attempts,r.error_message AS "errorMessage",r.handler,r.device_id AS "deviceId",r.created_at AS "startedAt",r.accepted_at AS "acceptedAt",r.delivered_at AS "deliveredAt",r.confirmed_at AS "confirmedAt",r.completed_at AS "completedAt"
-         FROM user_automation_runs r JOIN user_automations a ON a.id=r.automation_id WHERE r.user_id=$1 ORDER BY r.created_at DESC LIMIT 5000`, [me])).rows;
+      `SELECT r.id,${TITLE} AS automation,r.workflow_id AS "workflowId",r.status,r.origin,r.attempts,r.error_message AS "errorMessage",r.handler,r.device_id AS "deviceId",r.created_at AS "startedAt",r.accepted_at AS "acceptedAt",r.delivered_at AS "deliveredAt",r.confirmed_at AS "confirmedAt",r.completed_at AS "completedAt"
+         FROM user_automation_runs r LEFT JOIN user_automations a ON a.id=r.automation_id WHERE r.user_id=$1 ORDER BY r.created_at DESC LIMIT 5000`, [me])).rows;
     const auditRecords = (await database.query(
       `SELECT l.id,l.action,l.outcome,l.actor_role AS "actorRole",(l.actor_id=$1) AS "byYou",l.automation_id AS "automationId",l.run_id AS "runId",l.approval_id AS "approvalId",l.created_at AS "at"
          FROM user_automation_audit l WHERE l.user_id=$1 ORDER BY l.created_at DESC LIMIT 5000`, [me])).rows;
@@ -165,14 +181,16 @@ function createUserHistoryRouter(database = pool, authenticate = requireAuth) {
 
   router.get('/automation-history/executions/:id', wrap(async (req, res) => {
     const run = (await database.query(
-      `SELECT r.*, a.title, a.kind, a.id AS automation_id, d.name AS device_name, (d.id IS NOT NULL) AS device_owned ${RUN_FROM} WHERE r.id=$1 AND r.user_id=$2`, [String(req.params.id), actor(req)])).rows[0];
+      `SELECT r.*, ${TITLE} AS title, a.kind, ${TRIGGER_TYPE} AS trigger_type, a.id AS automation_id, d.name AS device_name, (d.id IS NOT NULL) AS device_owned ${RUN_FROM} WHERE r.id=$1 AND r.user_id=$2`, [String(req.params.id), actor(req)])).rows[0];
     if (!run) throw fail(404, 'Execution not found.');
     const audit = (await database.query(`SELECT id,action,outcome,actor_id,actor_role,approval_id,created_at AS "createdAt" FROM user_automation_audit WHERE run_id=$1 AND user_id=$2 ORDER BY created_at`, [run.id, actor(req)])).rows;
     const confirmed = run.status === 'EXECUTED' && run.handler && run.confirmed_at;
+    const steps = (await database.query('SELECT position,action_type AS "actionType",status,error_code AS "errorCode",error_message AS "errorMessage",attempts,started_at AS "startedAt",finished_at AS "finishedAt" FROM user_automation_run_steps WHERE run_id=$1 ORDER BY position', [run.id])).rows;
+    const transitions = (await database.query('SELECT from_status AS "from",to_status AS "to",actor,detail,created_at AS "at" FROM user_automation_run_events WHERE run_id=$1 ORDER BY created_at, id', [run.id])).rows;
     res.json({execution: {
-      id: run.id, automationId: run.automation_id, automation: run.title, category: CATEGORY[run.kind], deviceName: run.device_name || null, origin: run.origin, attempts: run.attempts,
+      id: run.id, automationId: run.automation_id, workflowId: run.workflow_id, automation: run.title, category: categoryOf(run), deviceName: run.device_name || null, origin: run.origin, attempts: run.attempts,
       status: run.status === 'EXECUTED' && !confirmed ? 'Pending' : STATUS[run.status], completed: Boolean(confirmed), errorMessage: run.error_message, startedAt: run.created_at, completedAt: run.completed_at,
-    }, timeline: timeline(run, Boolean(run.device_owned), audit), audit: audit.map(row => ({id: row.id, action: row.action, outcome: row.outcome, by: row.actor_id === actor(req) ? 'You' : (row.actor_role || 'Another person'), approvalId: row.approval_id, at: row.createdAt}))});
+    }, timeline: timeline(run, Boolean(run.device_owned), audit), steps, transitions, audit: audit.map(row => ({id: row.id, action: row.action, outcome: row.outcome, by: row.actor_id === actor(req) ? 'You' : (row.actor_role || 'Another person'), approvalId: row.approval_id, at: row.createdAt}))});
   }));
 
   return router;

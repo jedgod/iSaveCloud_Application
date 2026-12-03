@@ -140,7 +140,7 @@ export function UserAuthorizations(): React.JSX.Element {
                 </div>
                 <dl className="grid grid-cols-[130px_1fr] gap-x-3 gap-y-1.5 text-sm">
                   <dt className="text-slate-400">Type</dt><dd>{KIND_LABEL[selected.kind]}</dd>
-                  <dt className="text-slate-400">Requested action</dt><dd>{selected.action === 'ENABLE_WORKFLOW' ? 'Switch on a workflow with sensitive actions' : 'Confirm participation in a recovery process'}</dd>
+                  <dt className="text-slate-400">Requested action</dt><dd>{selected.action === 'ENABLE_WORKFLOW' ? 'Switch on a workflow with sensitive actions' : selected.action === 'APPROVE_EXECUTION' ? 'Let one triggered run of a workflow execute' : 'Confirm participation in a recovery process'}</dd>
                   {selected.requestingWorkflow ? <><dt className="text-slate-400">Requesting workflow</dt><dd>{selected.requestingWorkflow}</dd></> : null}
                   <dt className="text-slate-400">Affected</dt><dd>{selected.deviceName ? `Device: ${selected.deviceName}` : 'Your account'}</dd>
                   {selected.kind === 'TRUSTED_CONTACT' ? <><dt className="text-slate-400">{selected.mine ? 'Asked' : 'Requested by'}</dt><dd>{selected.mine ? selected.approverName ?? selected.details.contactName ?? 'Your trusted contact' : selected.requesterName ?? 'The account owner'}</dd></> : null}

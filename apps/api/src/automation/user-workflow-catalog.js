@@ -80,6 +80,7 @@ const TEMPLATES = [
     definition: {trigger: {type: 'SUBSCRIPTION_EXPIRING', params: {daysBefore: 7}}, conditions: [], actions: [{type: 'SEND_REMINDER'}]}},
 ];
 
+const {REGISTERED} = require('./user-automation-handlers');
 const MAX_STEPS = 12;
 const MAX_DEVICES = 20;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -175,7 +176,7 @@ function describePlan(clean) {
 function catalog() {
   const list = source => Object.entries(source).map(([id, value]) => ({id, ...value}));
   return {
-    categories: CATEGORIES, triggers: list(TRIGGERS), conditions: list(CONDITIONS), actions: list(ACTIONS), templates: TEMPLATES,
+    categories: CATEGORIES, triggers: list(TRIGGERS), conditions: list(CONDITIONS), actions: list(ACTIONS).map(action => ({...action, executable: REGISTERED.includes(action.id)})), templates: TEMPLATES,
     permissions: Object.entries(PERMISSIONS).map(([id, label]) => ({id, label})), maxSteps: MAX_STEPS,
   };
 }

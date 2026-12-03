@@ -76,6 +76,9 @@ function createUserAuthorizationsRouter(database = pool, authenticate = requireA
 
   const settingsOf = async (db, userId) => resolveSettings((await db.query('SELECT settings FROM user_automation_settings WHERE user_id=$1', [userId])).rows[0]?.settings);
 
+  const runEvent = (db, runId, from, to, detail, who) => db.query(
+    `INSERT INTO user_automation_run_events(id,run_id,from_status,to_status,actor,detail) VALUES($1,$2,$3,$4,$5,$6::jsonb)`, [crypto.randomUUID(), runId, from, to, `user:${who}`.slice(0, 80), JSON.stringify(detail)]);
+
   router.use('/automation-authorizations', authenticate, (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
 
   router.get('/automation-authorizations', wrap(async (req, res) => {
@@ -140,13 +143,27 @@ function createUserAuthorizationsRouter(database = pool, authenticate = requireA
         await db.query(`UPDATE user_authorizations SET status=$1,decided_by=$2,decided_at=NOW(),decision_note=$3 WHERE id=$4`, [status, actor(req), text, row.id]);
         await audit(db, req, {id: row.id, ownerId: row.owner_id, action: `authorization.${status.toLowerCase()}`, outcome: status === 'APPROVED' ? 'SUCCESS' : 'DENIED', detail: {kind: row.kind}});
       };
-      if (decision === 'reject') { await finish('REJECTED', note); return {status: 'REJECTED', message: 'Request rejected. Nothing was changed.'}; }
+      if (decision === 'reject') {
+        if (row.action === 'APPROVE_EXECUTION') {
+          const stopped = await db.query(`UPDATE user_automation_runs SET status='REJECTED',completed_at=NOW(),updated_at=NOW() WHERE id=$1 AND status='AWAITING_APPROVAL' RETURNING id`, [row.details.runId]);
+          if (stopped.rowCount) await runEvent(db, row.details.runId, 'AWAITING_APPROVAL', 'REJECTED', {note}, actor(req));
+        }
+        await finish('REJECTED', note);
+        return {status: 'REJECTED', message: 'Request rejected. Nothing was changed.'};
+      }
       // Someone who asked for MFA on high-impact changes cannot approve until MFA is set up (their verification step then requires it).
       if ((await settingsOf(db, actor(req))).security.requireMfaForHighImpact) {
         const mfa = (await db.query('SELECT enabled FROM user_mfa_settings WHERE user_id::text=$1', [actor(req)])).rows[0];
         if (!(mfa && (mfa.enabled === true || mfa.enabled === 't'))) throw fail(409, 'Your settings require MFA for high-impact changes, but MFA is not set up. Set it up first.', 'MFA_SETUP_REQUIRED');
       }
 
+      if (row.action === 'APPROVE_EXECUTION') {
+        const queued = await db.query(`UPDATE user_automation_runs SET status='PENDING',next_attempt_at=NOW(),approval_id=$2,updated_at=NOW() WHERE id=$1 AND user_id=$3 AND status='AWAITING_APPROVAL' RETURNING id`, [row.details.runId, row.id, row.owner_id]);
+        if (!queued.rowCount) { await finish('CANCELLED', 'The execution is no longer waiting for approval.'); return {status: 'CANCELLED', gone: true}; }
+        await runEvent(db, row.details.runId, 'AWAITING_APPROVAL', 'PENDING', {approvalId: row.id}, actor(req));
+        await finish('APPROVED', note);
+        return {status: 'APPROVED', message: 'Approved. The execution is queued and will run when a worker picks it up. It is not complete until its action is confirmed.'};
+      }
       if (row.action === 'ENABLE_WORKFLOW') {
         await assertCanActivateWorkflow(db, row.owner_id);
         const workflow = (await db.query(`SELECT * FROM user_automation_workflows WHERE id=$1 AND user_id=$2 AND status<>'ARCHIVED' FOR UPDATE`, [row.workflow_id, row.owner_id])).rows[0];
@@ -167,6 +184,7 @@ function createUserAuthorizationsRouter(database = pool, authenticate = requireA
     });
     if (result.expired) throw fail(409, 'This request has expired. Ask for a new one.', 'EXPIRED');
     if (result.stale) throw fail(409, 'The workflow changed after this request was made, so it was cancelled. Request activation again.', 'STALE');
+    if (result.gone) throw fail(409, 'This execution is no longer waiting for approval, so the request was cancelled.', 'GONE');
     res.json(result);
   }));
 
@@ -177,6 +195,10 @@ function createUserAuthorizationsRouter(database = pool, authenticate = requireA
       if (row.owner_id !== actor(req)) throw fail(403, 'Only the person who made the request can cancel it.');
       if (row.status !== 'PENDING') throw fail(409, 'Only a waiting request can be cancelled.');
       await db.query(`UPDATE user_authorizations SET status='CANCELLED',decided_by=$1,decided_at=NOW() WHERE id=$2`, [actor(req), row.id]);
+      if (row.action === 'APPROVE_EXECUTION') {
+        const stopped = await db.query(`UPDATE user_automation_runs SET status='CANCELLED',completed_at=NOW(),updated_at=NOW() WHERE id=$1 AND status='AWAITING_APPROVAL' RETURNING id`, [row.details.runId]);
+        if (stopped.rowCount) await runEvent(db, row.details.runId, 'AWAITING_APPROVAL', 'CANCELLED', {by: 'owner'}, actor(req));
+      }
       await audit(db, req, {id: row.id, action: 'authorization.cancelled', outcome: 'SUCCESS'});
     });
     res.json({message: 'Request cancelled.'});

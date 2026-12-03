@@ -221,7 +221,7 @@ export function AutomationWizard({initialTemplateId, onOpenCanvas, onOpenApprova
               {catalog.actions.map(item => (
                 <label key={item.id} className={`flex items-start gap-2 rounded-lg border p-2.5 text-sm ${def.actions.some(entry => entry.type === item.id) ? 'border-violet-400 bg-violet-500/10' : 'border-[#1b3b59]'}`}>
                   <input type="checkbox" className="mt-1" checked={def.actions.some(entry => entry.type === item.id)} onChange={event => toggle('actions', item.id, event.target.checked)} />
-                  <span><strong>{item.label}</strong>{item.sensitive ? <span className="ml-2 rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-300">sensitive</span> : null}<span className="block text-xs text-slate-400">{item.hint}</span>{item.needs?.length ? <span className="block text-[11px] text-slate-500">Adds “Device ownership is verified” automatically.</span> : null}</span>
+                  <span><strong>{item.label}</strong>{item.sensitive ? <span className="ml-2 rounded bg-amber-500/15 px-1 text-[10px] font-semibold text-amber-300">sensitive</span> : null}{item.executable === false ? <span className="ml-2 rounded bg-slate-500/20 px-1 text-[10px] font-semibold text-slate-300" title="This action is not connected yet. A run would fail at this step.">not connected yet</span> : null}<span className="block text-xs text-slate-400">{item.hint}</span>{item.needs?.length ? <span className="block text-[11px] text-slate-500">Adds “Device ownership is verified” automatically.</span> : null}</span>
                 </label>
               ))}
             </div>

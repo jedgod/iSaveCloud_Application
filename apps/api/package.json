@@ -22,6 +22,7 @@
     "migrate:device-identifiers": "node scripts/reprotect-device-identifiers.js",
     "migrate:advanced-auth-security": "node scripts/apply-advanced-auth-security.js",
     "admin-workspace:worker": "node src/automation/admin-workspace-outbox-worker.js",
+    "user-automation:worker": "node src/automation/user-automation-worker.js",
     "mfa:cleanup": "node src/jobs/mfa-challenge-cleanup.js",
     "test:mfa": "jest test/mfa.integration.test.js --runInBand",
     "test:advanced-auth": "jest test/advanced-auth.integration.test.js --runInBand",

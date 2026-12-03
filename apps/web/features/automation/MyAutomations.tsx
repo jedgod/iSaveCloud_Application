@@ -10,6 +10,7 @@ type Catalog = {triggers: Array<{id: string; group?: string}>};
 type WorkflowRow = {
   id: string; name: string; description: string; status: 'DRAFT' | 'ACTIVE' | 'PAUSED'; tested: boolean; updatedAt: string; activatedAt: string | null;
   definition: {trigger: {type: string} | null; schedule?: {mode: 'daily' | 'weekly'; time: string; weekday?: number}; actions: unknown[]};
+  lastRun?: {status: string; errorMessage: string | null; at: string} | null;
 };
 type HistoryRow = {id: string; action: string; outcome: string; createdAt: string};
 type Status = 'Active' | 'Paused' | 'Draft' | 'Failed' | 'Pending';
@@ -51,12 +52,21 @@ function fromAutomation(row: AutomationRow): Entry {
     : row.pendingApproval ? {label: 'Change awaiting approval', tone: 'amber', icon: 'wait'} : {label: 'No runs yet', tone: 'slate', icon: 'none'};
   return {key: `a:${row.id}`, source: 'automation', name: row.title, detail: row.detail, category: AUTOMATION_CATEGORY[row.kind], status, sortAt: row.lastRunAt ? Date.parse(row.lastRunAt) : 0, lastAt: row.lastRunAt, result, next: null, automation: row};
 }
+/** Same rule as for automations: executed only when confirmed; queued, running or awaiting approval is shown as waiting. */
+function workflowResult(run: WorkflowRow['lastRun']): Entry['result'] {
+  if (!run) return {label: 'Never run', tone: 'slate', icon: 'none'};
+  if (run.status === 'EXECUTED') return {label: 'Executed · confirmed by handler', tone: 'green', icon: 'ok'};
+  if (run.status === 'FAILED') return {label: run.errorMessage ? `Failed · ${run.errorMessage}` : 'Failed', tone: 'red', icon: 'fail'};
+  if (run.status === 'AWAITING_APPROVAL') return {label: 'Awaiting your approval', tone: 'amber', icon: 'wait'};
+  if (run.status === 'PENDING' || run.status === 'RUNNING') return {label: 'Queued · not executed yet', tone: 'amber', icon: 'wait'};
+  return {label: run.status === 'REJECTED' ? 'Rejected' : run.status === 'EXPIRED' ? 'Approval expired' : 'Cancelled', tone: 'slate', icon: 'none'};
+}
 function fromWorkflow(workflow: WorkflowRow, groups: Map<string, string>): Entry {
   const status: Status = workflow.status === 'ACTIVE' ? 'Active' : workflow.status === 'PAUSED' ? 'Paused' : 'Draft';
   const group = groups.get(workflow.definition.trigger?.type ?? '');
   return {
     key: `w:${workflow.id}`, source: 'workflow', name: workflow.name, detail: workflow.description || `${workflow.definition.actions.length} action(s)`, category: group || 'Custom workflow', status,
-    sortAt: Date.parse(workflow.updatedAt) || 0, lastAt: null, result: {label: 'Never run', tone: 'slate', icon: 'none'}, next: nextRun(workflow), workflow,
+    sortAt: Date.parse(workflow.updatedAt) || 0, lastAt: workflow.lastRun?.at ?? null, result: workflowResult(workflow.lastRun), next: nextRun(workflow), workflow,
   };
 }
 

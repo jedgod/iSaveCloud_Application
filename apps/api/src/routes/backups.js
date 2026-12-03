@@ -6,7 +6,9 @@ const { resolveUserId } = require('../lib/request-user');
 const {requireAuth} = require('../middleware/auth');
 const {requireRecentAuthentication} = require('../lib/recent-auth');
 const {NOT_ON_HOLD_SQL, isOnLegalHold, legalHoldResponse} = require('../lib/legal-hold');
+const {createEngine} = require('../automation/user-automation-engine');
 const router = Router();
+const automationEngine = createEngine({database: pool});
 
 function createId() {
   return crypto.randomUUID();
@@ -521,6 +523,17 @@ router.post('/backups/agent-status', async (req, res) => {
         progress: Number.isFinite(progress) ? progress : 0,
       },
     });
+
+    // Tell the automation engine, in the same transaction. A failure to publish never affects the backup update (savepoint).
+    if (status === 'COMPLETED' || status === 'FAILED') {
+      await automationEngine.publishFromTransaction(client, {
+        userId: job.userId || userId,
+        type: status === 'COMPLETED' ? 'BACKUP_COMPLETED' : 'BACKUP_FAILED',
+        payload: {...(job.deviceId ? { deviceId: String(job.deviceId) } : {}), jobId: String(job.id)},
+        source: 'backup-service',
+        idempotencyKey: `backup:${job.id}:${status}`,
+      });
+    }
 
     await client.query('COMMIT');
     res.json({ ok: true });

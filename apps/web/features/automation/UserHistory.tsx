@@ -13,7 +13,9 @@ type Execution = {id: string; automation: string; category: string; deviceName: 
 type AuditItem = {id: string; action: string; outcome: string; automation: string | null; category: string | null; by: string; at: string};
 type Response = {section: Section; total: number; offset: number; pageSize: number; counts: Counts; facets: {handlers: string[]}; items: Array<Execution | AuditItem>};
 type Stage = {key: string; label: string; state: 'done' | 'pending' | 'not_recorded' | 'failed' | 'stopped'; at: string | null; detail: string};
-type Detail = {execution: Execution & {completed: boolean}; timeline: Stage[]; audit: Array<{id: string; action: string; outcome: string; by: string; at: string}>};
+type StepRow = {position: number; actionType: string; status: 'PENDING' | 'COMPLETED' | 'FAILED'; errorMessage: string | null; attempts: number};
+type Transition = {from: string | null; to: string; actor: string; at: string};
+type Detail = {execution: Execution & {completed: boolean}; timeline: Stage[]; steps?: StepRow[]; transitions?: Transition[]; audit: Array<{id: string; action: string; outcome: string; by: string; at: string}>};
 
 const TABS: Tab[] = [
   {key: 'all', label: 'Execution history', section: 'executions', count: 'executions'},
@@ -212,6 +214,18 @@ export function UserHistory(): React.JSX.Element {
                   );
                 })}
               </ol>
+              {detail.data.steps?.length ? (
+                <div>
+                  <h3 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Steps</h3>
+                  <ul className="mt-1 space-y-1 text-xs">{detail.data.steps.map(step => <li key={step.position} className="rounded border border-white/10 p-2"><strong>{step.position + 1}. {eventName(step.actionType)}</strong> · {step.status === 'COMPLETED' ? 'Confirmed' : step.status === 'FAILED' ? 'Failed' : 'Not done'}{step.errorMessage ? ` · ${step.errorMessage}` : ''}{step.attempts > 1 ? ` · ${step.attempts} attempts` : ''}</li>)}</ul>
+                </div>
+              ) : null}
+              {detail.data.transitions?.length ? (
+                <div>
+                  <h3 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">State changes</h3>
+                  <ol className="mt-1 space-y-0.5 border-l border-white/10 pl-3 text-xs">{detail.data.transitions.map((item, index) => <li key={index}><strong>{item.from ? `${item.from.toLowerCase().replace('_', ' ')} → ` : ''}{item.to.toLowerCase().replace('_', ' ')}</strong> <span className="text-slate-400">· {item.actor.startsWith('user:') ? 'you' : 'engine'} · {when(item.at)}</span></li>)}</ol>
+                </div>
+              ) : null}
               {detail.data.audit.length ? (
                 <div>
                   <h3 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Audit records</h3>

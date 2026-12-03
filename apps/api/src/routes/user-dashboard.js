@@ -44,7 +44,7 @@ function createUserDashboardRouter(database = pool, authenticate = requireAuth) 
         q(`SELECT COUNT(*) FILTER (WHERE status='EXECUTED' AND handler IS NOT NULL AND confirmed_at IS NOT NULL)::int AS confirmed, COUNT(*) FILTER (WHERE status='FAILED')::int AS failed
              FROM user_automation_runs WHERE user_id=$1 AND COALESCE(completed_at, created_at) >= NOW() - INTERVAL '30 days'`),
         q(`SELECT id,title,kind,device_name AS "deviceName",reason,expires_at AS "expiresAt" FROM user_authorizations WHERE approver_id=$1 AND status='PENDING' AND expires_at>NOW() ORDER BY created_at DESC LIMIT 5`),
-        q(`SELECT r.id,a.title AS automation,r.error_message AS "errorMessage",COALESCE(r.completed_at,r.created_at) AS at FROM user_automation_runs r JOIN user_automations a ON a.id=r.automation_id WHERE r.user_id=$1 AND r.status='FAILED' ORDER BY COALESCE(r.completed_at,r.created_at) DESC LIMIT 5`),
+        q(`SELECT r.id,COALESCE(a.title, r.workflow_snapshot->>'name') AS automation,r.error_message AS "errorMessage",COALESCE(r.completed_at,r.created_at) AS at FROM user_automation_runs r LEFT JOIN user_automations a ON a.id=r.automation_id WHERE r.user_id=$1 AND r.status='FAILED' ORDER BY COALESCE(r.completed_at,r.created_at) DESC LIMIT 5`),
         q(`SELECT l.id,l.action,l.outcome,l.created_at AS at,a.title AS automation FROM user_automation_audit l LEFT JOIN user_automations a ON a.id=l.automation_id WHERE l.user_id=$1 ORDER BY l.created_at DESC LIMIT 8`),
         q(`SELECT COUNT(*)::int AS n FROM devices WHERE "userId"=$1`),
       ]);

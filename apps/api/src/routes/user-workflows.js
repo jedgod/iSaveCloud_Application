@@ -99,7 +99,12 @@ function createUserWorkflowsRouter(database = pool, authenticate = requireAuth) 
 
   router.get('/automation-workflows', wrap('workflow.list', async (req, res) => {
     const rows = (await database.query(`SELECT * FROM user_automation_workflows WHERE user_id=$1 AND status<>'ARCHIVED' ORDER BY updated_at DESC LIMIT 100`, [actor(req)])).rows;
-    res.json({workflows: rows.map(view)});
+    // The latest execution of each workflow, from the same run records History and the dashboard read.
+    const latest = rows.length ? (await database.query(
+      `SELECT DISTINCT ON (workflow_id) workflow_id,status,(status='EXECUTED' AND handler IS NOT NULL AND confirmed_at IS NOT NULL) AS confirmed,error_message,COALESCE(completed_at,created_at) AS at
+         FROM user_automation_runs WHERE workflow_id = ANY($1::text[]) ORDER BY workflow_id, created_at DESC`, [rows.map(row => row.id)])).rows : [];
+    const byWorkflow = new Map(latest.map(row => [row.workflow_id, {status: row.confirmed || row.status !== 'EXECUTED' ? row.status : 'PENDING', errorMessage: row.error_message, at: row.at}]));
+    res.json({workflows: rows.map(row => ({...view(row), lastRun: byWorkflow.get(row.id) || null}))});
   }));
 
   router.get('/automation-workflows/:id', wrap('workflow.view', async (req, res) => { res.json({workflow: view(await owned(database, req))}); }));
