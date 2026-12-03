@@ -1,7 +1,7 @@
 //apps/web/app/register/page.tsx
 'use client';
 
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {Controller, useForm, type FieldErrors} from 'react-hook-form';
 import {zodResolver} from '@hookform/resolvers/zod';
@@ -17,10 +17,11 @@ import {
   type RegistrationTextFieldName,
 } from '@isavecloud/shared';
 import {useI18n} from '@/components/i18n-provider';
+import {REGISTRATION_CITY_FALLBACKS, REGISTRATION_COUNTRIES, REGISTRATION_DIALING_CODES, REGISTRATION_LANGUAGES} from '@/lib/registration-options';
 
 // Mirrors the mobile CreateAccountScreen: same three steps, same fields, same
 // validation schema and same request payload (all from @isavecloud/shared).
-const inputTypes = {date: 'text', email: 'email', phone: 'tel'} as const;
+const inputTypes = {date: 'date', email: 'email', phone: 'tel'} as const;
 
 const stepFields: RegistrationTextFieldName[][] = [
   registrationFieldGroups.identity.map(field => field.name),
@@ -41,11 +42,41 @@ export default function CreateAccountPage() {
     handleSubmit,
     trigger,
     getValues,
+    setValue,
+    watch,
     formState: {errors, isSubmitting},
   } = useForm<CreateAccountFormValues>({
     resolver: zodResolver(createAccountSchema),
     defaultValues: registrationDefaultValues,
   });
+  const selectedCountry = watch('country');
+  const selectedDialingCode = watch('countryCode');
+  const [cityOptions, setCityOptions] = useState<string[]>([]);
+  const [citiesLoading, setCitiesLoading] = useState(false);
+  const [citiesError, setCitiesError] = useState('');
+  const [manualCity, setManualCity] = useState(false);
+
+  useEffect(() => {
+    const country = REGISTRATION_COUNTRIES.find(item => item.name === selectedCountry);
+    setValue('countryCode', country ? REGISTRATION_DIALING_CODES[country.code] || '' : '', {shouldValidate: false});
+    setValue('city', '');
+    setManualCity(false);
+    setCityOptions([]);
+    setCitiesError('');
+    if (!selectedCountry) return;
+    const controller = new AbortController();
+    setCitiesLoading(true);
+    fetch(`/api/registration/cities?country=${encodeURIComponent(selectedCountry)}`, {cache: 'no-store', signal: controller.signal})
+      .then(async response => {
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || 'City choices are temporarily unavailable.');
+        return result as {cities?: string[]};
+      })
+      .then(result => { if (!controller.signal.aborted) setCityOptions(result.cities?.length ? result.cities : (REGISTRATION_CITY_FALLBACKS[selectedCountry] || [])); })
+      .catch(error => { if (!controller.signal.aborted) { setCityOptions(REGISTRATION_CITY_FALLBACKS[selectedCountry] || []); setCitiesError(error instanceof Error ? error.message : 'City choices are temporarily unavailable.'); } })
+      .finally(() => { if (!controller.signal.aborted) setCitiesLoading(false); });
+    return () => controller.abort();
+  }, [selectedCountry, setValue]);
 
   async function continueToNextStep() {
     const valid = await trigger(stepFields[step]);
@@ -85,6 +116,57 @@ export default function CreateAccountPage() {
   function renderField(field: RegistrationField | {name: 'username'; label: string; placeholder: string}) {
     const input = 'input' in field ? field.input : undefined;
     const error = errors[field.name]?.message;
+    const selectOptions = field.name === 'gender'
+      ? ['Male', 'Female']
+      : field.name === 'country'
+      ? REGISTRATION_COUNTRIES.map(country => country.name)
+      : field.name === 'preferredLanguage'
+      ? REGISTRATION_LANGUAGES
+      : null;
+
+    if (selectOptions) {
+      return (
+        <div key={field.name}>
+          <label htmlFor={`reg-${field.name}`} className="mb-1.5 block text-xs font-semibold">{tx(field.label)}</label>
+          <select id={`reg-${field.name}`} aria-invalid={error ? true : undefined} className="w-full rounded-none border bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500" {...register(field.name)}>
+            <option value="">{field.name === 'gender' ? 'Select gender (optional)' : `Select ${field.name === 'country' ? 'a country' : 'a language'}`}</option>
+            {selectOptions.map(option => <option key={option} value={option}>{option}</option>)}
+          </select>
+          {error ? <p className="mt-1 text-xs font-medium text-red-600">{tx(error)}</p> : null}
+        </div>
+      );
+    }
+
+    if (field.name === 'countryCode') {
+      return (
+        <div key={field.name}>
+          <label htmlFor="reg-countryCode" className="mb-1.5 block text-xs font-semibold">{tx(field.label)}</label>
+          <input id="reg-countryCode" type="text" inputMode="tel" readOnly value={selectedDialingCode} placeholder="Select a country first" aria-readonly="true" aria-invalid={error ? true : undefined} className="w-full cursor-not-allowed rounded-none border bg-slate-100 px-3 py-2 text-sm outline-none" {...register('countryCode')} />
+          <p className="mt-1 text-xs text-slate-500">Automatically set from your selected country.</p>
+          {error ? <p className="mt-1 text-xs font-medium text-red-600">{tx(error)}</p> : null}
+        </div>
+      );
+    }
+
+    if (field.name === 'city') {
+      return (
+        <div key={field.name}>
+          <label htmlFor="reg-city" className="mb-1.5 block text-xs font-semibold">{tx(field.label)}</label>
+          {manualCity || (Boolean(selectedCountry) && !citiesLoading && cityOptions.length === 0) ? (
+            <input id="reg-city" type="text" autoComplete="address-level2" placeholder="Enter your city" aria-invalid={error ? true : undefined} className="w-full rounded-none border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500" {...register('city')} />
+          ) : (
+            <select id="reg-city" aria-invalid={error ? true : undefined} disabled={!selectedCountry || citiesLoading} className="w-full rounded-none border bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100" {...register('city', {onChange: event => { const useManual = event.target.value === '__manual__'; setManualCity(useManual); if (useManual) setValue('city', '', {shouldValidate: false}); }})}>
+              <option value="">{citiesLoading ? 'Loading cities…' : selectedCountry ? 'Select a city' : 'Select a country first'}</option>
+              {cityOptions.map(city => <option key={city} value={city}>{city}</option>)}
+              <option value="__manual__">My city is not listed — enter it</option>
+            </select>
+          )}
+          {manualCity ? <input aria-label="Enter city not listed" autoComplete="address-level2" placeholder="Enter your city" className="mt-2 w-full rounded-none border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500" {...register('city')} /> : null}
+          {citiesError ? <p className="mt-1 text-xs text-amber-700">{citiesError} You can enter your city manually.</p> : null}
+          {error ? <p className="mt-1 text-xs font-medium text-red-600">{tx(error)}</p> : null}
+        </div>
+      );
+    }
 
     return (
       <div key={field.name}>
@@ -94,6 +176,8 @@ export default function CreateAccountPage() {
         <input
           id={`reg-${field.name}`}
           type={input ? inputTypes[input] : 'text'}
+          min={input === 'date' ? '1900-01-01' : undefined}
+          max={input === 'date' ? (() => { const date = new Date(); date.setUTCFullYear(date.getUTCFullYear() - 18); return date.toISOString().slice(0, 10); })() : undefined}
           inputMode={input === 'phone' ? 'tel' : undefined}
           autoCapitalize={input === 'email' ? 'none' : undefined}
           autoCorrect="off"
