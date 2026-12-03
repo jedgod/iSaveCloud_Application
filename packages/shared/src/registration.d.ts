@@ -9,7 +9,7 @@ export interface CreateAccountFormValues {
   lastName: string;
   displayName?: string | undefined;
   dateOfBirth: string;
-  gender?: string | undefined;
+  gender: string;
   country: string;
   stateProvince: string;
   city: string;

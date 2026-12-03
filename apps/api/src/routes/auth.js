@@ -510,6 +510,7 @@ router.post('/auth/register', async (req, res) => {
   const fullName = String(req.body?.fullName || req.body?.name || [firstName, lastName].filter(Boolean).join(' ')).trim();
   const password = String(req.body?.password || '');
   const dateOfBirth = String(req.body?.dateOfBirth || '').trim();
+  const gender = String(req.body?.gender || '').trim();
   const country = String(req.body?.country || '').trim();
   const stateProvince = String(req.body?.stateProvince || '').trim();
   const city = String(req.body?.city || '').trim();
@@ -536,6 +537,11 @@ router.post('/auth/register', async (req, res) => {
 
   if (isExpandedRegistration && (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth) || Number.isNaN(Date.parse(`${dateOfBirth}T00:00:00Z`)))) {
     res.status(400).json({error: 'Enter a valid date of birth using YYYY-MM-DD'});
+    return;
+  }
+
+  if (isExpandedRegistration && gender !== 'Male' && gender !== 'Female') {
+    res.status(400).json({error: 'Select Male or Female'});
     return;
   }
 
@@ -601,7 +607,7 @@ router.post('/auth/register', async (req, res) => {
       lastName,
       displayName: String(req.body?.displayName || '').trim() || null,
       dateOfBirth,
-      gender: String(req.body?.gender || '').trim() || null,
+      gender: gender || null,
       country,
       stateProvince,
       city,

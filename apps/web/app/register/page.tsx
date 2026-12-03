@@ -129,7 +129,7 @@ export default function CreateAccountPage() {
         <div key={field.name}>
           <label htmlFor={`reg-${field.name}`} className="mb-1.5 block text-xs font-semibold">{tx(field.label)}</label>
           <select id={`reg-${field.name}`} aria-invalid={error ? true : undefined} className="w-full rounded-none border bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500" {...register(field.name)}>
-            <option value="">{field.name === 'gender' ? 'Select gender (optional)' : `Select ${field.name === 'country' ? 'a country' : 'a language'}`}</option>
+            <option value="">{field.name === 'gender' ? 'Select Male or Female' : `Select ${field.name === 'country' ? 'a country' : 'a language'}`}</option>
             {selectOptions.map(option => <option key={option} value={option}>{option}</option>)}
           </select>
           {error ? <p className="mt-1 text-xs font-medium text-red-600">{tx(error)}</p> : null}

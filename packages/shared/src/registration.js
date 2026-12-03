@@ -46,7 +46,7 @@ const createAccountSchema = z
       .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD.')
       .refine(isRealDate, 'Enter a real date of birth.')
       .refine(isAtLeastMinimumAge, `You must be ${MINIMUM_ACCOUNT_AGE} or older to create an account.`),
-    gender: optionalText,
+    gender: z.string().trim().refine(value => value === 'Male' || value === 'Female', 'Select Male or Female.'),
     country: requiredText('Enter your country.'),
     stateProvince: requiredText('Enter your state or province.'),
     city: requiredText('Enter your city.'),
@@ -99,7 +99,7 @@ const registrationFieldGroups = {
     {name: 'lastName', label: 'Last Name *', placeholder: 'Enter your last name'},
     {name: 'displayName', label: 'Preferred Display Name', placeholder: 'Optional'},
     {name: 'dateOfBirth', label: 'Date of Birth *', placeholder: 'YYYY-MM-DD', input: 'date'},
-    {name: 'gender', label: 'Gender', placeholder: 'Optional'},
+    {name: 'gender', label: 'Gender *', placeholder: 'Select Male or Female'},
     {name: 'country', label: 'Country *', placeholder: 'Enter your country'},
     {name: 'stateProvince', label: 'State / Province *', placeholder: 'Enter your state or province'},
     {name: 'city', label: 'City *', placeholder: 'Enter your city'},
