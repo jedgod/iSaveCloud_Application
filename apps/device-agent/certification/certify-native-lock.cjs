@@ -18,7 +18,7 @@ const flag = (n) => args.includes(`--${n}`);
 const option = (n) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
 const fail = (m) => { console.error(m); process.exit(2); };
 const serial = option('serial') || fail('--serial is required');
-const pin = process.env.CERT_TEST_PIN || fail('CERT_TEST_PIN is required');
+const pin = process.env.CERT_TEST_PIN || ''; // optional on a physical device: without it, the owner proves the credential by unlocking by hand
 const androidHome = process.env.ANDROID_HOME || fail('ANDROID_HOME is not set');
 const adb = path.join(androidHome, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb');
 const sh = (...a) => execFileSync(adb, ['-s', serial, 'shell', ...a], { encoding: 'utf8' }).replace(/\r/g, '').trim();
@@ -26,7 +26,22 @@ const host = (...a) => execFileSync(adb, ['-s', serial, ...a], { encoding: 'utf8
 const results = [];
 const record = (name, ok, detail) => { results.push(check(name, ok, detail)); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail !== undefined ? ` — ${detail}` : ''}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const keyguardShowing = () => /isKeyguardShowing=true/.test(sh('dumpsys', 'window'));
+// Whether a lock credential is set. Newer Android answers get-disabled directly; Android 10 refuses the command without the credential, which itself means one is set.
+const credentialSet = () => {
+  let out;
+  // stdout and stderr together: Android 10 writes its refusal to stderr with exit status 0.
+  const r = require('child_process').spawnSync(adb, ['-s', serial, 'shell', 'locksettings', 'get-disabled'], { encoding: 'utf8' });
+  out = `${r.stdout || ''}\n${r.stderr || ''}`.replace(/\r/g, '');
+  if (/Credential can't be null or empty/.test(out)) return true;
+  return out.trim().split(/\r?\n/).pop() === 'false';
+};
+// Android 13+ prints isKeyguardShowing in `dumpsys window`; Android 10 prints the keyguard state monitor (mIsShowing) under `dumpsys window policy`.
+const keyguardShowing = () => {
+  const policy = sh('dumpsys', 'window', 'policy');
+  if (/isKeyguardShowing=(true|false)/.test(policy)) return /isKeyguardShowing=true/.test(policy);
+  if (/mIsShowing=(true|false)/.test(policy)) return /mIsShowing=true/.test(policy);
+  return /isKeyguardShowing=true/.test(sh('dumpsys', 'window'));
+};
 
 (async () => {
   const emulator = serial.startsWith('emulator-') || sh('getprop', 'ro.kernel.qemu') === '1';
@@ -41,10 +56,11 @@ const keyguardShowing = () => /isKeyguardShowing=true/.test(sh('dumpsys', 'windo
   record('the agent is the Device Owner', /Device Owner:[\s\S]{0,200}package=com\.isavecloud\.agent/.test(policy) || /Device Owner:[\s\S]{0,200}com\.isavecloud\.agent/.test(policy));
 
   // A secure credential must exist. On an emulator with none the harness sets the test PIN; it never changes an existing credential.
+  if (!pin && emulator) fail('CERT_TEST_PIN is required on an emulator');
   let setIt = false;
-  if (sh('locksettings', 'get-disabled') === 'true') { if (!emulator) fail('The device has no screen-lock credential. Set one yourself first; the harness only sets a PIN on an emulator.'); sh('locksettings', 'set-pin', pin); setIt = true; }
-  const verifyBefore = sh('locksettings', 'verify', '--old', pin);
-  record('the test PIN is the device credential', /verified successfully/i.test(verifyBefore), setIt ? 'set by the harness (emulator only)' : 'already set');
+  if (!credentialSet()) { if (!emulator) fail('The device has no screen-lock credential. Set one yourself first; the harness only sets a PIN on an emulator.'); sh('locksettings', 'set-pin', pin); setIt = true; }
+  if (pin) record('the test PIN is the device credential', /verified successfully/i.test(sh('locksettings', 'verify', '--old', pin)), setIt ? 'set by the harness (emulator only)' : 'already set');
+  else console.log('INFO  no PIN given: the secure credential is checked by Android (deviceSecure) and the owner proves it is unchanged by unlocking by hand at the end');
 
   // Start unlocked so the transition is observable. Typing into the keyguard over adb does not reach it on this headless emulator, so on an EMULATOR
   // the harness re-unlocks by clearing and re-setting its own test PIN while nothing is being measured. On a physical device the owner unlocks by hand;
@@ -76,8 +92,13 @@ const keyguardShowing = () => /isKeyguardShowing=true/.test(sh('dumpsys', 'windo
     evidence.method === 'DevicePolicyManager.lockNow' && evidence.managementMode === 'DEVICE_OWNER' && evidence.adminActive === true && evidence.deviceSecure === true && evidence.deviceLockedAfter === true,
     JSON.stringify({ ...evidence, observedAt: undefined }));
 
-  const verifyAfter = sh('locksettings', 'verify', '--old', pin);
-  record('the existing credential is unchanged (the same PIN still verifies)', /verified successfully/i.test(verifyAfter));
+  if (pin) record('the existing credential is unchanged (the same PIN still verifies)', /verified successfully/i.test(sh('locksettings', 'verify', '--old', pin)));
+  else {
+    console.log('ACTION  Unlock the phone now with your usual PIN (waiting up to 3 minutes)...');
+    let unlocked = false;
+    for (let i = 0; i < 180 && !unlocked; i += 1) { await sleep(1000); unlocked = !keyguardShowing(); }
+    record('the owner unlocked the phone with the existing credential (it was not changed)', unlocked && credentialSet());
+  }
 
   // Leave the device usable again (after every measurement above). Emulator only; a physical device is left locked for its owner.
   if (emulator) { await unlockEmulator(); record('cleanup: emulator unlocked again and its test PIN restored (not part of the lock verification)', !keyguardShowing() && /verified successfully/i.test(sh('locksettings', 'verify', '--old', pin))); }

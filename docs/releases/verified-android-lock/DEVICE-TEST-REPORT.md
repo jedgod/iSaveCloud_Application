@@ -31,3 +31,21 @@ The agent was uninstalled from the phone, the `adb reverse` rule removed, the te
 
 ## Harness fixes found by this run
 `adb devices` output on Windows carried carriage returns, so the attached-device check failed on the first of two devices; fixed. The roots check now reads the roots and counts certificates instead of only checking that a variable is set.
+
+# Physical native lock: LG LM-X320 (Android 10)
+
+Date: 2026-12-03. Owner's authorization and reset consent confirmed by the user beforehand. **No factory reset was needed and nothing was erased:** the phone had no accounts and one user, so `adb shell dpm set-device-owner com.isavecloud.agent/.DeviceAdminReceiverImpl` provisioned the debug-signed agent as Device Owner directly. Verified boot green, bootloader locked.
+
+Hardening (instrumentation on the phone, `ANDROID_SERIAL` set, `-PallowPhysicalDevice=true`): 11 tests, 0 failed, 2 skipped (the live-server enrollment test, and the not-Device-Owner test). Each restriction alone and all together were set, read back from Android and removed. `DISALLOW_DEBUGGING_FEATURES` was not applied (it switches USB debugging off). The phone also produced a real hardware attestation chain with the authorization code as challenge (Android 10 reports the level only as UNKNOWN_SECURE).
+
+Native lock (`certify-native-lock.cjs`, owner present, the PIN never given to the harness):
+
+| Check | Result |
+| --- | --- |
+| Agent is Device Owner | Passed |
+| A secure credential exists (Android 10 refuses `locksettings get-disabled` without it; the agent's `isDeviceSecure` is true) | Passed |
+| Starts unlocked; after `lockNow()` Android's own keyguard is showing (`dumpsys window policy`) | Passed |
+| Agent evidence: lockNow, DEVICE_OWNER, admin active, secure credential, locked | Passed |
+| The owner unlocked the phone by hand with the existing PIN (credential unchanged) | Passed |
+
+The screen-power check reported "Awake" (the keyguard was showing; the owner was handling the phone), so the lock is shown by the keyguard state, not by the screen turning off. Not yet done on this phone: the signed R7 round trip (enrollment against a test server, signed command, server verdict, audit). Factory Reset Protection is not supported on Android 10.
