@@ -40,3 +40,11 @@ Last verified: debug build succeeds, the 7 local unit tests pass, and the 2 inst
 Samsung SM-A037U (Android 13). Those tests never call `lockNow()`: the agent has no admin authority there, and they check that it refuses to lock and says so.
 Set `ANDROID_SERIAL` to choose which connected device `connectedDebugAndroidTest` uses; with several attached it runs on all of them.
 The physical-device lock test on a fully managed (Device Owner) phone is a separate gate and has not been run.
+
+## Request signing (R6)
+
+Source: `app/src/main/kotlin/com/isavecloud/agent/r6/`. It reproduces the server's canonical message byte for byte (shared vectors in
+`apps/device-agent/test-vectors/`). See `docs/releases/verified-android-lock/HARDWARE-KEY-SIGNING.md` for the protocol, what is verified and what is not.
+
+Instrumentation tests must name the device: `ANDROID_SERIAL=<serial> ./gradlew :app:connectedDebugAndroidTest`. A physical device also needs
+`-PallowPhysicalDevice=true`.

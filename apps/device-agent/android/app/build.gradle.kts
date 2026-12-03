@@ -37,6 +37,27 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = false
     }
+    // Test vectors generated from the server's R6 code (apps/device-agent/test-vectors) are shared with the server tests.
+    sourceSets.getByName("test").resources.srcDir("../../test-vectors")
+}
+
+// Safeguard: instrumentation tests install apps and run code on a device, so the target must be named and checked first.
+// With several devices attached Gradle would run on all of them (that once included a physical phone), so ANDROID_SERIAL is mandatory.
+// A physical device additionally needs -PallowPhysicalDevice=true.
+tasks.matching { it.name.startsWith("connected") && it.name.endsWith("AndroidTest") }.configureEach {
+    doFirst {
+        val serial = System.getenv("ANDROID_SERIAL")?.takeIf { it.isNotBlank() }
+            ?: throw GradleException("Set ANDROID_SERIAL to the one device to test on. Attached devices: run `adb devices`.")
+        val adb = File(System.getenv("ANDROID_HOME") ?: throw GradleException("ANDROID_HOME is not set"), "platform-tools/adb" + if (org.gradle.internal.os.OperatingSystem.current().isWindows) ".exe" else "")
+        fun prop(name: String): String = ProcessBuilder(adb.path, "-s", serial, "shell", "getprop", name).redirectErrorStream(true).start().inputStream.bufferedReader().readText().trim()
+        val model = prop("ro.product.model")
+        val emulator = prop("ro.kernel.qemu") == "1" || serial.startsWith("emulator-")
+        if (model.isEmpty()) throw GradleException("Device $serial is not attached or not authorized")
+        println("Instrumentation target: $serial ($model, ${if (emulator) "emulator" else "PHYSICAL DEVICE"})")
+        if (!emulator && project.findProperty("allowPhysicalDevice") != "true") {
+            throw GradleException("$serial is a physical device. Re-run with -PallowPhysicalDevice=true if you mean to install and run tests on it.")
+        }
+    }
 }
 
 dependencies {

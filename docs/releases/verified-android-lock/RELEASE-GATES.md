@@ -6,7 +6,7 @@ Last updated with commit `c2b3715` plus the migration validation commit that fol
 | --- | --- | --- | --- |
 | 1 | Server API tests | Passed | 15 suites, 113 tests against PostgreSQL (real R7 code on throwaway databases). |
 | 2 | Database migration | Validated on disposable databases. Not applied to any shared database. | `MIGRATION-VALIDATION.md` |
-| 3 | Android build and signing | Pending | Source exists (`apps/device-agent/android`); it has not been compiled. There is no Gradle project and the R6 hardware-key signer is not integrated. |
+| 3 | Android build and signing | Build passed. Signer verified against the real server verifier. Hardware backing not demonstrated. | 17 JVM tests and 4 emulator instrumentation tests. See `HARDWARE-KEY-SIGNING.md`. Open: the package-name conflict with R6 enrollment, and a physical device. |
 | 4 | Physical-device verification | Pending | Needs a fully managed Android device with a secure lock credential. |
 | 5 | Per-device capability display | Not started | |
 | 6 | Apple MDM | Future | Needs a real MDM service, APNs, Apple enrollment and command delivery. |
