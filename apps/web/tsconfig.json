@@ -104,7 +104,9 @@
     "node_modules/.cache/next-runtime-dev-13872/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-13872/dev/types/**/*.ts",
     "node_modules/.cache/next-runtime-dev-608/types/**/*.ts",
-    "node_modules/.cache/next-runtime-dev-608/dev/types/**/*.ts"
+    "node_modules/.cache/next-runtime-dev-608/dev/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-25204/types/**/*.ts",
+    "node_modules/.cache/next-runtime-dev-25204/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

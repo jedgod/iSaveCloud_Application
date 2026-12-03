@@ -52,6 +52,15 @@ config.resolver.disableHierarchicalLookup = true;
 // extraNodeModules is only a fallback: a nested React copy otherwise wins.
 // React and the native renderer must use the exact workspace-pinned version.
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  // Expo's Metro wrapper imports its empty-module shim through a nested
+  // metro-runtime path. In workspace installs that nested path may be an
+  // incomplete OneDrive package placeholder, so resolve the workspace copy.
+  if (moduleName.replace(/\\/g, '/').endsWith('/metro-runtime/src/modules/empty-module.js')) {
+    return {
+      type: 'sourceFile',
+      filePath: path.resolve(workspaceRoot, 'node_modules/metro-runtime/src/modules/empty-module.js'),
+    };
+  }
   if (moduleName === 'react' || moduleName.startsWith('react/')) {
     return {
       type: 'sourceFile',

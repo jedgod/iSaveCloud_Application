@@ -63,15 +63,14 @@ export async function refreshAccessToken() {
 }
 
 function developmentBase(): string {
-  // A physical Android development build uses adb reverse for both Metro and
-  // the API. Expo's hostUri may contain the PC's LAN IP, which is often
-  // blocked by Windows Firewall even while the USB tunnel is available.
-  if (Platform.OS === 'android' && Device.isDevice) {
-    return `http://127.0.0.1:${env.apiPort}/api`;
-  }
-
   const expo = Constants as unknown as {expoConfig?: {hostUri?: string}};
   const host = expo.expoConfig?.hostUri?.split(':')[0]?.trim();
+  // A LAN dev-client URL carries the computer's reachable Wi-Fi address.
+  // Keep loopback as a USB-reverse fallback when Metro itself is localhost.
+  if (host && host !== 'localhost' && host !== '127.0.0.1') {
+    return `http://${host}:${env.apiPort}/api`;
+  }
+  if (Platform.OS === 'android' && Device.isDevice) return `http://127.0.0.1:${env.apiPort}/api`;
   if (host) return `http://${host}:${env.apiPort}/api`;
   return Platform.OS === 'android'
     ? `http://10.0.2.2:${env.apiPort}/api`
