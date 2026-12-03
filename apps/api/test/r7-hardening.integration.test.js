@@ -30,6 +30,8 @@ describe('hardening policy rules (no database)', () => {
   });
 });
 
+// CREATE DATABASE and DROP DATABASE each force a PostgreSQL checkpoint. Measured on this machine: 2-14 s each when idle and up to ~60 s under load, so a hook that drops several
+// databases cannot fit the 30 s default. The limit is explicit here because the cost is in the database server, not in the code under test.
 suite('hardening policy: requested, applied, read back, changed, removed', () => {
   let admin, pool, dbName;
   const owner = {id: 'H1'}; const mfa = () => ({verifiedAt: new Date(), method: 'mfa'});
@@ -54,7 +56,7 @@ suite('hardening policy: requested, applied, read back, changed, removed', () =>
     pool = new Pool({connectionString: url.toString(), max: 4});
     await pool.query(`CREATE TABLE devices(id TEXT PRIMARY KEY, "userId" TEXT NOT NULL, name TEXT NOT NULL, type TEXT)`);
     for (const file of ['20261124_r7_zero_trust.sql', '20261209_r7_device_hardening.sql']) await pool.query(fs.readFileSync(path.join(__dirname, '../db/migrations', file), 'utf8'));
-  });
+  }, 120000);
   afterAll(async () => { await pool.end(); await admin.query(`DROP DATABASE ${dbName}`); await admin.end(); });
 
   test('a request alone is only "requested"; nothing is active', async () => {
@@ -65,7 +67,7 @@ suite('hardening policy: requested, applied, read back, changed, removed', () =>
     expect(Object.values(s.restrictions)).not.toContain('readback_confirmed');
     expect(s.note).toMatch(/cannot prevent every recovery-mode/);
     expect(await hardening.forAgent({pool, deviceId: d})).toMatchObject({version: 1, apply: ['DISALLOW_FACTORY_RESET', 'DISALLOW_SAFE_BOOT'], remove: []});
-  });
+  }, 120000);
 
   test('accepted without a read-back is not confirmed; a signed read-back is; a refusal is a failure', async () => {
     const d = await device();

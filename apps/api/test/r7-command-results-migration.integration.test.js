@@ -25,6 +25,11 @@ const R7_TABLES = ['device_trust', 'risk_events', 'commands', 'command_receipts'
 const hex = () => crypto.randomBytes(32).toString('hex');
 const good = (extra = {}) => ({method: 'DevicePolicyManager.lockNow', managementMode: 'DEVICE_OWNER', adminActive: true, deviceSecure: true, deviceLockedAfter: true, observedAt: new Date().toISOString(), ...extra});
 
+// CREATE DATABASE and DROP DATABASE each force a PostgreSQL checkpoint. Measured on this machine: 2-14 s each when idle and up to ~60 s under load, so a hook that drops several
+// databases cannot fit the 30 s default. The limit is explicit here because the cost is in the database server, not in the code under test.
+const DATABASE_OPERATION_MS = 240000;
+jest.setTimeout(DATABASE_OPERATION_MS);
+
 suite('R7 command results migration', () => {
   let admin; const created = [];
   const open = async label => {

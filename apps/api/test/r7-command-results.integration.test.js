@@ -42,6 +42,8 @@ describe('lock evidence rules', () => {
 const baseUrl = process.env.ADMIN_WORKSPACE_TEST_DATABASE_URL;
 const suite = baseUrl ? describe : describe.skip;
 
+// CREATE DATABASE and DROP DATABASE each force a PostgreSQL checkpoint. Measured on this machine: 2-14 s each when idle and up to ~60 s under load, so a hook that drops several
+// databases cannot fit the 30 s default. The limit is explicit here because the cost is in the database server, not in the code under test.
 suite('signed lock evidence completes an automation only when verified', () => {
   let admin; let pool; let dbName; let app; let engine;
   const uuid = () => crypto.randomUUID();
@@ -100,12 +102,12 @@ suite('signed lock evidence completes an automation only when verified', () => {
     app.use(createUserHistoryRouter(pool, authenticate));
     app.use(createUserDashboardRouter(pool, authenticate));
     await engine.ready();
-  });
+  }, 120000);
   afterAll(async () => {
     await pool.end();
     await admin.query(`DROP DATABASE ${dbName}`);
     await admin.end();
-  });
+  }, 120000);
 
   test('verified evidence completes the execution; the dashboard and History count it only then', async () => {
     const {run, command} = await acknowledgedLock('E1', 'dev-ok');

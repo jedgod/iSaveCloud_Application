@@ -1,4 +1,4 @@
-const { evaluate } = require('../src/r7/policy.cjs');
+const { evaluate, CLOCK_SKEW_MS } = require('../src/r7/policy.cjs');
 const { scoreRisk, deviceSignals, combine } = require('../src/r7/risk.cjs');
 const { stable, sha256, safeHexEqual } = require('../src/r7/util.cjs');
 const { cleanPayload } = require('../src/r7/commands.cjs');
@@ -9,6 +9,27 @@ const actor = { id: 'u1', currentDeviceId: 'd0' };
 const device = { device_id: 'd1', owner_id: 'u1', state: 'verified', r6_key_id: 'k1', attested_at: iso(now), last_verified_at: iso(now), risk_score: 0 };
 const stepUp = { verifiedAt: iso(now), method: 'mfa' };
 const ev = (over = {}) => evaluate({ actor, device, action: 'LOCK_DEVICE', stepUp, now, ...over });
+
+describe('R7 policy and clock difference between the database and this process', () => {
+  // The database writes attested_at / last_verified_at / the MFA time; this process judges them. A value written a moment ago is often a millisecond
+  // "in the future" here (observed in ~40% of immediate round trips on one machine), which used to deny a legitimate owner at random.
+  const freshAt = (ms) => ({ device: { ...device, attested_at: iso(now + ms), last_verified_at: iso(now + ms) } });
+  it('accepts a timestamp that is only slightly ahead of this clock', () => {
+    expect(ev(freshAt(1)).allow).toBe(true);
+    expect(ev(freshAt(CLOCK_SKEW_MS)).allow).toBe(true);
+    expect(ev({ stepUp: { verifiedAt: iso(now + 1), method: 'mfa' } }).allow).toBe(true);
+    expect(ev({ stepUp: { verifiedAt: iso(now + CLOCK_SKEW_MS), method: 'mfa' } }).allow).toBe(true);
+  });
+  it('still refuses a timestamp from the future beyond the tolerance', () => {
+    expect(ev(freshAt(CLOCK_SKEW_MS + 1)).code).toBe('ATTESTATION_STALE');
+    expect(ev(freshAt(24 * 3600 * 1000)).code).toBe('ATTESTATION_STALE');
+    expect(ev({ stepUp: { verifiedAt: iso(now + CLOCK_SKEW_MS + 1), method: 'mfa' } }).code).toBe('MFA_STEP_UP_REQUIRED');
+  });
+  it('does not stretch the freshness windows', () => {
+    expect(ev({ device: { ...device, attested_at: iso(now - 24 * 3600 * 1000 - 1), last_verified_at: null } }).code).toBe('ATTESTATION_STALE');
+    expect(ev({ stepUp: { verifiedAt: iso(now - 5 * 60 * 1000 - 1), method: 'mfa' } }).code).toBe('MFA_STEP_UP_REQUIRED');
+  });
+});
 
 describe('R7 command policy', () => {
   it('allows a verified owner with MFA step-up from another device', () => expect(ev().allow).toBe(true));

@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 
 const DIR = path.resolve(__dirname, '../db/migrations');
-const files = () => fs.readdirSync(DIR).filter((f) => /^2026120[1-6]_.*\.sql$/.test(f)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)); // plain code-point order, like `LC_ALL=C sort`
+const files = () => fs.readdirSync(DIR).filter((f) => /^2026120[1-6]_.*(patps|sil_security).*\.sql$/.test(f)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)); // PATPS and SIL files only: other migrations that happen to share these dates (admin workspace, user automations) are not part of this rehearsal; plain code-point order, like `LC_ALL=C sort`
 
 async function applyStrict(client, list = files(), log = () => {}) {
   for (const file of list) {
