@@ -13,6 +13,8 @@ const {assertCanActivateWorkflow} = require('../automation/user-automation-plan'
 
 const MIGRATION = path.join(__dirname, '../../db/migrations/20261203_user_automations.sql');
 const EXPIRY_HOURS = 24;
+const MFA_WINDOW_MS = 5 * 60 * 1000; // the same window R7's policy enforces for sensitive commands
+const {getCurrentDeviceId} = require('../lib/same-device');
 
 const fail = (status, message, code) => Object.assign(new Error(message), {status, code});
 const role = req => String(req.user?.role || '').toUpperCase();
@@ -158,6 +160,21 @@ function createUserAuthorizationsRouter(database = pool, authenticate = requireA
       }
 
       if (row.action === 'APPROVE_EXECUTION') {
+        // A device lock needs the owner's fresh MFA, recorded in a single-use grant. The worker later presents that recorded time to R7,
+        // which applies its own freshness rule; nothing here can stand in for a newer verification.
+        if (row.details?.grantRequired) {
+          const target = (await db.query(`SELECT id,device_id,status FROM user_automation_runs WHERE id=$1 AND user_id=$2 FOR UPDATE`, [row.details.runId, row.owner_id])).rows[0];
+          if (!target || target.status !== 'AWAITING_APPROVAL' || !target.device_id) { await finish('CANCELLED', 'The execution is no longer waiting for approval.'); return {status: 'CANCELLED', gone: true}; }
+          const session = req.auth?.sessionId ? (await db.query(`SELECT last_step_up_at, mfa_verified_at FROM auth_sessions WHERE id=$1 AND "userId"=$2 AND revoked_at IS NULL`, [req.auth.sessionId, actor(req)])).rows[0] : null;
+          const mfaAt = session?.mfa_verified_at && session.last_step_up_at && new Date(session.mfa_verified_at).getTime() >= new Date(session.last_step_up_at).getTime() - 1000 ? new Date(session.mfa_verified_at) : null;
+          if (!mfaAt) throw fail(409, 'Locking a device needs a fresh multi-factor verification. Verify with your authenticator app, then approve again.', 'MFA_REQUIRED');
+          if (Date.now() - mfaAt.getTime() > MFA_WINDOW_MS || mfaAt.getTime() > Date.now() + 1000) throw fail(409, 'Your multi-factor verification is more than 5 minutes old. Verify again, then approve.', 'MFA_STALE');
+          const here = getCurrentDeviceId(req);
+          if (here && here === target.device_id) throw fail(409, 'You cannot lock the device you are using to approve this. Approve from another device or the web.', 'SAME_DEVICE_RESTRICTED');
+          await db.query(
+            `INSERT INTO user_automation_grants(id,owner_id,run_id,device_id,action,verification_method,verified_at,current_device_id,approval_id,expires_at) VALUES($1,$2,$3,$4,'LOCK_DEVICE','mfa',$5,$6,$7,$8)`,
+            [crypto.randomUUID(), row.owner_id, target.id, target.device_id, mfaAt, here || null, row.id, new Date(mfaAt.getTime() + MFA_WINDOW_MS)]);
+        }
         const queued = await db.query(`UPDATE user_automation_runs SET status='PENDING',next_attempt_at=NOW(),approval_id=$2,updated_at=NOW() WHERE id=$1 AND user_id=$3 AND status='AWAITING_APPROVAL' RETURNING id`, [row.details.runId, row.id, row.owner_id]);
         if (!queued.rowCount) { await finish('CANCELLED', 'The execution is no longer waiting for approval.'); return {status: 'CANCELLED', gone: true}; }
         await runEvent(db, row.details.runId, 'AWAITING_APPROVAL', 'PENDING', {approvalId: row.id}, actor(req));

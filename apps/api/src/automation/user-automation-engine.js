@@ -7,7 +7,7 @@ const {pool: defaultPool} = require('../db');
 const {TRIGGERS, ACTIONS, validateDefinition} = require('./user-workflow-catalog');
 const {validateEvent} = require('./user-automation-events');
 const {resolve: resolveSettings} = require('./user-automation-settings');
-const {handlers: defaultHandlers} = require('./user-automation-handlers');
+const {handlers: defaultHandlers, ACTION_META} = require('./user-automation-handlers');
 
 const MIGRATION = path.join(__dirname, '../../db/migrations/20261203_user_automations.sql');
 const LEASE_SECONDS = 60;
@@ -118,6 +118,7 @@ function createEngine({database = defaultPool, handlers = defaultHandlers, worke
     const trigger = def.trigger; const payload = event.payload || {};
     const options = trigger.settings || {};
     const tz = settings.general.timeZone;
+    if (def.actions.some(action => ACTION_META[action.type]?.requiresGrant) && !payload.deviceId) return {ok: false, reason: 'Locking needs an event for a specific device.'};
     if (options.devices && (!payload.deviceId || !options.devices.includes(payload.deviceId))) return {ok: false, reason: 'The event is for a device this workflow does not cover.'};
     const params = trigger.params || {};
     if (trigger.type === 'BATTERY_LOW' && !(payload.level < params.thresholdPercent)) return {ok: false, reason: `Battery is not below ${params.thresholdPercent}%.`};
@@ -142,9 +143,24 @@ function createEngine({database = defaultPool, handlers = defaultHandlers, worke
     return {ok: true, def};
   }
 
+  /** Ask the owner to approve one execution. A lock always asks, and approving it needs fresh MFA (the grant is created at approval). */
+  async function openApproval(client, {userId, runId, workflowName, deviceId, eventId, eventLabel, grantRequired}) {
+    const approvalId = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO user_authorizations(id,kind,action,owner_id,approver_id,requested_by,title,requesting_workflow,device_id,device_name,reason,details,expires_at)
+       VALUES($1,'PERSONAL','APPROVE_EXECUTION',$2,$2,$2,$3,$4,$5,(SELECT d.name FROM devices d WHERE d.id=$5 AND d."userId"=$2),$6,$7::jsonb,NOW()+($8 * INTERVAL '1 hour'))`,
+      [approvalId, userId, `${grantRequired ? 'Lock a device: ' : 'Run '}"${workflowName}"`.slice(0, 160), workflowName.slice(0, 160), deviceId || null,
+        (grantRequired ? `Triggered by ${eventLabel}. Approving asks iSaveCloud to lock this device and needs multi-factor verification.` : `Triggered by ${eventLabel}. Approve to let it run.`).slice(0, 300),
+        JSON.stringify({runId, eventId: eventId || null, grantRequired}), APPROVAL_HOURS]);
+    await client.query('UPDATE user_automation_runs SET approval_id=$1 WHERE id=$2', [approvalId, runId]);
+    await audit(client, {userId, automationId: approvalId, action: 'authorization.requested', outcome: 'PENDING_APPROVAL', detail: {runId}});
+    return approvalId;
+  }
+
   async function createExecution(client, workflow, event, settings, def) {
     const sensitive = def.actions.some(action => ACTIONS[action.type]?.sensitive);
-    const ask = settings.general.defaultBehavior === 'ask';
+    const grantRequired = def.actions.some(action => ACTION_META[action.type]?.requiresGrant);
+    const ask = settings.general.defaultBehavior === 'ask' || grantRequired;
     const status = ask ? 'AWAITING_APPROVAL' : 'PENDING';
     const runId = crypto.randomUUID();
     const root = `${workflow.id}:${event.id}`;
@@ -158,16 +174,7 @@ function createEngine({database = defaultPool, handlers = defaultHandlers, worke
       await client.query(`INSERT INTO user_automation_run_steps(id,run_id,position,action_type,idempotency_key) VALUES($1,$2,$3,$4,$5)`, [crypto.randomUUID(), runId, position, action.type, `${root}:${position}:${action.type}`]);
     }
     await transition(client, runId, null, status, {eventId: event.id, eventType: event.event_type, workflowVersion: workflow.version});
-    if (ask) {
-      const approvalId = crypto.randomUUID();
-      await client.query(
-        `INSERT INTO user_authorizations(id,kind,action,owner_id,approver_id,requested_by,title,requesting_workflow,device_id,reason,details,expires_at)
-         VALUES($1,'PERSONAL','APPROVE_EXECUTION',$2,$2,$2,$3,$4,$5,$6,$7::jsonb,NOW()+($8 * INTERVAL '1 hour'))`,
-        [approvalId, workflow.user_id, `Run "${workflow.name}"`.slice(0, 160), workflow.name.slice(0, 160), event.payload?.deviceId || null,
-          `Triggered by ${event.event_type.replace(/_/g, ' ').toLowerCase()}. Approve to let it run.`.slice(0, 300), JSON.stringify({runId, eventId: event.id}), APPROVAL_HOURS]);
-      await client.query('UPDATE user_automation_runs SET approval_id=$1 WHERE id=$2', [approvalId, runId]);
-      await audit(client, {userId: workflow.user_id, automationId: approvalId, action: 'authorization.requested', outcome: 'PENDING_APPROVAL', detail: {runId}});
-    }
+    if (ask) await openApproval(client, {userId: workflow.user_id, runId, workflowName: workflow.name, deviceId: event.payload?.deviceId, eventId: event.id, eventLabel: event.event_type.replace(/_/g, ' ').toLowerCase(), grantRequired});
     await audit(client, {userId: workflow.user_id, runId, action: 'engine.matched', outcome: ask ? 'PENDING_APPROVAL' : 'SUCCESS', detail: {workflowId: workflow.id, eventId: event.id, eventType: event.event_type}});
     return runId;
   }
@@ -229,6 +236,22 @@ function createEngine({database = defaultPool, handlers = defaultHandlers, worke
   }
 
   // ---- 3. Execution workers -----------------------------------------------------------------------------------------
+  async function recoverInFlight(client, row) {
+    const link = (await client.query('SELECT * FROM user_automation_device_commands WHERE run_id=$1 ORDER BY step_position LIMIT 1', [row.id])).rows[0];
+    if (!link) return false;
+    let commandId = link.command_id;
+    if (!commandId) {
+      const step = (await client.query('SELECT action_type FROM user_automation_run_steps WHERE run_id=$1 AND position=$2', [row.id, link.step_position])).rows[0];
+      commandId = step && handlers[step.action_type]?.reconcile ? await handlers[step.action_type].reconcile({link}) : null;
+      if (commandId) await client.query(`UPDATE user_automation_device_commands SET command_id=$2,state='QUEUED',queued_at=COALESCE(queued_at,NOW()) WHERE id=$1`, [link.id, commandId]);
+    }
+    if (!commandId) return false;
+    await client.query(`UPDATE user_automation_run_steps SET status='WAITING' WHERE run_id=$1 AND position=$2 AND status IN ('PENDING','WAITING')`, [row.id, link.step_position]);
+    await client.query(`UPDATE user_automation_runs SET status='AWAITING_DEVICE',lease_owner=NULL,lease_until=NULL,updated_at=NOW() WHERE id=$1`, [row.id]);
+    await transition(client, row.id, 'RUNNING', 'AWAITING_DEVICE', {recovered: true, commandId});
+    return true;
+  }
+
   async function claimRun() {
     await ready();
     return tx(async client => {
@@ -237,6 +260,8 @@ function createEngine({database = defaultPool, handlers = defaultHandlers, worke
           ORDER BY COALESCE(next_attempt_at, created_at) LIMIT 1 FOR UPDATE SKIP LOCKED`)).rows[0];
       if (!row) return null;
       if (row.status === 'RUNNING' && row.attempts >= row.max_attempts) {
+        // A device command may already be in flight (the worker died after asking R7). That is never reported as a failure: wait for the device.
+        if (await recoverInFlight(client, row)) return {recovered: 'awaiting-device', runId: row.id};
         await client.query(`UPDATE user_automation_runs SET status='FAILED',error_code='LEASE_EXPIRED',error_message='The worker stopped before finishing and no attempts remain.',completed_at=NOW(),lease_owner=NULL,lease_until=NULL,updated_at=NOW() WHERE id=$1`, [row.id]);
         await transition(client, row.id, 'RUNNING', 'FAILED', {reason: 'lease expired, attempts exhausted'});
         await audit(client, {userId: row.user_id, runId: row.id, action: 'engine.failed', outcome: 'FAILED', detail: {code: 'LEASE_EXPIRED'}});
@@ -271,19 +296,32 @@ function createEngine({database = defaultPool, handlers = defaultHandlers, worke
     });
   }
 
+  async function parkForDevice(run, leaseOwner, step, result) {
+    await database.query(`UPDATE user_automation_run_steps SET status='WAITING',result=$2::jsonb WHERE id=$1`, [step.id, JSON.stringify(result)]);
+    return tx(async client => {
+      const moved = await client.query(`UPDATE user_automation_runs SET status='AWAITING_DEVICE',lease_owner=NULL,lease_until=NULL,error_code=NULL,error_message=NULL,updated_at=NOW() WHERE id=$1 AND status='RUNNING' AND lease_owner=$2 AND lease_until>NOW() RETURNING id`, [run.id, leaseOwner]);
+      if (!moved.rowCount) return {fenced: true};
+      await transition(client, run.id, 'RUNNING', 'AWAITING_DEVICE', {step: step.position, commandId: result.commandId, state: result.state});
+      await audit(client, {userId: run.user_id, runId: run.id, action: 'engine.device_command_queued', outcome: 'SUCCESS', detail: {commandId: result.commandId}});
+      return {status: 'AWAITING_DEVICE'};
+    });
+  }
+
   async function executeClaimed({runId, leaseOwner}) {
     const run = (await database.query('SELECT * FROM user_automation_runs WHERE id=$1', [runId])).rows[0];
     const steps = (await database.query('SELECT * FROM user_automation_run_steps WHERE run_id=$1 ORDER BY position', [runId])).rows;
     const event = run.event_id ? (await database.query('SELECT * FROM user_automation_events WHERE id=$1', [run.event_id])).rows[0] || null : null;
     const workflowName = run.workflow_snapshot?.name || 'Workflow';
     for (const step of steps) {
-      if (step.status === 'COMPLETED') continue;
+      if (step.status === 'COMPLETED' || step.status === 'ACKNOWLEDGED') continue;
       if (!(await holdsLease(runId, leaseOwner))) return {fenced: true};
       const handler = handlers[step.action_type];
       await database.query(`UPDATE user_automation_run_steps SET attempts=attempts+1,started_at=NOW(),status='PENDING' WHERE id=$1`, [step.id]);
       try {
         if (typeof handler !== 'function') throw Object.assign(new Error(`No action handler is registered for ${step.action_type}.`), {code: 'ACTION_HANDLER_NOT_CONFIGURED', retryable: false});
         const result = await handler({db: database, run, step, action: {type: step.action_type}, event, userId: run.user_id, workflowName, idempotencyKey: `${run.idempotency_root}:${step.position}:${step.action_type}`});
+        // A device command was queued. That is not a result: park the execution until the device answers.
+        if (result && result.pending === true) return await parkForDevice(run, leaseOwner, step, result);
         if (!result || result.confirmed !== true) throw Object.assign(new Error('The action handler did not confirm completion.'), {code: 'NOT_CONFIRMED', retryable: true});
         await database.query(`UPDATE user_automation_run_steps SET status='COMPLETED',result=$2::jsonb,finished_at=NOW(),error_code=NULL,error_message=NULL WHERE id=$1`, [step.id, JSON.stringify(result)]);
       } catch (error) {
@@ -292,6 +330,17 @@ function createEngine({database = defaultPool, handlers = defaultHandlers, worke
       }
     }
     const handlerName = steps.length === 1 ? steps[0].action_type : `${steps.length}_ACTIONS`;
+    // A step the device only acknowledged is not completed. The execution ends as "unverified" until a trusted result arrives.
+    const acknowledged = (await database.query(`SELECT COUNT(*)::int AS n FROM user_automation_run_steps WHERE run_id=$1 AND status='ACKNOWLEDGED'`, [runId])).rows[0].n;
+    if (acknowledged) {
+      return tx(async client => {
+        const moved = await client.query(`UPDATE user_automation_runs SET status='UNVERIFIED',lease_owner=NULL,lease_until=NULL,updated_at=NOW() WHERE id=$1 AND status='RUNNING' AND lease_owner=$2 AND lease_until>NOW() RETURNING id`, [runId, leaseOwner]);
+        if (!moved.rowCount) return {fenced: true};
+        await transition(client, runId, 'RUNNING', 'UNVERIFIED', {acknowledgedSteps: acknowledged, reason: 'the device acknowledged the command; its effect is not verified'});
+        await audit(client, {userId: run.user_id, runId, action: 'engine.unverified', outcome: 'UNAVAILABLE', detail: {acknowledgedSteps: acknowledged}});
+        return {status: 'UNVERIFIED'};
+      });
+    }
     return tx(async client => {
       const done = await client.query(
         `UPDATE user_automation_runs SET status='EXECUTED',handler=$3,confirmed_at=NOW(),completed_at=NOW(),error_code=NULL,error_message=NULL,lease_owner=NULL,lease_until=NULL,updated_at=NOW()
@@ -307,9 +356,94 @@ function createEngine({database = defaultPool, handlers = defaultHandlers, worke
   async function runNext() {
     const claim = await claimRun();
     if (!claim) return null;
-    if (claim.recovered) return {runId: claim.runId, status: 'FAILED', recovered: true};
+    if (claim.recovered) return {runId: claim.runId, status: claim.recovered === 'failed' ? 'FAILED' : 'AWAITING_DEVICE', recovered: true};
     const outcome = await executeClaimed(claim);
     return {runId: claim.runId, ...outcome};
+  }
+
+  // ---- 3b. Device commands: what the device really did ---------------------------------------------------------------
+  /**
+   * Compare each in-flight device command with R7 and record only what happened: delivered (the agent pulled it), acknowledged (the agent
+   * returned its receipt), failed, or expired undelivered. Acknowledged is NOT verified: the execution continues with its other steps and
+   * ends as UNVERIFIED unless a trusted result arrives through recordVerifiedResult.
+   */
+  async function pollOne(link0) {
+    const step = (await database.query('SELECT * FROM user_automation_run_steps WHERE run_id=$1 AND position=$2', [link0.run_id, link0.step_position])).rows[0];
+    const handler = step && handlers[step.action_type];
+    if (!handler || typeof handler.poll !== 'function') return false;
+    let link = link0;
+    if (!link.command_id) {
+      const found = typeof handler.reconcile === 'function' ? await handler.reconcile({link}) : null;
+      if (!found) return false;
+      link = (await database.query(`UPDATE user_automation_device_commands SET command_id=$2,state='QUEUED',queued_at=COALESCE(queued_at,NOW()) WHERE id=$1 AND command_id IS NULL RETURNING *`, [link.id, found])).rows[0] || link;
+    }
+    const seen = await handler.poll({link});
+    if (seen.state === 'QUEUED') return false;
+    return tx(async client => {
+      const run = (await client.query(`SELECT * FROM user_automation_runs WHERE id=$1 AND status='AWAITING_DEVICE' FOR UPDATE SKIP LOCKED`, [link.run_id])).rows[0];
+      if (!run) return false;
+      const current = (await client.query('SELECT * FROM user_automation_device_commands WHERE id=$1 FOR UPDATE', [link.id])).rows[0];
+      if (seen.state === 'DELIVERED') {
+        if (current.state === 'DELIVERED') return false;
+        await client.query(`UPDATE user_automation_device_commands SET state='DELIVERED',delivered_at=COALESCE(delivered_at,$2) WHERE id=$1`, [link.id, seen.deliveredAt || now()]);
+        await client.query(`UPDATE user_automation_runs SET delivered_at=COALESCE(delivered_at,$2),updated_at=NOW() WHERE id=$1`, [run.id, seen.deliveredAt || now()]);
+        await transition(client, run.id, 'AWAITING_DEVICE', 'AWAITING_DEVICE', {device: 'delivered', commandId: link.command_id});
+        return true;
+      }
+      if (seen.state === 'ACKNOWLEDGED') {
+        await client.query(`UPDATE user_automation_device_commands SET state='ACKNOWLEDGED',delivered_at=COALESCE(delivered_at,$2),acknowledged_at=$3 WHERE id=$1`, [link.id, seen.deliveredAt || seen.acknowledgedAt || now(), seen.acknowledgedAt || now()]);
+        await client.query(`UPDATE user_automation_run_steps SET status='ACKNOWLEDGED',result=$3::jsonb,finished_at=NOW() WHERE run_id=$1 AND position=$2`, [run.id, link.step_position, JSON.stringify({acknowledged: true, verified: false, commandId: link.command_id})]);
+        await client.query(`UPDATE user_automation_runs SET status='PENDING',next_attempt_at=NOW(),delivered_at=COALESCE(delivered_at,$2),updated_at=NOW() WHERE id=$1`, [run.id, seen.deliveredAt || seen.acknowledgedAt || now()]);
+        await transition(client, run.id, 'AWAITING_DEVICE', 'PENDING', {device: 'acknowledged', verified: false, commandId: link.command_id});
+        await audit(client, {userId: run.user_id, runId: run.id, action: 'engine.device_acknowledged', outcome: 'SUCCESS', detail: {commandId: link.command_id, verified: false}});
+        return true;
+      }
+      const failed = seen.state === 'EXPIRED' ? {code: 'DEVICE_COMMAND_EXPIRED', message: 'The device did not receive the command before it expired. Nothing was locked.'} : {code: String(seen.resultCode || 'DEVICE_COMMAND_FAILED').slice(0, 60), message: 'The device reported that it could not carry out the command.'};
+      await client.query(`UPDATE user_automation_device_commands SET state=$2,result_code=$3,failed_at=NOW(),delivered_at=COALESCE(delivered_at,$4) WHERE id=$1`, [link.id, seen.state === 'EXPIRED' ? 'EXPIRED' : 'FAILED', failed.code, seen.deliveredAt || null]);
+      await client.query(`UPDATE user_automation_run_steps SET status='FAILED',error_code=$3,error_message=$4,finished_at=NOW() WHERE run_id=$1 AND position=$2`, [run.id, link.step_position, failed.code, failed.message]);
+      await client.query(`UPDATE user_automation_runs SET status='FAILED',error_code=$2,error_message=$3,completed_at=NOW(),delivered_at=COALESCE(delivered_at,$4),updated_at=NOW() WHERE id=$1`, [run.id, failed.code, failed.message, seen.deliveredAt || null]);
+      await transition(client, run.id, 'AWAITING_DEVICE', 'FAILED', {device: seen.state.toLowerCase(), code: failed.code, retryEligible: false});
+      await audit(client, {userId: run.user_id, runId: run.id, action: 'engine.failed', outcome: 'FAILED', detail: {code: failed.code, commandId: link.command_id}});
+      return true;
+    });
+  }
+
+  async function pollDevices({limit = 20} = {}) {
+    await ready();
+    const links = (await database.query(
+      `SELECT l.* FROM user_automation_device_commands l JOIN user_automation_runs r ON r.id=l.run_id WHERE r.status='AWAITING_DEVICE' AND l.state IN ('RESERVED','QUEUED','DELIVERED') ORDER BY r.updated_at LIMIT $1`, [limit])).rows;
+    let changed = 0;
+    for (const link of links) if (await pollOne(link)) changed += 1;
+    return changed;
+  }
+
+  /**
+   * The only way a device-command step becomes COMPLETED: a trusted execution result for a command the device already acknowledged.
+   * The caller must be the component that verified that result (for example the R6-signed agent result path). It is deliberately not an
+   * HTTP endpoint here: nothing in this module can make up a verification.
+   */
+  async function recordVerifiedResult({commandId, evidence = null}) {
+    await ready();
+    return tx(async client => {
+      const link = (await client.query('SELECT * FROM user_automation_device_commands WHERE command_id=$1 FOR UPDATE', [String(commandId)])).rows[0];
+      if (!link) throw fail(404, 'No automation is waiting for that command.');
+      if (link.state === 'VERIFIED') return {status: 'VERIFIED', duplicate: true};
+      if (link.state !== 'ACKNOWLEDGED') throw fail(409, 'Only a command the device has acknowledged can be verified.', 'NOT_ACKNOWLEDGED');
+      const run = (await client.query('SELECT * FROM user_automation_runs WHERE id=$1 FOR UPDATE', [link.run_id])).rows[0];
+      await client.query(`UPDATE user_automation_device_commands SET state='VERIFIED',verified_at=NOW() WHERE id=$1`, [link.id]);
+      await client.query(`UPDATE user_automation_run_steps SET status='COMPLETED',result=$3::jsonb,finished_at=NOW() WHERE run_id=$1 AND position=$2`, [run.id, link.step_position, JSON.stringify({verified: true, commandId, evidence})]);
+      const left = (await client.query(`SELECT COUNT(*)::int AS n FROM user_automation_run_steps WHERE run_id=$1 AND status <> 'COMPLETED'`, [run.id])).rows[0].n;
+      if (run.status === 'UNVERIFIED' && !left) {
+        const steps = (await client.query('SELECT action_type FROM user_automation_run_steps WHERE run_id=$1 ORDER BY position', [run.id])).rows;
+        const handlerName = steps.length === 1 ? steps[0].action_type : `${steps.length}_ACTIONS`;
+        await client.query(`UPDATE user_automation_runs SET status='EXECUTED',handler=$2,confirmed_at=NOW(),completed_at=NOW(),error_code=NULL,error_message=NULL,updated_at=NOW() WHERE id=$1`, [run.id, handlerName.slice(0, 60)]);
+        await transition(client, run.id, 'UNVERIFIED', 'EXECUTED', {verified: true, commandId});
+        await audit(client, {userId: run.user_id, runId: run.id, action: 'engine.completed', outcome: 'SUCCESS', detail: {verified: true, commandId}});
+      } else {
+        await audit(client, {userId: run.user_id, runId: run.id, action: 'engine.device_verified', outcome: 'SUCCESS', detail: {commandId}});
+      }
+      return {status: 'VERIFIED', runStatus: left || run.status !== 'UNVERIFIED' ? run.status : 'EXECUTED'};
+    });
   }
 
   // ---- 4. Approvals and schedules -----------------------------------------------------------------------------------
@@ -377,16 +511,20 @@ function createEngine({database = defaultPool, handlers = defaultHandlers, worke
       const existing = (await client.query(`SELECT 1 FROM user_automation_runs WHERE retry_of=$1 AND status IN ('PENDING','RUNNING','AWAITING_APPROVAL')`, [run.id])).rowCount;
       if (existing) throw fail(409, 'A retry is already in progress.');
       const id = crypto.randomUUID();
+      // A retry of a lock is a new request: it asks for a new approval with fresh MFA and gets its own single-use grant and command.
+      const grantRequired = (run.workflow_snapshot?.definition?.actions || []).some(action => ACTION_META[action.type]?.requiresGrant);
+      const status = grantRequired ? 'AWAITING_APPROVAL' : 'PENDING';
       await client.query(
         `INSERT INTO user_automation_runs(id,automation_id,user_id,status,origin,attempts,workflow_id,workflow_version,workflow_snapshot,event_id,device_id,retry_of,idempotency_root,next_attempt_at,max_attempts,retry_delay_seconds,sensitive)
-         VALUES($1,NULL,$2,'PENDING','RETRY',0,$3,$4,$5::jsonb,NULL,$6,$7,$8,NOW(),$9,$10,$11)`,
-        [id, run.user_id, run.workflow_id, run.workflow_version, JSON.stringify(run.workflow_snapshot), run.device_id, run.id, run.idempotency_root, run.max_attempts, run.retry_delay_seconds, run.sensitive]);
+         VALUES($1,NULL,$2,$12::text,'RETRY',0,$3,$4,$5::jsonb,NULL,$6,$7,$8,CASE WHEN $12::text='PENDING' THEN NOW() END,$9,$10,$11)`,
+        [id, run.user_id, run.workflow_id, run.workflow_version, JSON.stringify(run.workflow_snapshot), run.device_id, run.id, run.idempotency_root, run.max_attempts, run.retry_delay_seconds, run.sensitive, status]);
       const steps = (await client.query('SELECT * FROM user_automation_run_steps WHERE run_id=$1 ORDER BY position', [run.id])).rows;
       for (const step of steps) {
         await client.query(`INSERT INTO user_automation_run_steps(id,run_id,position,action_type,status,idempotency_key,result) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)`,
           [crypto.randomUUID(), id, step.position, step.action_type, step.status === 'COMPLETED' ? 'COMPLETED' : 'PENDING', step.idempotency_key, step.status === 'COMPLETED' ? JSON.stringify(step.result) : null]);
       }
-      await transition(client, id, null, 'PENDING', {retryOf: run.id});
+      await transition(client, id, null, status, {retryOf: run.id});
+      if (grantRequired) await openApproval(client, {userId: run.user_id, runId: id, workflowName: run.workflow_snapshot?.name || 'Workflow', deviceId: run.device_id, eventId: null, eventLabel: 'a retry you requested', grantRequired: true});
       await audit(client, {userId, runId: id, action: 'execution.retry', outcome: 'SUCCESS', detail: {retryOf: run.id}});
       return {runId: id};
     });
@@ -396,13 +534,13 @@ function createEngine({database = defaultPool, handlers = defaultHandlers, worke
     await ready();
     const q = sql => database.query(sql).then(result => result.rows[0]);
     const runs = await q(`SELECT COUNT(*) FILTER (WHERE status='PENDING' AND workflow_id IS NOT NULL)::int AS queued, COUNT(*) FILTER (WHERE status='RUNNING' AND workflow_id IS NOT NULL)::int AS executing,
-      COUNT(*) FILTER (WHERE status='RUNNING' AND lease_until<NOW())::int AS "expiredLeases", COUNT(*) FILTER (WHERE status='AWAITING_APPROVAL')::int AS "awaitingApproval",
+      COUNT(*) FILTER (WHERE status='RUNNING' AND lease_until<NOW())::int AS "expiredLeases", COUNT(*) FILTER (WHERE status='AWAITING_APPROVAL')::int AS "awaitingApproval", COUNT(*) FILTER (WHERE status='AWAITING_DEVICE')::int AS "awaitingDevice", COUNT(*) FILTER (WHERE status='UNVERIFIED')::int AS unverified,
       COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(next_attempt_at) FILTER (WHERE status='PENDING' AND workflow_id IS NOT NULL AND next_attempt_at<=NOW())))::int, 0) AS "oldestQueuedSeconds" FROM user_automation_runs`);
     const events = await q(`SELECT COUNT(*) FILTER (WHERE status='RECEIVED')::int AS unprocessed, COUNT(*) FILTER (WHERE status='FAILED')::int AS failed FROM user_automation_events`);
     return {ok: runs.expiredLeases === 0, runs, events, registeredHandlers: Object.keys(handlers)};
   }
 
-  return {ready, publishEvent, publishFromTransaction, evaluateNextEvent, simulate, claimRun, executeClaimed, runNext, sweepApprovals, tickSchedules, cancelExecution, retryExecution, health, workerId};
+  return {ready, publishEvent, publishFromTransaction, evaluateNextEvent, simulate, claimRun, executeClaimed, runNext, pollDevices, recordVerifiedResult, sweepApprovals, tickSchedules, cancelExecution, retryExecution, health, workerId};
 }
 
 module.exports = {createEngine, ensureSchema, inWindow, localParts};

@@ -30,6 +30,14 @@ const handlers = {
   async SEND_REMINDER(context) { return inAppNotification({...context, title: `Reminder: ${context.workflowName}`}); },
 };
 
+// Device lock goes through the existing R7 command pipeline. The R7 port is created on first use so this module loads without a database.
+const {createDeviceLockHandler, createR7LockPort, ACTION_META} = require('./user-automation-device-lock');
+let r7Port;
+const lazyPort = () => r7Port || (r7Port = createR7LockPort({pool: require('../db').pool}));
+handlers.REQUEST_DEVICE_LOCK = createDeviceLockHandler({port: {
+  enqueueLock: input => lazyPort().enqueueLock(input), getCommand: input => lazyPort().getCommand(input), findByRequestKey: input => lazyPort().findByRequestKey(input),
+}});
+
 const REGISTERED = Object.keys(handlers);
 
-module.exports = {handlers, REGISTERED, fail};
+module.exports = {handlers, REGISTERED, fail, ACTION_META};

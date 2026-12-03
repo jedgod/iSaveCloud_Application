@@ -9,8 +9,8 @@ const {TRIGGERS} = require('../automation/user-workflow-catalog');
 
 const MIGRATION = path.join(__dirname, '../../db/migrations/20261203_user_automations.sql');
 const CATEGORY = {theft: 'Device Protection', sim: 'Security & Account', backup: 'Cloud Storage & Backup', recovery: 'Device Protection', login: 'Security & Account'};
-const STATUS = {PENDING: 'Pending', RUNNING: 'Pending', AWAITING_APPROVAL: 'Pending', EXECUTED: 'Successful', FAILED: 'Failed', CANCELLED: 'Cancelled', REJECTED: 'Cancelled', EXPIRED: 'Cancelled'};
-const STATUS_FILTER = {successful: ['EXECUTED'], failed: ['FAILED'], pending: ['PENDING', 'RUNNING', 'AWAITING_APPROVAL'], cancelled: ['CANCELLED', 'REJECTED', 'EXPIRED']};
+const STATUS = {PENDING: 'Pending', RUNNING: 'Pending', AWAITING_APPROVAL: 'Pending', AWAITING_DEVICE: 'Pending', UNVERIFIED: 'Pending', EXECUTED: 'Successful', FAILED: 'Failed', CANCELLED: 'Cancelled', REJECTED: 'Cancelled', EXPIRED: 'Cancelled'};
+const STATUS_FILTER = {successful: ['EXECUTED'], failed: ['FAILED'], pending: ['PENDING', 'RUNNING', 'AWAITING_APPROVAL', 'AWAITING_DEVICE', 'UNVERIFIED'], cancelled: ['CANCELLED', 'REJECTED', 'EXPIRED']};
 const SECURITY_SQL = `(l.outcome IN ('DENIED','PENDING_APPROVAL','FAILED','UNAVAILABLE') OR l.action LIKE 'authorization.%' OR l.action IN ('revoke-sessions','escalate','workflow.activate','workflow.pause','workflow.resume'))`;
 const PAGE = 20;
 const TRIGGER_TYPE = "r.workflow_snapshot->'definition'->'trigger'->>'type'";
@@ -25,7 +25,27 @@ const day = value => (/^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(v
  * Stages of one execution. Each stage says whether it is done, still ahead, failed, stopped or simply not recorded.
  * A stage is only "done" when a real record proves it, so a request the service accepted is never presented as a completed action.
  */
-function timeline(run, deviceOwned, auditRows) {
+/**
+ * The five stages of a device command, each from its own record. Accepted by R7 is not delivered, delivered is not acknowledged,
+ * and acknowledged is not verified: the lock counts as confirmed only when a trusted execution result arrived.
+ */
+function deviceStages(run, link, grant) {
+  const wait = run.status === 'FAILED' || run.status === 'CANCELLED' || run.status === 'REJECTED' || run.status === 'EXPIRED' ? 'not_recorded' : 'pending';
+  const failedWhy = link?.state === 'FAILED' ? `Failed: ${link.result_code || 'the device could not carry it out'}.` : link?.state === 'EXPIRED' ? 'The command expired before the device received it.' : null;
+  return [
+    {key: 'authorized', label: 'Authorized', ...(grant ? {state: 'done', at: grant.created_at, detail: 'You approved this one execution with multi-factor verification. The approval is single-use.'} : {state: wait, at: null, detail: 'Waiting for your approval with multi-factor verification.'})},
+    {key: 'command_queued', label: 'Command queued', ...(link?.queued_at ? {state: 'done', at: link.queued_at, detail: 'The device command service accepted the lock request. Accepted does not mean locked.'}
+      : link?.state === 'FAILED' && !link.delivered_at ? {state: 'failed', at: link.failed_at, detail: `The device command service refused the request (${link.result_code || 'denied'}).`} : {state: wait, at: null, detail: 'Not queued yet.'})},
+    {key: 'delivered', label: 'Delivered', ...(link?.delivered_at ? {state: 'done', at: link.delivered_at, detail: 'The verified device agent received the command.'}
+      : failedWhy && link?.queued_at ? {state: 'failed', at: link.failed_at, detail: failedWhy} : {state: wait, at: null, detail: 'The device has not received the command.'})},
+    {key: 'device_ack', label: 'Acknowledged', ...(link?.acknowledged_at ? {state: 'done', at: link.acknowledged_at, detail: 'The device agent returned its signed receipt.'}
+      : link?.state === 'FAILED' && link.delivered_at ? {state: 'failed', at: link.failed_at, detail: failedWhy} : {state: wait, at: null, detail: 'No receipt from the device yet.'})},
+    {key: 'verified', label: 'Verified', ...(link?.verified_at ? {state: 'done', at: link.verified_at, detail: 'A trusted execution result confirms the lock.'}
+      : link?.state === 'ACKNOWLEDGED' ? {state: 'pending', at: null, detail: 'Not verified. The device acknowledged the command, but nothing has confirmed that the operating system locked.'} : {state: wait, at: null, detail: 'Nothing has verified the lock.'})},
+  ];
+}
+
+function timeline(run, deviceOwned, auditRows, device = null) {
   const finished = ['EXECUTED', 'FAILED', 'CANCELLED', 'REJECTED', 'EXPIRED'].includes(run.status);
   const ahead = finished ? 'not_recorded' : 'pending';
   const origin = {TRIGGER: 'Started by a trigger event.', RETRY: 'Retried by you.', MANUAL: 'Started manually.'}[run.origin] || 'Started.';
@@ -58,6 +78,14 @@ function timeline(run, deviceOwned, auditRows) {
       : run.status === 'EXPIRED' ? {state: 'stopped', detail: 'The approval expired before you decided.'}
       : {state: 'done', detail: 'You approved this execution.'};
     stages.splice(3, 0, {key: 'approval', label: 'Approval', at: null, ...approval});
+  }
+  if (device && (device.link || device.grant)) {
+    const generic = new Set(['accepted', 'delivered', 'acknowledged', 'completed']);
+    const kept = stages.filter(stage => !generic.has(stage.key));
+    const done = stages.find(stage => stage.key === 'completed');
+    stages.length = 0;
+    stages.push(...kept, ...deviceStages(run, device.link, device.grant),
+      {...done, ...(run.status === 'UNVERIFIED' ? {state: 'pending', detail: 'Not completed: the device acknowledged the command, but the lock is not verified.'} : run.status === 'AWAITING_DEVICE' ? {state: 'pending', detail: 'Not completed: waiting for the device.'} : {})});
   }
   stages.push({key: 'audit', label: 'Audit record created', ...(auditRows.length
     ? {state: 'done', at: auditRows[0].createdAt, detail: `${auditRows.length} audit record(s) for this execution.`}
@@ -185,12 +213,15 @@ function createUserHistoryRouter(database = pool, authenticate = requireAuth) {
     if (!run) throw fail(404, 'Execution not found.');
     const audit = (await database.query(`SELECT id,action,outcome,actor_id,actor_role,approval_id,created_at AS "createdAt" FROM user_automation_audit WHERE run_id=$1 AND user_id=$2 ORDER BY created_at`, [run.id, actor(req)])).rows;
     const confirmed = run.status === 'EXECUTED' && run.handler && run.confirmed_at;
+    const deviceLink = (await database.query('SELECT * FROM user_automation_device_commands WHERE run_id=$1 ORDER BY step_position LIMIT 1', [run.id])).rows[0] || null;
+    const deviceGrant = (await database.query('SELECT created_at FROM user_automation_grants WHERE run_id=$1 LIMIT 1', [run.id])).rows[0] || null;
+    const stageNote = {AWAITING_DEVICE: 'Waiting for the device to receive and acknowledge the command.', UNVERIFIED: 'The device acknowledged the command. The operating system lock has not been verified, so this is not shown as completed.'}[run.status] || null;
     const steps = (await database.query('SELECT position,action_type AS "actionType",status,error_code AS "errorCode",error_message AS "errorMessage",attempts,started_at AS "startedAt",finished_at AS "finishedAt" FROM user_automation_run_steps WHERE run_id=$1 ORDER BY position', [run.id])).rows;
     const transitions = (await database.query('SELECT from_status AS "from",to_status AS "to",actor,detail,created_at AS "at" FROM user_automation_run_events WHERE run_id=$1 ORDER BY created_at, id', [run.id])).rows;
     res.json({execution: {
       id: run.id, automationId: run.automation_id, workflowId: run.workflow_id, automation: run.title, category: categoryOf(run), deviceName: run.device_name || null, origin: run.origin, attempts: run.attempts,
-      status: run.status === 'EXECUTED' && !confirmed ? 'Pending' : STATUS[run.status], completed: Boolean(confirmed), errorMessage: run.error_message, startedAt: run.created_at, completedAt: run.completed_at,
-    }, timeline: timeline(run, Boolean(run.device_owned), audit), steps, transitions, audit: audit.map(row => ({id: row.id, action: row.action, outcome: row.outcome, by: row.actor_id === actor(req) ? 'You' : (row.actor_role || 'Another person'), approvalId: row.approval_id, at: row.createdAt}))});
+      status: run.status === 'EXECUTED' && !confirmed ? 'Pending' : STATUS[run.status], stageNote, completed: Boolean(confirmed), errorMessage: run.error_message, startedAt: run.created_at, completedAt: run.completed_at,
+    }, timeline: timeline(run, Boolean(run.device_owned), audit, {link: deviceLink, grant: deviceGrant}), steps, transitions, audit: audit.map(row => ({id: row.id, action: row.action, outcome: row.outcome, by: row.actor_id === actor(req) ? 'You' : (row.actor_role || 'Another person'), approvalId: row.approval_id, at: row.createdAt}))});
   }));
 
   return router;

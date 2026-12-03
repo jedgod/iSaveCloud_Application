@@ -25,3 +25,16 @@ Registered handlers: `NOTIFY_OWNER`, `SEND_REMINDER` (in-app notification). All 
 `ACTION_HANDLER_NOT_CONFIGURED` until they are integrated through the existing device, backup and security services.
 Event producers wired so far: schedules (engine) and backup completion or failure (`/backups/agent-status`).
 Set `AUTOMATION_SERVICE_TOKEN` to let other services publish events; with no token the endpoint refuses every request.
+
+### Device lock (REQUEST_DEVICE_LOCK)
+
+The worker never locks a device itself. It calls the existing R7 command pipeline (`r7/commands.cjs` `enqueue`), so R7 applies its own
+policy unchanged: owner match, attestation and freshness, ownership-dispute freeze, same-device rule, risk gate and the 5-minute MFA window.
+
+- A lock execution always waits for approval. Approving needs fresh MFA and creates a single-use grant (`user_automation_grants`) bound to
+  the owner, device, run and action. The worker consumes it and gives R7 the MFA time recorded in it, never a newer one.
+- One step requests one command (`user_automation_device_commands`, unique per run step, idempotency key derived from the run).
+- Lifecycle shown in History: authorized, command queued, delivered, acknowledged, verified. R7 has no operating-system verification
+  result yet, so a lock normally ends as UNVERIFIED (acknowledged by the device, lock not verified). It is never reported as completed.
+  `engine.recordVerifiedResult` is the only way to complete it, for a component that holds a trusted result. It is not an HTTP endpoint.
+- Tests run against the real R7 code on a throwaway PostgreSQL database (`test/user-automation-device-lock.integration.test.js`).

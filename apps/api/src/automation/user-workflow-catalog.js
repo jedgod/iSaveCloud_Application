@@ -44,6 +44,7 @@ const ACTIONS = {
   NOTIFY_OWNER: {label: 'Notify me', hint: 'Send you an email or push notification.', permissions: ['notify.self'], sensitive: false},
   NOTIFY_TRUSTED_CONTACTS: {label: 'Notify trusted contacts', hint: 'Message the family and contacts you chose.', permissions: ['contacts.notify'], sensitive: true},
   REQUEST_DEVICE_PROTECTION: {label: 'Request device protection', hint: 'Ask for the protection the device supports, such as lock or Lost Mode.', permissions: ['device.read', 'device.protect', 'location.read'], sensitive: true, needs: ['OWNERSHIP_VERIFIED']},
+  REQUEST_DEVICE_LOCK: {label: 'Lock device', hint: 'Ask iSaveCloud to lock the device. It always asks for your approval with multi-factor verification before it runs.', permissions: ['device.read', 'device.protect'], sensitive: true, needs: ['OWNERSHIP_VERIFIED'], needsDeviceTrigger: true},
   PRESERVE_EVIDENCE: {label: 'Preserve incident evidence', hint: 'Keep a record of what happened.', permissions: ['evidence.write'], sensitive: false},
   START_BACKUP: {label: 'Start a cloud backup', hint: 'Back up the device now.', permissions: ['device.read', 'backup.run'], sensitive: false},
   REQUIRE_STEP_UP_AUTH: {label: 'Ask for extra verification', hint: 'Ask for another sign-in check next time.', permissions: ['auth.stepup'], sensitive: true},
@@ -63,7 +64,7 @@ const PERMISSIONS = {
 
 const TEMPLATES = [
   {id: 'protect-stolen-device', name: 'Automatically protect a stolen device', description: 'Open a recovery case, tell you and your contacts, request supported protection and keep the evidence.',
-    definition: {trigger: {type: 'DEVICE_REPORTED_STOLEN'}, conditions: [{type: 'OWNERSHIP_VERIFIED'}, {type: 'PROTECTION_ELIGIBLE'}], actions: [{type: 'OPEN_RECOVERY_CASE'}, {type: 'NOTIFY_OWNER'}, {type: 'NOTIFY_TRUSTED_CONTACTS'}, {type: 'REQUEST_DEVICE_PROTECTION'}, {type: 'PRESERVE_EVIDENCE'}]}},
+    definition: {trigger: {type: 'DEVICE_REPORTED_STOLEN'}, conditions: [{type: 'OWNERSHIP_VERIFIED'}, {type: 'PROTECTION_ELIGIBLE'}], actions: [{type: 'NOTIFY_OWNER'}, {type: 'REQUEST_DEVICE_LOCK'}, {type: 'OPEN_RECOVERY_CASE'}, {type: 'NOTIFY_TRUSTED_CONTACTS'}, {type: 'PRESERVE_EVIDENCE'}]}},
   {id: 'auto-backup', name: 'Automatic cloud backup', description: 'Back up your device every day.',
     definition: {trigger: {type: 'SCHEDULE'}, schedule: {mode: 'daily', time: '02:00'}, conditions: [], actions: [{type: 'START_BACKUP'}, {type: 'NOTIFY_OWNER'}]}},
   {id: 'sim-change-alert', name: 'SIM change security alert', description: 'Verify the device is yours, alert you and ask for extra verification.',
@@ -139,6 +140,7 @@ function validateDefinition(input) {
   if (!actions.length) errors.push('Add at least one action.');
   if (1 + conditions.length + actions.length > MAX_STEPS) errors.push(`A workflow can have at most ${MAX_STEPS} steps.`);
   for (const action of actions) {
+    if (ACTIONS[action.type].needsDeviceTrigger && trigger && !TRIGGERS[trigger.type].deviceScoped) errors.push(`"${ACTIONS[action.type].label}" needs a trigger that is tied to a device, such as "Device reported stolen".`);
     for (const needed of ACTIONS[action.type].needs || []) {
       if (!conditions.some(condition => condition.type === needed)) errors.push(`"${ACTIONS[action.type].label}" requires the condition "${CONDITIONS[needed].label}". Ownership is always verified.`);
     }

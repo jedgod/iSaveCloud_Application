@@ -24,6 +24,7 @@ async function run(engine = createEngine(), {stop = () => false} = {}) {
       }
       while (await engine.evaluateNextEvent()) worked = true;
       while (await engine.runNext()) worked = true;
+      if (await engine.pollDevices()) worked = true;
     } catch (error) { console.error('[user-automation-worker]', error.message); }
     if (!worked) await sleep(POLL_MS);
   }

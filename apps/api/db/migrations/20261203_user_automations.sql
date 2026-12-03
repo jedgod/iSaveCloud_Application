@@ -202,10 +202,10 @@ ALTER TABLE user_automation_runs ADD COLUMN IF NOT EXISTS error_code VARCHAR(60)
 DO $$
 DECLARE name TEXT;
 BEGIN
-  FOR name IN SELECT conname FROM pg_constraint WHERE conrelid = 'user_automation_runs'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%PENDING%RUNNING%' AND conname <> 'user_automation_runs_state' LOOP
+  FOR name IN SELECT conname FROM pg_constraint WHERE conrelid = 'user_automation_runs'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%PENDING%RUNNING%' AND conname NOT IN ('user_automation_runs_state', 'user_automation_runs_state_v2') LOOP
     EXECUTE format('ALTER TABLE user_automation_runs DROP CONSTRAINT %I', name);
   END LOOP;
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_automation_runs_state' AND conrelid = 'user_automation_runs'::regclass) THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname IN ('user_automation_runs_state', 'user_automation_runs_state_v2') AND conrelid = 'user_automation_runs'::regclass) THEN
     ALTER TABLE user_automation_runs ADD CONSTRAINT user_automation_runs_state CHECK (status IN ('PENDING','RUNNING','EXECUTED','FAILED','CANCELLED','AWAITING_APPROVAL','REJECTED','EXPIRED'));
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_automation_runs_subject' AND conrelid = 'user_automation_runs'::regclass) THEN
@@ -301,5 +301,80 @@ BEGIN
     ALTER TABLE user_authorizations ADD CONSTRAINT user_authorizations_action_allowed CHECK (action IN ('ENABLE_WORKFLOW','CONTACT_RECOVERY_CONFIRMATION','APPROVE_EXECUTION'));
   END IF;
 END $$;
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- Device lock through R7: single-use authorization grants and the link between an execution step and its R7 command.
+-- ---------------------------------------------------------------------------------------------------------------------
+DO $$
+DECLARE name TEXT;
+BEGIN
+  FOR name IN SELECT conname FROM pg_constraint WHERE conrelid = 'user_automation_runs'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%AWAITING_APPROVAL%' AND conname <> 'user_automation_runs_state_v2' LOOP
+    EXECUTE format('ALTER TABLE user_automation_runs DROP CONSTRAINT %I', name);
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_automation_runs_state_v2' AND conrelid = 'user_automation_runs'::regclass) THEN
+    ALTER TABLE user_automation_runs ADD CONSTRAINT user_automation_runs_state_v2 CHECK (status IN ('PENDING','RUNNING','EXECUTED','FAILED','CANCELLED','AWAITING_APPROVAL','REJECTED','EXPIRED','AWAITING_DEVICE','UNVERIFIED'));
+  END IF;
+  FOR name IN SELECT conname FROM pg_constraint WHERE conrelid = 'user_automation_run_steps'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%COMPLETED%' AND conname <> 'user_automation_run_steps_state_v2' LOOP
+    EXECUTE format('ALTER TABLE user_automation_run_steps DROP CONSTRAINT %I', name);
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_automation_run_steps_state_v2' AND conrelid = 'user_automation_run_steps'::regclass) THEN
+    ALTER TABLE user_automation_run_steps ADD CONSTRAINT user_automation_run_steps_state_v2 CHECK (status IN ('PENDING','COMPLETED','FAILED','WAITING','ACKNOWLEDGED'));
+  END IF;
+END $$;
+
+-- A grant is created only when the owner approves one execution with fresh MFA. It is bound to the owner, the device, the run and the
+-- action, expires with the MFA freshness window, and can be consumed once. The worker presents the MFA time recorded here to R7; it can
+-- never make up a newer one.
+CREATE TABLE IF NOT EXISTS user_automation_grants (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  run_id TEXT NOT NULL REFERENCES user_automation_runs(id) ON DELETE RESTRICT,
+  device_id TEXT NOT NULL,
+  action VARCHAR(40) NOT NULL CHECK (action IN ('LOCK_DEVICE')),
+  verification_method VARCHAR(20) NOT NULL CHECK (verification_method = 'mfa'),
+  verified_at TIMESTAMPTZ NOT NULL,
+  current_device_id TEXT,
+  approval_id TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  consumed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT user_automation_grants_one_per_run UNIQUE (run_id, action)
+);
+CREATE OR REPLACE FUNCTION user_automation_grant_guard() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'authorization grants cannot be deleted' USING ERRCODE = '42501'; END IF;
+  IF OLD.consumed_at IS NOT NULL THEN RAISE EXCEPTION 'a consumed grant cannot change' USING ERRCODE = '42501'; END IF;
+  IF NEW.id <> OLD.id OR NEW.owner_id <> OLD.owner_id OR NEW.run_id <> OLD.run_id OR NEW.device_id <> OLD.device_id OR NEW.action <> OLD.action
+     OR NEW.verified_at <> OLD.verified_at OR NEW.expires_at <> OLD.expires_at OR NEW.approval_id <> OLD.approval_id THEN
+    RAISE EXCEPTION 'a grant can only be consumed, never rewritten' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS trg_user_automation_grant_guard ON user_automation_grants;
+CREATE TRIGGER trg_user_automation_grant_guard BEFORE UPDATE OR DELETE ON user_automation_grants FOR EACH ROW EXECUTE FUNCTION user_automation_grant_guard();
+
+-- The execution step and the R7 command it requested. One row per step, so a step can never request two commands.
+CREATE TABLE IF NOT EXISTS user_automation_device_commands (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES user_automation_runs(id) ON DELETE RESTRICT,
+  step_position INTEGER NOT NULL,
+  owner_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  action VARCHAR(40) NOT NULL,
+  grant_id TEXT REFERENCES user_automation_grants(id) ON DELETE RESTRICT,
+  request_key VARCHAR(128) NOT NULL,
+  command_id TEXT,
+  state VARCHAR(20) NOT NULL DEFAULT 'RESERVED' CHECK (state IN ('RESERVED','QUEUED','DELIVERED','ACKNOWLEDGED','VERIFIED','FAILED','EXPIRED')),
+  result_code VARCHAR(64),
+  queued_at TIMESTAMPTZ,
+  delivered_at TIMESTAMPTZ,
+  acknowledged_at TIMESTAMPTZ,
+  verified_at TIMESTAMPTZ,
+  failed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT user_automation_device_commands_step UNIQUE (run_id, step_position)
+);
+CREATE INDEX IF NOT EXISTS idx_user_automation_device_commands_command ON user_automation_device_commands(command_id);
 
 COMMIT;

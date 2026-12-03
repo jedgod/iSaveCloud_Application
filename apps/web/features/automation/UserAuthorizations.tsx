@@ -10,7 +10,7 @@ type Authorization = {
   id: string; kind: 'PERSONAL' | 'TRUSTED_CONTACT'; action: string; title: string; requestingWorkflow: string | null; deviceName: string | null; reason: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED'; verification: string; createdAt: string; expiresAt: string; decidedAt: string | null;
   decisionNote: string | null; mine: boolean; canDecide: boolean; canCancel: boolean; requesterName: string | null; approverName: string | null;
-  details: {sensitiveActions?: string[]; contactName?: string};
+  details: {sensitiveActions?: string[]; contactName?: string; grantRequired?: boolean};
 };
 type HistoryRow = {id: string; action: string; outcome: string; actorRole: string | null; createdAt: string};
 type Contact = {id: string; name: string; relationship: string | null; hasAccount: boolean};
@@ -148,7 +148,7 @@ export function UserAuthorizations(): React.JSX.Element {
                   {selected.details.sensitiveActions?.length ? <><dt className="text-slate-400">Sensitive actions</dt><dd>{selected.details.sensitiveActions.join(', ')}</dd></> : null}
                   <dt className="text-slate-400">Requested</dt><dd>{when(selected.createdAt)}</dd>
                   <dt className="text-slate-400">Expires</dt><dd>{when(selected.expiresAt)}{selected.status === 'PENDING' ? <span className="text-amber-300"> · {remaining(selected.expiresAt)}</span> : null}</dd>
-                  <dt className="text-slate-400">Verification</dt><dd>Recent sign-in confirmation, or your authenticator code if MFA is on. Checked by the server.</dd>
+                  <dt className="text-slate-400">Verification</dt><dd>{selected.details.grantRequired ? 'Multi-factor verification (authenticator code) within the last 5 minutes. Checked by the server, and valid for this one lock only.' : 'Recent sign-in confirmation, or your authenticator code if MFA is on. Checked by the server.'}</dd>
                   {selected.decidedAt ? <><dt className="text-slate-400">Decided</dt><dd>{when(selected.decidedAt)}{selected.decisionNote ? ` · ${selected.decisionNote}` : ''}</dd></> : null}
                 </dl>
 

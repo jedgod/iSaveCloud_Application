@@ -15,7 +15,7 @@ type Response = {section: Section; total: number; offset: number; pageSize: numb
 type Stage = {key: string; label: string; state: 'done' | 'pending' | 'not_recorded' | 'failed' | 'stopped'; at: string | null; detail: string};
 type StepRow = {position: number; actionType: string; status: 'PENDING' | 'COMPLETED' | 'FAILED'; errorMessage: string | null; attempts: number};
 type Transition = {from: string | null; to: string; actor: string; at: string};
-type Detail = {execution: Execution & {completed: boolean}; timeline: Stage[]; steps?: StepRow[]; transitions?: Transition[]; audit: Array<{id: string; action: string; outcome: string; by: string; at: string}>};
+type Detail = {execution: Execution & {completed: boolean; stageNote?: string | null}; timeline: Stage[]; steps?: StepRow[]; transitions?: Transition[]; audit: Array<{id: string; action: string; outcome: string; by: string; at: string}>};
 
 const TABS: Tab[] = [
   {key: 'all', label: 'Execution history', section: 'executions', count: 'executions'},
@@ -195,6 +195,7 @@ export function UserHistory(): React.JSX.Element {
                   <p>Need help? <a href="/support" className="font-semibold underline">Contact support</a>.</p>
                 </div>
               ) : null}
+              {detail.data.execution.stageNote ? <p className="rounded-lg border border-sky-400/30 bg-sky-500/10 p-2 text-xs text-sky-100">{detail.data.execution.stageNote}</p> : null}
               {!detail.data.execution.completed ? <p className="rounded-lg border border-amber-400/30 bg-amber-500/10 p-2 text-xs text-amber-100">This execution is not shown as completed. A request being queued or accepted is not a result: it is completed only after its action handler confirms it.</p> : null}
               <ol className="space-y-0">
                 {detail.data.timeline.map((stage, index, all) => {
