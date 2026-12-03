@@ -28,6 +28,7 @@ class EnrollmentActivity : Activity() {
     private lateinit var code: EditText
     private lateinit var server: EditText
     private lateinit var go: Button
+    private lateinit var link: Button
     private lateinit var progress: ProgressBar
     private lateinit var status: TextView
 
@@ -48,6 +49,7 @@ class EnrollmentActivity : Activity() {
         code = field("Authorization code (43 characters)", mono = true)
         server = field("Server, e.g. https://api.example.com").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
         go = Button(this).apply { text = "Enroll this device"; setOnClickListener { submit() } }
+        link = Button(this).apply { text = "Check signed connection"; setOnClickListener { checkLink() } }
         progress = ProgressBar(this).apply { visibility = View.GONE; isIndeterminate = true }
         status = TextView(this)
 
@@ -60,7 +62,7 @@ class EnrollmentActivity : Activity() {
             addView(label("Device ID")); addView(device)
             addView(label("Authorization code")); addView(code)
             addView(label("Server")); addView(server)
-            addView(go); addView(progress); addView(status)
+            addView(go); addView(link); addView(progress); addView(status)
         }
         setContentView(ScrollView(this).apply { addView(column) })
         showCurrentState()
@@ -69,6 +71,24 @@ class EnrollmentActivity : Activity() {
     private fun showCurrentState() {
         val state = store.load() ?: return
         status.text = "Enrolled as device ${state.deviceId}\nKey ${state.keyId}\nKey protection: ${state.securityLevel}${if (state.strongBoxBacked) " (StrongBox)" else ""}"
+    }
+
+    private fun checkLink() {
+        val state = store.load() ?: run { status.text = "This device is not enrolled yet."; return }
+        link.isEnabled = false; progress.visibility = View.VISIBLE; status.text = "Sending one signed request…"
+        worker.execute {
+            val result = try { SignedLinkCheck(UrlConnectionTransport()).run(state, KeystoreDeviceKey(this).signingKey(state.keyAlias)) }
+            catch (e: Exception) { null }
+            runOnUiThread {
+                link.isEnabled = true; progress.visibility = View.GONE
+                status.text = when (result) {
+                    is LinkResult.Ok -> "The server accepted the signed request (no account token sent). Commands waiting: ${result.pendingCommands}."
+                    is LinkResult.Refused -> "The server refused the signed request: ${result.status} ${result.code ?: ""}"
+                    LinkResult.Unreachable -> "The server could not be reached."
+                    null -> "This device's key could not sign the request."
+                }
+            }
+        }
     }
 
     private fun submit() {
