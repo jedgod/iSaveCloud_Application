@@ -36,4 +36,7 @@ Requires JDK 17 or newer (JDK 21 used) and the Android SDK (platform 35, build t
     ./gradlew :app:connectedDebugAndroidTest                 # instrumentation tests; needs a device or emulator
 
 Gradle 8.14.3 (wrapper), Android Gradle Plugin 8.9.2, Kotlin 2.0.21 configured, minSdk 26, compile/target SDK 35.
-Last verified: debug build succeeds and the 7 local unit tests pass. The instrumentation tests and the physical-device lock test are separate gates.
+Last verified: debug build succeeds, the 7 local unit tests pass, and the 2 instrumentation tests pass on an Android 16 emulator and on a
+Samsung SM-A037U (Android 13). Those tests never call `lockNow()`: the agent has no admin authority there, and they check that it refuses to lock and says so.
+Set `ANDROID_SERIAL` to choose which connected device `connectedDebugAndroidTest` uses; with several attached it runs on all of them.
+The physical-device lock test on a fully managed (Device Owner) phone is a separate gate and has not been run.
