@@ -9,9 +9,9 @@ import {
 } from 'lucide-react';
 import {AppShell} from '@/components/app-shell';
 import {
-  AUTOMATION_CATEGORIES, AUTOMATION_STATS, AUTOMATION_TABS, CONNECTED_MODULES, RECENT_AUTOMATIONS, WORKFLOW_TEMPLATES, categoryPercent, donutSegments, totalAutomations,
+  AUTOMATION_CATEGORIES, AUTOMATION_STATS, AUTOMATION_TABS, CONNECTED_MODULES, WORKFLOW_TEMPLATES, categoryPercent, donutSegments, totalAutomations,
 } from './automation-data';
-import {AutomationMenuDialogs, AutomationRowMenu, useRecentAutomations} from './AutomationRowMenu';
+import {AutomationMenuDialogs, AutomationRowMenu, useAutomations} from './AutomationRowMenu';
 import type {ModuleKind, RecentKind, StatKey, TabKey, TemplateKind, Tone, WorkflowTemplate} from './automation-data';
 
 const panel = 'rounded-xl border border-[#1b3b59] bg-[#07192d] shadow-[0_12px_35px_rgba(0,0,0,.16)]';
@@ -33,12 +33,14 @@ const TAB_ICON: Record<TabKey, ElementType> = {overview: LayoutGrid, builder: Wo
 const RECENT_ICON: Record<RecentKind, ElementType> = {theft: Crosshair, sim: Smartphone, backup: CloudUpload, login: KeyRound, recovery: Check};
 const TEMPLATE_ICON: Record<TemplateKind, ElementType> = {theft: Smartphone, login: ShieldCheck, backup: Cloud, family: Users};
 const MODULE_ICON: Record<ModuleKind, ElementType> = {protection: ShieldHalf, devices: Smartphone, recovery: MapPin, backups: CloudUpload, family: Users, activity: Activity};
-const STATUS_TONE = {Executed: 'green', Pending: 'amber', Failed: 'red', Running: 'blue', Disabled: 'violet'} as const;
+const STATUS_TONE = {Active: 'teal', Executed: 'green', Pending: 'amber', Failed: 'red', Running: 'blue', Cancelled: 'amber', Disabled: 'violet'} as const;
+const KIND_TONE: Record<RecentKind, Tone> = {theft: 'red', sim: 'blue', backup: 'violet', login: 'violet', recovery: 'green'};
+const shortTime = (value: string | null) => (value ? new Date(value).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : 'No runs yet');
 
 export default function UserAutomationCenter(): React.JSX.Element {
   const [tab, setTab] = useState<TabKey>('overview');
   const [template, setTemplate] = useState<WorkflowTemplate | null>(null);
-  const recent = useRecentAutomations(RECENT_AUTOMATIONS);
+  const recent = useAutomations();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const baseId = useId();
   const total = totalAutomations();
@@ -187,12 +189,28 @@ export default function UserAutomationCenter(): React.JSX.Element {
                 <h2 id={`${baseId}-recent`} className="text-sm font-bold">Recent Automations</h2>
                 <button type="button" onClick={() => setTab('history')} className="text-xs! font-semibold! text-sky-300 hover:text-sky-200">View All</button>
               </div>
+              {recent.loadError ? (
+                <div role="alert" className="m-3 rounded-lg border border-rose-400/40 bg-rose-500/10 p-3 text-xs text-rose-100">
+                  {recent.loadError} <button type="button" onClick={() => void recent.reload()} className="ml-2 font-semibold underline">Try again</button>
+                </div>
+              ) : recent.rows === null ? (
+                <p className="px-3 py-6 text-center text-xs text-slate-400">Loading your automations…</p>
+              ) : recent.rows.length === 0 ? (
+                <div className="px-3 py-4 text-xs text-slate-300">
+                  <p>You have no automations yet. Add one to start:</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {recent.starters.map(starter => (
+                      <button key={starter.kind} type="button" disabled={recent.busy} onClick={() => void recent.create(starter.kind)} className="rounded-lg border border-[#31516d] px-2.5 py-1 font-semibold hover:bg-white/10 disabled:opacity-50">+ {starter.title}</button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
               <ul className="flex flex-1 flex-col divide-y divide-white/5">
                 {recent.rows.map(item => {
                   const Icon = RECENT_ICON[item.kind];
                   return (
                     <li key={item.id} className="flex min-h-[46px] flex-1 items-center gap-3 px-3 py-1">
-                      <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${TONE[item.tone].bubble}`}>
+                      <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${TONE[KIND_TONE[item.kind]].bubble}`}>
                         <Icon aria-hidden="true" className="h-[18px] w-[18px]" />
                       </span>
                       <div className="min-w-0 flex-1">
@@ -200,16 +218,16 @@ export default function UserAutomationCenter(): React.JSX.Element {
                         <p className="truncate text-xs text-slate-400">{item.detail}</p>
                       </div>
                       <span className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${TONE[STATUS_TONE[item.status]].pill}`}>
-                        {item.status === 'Executed' ? <Check aria-hidden="true" className="h-3 w-3" /> : item.status === 'Pending' || item.status === 'Running' ? <Hourglass aria-hidden="true" className="h-3 w-3" /> : <CircleX aria-hidden="true" className="h-3 w-3" />}
+                        {item.status === 'Executed' ? <Check aria-hidden="true" className="h-3 w-3" /> : item.status === 'Pending' || item.status === 'Running' ? <Hourglass aria-hidden="true" className="h-3 w-3" /> : item.status === 'Failed' ? <CircleX aria-hidden="true" className="h-3 w-3" /> : null}
                         {item.status}
                       </span>
-                      <span className="hidden w-[62px] shrink-0 text-right text-xs text-slate-300 xl:block 2xl:hidden">{item.time.replace('Today, ', '')}</span>
-                      <span className="hidden w-[104px] shrink-0 text-right text-xs text-slate-300 2xl:block">{item.time}</span>
+                      <span className="hidden w-[104px] shrink-0 text-right text-xs text-slate-300 xl:block">{shortTime(item.lastRunAt)}</span>
                       <AutomationRowMenu row={item} onSelect={recent.select} />
                     </li>
                   );
                 })}
               </ul>
+              )}
             </section>
 
             <div className="flex flex-col gap-2.5 xl:col-span-6 xl:gap-2">

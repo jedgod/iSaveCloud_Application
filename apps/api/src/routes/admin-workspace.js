@@ -49,6 +49,15 @@ function createAdminWorkspaceRouter(database = pool, authenticate = requireAuth)
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),published_at TIMESTAMPTZ,UNIQUE(event_id)
         );
         CREATE INDEX IF NOT EXISTS idx_workspace_outbox_pending ON admin_workspace_outbox(available_at) WHERE status IN ('PENDING','FAILED');
+        ALTER TABLE admin_workspace_outbox ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS last_error TEXT;
+        ALTER TABLE admin_workflow_runs ADD COLUMN IF NOT EXISTS idempotency_key TEXT, ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS lease_owner TEXT, ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_workflow_run_idempotency ON admin_workflow_runs(idempotency_key);
+        CREATE TABLE IF NOT EXISTS admin_workflow_queue (
+          id TEXT PRIMARY KEY, run_id TEXT NOT NULL UNIQUE REFERENCES admin_workflow_runs(id) ON DELETE CASCADE,
+          status VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','PROCESSING','COMPLETED','FAILED')),
+          available_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), locked_by TEXT, lease_until TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_admin_workflow_queue_ready ON admin_workflow_queue(status,available_at);
       `);
       await client.query('COMMIT');
     } catch (error) { await client.query('ROLLBACK'); throw error; }
@@ -75,7 +84,7 @@ function createAdminWorkspaceRouter(database = pool, authenticate = requireAuth)
   );
   const wrap = fn => async (req, res) => {
     try { await ensure(); await fn(req, res); }
-    catch (error) { res.status(error.status || (error.code === '23505' ? 409 : 503)).json({error: error.status ? error.message : 'The request could not be completed. Please retry.'}); }
+    catch (error) { if (!error.status) console.error('[admin-workspace]', error.message); res.status(error.status || (error.code === '23505' ? 409 : 503)).json({error: error.status ? error.message : 'The request could not be completed. Please retry.'}); }
   };
 
   router.get('/admin/workspace/overview', wrap(async (_req, res) => {
@@ -93,7 +102,7 @@ function createAdminWorkspaceRouter(database = pool, authenticate = requireAuth)
   router.get('/admin/workspace/analytics', wrap(async (req, res) => {
     const days = Math.max(1, Math.min(365, Number.parseInt(String(req.query.days || '30'), 10) || 30));
     const [users, staff, workflows, runs, events, recentEvents] = await Promise.all([
-      database.query(`SELECT COUNT(*)::int total,COUNT(*) FILTER(WHERE created_at >= NOW()-($1::text||' days')::interval)::int added FROM users WHERE account_deleted_at IS NULL`, [days]),
+      database.query(`SELECT COUNT(*)::int total,COUNT(*) FILTER(WHERE "createdAt" >= NOW()-($1::text||' days')::interval)::int added FROM users WHERE account_deleted_at IS NULL`, [days]),
       database.query(`SELECT COUNT(*)::int total,COUNT(*) FILTER(WHERE NOT COALESCE(operations_suspended,FALSE))::int active FROM users WHERE UPPER(COALESCE(role,''))='STAFF' AND account_deleted_at IS NULL`),
       database.query('SELECT COUNT(*)::int total,COUNT(*) FILTER(WHERE enabled)::int enabled FROM admin_workflows'),
       database.query(`SELECT COUNT(*)::int total,COUNT(*) FILTER(WHERE status='PENDING_APPROVAL')::int pending,COUNT(*) FILTER(WHERE status='APPROVED')::int approved,COUNT(*) FILTER(WHERE status='QUEUED')::int queued,COUNT(*) FILTER(WHERE status='COMPLETED')::int completed,COUNT(*) FILTER(WHERE status='FAILED')::int failed FROM admin_workflow_runs WHERE created_at >= NOW()-($1::text||' days')::interval`, [days]),

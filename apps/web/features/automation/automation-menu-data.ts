@@ -1,6 +1,6 @@
 import type {RecentKind} from './automation-data';
 
-export type AutomationStatus = 'Executed' | 'Pending' | 'Failed' | 'Running' | 'Disabled';
+export type AutomationStatus = 'Active' | 'Executed' | 'Pending' | 'Failed' | 'Running' | 'Cancelled' | 'Disabled';
 export type MenuGroup = 'inspect' | 'operations' | 'configuration' | 'specific' | 'management';
 /** view: opens a read-only panel. confirm: needs an explicit confirmation. request: asks for a change and needs a confirmation too. */
 export type MenuMode = 'view' | 'confirm' | 'request';
@@ -14,6 +14,10 @@ export type MenuAction = {
   danger?: boolean;
   /** High-risk change: it must be approved by a second person before it takes effect. */
   approval?: boolean;
+  /** False when the service has nothing behind this action yet; the menu shows it disabled instead of pretending. */
+  available: boolean;
+  /** The service action this item calls (mutating items only). */
+  api?: string;
 };
 
 export const GROUP_LABEL: Record<MenuGroup, string> = {
@@ -25,7 +29,17 @@ export const GROUP_LABEL: Record<MenuGroup, string> = {
 };
 const GROUP_ORDER: ReadonlyArray<MenuGroup> = ['inspect', 'operations', 'configuration', 'specific', 'management'];
 
-const a = (id: string, label: string, hint: string, group: MenuGroup, mode: MenuMode, extra: Partial<MenuAction> = {}): MenuAction => ({id, label, hint, group, mode, ...extra});
+/** Menu items the service can really perform, and the service action each one calls. */
+export const API_ACTION: Readonly<Record<string, string>> = {
+  retry: 'retry', cancel: 'cancel', escalate: 'escalate', edit: 'edit', duplicate: 'duplicate', notifications: 'notifications',
+  pause: 'pause', enable: 'enable', archive: 'archive', delete: 'delete', 'login-revoke': 'revoke-sessions',
+};
+/** Read-only items backed by real records (the automation, its runs and its audit trail). */
+const VIEW_BACKED = new Set(['view-details', 'view-error', 'view-pending', 'view-progress', 'history', 'audit', 'report', 'inspect-queue', 'inspect-logs']);
+
+const a = (id: string, label: string, hint: string, group: MenuGroup, mode: MenuMode, extra: Partial<MenuAction> = {}): MenuAction => ({
+  id, label, hint, group, mode, available: mode === 'view' ? VIEW_BACKED.has(id) : id in API_ACTION, api: API_ACTION[id], ...extra,
+});
 
 const BY_KIND: Record<RecentKind, ReadonlyArray<MenuAction>> = {
   theft: [
@@ -89,7 +103,10 @@ export function buildMenu(kind: RecentKind, status: AutomationStatus): MenuActio
   else if (status === 'Running') items.push(
     a('inspect-logs', 'Inspect logs', 'Live log of this run.', 'operations', 'view'),
     a('cancel', 'Cancel execution', 'Stop the run in progress.', 'operations', 'confirm', {danger: true}));
-  else if (status === 'Executed') items.push(a('escalate', 'Escalate to administrator', 'Ask an administrator to look.', 'operations', 'confirm'));
+  else if (status === 'Cancelled') items.push(
+    a('retry', 'Retry execution', 'Run it again now.', 'operations', 'request'),
+    a('escalate', 'Escalate to administrator', 'Ask an administrator to look.', 'operations', 'confirm'));
+  else if (status === 'Executed' || status === 'Active') items.push(a('escalate', 'Escalate to administrator', 'Ask an administrator to look.', 'operations', 'confirm'));
 
   items.push(
     a('edit', 'Edit workflow', 'Change triggers, conditions and actions.', 'configuration', 'request', {approval: true}),
