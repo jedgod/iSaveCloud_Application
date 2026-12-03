@@ -53,6 +53,21 @@ The private key is never read: the code only asks the Keystore to sign, and the 
 
 Tests: `apps/api/test/r6-agent-applications.integration.test.js` (15 tests, real PostgreSQL, real verifier and signature check) covers an unapproved package, a wrong certificate, a wrong device, a revoked key, a revoked application, an unauthorized owner, a spent or expired authorization, replay, and a transferred device. The attestation evidence in these tests is synthetic. Real Google attestation from the agent app has not been run.
 
+## Enrollment screen (Android)
+
+`EnrollmentActivity` takes the device ID and the owner-issued code (43 characters, single-use, 10 minutes) and the server address. It never asks for or sends the owner's password or login token: the request has no `Authorization` header and no owner id. `EnrollmentClient` creates the Keystore key with the code as the attestation challenge, refuses to send anything if the key is not in secure hardware, posts the real attestation chain to `POST /device-agent/enrollment/enroll`, and records the device as enrolled only after the server answers 201 with a key id. Stored state is non-secret metadata only; the private key stays in the Keystore and the code is never stored. Each attempt uses its own key alias, so a failed attempt cannot delete the key of an earlier enrollment.
+
+Behavior the owner is told about:
+- A failed attempt may use up the code. A new code is needed after any refusal that reached the server, and after a dropped connection (the server may have enrolled while the answer was lost; the owner should revoke any key shown for the device and issue a new code).
+- Refused locally (bad code format, bad server address, no hardware-backed key) and rate-limited attempts leave the code unused.
+
+Results so far: 10 JVM tests for the client (malformed code, server refusals, software-only key, network interruption, bad success response, failed re-enrollment keeps the old key, rotation, no owner token). On the emulator, the instrumentation test with the real Keystore reported that the emulator cannot keep the key in secure hardware, and the client sent nothing. The path that sends a real chain has therefore not run on any device yet. The live test against a running server is written and skipped unless `agentBaseUrl`, `agentDeviceId` and `agentAuthCode` are supplied.
+
+## Known windows and limits
+
+- **Code race.** Consumption is one atomic update; a PostgreSQL test sends eight simultaneous enrollments with one code and proves exactly one succeeds and one key exists.
+- **Application revocation.** Every device-only request re-checks the key and its application, and revoking an application revokes its keys in the same statement. A request that already passed those checks when the revocation committed can still finish, including a command pull or acknowledgement. Revocation is not instantaneous cancellation of requests in flight.
+
 ## Test-safety rule
 
 `connectedDebugAndroidTest` now refuses to run unless `ANDROID_SERIAL` names one device, prints the model and whether it is an emulator, and refuses a physical device unless `-PallowPhysicalDevice=true`. Without it Gradle runs on every attached device, which once included a physical phone.

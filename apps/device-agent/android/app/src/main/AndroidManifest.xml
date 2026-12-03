@@ -8,6 +8,16 @@
         android:allowBackup="false"
         android:label="iSaveCloud Device Agent">
 
+        <activity
+            android:name=".enroll.EnrollmentActivity"
+            android:exported="true"
+            android:label="iSaveCloud Device Agent">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <receiver
             android:name=".DeviceAdminReceiverImpl"
             android:exported="true"

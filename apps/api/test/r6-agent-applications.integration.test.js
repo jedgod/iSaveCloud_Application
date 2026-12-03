@@ -196,6 +196,25 @@ describeDb('R6 separately registered agent identities (real PostgreSQL)', () => 
       expect((await db.query(`SELECT count(*)::int c FROM r6_device_keys WHERE device_id=$1`, [deviceId])).rows[0].c).toBe(0);
     });
 
+    it('with one code and many simultaneous enrollments, exactly one succeeds and exactly one key exists', async () => {
+      const u = await createUser(); const deviceId = await createDevice(u.id);
+      const a = await authorize(u, deviceId);
+      // Eight devices-worth of evidence, each with its own key, all presenting the same single-use code at the same moment.
+      const attempts = Array.from({length: 8}, () => {
+        const key = fx.ec(); const built = fx.androidChain({challenge: a.body.authorization, pkg: AGENT, digestHex: AGENT_DIGEST, leafKey: key});
+        return {key, built};
+      });
+      // every chain has its own root; trust all of them (each PEM ends with a newline)
+      process.env.R6_ANDROID_ROOTS_PEM = attempts.map(x => x.built.rootPem).join('');
+      const results = await Promise.all(attempts.map(({key, built}) => anon('post', '/api/v1/device-agent/enrollment/enroll')
+        .send({deviceId, authorization: a.body.authorization, publicKeyPem: fx.pem(key.publicKey), evidence: JSON.stringify({chain: built.chain})})));
+      const statuses = results.map(r => r.status).sort();
+      expect(statuses.filter(s => s === 201)).toHaveLength(1);
+      expect(statuses.filter(s => s === 403)).toHaveLength(7);
+      expect((await db.query(`SELECT count(*)::int c FROM r6_device_keys WHERE device_id=$1 AND status='active'`, [deviceId])).rows[0].c).toBe(1);
+      expect((await db.query(`SELECT count(*)::int c FROM r6_device_keys WHERE device_id=$1`, [deviceId])).rows[0].c).toBe(1);
+    });
+
     it('the enrollment request cannot choose its owner', async () => {
       const owner = await createUser(); const attacker = await createUser();
       const deviceId = await createDevice(owner.id);

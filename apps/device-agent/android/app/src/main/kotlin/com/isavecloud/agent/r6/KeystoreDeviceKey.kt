@@ -34,18 +34,24 @@ data class AttestedKey(val publicKeyPem: String, val chain: List<String>, val pr
  * this code; it only asks the Keystore to sign. Mirrors the key creation of the existing R6 client
  * (apps/mobile/.../devicecontrol/DeviceControlModule.kt generateAttestedKey) so the server's attestation verification applies unchanged.
  */
-class KeystoreDeviceKey(private val context: Context) {
+/** What enrollment needs from a key store; the real one is the Android Keystore, tests substitute a fake. */
+interface AttestingKeyGenerator {
+    fun generate(alias: String, challenge: String): AttestedKey
+    fun delete(alias: String)
+}
+
+class KeystoreDeviceKey(private val context: Context) : AttestingKeyGenerator {
     private fun keyStore(): KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
     fun has(alias: String): Boolean = keyStore().containsAlias(alias)
 
-    fun delete(alias: String) {
+    override fun delete(alias: String) {
         val ks = keyStore()
         if (ks.containsAlias(alias)) ks.deleteEntry(alias)
     }
 
     /** Creates (replacing any old key with the alias) a key whose attestation names [challenge], the single-use challenge from the server. */
-    fun generate(alias: String, challenge: String): AttestedKey {
+    override fun generate(alias: String, challenge: String): AttestedKey {
         delete(alias)
         // Try StrongBox first, then the TEE: the same order as the existing client. Which one succeeded is reported, not assumed.
         try { create(alias, challenge, strongBox = true) } catch (e: Exception) { delete(alias); create(alias, challenge, strongBox = false) }

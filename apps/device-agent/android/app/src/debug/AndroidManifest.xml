@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug builds only: lets the enrollment screen reach a local development server. EnrollmentInput still refuses cleartext to anything but a local address. -->
+    <application android:usesCleartextTraffic="true" />
+</manifest>

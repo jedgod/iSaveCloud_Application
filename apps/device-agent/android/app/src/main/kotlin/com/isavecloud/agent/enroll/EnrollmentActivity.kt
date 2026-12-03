@@ -1,0 +1,93 @@
+package com.isavecloud.agent.enroll
+
+import android.app.Activity
+import android.content.pm.ApplicationInfo
+import android.graphics.Typeface
+import android.os.Bundle
+import android.text.InputType
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import com.isavecloud.agent.r6.KeystoreDeviceKey
+import com.isavecloud.agent.r6.UrlConnectionTransport
+import java.util.concurrent.Executors
+
+/**
+ * Enrollment screen. The owner signs in to their iSaveCloud account elsewhere, authorizes this device and gets a short-lived, single-use code.
+ * This screen takes that code and the device ID. It never asks for, receives or sends the owner's password or login token.
+ */
+class EnrollmentActivity : Activity() {
+    private val worker = Executors.newSingleThreadExecutor()
+    private lateinit var store: EnrollmentStore
+    private lateinit var device: EditText
+    private lateinit var code: EditText
+    private lateinit var server: EditText
+    private lateinit var go: Button
+    private lateinit var progress: ProgressBar
+    private lateinit var status: TextView
+
+    private val debuggable get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE) // the code is not screenshot- or recents-visible
+        store = SharedPreferencesEnrollmentStore(this)
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        fun label(text: String, bold: Boolean = false) = TextView(this).apply { this.text = text; if (bold) setTypeface(typeface, Typeface.BOLD); setPadding(0, pad / 2, 0, 0) }
+        fun field(hint: String, mono: Boolean = false) = EditText(this).apply {
+            this.hint = hint; isSingleLine = true; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            if (mono) typeface = Typeface.MONOSPACE
+        }
+        device = field("Device ID")
+        code = field("Authorization code (43 characters)", mono = true)
+        server = field("Server, e.g. https://api.example.com").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
+        go = Button(this).apply { text = "Enroll this device"; setOnClickListener { submit() } }
+        progress = ProgressBar(this).apply { visibility = View.GONE; isIndeterminate = true }
+        status = TextView(this)
+
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad)
+            addView(label("Enroll this device", bold = true).apply { textSize = 22f })
+            addView(label("In your iSaveCloud account, choose this device and start agent enrollment. You will get a device ID and a code. " +
+                "The code works once and expires after 10 minutes. If an attempt fails, it may be used up and you will need a new one. " +
+                "Never enter your password here: this app does not need it."))
+            addView(label("Device ID")); addView(device)
+            addView(label("Authorization code")); addView(code)
+            addView(label("Server")); addView(server)
+            addView(go); addView(progress); addView(status)
+        }
+        setContentView(ScrollView(this).apply { addView(column) })
+        showCurrentState()
+    }
+
+    private fun showCurrentState() {
+        val state = store.load() ?: return
+        status.text = "Enrolled as device ${state.deviceId}\nKey ${state.keyId}\nKey protection: ${state.securityLevel}${if (state.strongBoxBacked) " (StrongBox)" else ""}"
+    }
+
+    private fun submit() {
+        val deviceId = device.text.toString(); val authorization = code.text.toString(); val baseUrl = server.text.toString()
+        code.setText("") // the code is not kept on screen after it is used
+        go.isEnabled = false; progress.visibility = View.VISIBLE; status.text = "Creating a hardware-backed key and contacting the server…"
+        val client = EnrollmentClient(KeystoreDeviceKey(this), UrlConnectionTransport(), store, KeystoreDeviceKey.Companion::aliasFor)
+        worker.execute {
+            val result = try { client.enroll(deviceId, authorization, baseUrl, allowCleartext = debuggable) }
+            catch (e: Exception) { EnrollmentResult.Failed(Failure.SERVER_ERROR, "Unexpected error (${e.javaClass.simpleName}). This device is not enrolled.", CodeState.CONSUMED_OR_UNKNOWN) }
+            runOnUiThread {
+                go.isEnabled = true; progress.visibility = View.GONE
+                when (result) {
+                    is EnrollmentResult.Enrolled -> showCurrentState()
+                    is EnrollmentResult.Failed -> status.text = result.message
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() { worker.shutdown(); super.onDestroy() }
+}

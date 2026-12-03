@@ -19,4 +19,15 @@ object R6Enrollment {
         .put("publicKeyPem", key.publicKeyPem)
         .put("evidence", JSONObject().put("chain", JSONArray(key.chain)).toString())
         .toString()
+
+    /**
+     * The body for POST /device-agent/enrollment/enroll (approved agent applications). It carries NO account token and no owner id:
+     * the owner is whoever issued [authorization] on the server. The authorization is also the attestation challenge the key was created with.
+     */
+    fun agentBody(deviceId: String, authorization: String, key: AttestedKey): String = JSONObject()
+        .put("deviceId", deviceId)
+        .put("authorization", authorization)
+        .put("publicKeyPem", key.publicKeyPem)
+        .put("evidence", JSONObject().put("chain", JSONArray(key.chain)).toString())
+        .toString()
 }
