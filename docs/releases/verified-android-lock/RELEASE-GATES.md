@@ -7,10 +7,11 @@ Last updated with commit `c2b3715` plus the migration validation commit that fol
 | 1 | Server API tests | Passed | 15 suites, 113 tests against PostgreSQL (real R7 code on throwaway databases). |
 | 2 | Database migration | Validated on disposable databases. Not applied to any shared database. | `MIGRATION-VALIDATION.md` |
 | 3 | Android build and signing | Build passed. Signer verified against the real server verifier. Hardware backing not demonstrated. | 17 JVM tests and 4 emulator instrumentation tests. See `HARDWARE-KEY-SIGNING.md`. Server now supports the separately registered agent app and device-key authentication (synthetic attestation in tests). Enrollment screen and client written (27 JVM tests; emulator correctly refuses without secure hardware). Open: a physical device, real Google attestation, and a signed request from the app to a running server. |
-| 4 | Physical-device verification | Pending | Needs a fully managed Android device with a secure lock credential. |
+| 4a | Physical enrollment and signed request | Passed on a test server with a debug-signed test identity (TEE key, no StrongBox, no release identity) | `DEVICE-TEST-REPORT.md` |
+| 4b | Native lock on a managed Device Owner device | Pending | Needs a fully managed Android device with a secure lock credential. |
 | 5 | Per-device capability display | Not started | |
 | 6 | Apple MDM | Future | Needs a real MDM service, APNs, Apple enrollment and command delivery. |
 
 Until gates 3 and 4 pass, a lock reported by a device is stored as acknowledged but never as verified in production use, and no document in this folder claims a device was locked.
 
-Artifacts still to be written when their gates have real results: `ANDROID-BUILD-REPORT.md`, `HARDWARE-KEY-SIGNING.md`, `DEVICE-TEST-REPORT.md`.
+Artifacts still to be written: `ANDROID-BUILD-REPORT.md`. `DEVICE-TEST-REPORT.md` covers enrollment only, not locking.

@@ -55,7 +55,7 @@ async function preflight() {
   const apk = option('apk') || fail('--apk is required');
   const pkg = option('package', 'com.isavecloud.agent');
   const shell = (...a) => run(adb, ['-s', serial, 'shell', ...a]);
-  const attached = run(adb, ['devices']).split('\n').slice(1).some((l) => l.startsWith(`${serial}\t`) && l.endsWith('device'));
+  const attached = run(adb, ['devices']).split(/\r?\n/).slice(1).some((l) => l.startsWith(`${serial}\t`) && l.trim().endsWith('device'));
   record('device is attached and authorized', attached, serial);
   if (!attached) return;
   const model = shell('getprop', 'ro.product.model');
@@ -82,8 +82,9 @@ async function preflight() {
       record('registration is active', app.status === 'active', app.status);
       record('registered signing digests equal the installed APK\'s signing digests', sameSet(app.cert_digests, installedDigests), `registered=${app.cert_digests.join(',')} installed=${installedDigests.join(',')}`);
     }
-    const roots = Boolean(process.env.R6_ANDROID_ROOTS_PEM || process.env.R6_ANDROID_ROOTS_FILE);
-    record('this shell has Google attestation roots configured (confirm the SERVER process has them too)', roots, roots ? 'set here' : 'not set here');
+    const rootsText = process.env.R6_ANDROID_ROOTS_PEM || (process.env.R6_ANDROID_ROOTS_FILE && fs.existsSync(process.env.R6_ANDROID_ROOTS_FILE) ? fs.readFileSync(process.env.R6_ANDROID_ROOTS_FILE, 'utf8') : '');
+    const rootCount = (rootsText.match(/-----BEGIN CERTIFICATE-----/g) || []).length;
+    record('attestation root certificates are readable here (the SERVER process must be given the same roots)', rootCount > 0, `${rootCount} certificate(s)`);
   } finally { await db.end(); }
 }
 
