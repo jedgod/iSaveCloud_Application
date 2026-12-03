@@ -20,7 +20,7 @@ import java.time.Instant;
  * Without a secure lock credential (PIN, pattern or password) Android only turns the screen off, which is why deviceSecure is reported.
  * A work-profile-only owner (PROFILE_OWNER) can lock only the work profile, which is reported as such.
  */
-public class DeviceProtectionController {
+public class DeviceProtectionController implements LockExecutor {
     public static final String METHOD = "DevicePolicyManager.lockNow";
     private static final long SETTLE_TIMEOUT_MS = 2500;
     private static final long SETTLE_POLL_MS = 100;
@@ -31,7 +31,7 @@ public class DeviceProtectionController {
         public final String resultCode;
         public final JSONObject evidence;
 
-        LockResult(boolean executed, String resultCode, JSONObject evidence) {
+        public LockResult(boolean executed, String resultCode, JSONObject evidence) {
             this.executed = executed;
             this.resultCode = resultCode;
             this.evidence = evidence;
@@ -56,6 +56,7 @@ public class DeviceProtectionController {
         return "DEVICE_ADMIN";
     }
 
+    @Override
     public LockResult lockDevice() {
         boolean adminActive = dpm != null && dpm.isAdminActive(admin);
         // Never call lockNow() without the admin authority, and never report a lock that was not requested from Android.

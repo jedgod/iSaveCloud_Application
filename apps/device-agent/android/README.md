@@ -26,3 +26,14 @@ Source for the lock path: `DeviceProtectionController` (Android's own `DevicePol
 
 Status: this source has not been compiled or run on a device. This folder has no Gradle project, and the Android Keystore (R6) implementation
 of `SignedAgentApi` is not here. The release test is a real managed device that shows the lock screen after an approved automation.
+
+## Build and test
+
+Requires JDK 17 or newer (JDK 21 used) and the Android SDK (platform 35, build tools). Set `ANDROID_HOME`.
+
+    cd apps/device-agent/android
+    ./gradlew :app:assembleDebug :app:testDebugUnitTest      # debug APK and local unit tests
+    ./gradlew :app:connectedDebugAndroidTest                 # instrumentation tests; needs a device or emulator
+
+Gradle 8.14.3 (wrapper), Android Gradle Plugin 8.9.2, Kotlin 2.0.21 configured, minSdk 26, compile/target SDK 35.
+Last verified: debug build succeeds and the 7 local unit tests pass. The instrumentation tests and the physical-device lock test are separate gates.

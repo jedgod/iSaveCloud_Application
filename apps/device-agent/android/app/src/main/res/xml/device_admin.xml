@@ -1,7 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only the policy this release needs: lock. Wipe and password-reset policies belong to their own, separately reviewed releases;
+  declaring them here would ask for authority the verified-lock path does not use.
+-->
 <device-admin xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-policies>
         <force-lock />
-        <wipe-data />
-        <reset-password />
     </uses-policies>
 </device-admin>

@@ -1,16 +1,12 @@
 package com.isavecloud.agent;
 
-import android.content.Context;
-import android.content.SharedPreferences;
-
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Clock;
 import java.time.Instant;
-import java.util.HashSet;
-import java.util.Set;
 
 /**
  * Pulls R7 commands and carries out LOCK_DEVICE.
@@ -25,44 +21,48 @@ import java.util.Set;
  * Commands the agent does not support are refused with an honest failed receipt, never acknowledged as executed.
  */
 public class DeviceCommandDispatcher {
-    private static final String PREFS = "isavecloud_agent_commands";
-    private static final String HANDLED = "handled";
     private static final String BASE = "/api/v1/r7/agent/commands";
 
-    private final SharedPreferences prefs;
+    private final HandledCommands handled;
     private final SignedAgentApi api;
-    private final DeviceProtectionController controller;
+    private final LockExecutor lock;
+    private final Clock clock;
 
-    public DeviceCommandDispatcher(Context context, SignedAgentApi api, DeviceProtectionController controller) {
-        this.prefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    public DeviceCommandDispatcher(HandledCommands handled, SignedAgentApi api, LockExecutor lock) {
+        this(handled, api, lock, Clock.systemUTC());
+    }
+
+    DeviceCommandDispatcher(HandledCommands handled, SignedAgentApi api, LockExecutor lock, Clock clock) {
+        this.handled = handled;
         this.api = api;
-        this.controller = controller;
+        this.lock = lock;
+        this.clock = clock;
     }
 
     /** One pull-and-handle cycle. Returns how many commands were handled. */
     public int pollOnce() throws Exception {
         JSONArray commands = api.post(BASE + "/pull", new JSONObject()).optJSONArray("commands");
-        int handled = 0;
+        int count = 0;
         for (int i = 0; commands != null && i < commands.length(); i += 1) {
-            if (handle(commands.getJSONObject(i))) handled += 1;
+            if (handle(commands.getJSONObject(i))) count += 1;
         }
-        return handled;
+        return count;
     }
 
     boolean handle(JSONObject command) throws Exception {
         String id = command.getString("id");
-        if (alreadyHandled(id)) return false;
+        if (handled.contains(id)) return false;
         String expiresAt = command.optString("expiresAt", "");
-        if (!expiresAt.isEmpty() && Instant.parse(expiresAt).isBefore(Instant.now())) return false; // the server will record it as expired
+        if (!expiresAt.isEmpty() && Instant.parse(expiresAt).isBefore(clock.instant())) return false; // the server will record it as expired
 
         if (!"LOCK_DEVICE".equals(command.optString("action"))) {
             acknowledge(id, "failed", "ACTION_UNSUPPORTED");
-            remember(id);
+            handled.add(id);
             return true;
         }
-        DeviceProtectionController.LockResult result = controller.lockDevice();
+        DeviceProtectionController.LockResult result = lock.lockDevice();
         // Remember before reporting: if reporting fails, the device is never locked a second time for the same command.
-        remember(id);
+        handled.add(id);
         if (!result.executed) {
             acknowledge(id, "failed", result.resultCode);
             return true;
@@ -85,16 +85,5 @@ public class DeviceCommandDispatcher {
         StringBuilder hex = new StringBuilder(64);
         for (byte b : digest) hex.append(String.format("%02x", b));
         return hex.toString();
-    }
-
-    private boolean alreadyHandled(String id) {
-        return prefs.getStringSet(HANDLED, new HashSet<String>()).contains(id);
-    }
-
-    private void remember(String id) {
-        Set<String> ids = new HashSet<>(prefs.getStringSet(HANDLED, new HashSet<String>()));
-        ids.add(id);
-        if (ids.size() > 200) ids.clear(); // commands expire in minutes; the list only needs to cover recent ones
-        prefs.edit().putStringSet(HANDLED, ids).apply();
     }
 }
