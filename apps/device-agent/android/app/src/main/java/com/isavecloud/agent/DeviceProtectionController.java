@@ -1,0 +1,92 @@
+package com.isavecloud.agent;
+
+import android.app.KeyguardManager;
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.os.SystemClock;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.time.Instant;
+
+/**
+ * Locks the device with Android's own lock operation, DevicePolicyManager.lockNow(). This is not an overlay or an app screen.
+ *
+ * lockNow() returns nothing, so success cannot be assumed. After calling it the controller reads what Android reports and returns that as
+ * evidence. The server judges the evidence; the agent never declares the lock "verified" itself.
+ *
+ * Without a secure lock credential (PIN, pattern or password) Android only turns the screen off, which is why deviceSecure is reported.
+ * A work-profile-only owner (PROFILE_OWNER) can lock only the work profile, which is reported as such.
+ */
+public class DeviceProtectionController {
+    public static final String METHOD = "DevicePolicyManager.lockNow";
+    private static final long SETTLE_TIMEOUT_MS = 2500;
+    private static final long SETTLE_POLL_MS = 100;
+
+    /** What happened. executed means lockNow() was called without Android refusing; it does not mean the device is locked. */
+    public static final class LockResult {
+        public final boolean executed;
+        public final String resultCode;
+        public final JSONObject evidence;
+
+        LockResult(boolean executed, String resultCode, JSONObject evidence) {
+            this.executed = executed;
+            this.resultCode = resultCode;
+            this.evidence = evidence;
+        }
+    }
+
+    private final Context context;
+    private final DevicePolicyManager dpm;
+    private final KeyguardManager keyguard;
+    private final ComponentName admin;
+
+    public DeviceProtectionController(Context context) {
+        this.context = context.getApplicationContext();
+        this.dpm = (DevicePolicyManager) this.context.getSystemService(Context.DEVICE_POLICY_SERVICE);
+        this.keyguard = (KeyguardManager) this.context.getSystemService(Context.KEYGUARD_SERVICE);
+        this.admin = new ComponentName(this.context, DeviceAdminReceiverImpl.class);
+    }
+
+    String managementMode() {
+        if (dpm.isDeviceOwnerApp(context.getPackageName())) return "DEVICE_OWNER";
+        if (dpm.isProfileOwnerApp(context.getPackageName())) return "PROFILE_OWNER";
+        return "DEVICE_ADMIN";
+    }
+
+    public LockResult lockDevice() {
+        boolean adminActive = dpm != null && dpm.isAdminActive(admin);
+        // Never call lockNow() without the admin authority, and never report a lock that was not requested from Android.
+        if (!adminActive) return new LockResult(false, "ADMIN_NOT_ACTIVE", buildEvidence(false, false));
+        try {
+            dpm.lockNow();
+        } catch (SecurityException refused) {
+            return new LockResult(false, "ANDROID_REFUSED_LOCK", buildEvidence(true, false));
+        }
+        // Android locks asynchronously: wait briefly for it to report the locked state instead of trusting the call.
+        boolean locked = false;
+        long deadline = SystemClock.elapsedRealtime() + SETTLE_TIMEOUT_MS;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            locked = keyguard.isDeviceLocked();
+            if (locked) break;
+            SystemClock.sleep(SETTLE_POLL_MS);
+        }
+        return new LockResult(true, null, buildEvidence(true, locked));
+    }
+
+    private JSONObject buildEvidence(boolean adminActive, boolean lockedAfter) {
+        try {
+            return new JSONObject()
+                .put("method", METHOD)
+                .put("managementMode", managementMode())
+                .put("adminActive", adminActive)
+                .put("deviceSecure", keyguard.isDeviceSecure())
+                .put("deviceLockedAfter", lockedAfter)
+                .put("observedAt", Instant.now().toString());
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+}

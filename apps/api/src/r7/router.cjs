@@ -12,6 +12,7 @@
  */
 const express = require('express');
 const { enqueue, pull, acknowledge } = require('./commands.cjs');
+const { recordCommandResult } = require('./command-results.cjs');
 const { reportDeviceRisk } = require('./trust.cjs');
 const { verifyChain, appendAudit } = require('./audit.cjs');
 const { newId, httpError, transaction } = require('./util.cjs');
@@ -86,6 +87,20 @@ function createR7({ pool, requireUser, requireSignedAgent, resolveStepUp, rateLi
     const device = needDevice(req);
     if (!isUuid(req.params.commandId)) throw httpError(404, 'NOT_FOUND');
     res.json(await acknowledge({ pool, deviceId: device.deviceId, commandId: req.params.commandId, receiptHash: req.body?.receiptHash, outcome: req.body?.outcome, resultCode: req.body?.resultCode, verifiedKeyId: device.keyId }));
+  }));
+  // Signed execution evidence for a command the device already acknowledged (R6 signature, hardware-attested key). The server judges the
+  // evidence; only a "verified" verdict can complete an automation that asked for the lock. A failure to tell automations never hides the result.
+  r.post('/agent/commands/:commandId/result', requireSignedAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
+    const device = needDevice(req);
+    if (!isUuid(req.params.commandId)) throw httpError(404, 'NOT_FOUND');
+    const out = await recordCommandResult({ pool, deviceId: device.deviceId, commandId: req.params.commandId, evidence: req.body?.evidence, verifiedKeyId: device.keyId });
+    if (!out.duplicate) {
+      try {
+        const { createEngine } = require('../automation/user-automation-engine');
+        await createEngine({ database: pool }).recordDeviceEvidence({ commandId: req.params.commandId, verified: out.outcome === 'verified', reasons: out.reasons });
+      } catch (error) { console.error('[r7] automation was not told about the command result:', error.message); }
+    }
+    res.json({ outcome: out.outcome, reasons: out.reasons });
   }));
   // Device protection settings: the device fetches what the owner chose and reports what it really applied (only a report for the current version confirms anything).
   r.post('/agent/protection-settings/pull', requireSignedAgent, wrap(async (req, res) => {

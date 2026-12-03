@@ -1,9 +1,6 @@
 package com.isavecloud.agent;
 
 import android.app.Service;
-import android.app.admin.DevicePolicyManager;
-import android.content.ComponentName;
-import android.content.Context;
 import android.content.Intent;
 import android.os.IBinder;
 
@@ -13,11 +10,12 @@ public class CommandExecutorService extends Service {
         return null;
     }
 
-    public void executeRemoteLock() {
-        DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
-        ComponentName admin = new ComponentName(this, DeviceAdminReceiverImpl.class);
-        if (dpm != null && dpm.isAdminActive(admin)) {
-            dpm.lockNow();
-        }
+    /**
+     * Kept for older callers. It no longer calls lockNow() itself: every lock goes through DeviceProtectionController, which checks the
+     * admin authority and returns evidence of what Android reported. Commands must arrive through DeviceCommandDispatcher (signed R7 pull),
+     * not from an unsigned push message.
+     */
+    public DeviceProtectionController.LockResult executeRemoteLock() {
+        return new DeviceProtectionController(this).lockDevice();
     }
 }

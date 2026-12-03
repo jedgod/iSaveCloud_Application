@@ -41,6 +41,7 @@ function deviceStages(run, link, grant) {
     {key: 'device_ack', label: 'Acknowledged', ...(link?.acknowledged_at ? {state: 'done', at: link.acknowledged_at, detail: 'The device agent returned its signed receipt.'}
       : link?.state === 'FAILED' && link.delivered_at ? {state: 'failed', at: link.failed_at, detail: failedWhy} : {state: wait, at: null, detail: 'No receipt from the device yet.'})},
     {key: 'verified', label: 'Verified', ...(link?.verified_at ? {state: 'done', at: link.verified_at, detail: 'A trusted execution result confirms the lock.'}
+      : link?.state === 'ACKNOWLEDGED' && link.result_code === 'LOCK_NOT_CONFIRMED' ? {state: 'pending', at: null, detail: 'The device reported its result, but it could not confirm that Android locked the device (for example, no secure lock credential is set). See the audit records for the reasons.'}
       : link?.state === 'ACKNOWLEDGED' ? {state: 'pending', at: null, detail: 'Not verified. The device acknowledged the command, but nothing has confirmed that the operating system locked.'} : {state: wait, at: null, detail: 'Nothing has verified the lock.'})},
   ];
 }

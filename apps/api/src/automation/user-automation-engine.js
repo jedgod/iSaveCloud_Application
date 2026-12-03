@@ -446,6 +446,26 @@ function createEngine({database = defaultPool, handlers = defaultHandlers, worke
     });
   }
 
+  /**
+   * Called when the device's signed execution evidence has been judged. A verified verdict completes the step. Anything else leaves the
+   * execution unverified and records why, so the owner is told the lock could not be confirmed.
+   */
+  async function recordDeviceEvidence({commandId, verified, reasons = []}) {
+    await ready();
+    if (verified) {
+      try { return {tracked: true, ...(await recordVerifiedResult({commandId}))}; }
+      catch (error) { if (error.status === 404) return {tracked: false}; throw error; }
+    }
+    return tx(async client => {
+      const link = (await client.query('SELECT * FROM user_automation_device_commands WHERE command_id=$1 FOR UPDATE', [String(commandId)])).rows[0];
+      if (!link) return {tracked: false};
+      if (link.state === 'ACKNOWLEDGED') await client.query(`UPDATE user_automation_device_commands SET result_code='LOCK_NOT_CONFIRMED' WHERE id=$1`, [link.id]);
+      const run = (await client.query('SELECT user_id FROM user_automation_runs WHERE id=$1', [link.run_id])).rows[0];
+      await audit(client, {userId: run.user_id, runId: link.run_id, action: 'engine.device_not_verified', outcome: 'UNAVAILABLE', detail: {commandId, reasons}});
+      return {tracked: true, verified: false};
+    });
+  }
+
   // ---- 4. Approvals and schedules -----------------------------------------------------------------------------------
   async function sweepApprovals() {
     await ready();
@@ -540,7 +560,7 @@ function createEngine({database = defaultPool, handlers = defaultHandlers, worke
     return {ok: runs.expiredLeases === 0, runs, events, registeredHandlers: Object.keys(handlers)};
   }
 
-  return {ready, publishEvent, publishFromTransaction, evaluateNextEvent, simulate, claimRun, executeClaimed, runNext, pollDevices, recordVerifiedResult, sweepApprovals, tickSchedules, cancelExecution, retryExecution, health, workerId};
+  return {ready, publishEvent, publishFromTransaction, evaluateNextEvent, simulate, claimRun, executeClaimed, runNext, pollDevices, recordVerifiedResult, recordDeviceEvidence, sweepApprovals, tickSchedules, cancelExecution, retryExecution, health, workerId};
 }
 
 module.exports = {createEngine, ensureSchema, inWindow, localParts};
