@@ -1,0 +1,16 @@
+# Release gates: verified remote lock
+
+Last updated with commit `c2b3715` plus the migration validation commit that follows it.
+
+| # | Gate | Status | Evidence |
+| --- | --- | --- | --- |
+| 1 | Server API tests | Passed | 15 suites, 113 tests against PostgreSQL (real R7 code on throwaway databases). |
+| 2 | Database migration | Validated on disposable databases. Not applied to any shared database. | `MIGRATION-VALIDATION.md` |
+| 3 | Android build and signing | Pending | Source exists (`apps/device-agent/android`); it has not been compiled. There is no Gradle project and the R6 hardware-key signer is not integrated. |
+| 4 | Physical-device verification | Pending | Needs a fully managed Android device with a secure lock credential. |
+| 5 | Per-device capability display | Not started | |
+| 6 | Apple MDM | Future | Needs a real MDM service, APNs, Apple enrollment and command delivery. |
+
+Until gates 3 and 4 pass, a lock reported by a device is stored as acknowledged but never as verified in production use, and no document in this folder claims a device was locked.
+
+Artifacts still to be written when their gates have real results: `ANDROID-BUILD-REPORT.md`, `HARDWARE-KEY-SIGNING.md`, `DEVICE-TEST-REPORT.md`.
