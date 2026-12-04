@@ -9,6 +9,9 @@ function createNextConfig(phase: string): NextConfig {
   devIndicators: {
     position: 'bottom-right',
   },
+  // The dev server serves its scripts only to localhost unless another hostname is listed. Opening the site from this PC's LAN address
+  // (other devices on the network) needs it here, or the page loads without JavaScript and sign-in cannot work. Hostnames only, no port.
+  allowedDevOrigins: ['10.0.0.176'],
   distDir: isDevServer
     ? `node_modules/.cache/next-runtime-dev-${process.pid}`
     : 'node_modules/.cache/next-runtime',
