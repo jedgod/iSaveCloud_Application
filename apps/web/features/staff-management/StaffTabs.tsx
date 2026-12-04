@@ -14,7 +14,7 @@
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import type {FormEvent, KeyboardEvent} from 'react';
 import {
-  Ban, Camera, Check, CircleCheck, CircleX, IdCard, KeyRound, LogOut, Pencil, Plus, Printer, RefreshCw, Save, Search, ShieldCheck, Trash2, TriangleAlert, Undo2, Upload, X,
+  Ban, Camera, Check, ChevronDown, CircleCheck, CircleX, IdCard, KeyRound, LogOut, Pencil, Plus, Printer, RefreshCw, Save, Search, ShieldCheck, Trash2, TriangleAlert, Undo2, Upload, X,
 } from 'lucide-react';
 import {ROLE_META, relativeTime, staffOf} from './staff-data';
 import {IdCardBack, IdCardFront, PrintCard, photoFromFile} from './IdCard';
@@ -228,7 +228,9 @@ export function AccessTab({ctx}: {ctx: TabContext}): React.JSX.Element {
 
 type MyAccessResponse = {
   account: {id: string; email: string; name: string; role: string; suspended: boolean; permissions: string[]; team: string | null; mfa: boolean};
-  sessions: Array<{createdAt: string; lastUsedAt: string | null; expiresAt: string; ip: string | null; userAgent: string | null; current: boolean}>;
+  /** One entry per device (same browser and address); `sessions` is how many sign-ins are still open on it. */
+  devices: Array<{userAgent: string | null; ip: string | null; sessions: number; firstSignIn: string; lastUsedAt: string; current: boolean}>;
+  activeSessions: number;
   policy: {requireStaffMfa: boolean; adminChangesNeedSuperAdmin: boolean};
 };
 
@@ -299,9 +301,14 @@ function MyAccess(): React.JSX.Element {
   const {data, error, loading, reload} = useResource<MyAccessResponse>('my-staff-access');
   const {busy, flash, setFlash, run} = useActions();
   const account = data?.account;
-  const others = (data?.sessions ?? []).filter(session => !session.current).length;
+  const devices = data?.devices ?? [];
+  // Sessions that would end: everything except the one this browser is using.
+  const others = (data?.activeSessions ?? 0) - (devices.some(device => device.current) ? 1 : 0);
+  const [open, setOpen] = useState(false);
+  useEffect(() => { setOpen(window.localStorage.getItem('isc.staff.myDevices.open') === '1'); }, []);
+  const toggle = () => setOpen(value => { window.localStorage.setItem('isc.staff.myDevices.open', value ? '0' : '1'); return !value; });
   const signOutOthers = () => {
-    if (!window.confirm(`Sign out of your ${others} other ${others === 1 ? 'session' : 'sessions'}? This device stays signed in.`)) return;
+    if (!window.confirm(`End your ${others} other ${others === 1 ? 'sign-in' : 'sign-ins'}? This browser stays signed in.`)) return;
     void run('others', async () => {
       const result = await api<{revoked: number}>('my-staff-access/sign-out-others', {method: 'POST'});
       reload();
@@ -320,7 +327,7 @@ function MyAccess(): React.JSX.Element {
             <div className="flex items-center justify-between gap-2 px-3 py-2"><dt className="text-slate-400">Status</dt><dd>{account.suspended ? <Pill tone="red">Suspended</Pill> : <Pill tone="green">Active</Pill>}</dd></div>
             <div className="flex items-center justify-between gap-2 px-3 py-2"><dt className="text-slate-400">Two-step verification (MFA)</dt>
               <dd>{account.mfa ? <Pill tone="green"><ShieldCheck aria-hidden="true" className="h-3 w-3" /> On</Pill> : <Pill tone={data?.policy.requireStaffMfa ? 'red' : 'amber'}>Off</Pill>}</dd></div>
-            <div className="flex items-center justify-between gap-2 px-3 py-2"><dt className="text-slate-400">Active sessions</dt><dd className="tabular-nums">{data?.sessions.length ?? 0}</dd></div>
+            <div className="flex items-center justify-between gap-2 px-3 py-2"><dt className="text-slate-400">Signed-in devices</dt><dd className="tabular-nums">{devices.length} <span className="text-xs text-slate-400">({data?.activeSessions ?? 0} {data?.activeSessions === 1 ? 'session' : 'sessions'})</span></dd></div>
           </dl>
         ) : <Empty>{loading ? 'Loading your account…' : ''}</Empty>}
         {account && !account.mfa ? (
@@ -332,22 +339,38 @@ function MyAccess(): React.JSX.Element {
         <p className="mt-2 text-xs text-slate-400">Change your password or MFA in <a href="/staff/account" className="text-sky-300 underline hover:text-sky-200">My Account</a>. If you are locked out, ask an administrator.</p>
       </section>
       <section className={`${panel} flex min-w-0 flex-col xl:col-span-7`}>
-        <Header title="My signed-in devices" detail="Sessions on your account that have not expired.">
-          <button type="button" onClick={signOutOthers} disabled={others === 0 || busy !== null} className={danger}><LogOut aria-hidden="true" className="h-3.5 w-3.5" /> Sign out other devices</button>
-        </Header>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+          <button type="button" onClick={toggle} aria-expanded={open} aria-controls="my-devices-list" className="flex min-w-0 items-center gap-2 text-left">
+            <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${open ? '' : '-rotate-90'}`} />
+            <span className="min-w-0">
+              <span className="block text-sm font-bold">My signed-in devices</span>
+              <span className="block text-xs text-slate-400">{data ? `${devices.length} ${devices.length === 1 ? 'device' : 'devices'} · ${data.activeSessions} open ${data.activeSessions === 1 ? 'sign-in' : 'sign-ins'} · only your own account` : 'Loading…'}</span>
+            </span>
+          </button>
+          <span className="flex items-center gap-2">
+            <button type="button" onClick={toggle} aria-expanded={open} aria-controls="my-devices-list" className={ghost}>{open ? 'Hide' : 'Show'}</button>
+            <button type="button" onClick={signOutOthers} disabled={others <= 0 || busy !== null} title="Ends every sign-in except this one" className={danger}><LogOut aria-hidden="true" className="h-3.5 w-3.5" /> Sign out other sessions</button>
+          </span>
+        </div>
         <div className="px-3"><FlashLine flash={flash} onClose={() => setFlash(null)} /></div>
-        <ul className="divide-y divide-white/5">
-          {(data?.sessions ?? []).map((session, index) => (
-            <li key={index} className="flex items-center gap-3 px-3 py-2 text-sm">
-              <span className="min-w-0 flex-1">
-                <span className="block font-semibold">{deviceName(session.userAgent)} {session.current ? <span className="ml-1"><Pill tone="violet">This device</Pill></span> : null}</span>
-                <span className="block text-xs text-slate-400">{session.ip ? `${session.ip === '::1' || session.ip === '127.0.0.1' ? 'This computer' : session.ip} · ` : ''}signed in {relativeTime(session.createdAt)}</span>
-              </span>
-              <span className="text-xs text-slate-400">Last used {relativeTime(session.lastUsedAt ?? session.createdAt)}</span>
-            </li>
-          ))}
-        </ul>
-        {data && data.sessions.length === 0 ? <Empty>No active sessions.</Empty> : null}
+        <div id="my-devices-list" hidden={!open}>
+          <ul className="divide-y divide-white/5 border-t border-white/5">
+            {devices.map((device, index) => (
+              <li key={index} className="flex items-center gap-3 px-3 py-2 text-sm">
+                <span className="min-w-0 flex-1">
+                  <span className="block font-semibold">{deviceName(device.userAgent)} {device.current ? <span className="ml-1"><Pill tone="violet">This device</Pill></span> : null}</span>
+                  <span className="block text-xs text-slate-400">
+                    {device.ip ? `${device.ip === '::1' || device.ip === '127.0.0.1' ? 'This computer' : device.ip} · ` : ''}
+                    {device.sessions} open {device.sessions === 1 ? 'sign-in' : 'sign-ins'} · first {relativeTime(device.firstSignIn)}
+                  </span>
+                </span>
+                <span className="whitespace-nowrap text-xs text-slate-400">Last used {relativeTime(device.lastUsedAt)}</span>
+              </li>
+            ))}
+          </ul>
+          {data && devices.length === 0 ? <Empty>No active sign-ins.</Empty> : null}
+          <p className="px-3 pb-2 pt-1 text-[11px] text-slate-500">Only sign-ins to your own account are listed. Customer and other staff sign-ins never appear here.</p>
+        </div>
       </section>
     </div>
   );
@@ -785,7 +808,7 @@ export function PerformanceTab({ctx}: {ctx: TabContext}): React.JSX.Element {
 }
 
 /** Assigned and resolved tickets per day: paired columns on one count axis, hover or arrow keys to read a day, or switch to the table. */
-function DailyChart({series}: {series: PerformanceResponse['series']}): React.JSX.Element {
+export function DailyChart({series}: {series: PerformanceResponse['series']}): React.JSX.Element {
   const [active, setActive] = useState<number | null>(null);
   const [table, setTable] = useState(false);
   const max = Math.max(1, ...series.flatMap(day => [day.assigned, day.resolved]));

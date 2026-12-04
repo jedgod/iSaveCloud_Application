@@ -233,6 +233,77 @@ function registerStaffCenter(router, ctx) {
     res.json({card: cardOut(row), photo: row.payload?.photo || null});
   }));
 
+  // ---------------------------------------------------------------- my assignments (staff workspace)
+  // The signed-in person's own support work: tickets assigned to them, what they received and solved in the period, their
+  // response and resolution times against the configured targets, and their open work with what is overdue. Every staff
+  // account may read it (the path maps to "support"); the team-wide report stays at /operations/staff-center/performance.
+  router.get('/operations/my-assignments', ...route(async (req, res) => {
+    const me = actor(req);
+    const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+    const settings = await staffSettings.load();
+    const since = Date.now() - days * 86_400_000;
+    const now = Date.now();
+    const tickets = (await database.query(
+      `SELECT id,ticket_no AS "no",subject,COALESCE(category,'general') AS category,UPPER(COALESCE(priority,'standard')) AS priority,
+         LOWER(COALESCE(status,'open')) AS status,created_at AS "createdAt",updated_at AS "updatedAt",first_response_at AS "firstResponseAt",
+         resolved_at AS "resolvedAt",escalated_at AS "escalatedAt"
+       FROM support_tickets WHERE assignee_id=$1 AND (created_at >= NOW()-make_interval(days => $2::int) OR resolved_at >= NOW()-make_interval(days => $2::int)
+         OR (resolved_at IS NULL AND LOWER(COALESCE(status,'open')) <> ALL($3)))
+       ORDER BY created_at DESC LIMIT 1000`, [me, days, [...CLOSED]])).rows;
+    const inWindow = value => value && new Date(value).getTime() >= since;
+    const isOpen = ticket => !ticket.resolvedAt && !CLOSED.has(ticket.status);
+    const received = tickets.filter(ticket => inWindow(ticket.createdAt));
+    const resolved = tickets.filter(ticket => inWindow(ticket.resolvedAt));
+    const open = tickets.filter(isOpen);
+    const firstResponse = received.filter(ticket => ticket.firstResponseAt).map(ticket => hours(ticket.createdAt, ticket.firstResponseAt)).filter(value => value >= 0);
+    const resolution = resolved.map(ticket => hours(ticket.createdAt, ticket.resolvedAt)).filter(value => value >= 0);
+    const ageHours = ticket => (now - new Date(ticket.createdAt).getTime()) / 3_600_000;
+    const openOut = open.map(ticket => {
+      const age = ageHours(ticket);
+      const awaitingReply = !ticket.firstResponseAt;
+      return {
+        id: ticket.id, no: ticket.no, subject: ticket.subject, category: ticket.category, priority: ticket.priority, status: ticket.status,
+        createdAt: ticket.createdAt, updatedAt: ticket.updatedAt, escalated: Boolean(ticket.escalatedAt), awaitingReply,
+        ageHours: round1(age),
+        // Overdue against the targets: no first reply within the first-response target, or still open past the resolution target.
+        overdue: (awaitingReply && age > settings.firstResponseTargetHours) || age > settings.resolutionTargetHours,
+        dueInHours: round1((awaitingReply ? settings.firstResponseTargetHours : settings.resolutionTargetHours) - age),
+      };
+    }).sort((a, b) => Number(b.overdue) - Number(a.overdue) || (a.dueInHours ?? 0) - (b.dueInHours ?? 0));
+    const count = (list, key) => Object.entries(list.reduce((map, ticket) => ({...map, [ticket[key]]: (map[ticket[key]] || 0) + 1}), {}))
+      .map(([name, value]) => ({name, value})).sort((a, b) => b.value - a.value);
+    const series = [];
+    for (let i = days - 1; i >= 0; i -= 1) series.push({day: new Date(now - i * 86_400_000).toISOString().slice(0, 10), received: 0, resolved: 0});
+    const byDay = new Map(series.map(point => [point.day, point]));
+    for (const ticket of received) { const point = byDay.get(new Date(ticket.createdAt).toISOString().slice(0, 10)); if (point) point.received += 1; }
+    for (const ticket of resolved) { const point = byDay.get(new Date(ticket.resolvedAt).toISOString().slice(0, 10)); if (point) point.resolved += 1; }
+    const actions = Number((await database.query(
+      `SELECT count(*)::int AS count FROM operations_audit WHERE actor_id=$1 AND created_at >= NOW()-make_interval(days => $2::int)`, [me, days])).rows[0]?.count || 0);
+    const unassignedOpen = Number((await database.query(
+      `SELECT count(*)::int AS count FROM support_tickets WHERE assignee_id IS NULL AND resolved_at IS NULL AND LOWER(COALESCE(status,'open')) <> ALL($1)`, [[...CLOSED]])).rows[0]?.count || 0);
+    res.json({
+      days,
+      targets: {firstResponseHours: settings.firstResponseTargetHours, resolutionHours: settings.resolutionTargetHours},
+      totals: {
+        received: received.length, resolved: resolved.length, open: open.length,
+        overdue: openOut.filter(ticket => ticket.overdue).length, awaitingReply: openOut.filter(ticket => ticket.awaitingReply).length,
+        escalated: openOut.filter(ticket => ticket.escalated).length, actions, unassignedOpen,
+      },
+      rates: {
+        avgFirstResponseHours: round1(average(firstResponse)), avgResolutionHours: round1(average(resolution)),
+        firstResponseOnTarget: percent(firstResponse.filter(value => value <= settings.firstResponseTargetHours).length, firstResponse.length),
+        resolutionOnTarget: percent(resolution.filter(value => value <= settings.resolutionTargetHours).length, resolution.length),
+        resolutionRate: percent(received.filter(ticket => ticket.resolvedAt).length, received.length),
+      },
+      open: openOut.slice(0, 100),
+      recentlyResolved: resolved.sort((a, b) => new Date(b.resolvedAt) - new Date(a.resolvedAt)).slice(0, 10)
+        .map(ticket => ({id: ticket.id, no: ticket.no, subject: ticket.subject, category: ticket.category, priority: ticket.priority, resolvedAt: ticket.resolvedAt, resolutionHours: round1(hours(ticket.createdAt, ticket.resolvedAt))})),
+      byCategory: count(received, 'category'),
+      byPriority: count(open, 'priority'),
+      series,
+    });
+  }));
+
   // ---------------------------------------------------------------- my account access, role and permissions (staff workspace)
   // The signed-in person's own account only: role, department permissions, status, MFA and sessions. Every staff account may
   // read it (the path maps to "support"); nothing here reaches anyone else's account.
@@ -244,14 +315,19 @@ function registerStaffCenter(router, ctx) {
        FROM users u LEFT JOIN operations_user_teams ut ON ut.user_id=u.id::text LEFT JOIN operations_teams t ON t.id=ut.team_id
        WHERE u.id::text=$1`, [me])).rows[0];
     if (!user) throw fail('Account not found.', 404);
+    // One row per device (same browser and address): every sign-in opens a session, so a single browser can hold many.
     const sessions = (await database.query(
-      `SELECT id,created_at AS "createdAt",last_used_at AS "lastUsedAt",expires_at AS "expiresAt",to_jsonb(s)->>'ip_address' AS ip,to_jsonb(s)->>'user_agent' AS "userAgent"
-       FROM auth_sessions s WHERE "userId"::text=$1 AND revoked_at IS NULL AND expires_at>NOW() ORDER BY COALESCE(last_used_at,created_at) DESC LIMIT 20`, [me])).rows;
+      `SELECT user_agent AS "userAgent",ip_address AS ip,count(*)::int AS sessions,min(created_at) AS "firstSignIn",
+         max(COALESCE(last_used_at,created_at)) AS "lastUsedAt",bool_or(id=$2) AS current
+       FROM auth_sessions WHERE "userId"::text=$1 AND revoked_at IS NULL AND expires_at>NOW()
+       GROUP BY user_agent,ip_address ORDER BY bool_or(id=$2) DESC,max(COALESCE(last_used_at,created_at)) DESC LIMIT 50`,
+      [me, String(req.auth?.sessionId || '')])).rows;
     const mfa = Boolean((await database.query('SELECT 1 FROM user_mfa_settings WHERE user_id::text=$1 AND enabled=true LIMIT 1', [me]).catch(() => ({rows: []}))).rows[0]);
     const settings = await staffSettings.load();
     res.json({
       account: {...user, permissions: user.role === 'STAFF' && Array.isArray(user.permissions) ? user.permissions : [], mfa},
-      sessions: sessions.map(session => ({...session, current: session.id === req.auth?.sessionId, id: undefined})),
+      devices: sessions,
+      activeSessions: sessions.reduce((sum, device) => sum + device.sessions, 0),
       policy: {requireStaffMfa: settings.requireStaffMfa, adminChangesNeedSuperAdmin: adminChangesNeedSuperAdmin()},
     });
   }));

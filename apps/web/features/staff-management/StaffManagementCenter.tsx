@@ -20,6 +20,7 @@ import StatTileChart from './StaffCharts';
 import {AccessTab, AssignmentsTab, IdCardsTab, PerformanceTab, RolesTab, SettingsTab} from './StaffTabs';
 import type {SettingsResponse, TabContext} from './StaffTabs';
 import {ActivityTab, ApprovalsTab, StaffDirectoryPanel} from './StaffUserMgt';
+import {MyAssignments} from './MyAssignments';
 import type {IdCardData} from './IdCard';
 import {useWorkspace} from '@/components/workspace-context';
 import {getCurrentUser} from '@/lib/current-user';
@@ -56,6 +57,7 @@ const STAFF_VIEW_LABEL: Partial<Record<TabKey, [string, string]>> = {
   idcards: ['My ID Card', 'View and print your card'],
   roles: ['My Role & Permissions', 'Your role and department access'],
   access: ['My Account Access', 'Your MFA, sessions and devices'],
+  assignments: ['My Assignments', 'Your tickets, solved and overdue'],
 };
 
 type Load =
@@ -340,7 +342,7 @@ export default function StaffManagementCenter(): React.JSX.Element {
         ) : tab === 'access' ? (
           <AccessTab ctx={tabContext} />
         ) : tab === 'assignments' ? (
-          <PerformanceTab ctx={tabContext} />
+          staffView ? <MyAssignments /> : <PerformanceTab ctx={tabContext} />
         ) : tab === 'approvals' ? (
           <ApprovalsTab ctx={tabContext} settings={ready?.settings ?? null} onOpen={open} />
         ) : tab === 'activity' ? (

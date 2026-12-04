@@ -273,12 +273,15 @@ describe('my staff ID card (staff workspace)', () => {
 describe('my access, role and permissions (staff workspace)', () => {
   test('staff read only their own account and can sign out their other sessions', async () => {
     await db.query(`UPDATE users SET operations_permissions='["audit"]'::jsonb WHERE id='directory-staff'`);
+    await db.query(`ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS user_agent TEXT, ADD COLUMN IF NOT EXISTS ip_address TEXT`);
     await db.query(`INSERT INTO auth_sessions(id,"userId",expires_at,last_used_at) VALUES('d1','directory-staff',NOW()+INTERVAL '1 day',NOW()),('d2','directory-staff',NOW()+INTERVAL '1 day',NOW()),('a9','admin2',NOW()+INTERVAL '1 day',NOW())`);
     const mine = await call('get', 'my-staff-access', 'STAFF', 'directory-staff');
     expect(mine.status).toBe(200);
     expect(mine.body.account).toMatchObject({id: 'directory-staff', role: 'STAFF', permissions: ['audit'], mfa: true, suspended: false});
-    expect(mine.body.sessions).toHaveLength(2);
-    expect(mine.body.sessions[0].id).toBeUndefined();
+    expect(mine.body.activeSessions).toBe(2);
+    expect(mine.body.devices).toHaveLength(1); // both sessions come from the same browser and address: one device
+    expect(mine.body.devices[0]).toMatchObject({sessions: 2, current: false});
+    expect(mine.body.devices[0].id).toBeUndefined();
     expect(JSON.stringify(mine.body)).not.toContain('admin2');
 
     const out = await call('post', 'my-staff-access/sign-out-others', 'STAFF', 'directory-staff');
@@ -286,5 +289,26 @@ describe('my access, role and permissions (staff workspace)', () => {
     expect((await db.query(`SELECT count(*)::int AS c FROM auth_sessions WHERE "userId"='admin2' AND revoked_at IS NULL`)).rows[0].c).toBe(1);
     expect((await call('get', 'staff-center/access', 'STAFF', 'directory-staff')).status).toBe(403); // everyone's access stays admin-only
     expect((await call('get', 'my-staff-access', 'USER', 'customer')).status).toBe(403);
+  });
+});
+
+describe('my assignments (staff workspace)', () => {
+  test('staff see only their own tickets, with targets and overdue work, without any department permission', async () => {
+    await db.query(`UPDATE users SET operations_permissions='[]'::jsonb WHERE id='directory-staff'`);
+    await db.query(`INSERT INTO support_tickets(id,user_id,subject,message,priority,status,assignee_id,created_at,first_response_at,resolved_at) VALUES
+      ('m1','customer','Mine solved','x','high','resolved','directory-staff',NOW()-INTERVAL '3 days',NOW()-INTERVAL '3 days'+INTERVAL '2 hours',NOW()-INTERVAL '3 days'+INTERVAL '20 hours'),
+      ('m2','customer','Mine waiting','x','urgent','open','directory-staff',NOW()-INTERVAL '6 hours',NULL,NULL),
+      ('m3','customer','Mine fresh','x','normal','open','directory-staff',NOW()-INTERVAL '1 hour',NULL,NULL),
+      ('o1','customer','Someone else','x','normal','open','admin',NOW()-INTERVAL '1 hour',NULL,NULL)`);
+    const mine = await call('get', 'my-assignments?days=7', 'STAFF', 'directory-staff');
+    expect(mine.status).toBe(200);
+    expect(mine.body.totals).toMatchObject({received: 3, resolved: 1, open: 2, overdue: 1, awaitingReply: 2});
+    expect(mine.body.rates).toMatchObject({avgFirstResponseHours: 2, avgResolutionHours: 20, firstResponseOnTarget: 100, resolutionOnTarget: 100});
+    expect(mine.body.open.map(ticket => ticket.subject)).toEqual(['Mine waiting', 'Mine fresh']); // overdue first
+    expect(mine.body.open[0]).toMatchObject({overdue: true, awaitingReply: true});
+    expect(JSON.stringify(mine.body)).not.toContain('Someone else');
+    expect(mine.body.series).toHaveLength(7);
+    expect((await call('get', 'staff-center/performance', 'STAFF', 'directory-staff')).status).toBe(403); // the team report stays gated
+    expect((await call('get', 'my-assignments', 'USER', 'customer')).status).toBe(403);
   });
 });
