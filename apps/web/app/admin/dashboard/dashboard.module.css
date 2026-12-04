@@ -834,3 +834,194 @@
 .workspaceDialog :global(p) {
   color: inherit;
 }
+
+/* ---- Sidebar: collapse/expand (edge handle), pin, move left/right, no scrollbar line. Same remembered settings as the other
+   admin pages (lib/use-sidebar-pin.ts, scope "admin"). Phones (<=600px) keep the menu-button drawer above. ---- */
+.sidebar nav {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.sidebar nav::-webkit-scrollbar {
+  display: none;
+}
+.sidebar nav button span,
+.logo span,
+.sidebarBottom span {
+  white-space: nowrap;
+}
+.sidebar nav svg,
+.sidebarBottom svg,
+.logo svg {
+  flex-shrink: 0;
+}
+.pin {
+  display: none;
+}
+.edge {
+  display: none;
+}
+@media (min-width: 601px) {
+  .shell {
+    --sw: 226px;
+  }
+  .sidebar {
+    width: var(--sw);
+    overflow: hidden;
+    transition: width 0.25s ease, box-shadow 0.25s ease;
+  }
+  .topbar {
+    left: var(--sw);
+    transition: left 0.25s ease, right 0.25s ease;
+  }
+  .main {
+    margin-left: var(--sw);
+    transition: margin 0.25s ease;
+  }
+  .logo {
+    padding-right: 34px;
+  }
+  .pin {
+    position: absolute;
+    right: 6px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border: 0 !important;
+    border-radius: 6px;
+    background: transparent !important;
+    color: #8fa0bb !important;
+  }
+  .pin:hover {
+    background: #ffffff14 !important;
+    color: #fff !important;
+  }
+  .pinTop {
+    top: 5px;
+  }
+  .pinBottom {
+    top: 30px;
+  }
+  .shell.collapsed {
+    --sw: 68px;
+  }
+  .collapsed .sidebar:is(:hover, :focus-within) {
+    width: 226px;
+    box-shadow: 10px 0 32px #0b162766;
+  }
+  .collapsed .sidebar:not(:hover):not(:focus-within) .logo span,
+  .collapsed .sidebar:not(:hover):not(:focus-within) .workspaceLabel,
+  .collapsed .sidebar:not(:hover):not(:focus-within) nav span,
+  .collapsed .sidebar:not(:hover):not(:focus-within) .sidebarBottom span,
+  .collapsed .sidebar:not(:hover):not(:focus-within) .pin {
+    display: none;
+  }
+  .collapsed .sidebar:not(:hover):not(:focus-within) .logo {
+    padding: 0;
+    justify-content: center;
+  }
+  .collapsed .sidebar:not(:hover):not(:focus-within) nav button {
+    justify-content: center;
+    padding: 13px 0;
+  }
+  .collapsed .sidebar:not(:hover):not(:focus-within) .sidebarBottom {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  /* Right-hand side */
+  .right .sidebar {
+    inset: 0 0 0 auto;
+  }
+  .right .topbar {
+    left: 0;
+    right: var(--sw);
+  }
+  .right .main {
+    margin-left: 0;
+    margin-right: var(--sw);
+  }
+  .right.collapsed .sidebar:is(:hover, :focus-within) {
+    box-shadow: -10px 0 32px #0b162766;
+  }
+  /* Round handle on the sidebar's edge */
+  .edge {
+    position: fixed;
+    top: 70px;
+    left: calc(var(--sw) - 13px);
+    z-index: 45;
+    display: grid;
+    place-items: center;
+    width: 26px !important;
+    height: 26px;
+    padding: 0 !important;
+    border-radius: 50% !important;
+    border: 2px solid #f4f7fb !important;
+    background: var(--blue) !important;
+    color: #fff !important;
+    box-shadow: 0 2px 8px #0b162755;
+    transition: left 0.25s ease, right 0.25s ease, transform 0.15s ease;
+  }
+  .edge:hover {
+    transform: scale(1.12);
+  }
+  .right .edge {
+    left: auto;
+    right: calc(var(--sw) - 13px);
+  }
+  .collapsed .sidebar:is(:hover, :focus-within) ~ .edge {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .movedLeft .sidebar {
+    animation: sidebarFromLeft 0.32s ease;
+  }
+  .movedRight .sidebar {
+    animation: sidebarFromRight 0.32s ease;
+  }
+}
+/* Narrow desktops: the pinned sidebar is the icon rail; hovering it opens the labels too. */
+@media (min-width: 601px) and (max-width: 900px) {
+  .shell {
+    --sw: 68px;
+  }
+  .sidebar:is(:hover, :focus-within) {
+    width: 226px;
+    box-shadow: 10px 0 32px #0b162766;
+  }
+  .sidebar:is(:hover, :focus-within) .workspaceLabel,
+  .sidebar:is(:hover, :focus-within) nav span,
+  .sidebar:is(:hover, :focus-within) .sidebarBottom span {
+    display: block;
+  }
+  .sidebar:is(:hover, :focus-within) nav button {
+    justify-content: flex-start;
+    padding: 13px 12px;
+  }
+  .sidebar:not(:hover):not(:focus-within) .pin,
+  .sidebar:not(:hover):not(:focus-within) .logo span {
+    display: none;
+  }
+}
+@keyframes sidebarFromLeft {
+  from { transform: translateX(-100%); opacity: 0.4; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes sidebarFromRight {
+  from { transform: translateX(100%); opacity: 0.4; }
+  to { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar,
+  .topbar,
+  .main,
+  .edge {
+    transition: none !important;
+  }
+  .movedLeft .sidebar,
+  .movedRight .sidebar {
+    animation: none;
+  }
+}
