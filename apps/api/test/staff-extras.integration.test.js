@@ -84,6 +84,11 @@ describe('customers: ratings, my customers, notes', () => {
     expect(mine.body.customers[0]).toMatchObject({id: 'cust1', name: 'Alice C.', tickets: 2, open: 1, rating: {up: 1, down: 0}});
     expect(mine.body.customers[0].email).not.toContain('alice.cooper');
     expect(JSON.stringify(mine.body)).not.toContain('Bob');
+    // A ticket a staff member opened themselves never makes a staff account a "customer".
+    await db.query(`INSERT INTO support_tickets(id,user_id,subject,message,priority,status,assignee_id) VALUES('self1','staff','My own test','x','normal','open','staff')`);
+    const again = await call('get', 'my-customers', 'STAFF', 'staff');
+    expect(again.body.customers.map(row => row.id)).toEqual(['cust1']);
+    await db.query(`DELETE FROM support_tickets WHERE id='self1'`);
     expect(mine.body.satisfaction).toMatchObject({up: 1, down: 0, percent: 100});
   });
 

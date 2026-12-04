@@ -82,7 +82,8 @@ function registerStaffExtras(router, ctx) {
     const row = (await db.query(
       `SELECT id::text AS id,email,COALESCE(full_name,name,'Customer') AS name,COALESCE(operations_suspended,false) AS suspended,UPPER(COALESCE(role,'USER')) AS role
        FROM users WHERE id::text=$1 AND account_deleted_at IS NULL`, [String(id || '').slice(0, 150)])).rows[0];
-    if (!row || row.role !== 'USER') throw fail('Customer account not found.', 404);
+    if (!row) throw fail('Customer account not found.', 404);
+    if (row.role !== 'USER') throw fail('Notes and requests are for customer accounts; this account belongs to staff.', 404);
     return row;
   };
   /** Staff may work with a customer they have a ticket for, or one whose identity they verified in the last 15 minutes. */
@@ -126,7 +127,7 @@ function registerStaffExtras(router, ctx) {
          (SELECT bool_or(n.pinned) FROM operations_customer_notes n WHERE n.customer_id=u.id::text AND n.deleted_at IS NULL) AS flagged
        FROM support_tickets t JOIN users u ON u.id::text=t.user_id
        LEFT JOIN operations_ticket_ratings r ON r.ticket_id=t.id
-       WHERE t.assignee_id=$1 AND u.account_deleted_at IS NULL
+       WHERE t.assignee_id=$1 AND u.account_deleted_at IS NULL AND UPPER(COALESCE(u.role,'USER'))='USER' -- customers only, never staff accounts
        GROUP BY u.id ORDER BY max(t.updated_at) DESC LIMIT 200`, [me(req), CLOSED])).rows;
     const lookups = (await database.query(
       `SELECT g.id,g.user_id AS "customerId",g.method,g.reference,g.created_at AS "createdAt",g.expires_at AS "expiresAt",
