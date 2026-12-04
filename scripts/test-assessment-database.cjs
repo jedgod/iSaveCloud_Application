@@ -1,0 +1,113 @@
+const {test, before, after} = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const {createRequire} = require('node:module');
+const apiRequire = createRequire(path.resolve(__dirname, '../apps/api/package.json'));
+apiRequire('dotenv').config({path: path.resolve(__dirname, '../apps/api/.env.test'), quiet: true});
+const {Pool} = apiRequire('pg');
+const express = apiRequire('express');
+const request = apiRequire('supertest');
+const {createScratchDatabase} = require('../apps/api/test/helpers/scratch-db');
+const {rotateRefreshSession} = require('../apps/api/src/services/refresh-session');
+const {linkRegistrationEvidence} = require('../apps/api/src/services/registration-evidence');
+const {createFormatProtectionRouter} = require('../apps/api/src/routes/format-policy-v2');
+const {createSharedRateLimiter, ensureRateLimitSchema} = require('../apps/api/src/security/shared-rate-limit');
+const enabled = process.env.RUN_DB_TESTS === '1';
+let scratch, db, app;
+before(async () => {
+  if (!enabled) return;
+  scratch = await createScratchDatabase('isavecloud_assessment_test');
+  db = new Pool({connectionString: scratch.url, connectionTimeoutMillis: 5000});
+  await db.query(`CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT,account_deleted_at TIMESTAMPTZ,operations_suspended BOOLEAN DEFAULT FALSE);
+    CREATE TABLE devices(id TEXT PRIMARY KEY,"userId" TEXT,type TEXT,os_family TEXT,device_owner_verified BOOLEAN DEFAULT FALSE);
+    CREATE TABLE auth_sessions(id TEXT PRIMARY KEY,"userId" TEXT,refresh_token_hash TEXT,refresh_token_family_id TEXT,refresh_token_version INTEGER DEFAULT 1,expires_at TIMESTAMPTZ,revoked_at TIMESTAMPTZ,reuse_detected_at TIMESTAMPTZ,last_used_at TIMESTAMPTZ,last_step_up_at TIMESTAMPTZ,mfa_verified_at TIMESTAMPTZ);
+    CREATE TABLE registration_uploads(id TEXT PRIMARY KEY,"userId" TEXT,"deviceId" TEXT,"deviceRegistrationCode" TEXT,"uploadKind" TEXT,"documentType" TEXT);
+    INSERT INTO users(id,email) VALUES('u1','owner@example.test');
+    INSERT INTO devices(id,"userId",os_family,device_owner_verified) VALUES('d1','u1','Android',TRUE),('d2','u1','Android',TRUE),('ios1','u1','iOS',FALSE);
+    INSERT INTO auth_sessions(id,"userId",expires_at,last_step_up_at,mfa_verified_at) VALUES('s1','u1',NOW()+INTERVAL '1 day',NOW(),NOW());
+    CREATE TABLE device_ownership_disputes("existingDeviceId" TEXT,status TEXT);`);
+  await db.query(fs.readFileSync(path.resolve(__dirname, '../apps/api/db/migrations/20261124_r7_zero_trust.sql'), 'utf8'));
+  await db.query(`INSERT INTO r7.device_trust(device_id,owner_id,state,r6_key_id,attested_at,last_verified_at,risk_score) VALUES('d1','u1','verified','k1',NOW(),NOW(),0),('d2','u1','verified','k2',NOW(),NOW(),0),('ios1','u1','verified','ki',NOW(),NOW(),0)`);
+  app = express(); app.use(express.json());
+  app.use((req, _res, next) => {if (req.get('x-test-agent') === 'd1') {req.r6Device = {deviceId: 'd1', keyId: 'k1'}; req.auth={userId:'u1'};} next();});
+  app.use(createFormatProtectionRouter({database: db, authenticate: (req, _res, next) => {req.auth = {userId: 'u1', sessionId: 's1'}; next();}, enabled: () => true}));
+});
+after(async () => {
+  if (db) await db.end();
+  if (scratch) await scratch.drop();
+});
+test('PostgreSQL refresh lock allows one rotation and revokes concurrent replay', {skip: !enabled}, async () => {
+  const hashToken = value => crypto.createHash('sha256').update(value).digest('hex');
+  await db.query(`INSERT INTO auth_sessions(id,"userId",refresh_token_hash,refresh_token_family_id,expires_at) VALUES('race','u1',$1,'family',NOW()+INTERVAL '1 hour')`, [hashToken('old')]);
+  let minted = 0;
+  const refresh = () => rotateRefreshSession(db, {sessionId: 'race', refreshToken: 'old', hashToken, createToken: () => `new${++minted}`});
+  const result = await Promise.all([refresh(), refresh()]);
+  assert.deepEqual(result.map(r => r.status).sort(), [200, 401]);
+  assert.equal(minted, 1);
+  assert.ok((await db.query(`SELECT revoked_at FROM auth_sessions WHERE id='race'`)).rows[0].revoked_at);
+});
+test('PostgreSQL evidence cannot be relinked to another device and rolls back with registration', {skip: !enabled}, async () => {
+  await db.query(`INSERT INTO registration_uploads VALUES('p','u1',NULL,'code','profile-photo',NULL),('a','u1',NULL,'code','id-document','Passport'),('b','u1',NULL,'code','id-document','School ID')`);
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    await linkRegistrationEvidence(client, {userId: 'u1', deviceId: 'd1', code: 'code', uploadIds: ['p', 'a', 'b']});
+    await client.query('ROLLBACK');
+    assert.equal((await db.query(`SELECT "deviceId" FROM registration_uploads WHERE id='p'`)).rows[0].deviceId, null);
+    await client.query('BEGIN');
+    await linkRegistrationEvidence(client, {userId: 'u1', deviceId: 'd1', code: 'code', uploadIds: ['p', 'a', 'b']});
+    await client.query('COMMIT');
+    await assert.rejects(linkRegistrationEvidence(client, {userId: 'u1', deviceId: 'd2', code: 'code', uploadIds: ['p', 'a', 'b']}), {code: 'EVIDENCE_INCOMPLETE'});
+  } finally {client.release();}
+});
+test('managed policy lifecycle requires matching signed readback and confirms removal separately', {skip: !enabled}, async () => {
+  const activate = await request(app).post('/devices/d1/protection/format-wipe/activate').set('Idempotency-Key', 'activation-request-key-01');
+  assert.equal(activate.status, 202, JSON.stringify(activate.body));
+  const replay = await request(app).post('/devices/d1/protection/format-wipe/activate').set('Idempotency-Key', 'activation-request-key-01');
+  assert.equal(replay.body.policyId, activate.body.policyId);
+  const reused = await request(app).post('/devices/d2/protection/format-wipe/activate').set('Idempotency-Key', 'activation-request-key-01');
+  assert.equal(reused.status, 409);
+  const queue = await request(app).get('/device-agent/policies/pending').set('x-test-agent', 'd1');
+  assert.equal(queue.body.policies.length, 1);
+  const current = queue.body.policies[0];
+  const ack = {requestId: current.requestId, timestamp: new Date().toISOString(), deviceOwner: true, restrictions: {factoryResetBlocked: true, safeBootBlocked: true, addUserBlocked: true}};
+  assert.equal((await request(app).post(`/device-agent/policies/${current.id}/acknowledge`).send(ack)).status, 401);
+  assert.equal((await request(app).post(`/device-agent/policies/${current.id}/acknowledge`).set('x-test-agent', 'd1').send({...ack, timestamp: 'invalid'})).status, 400);
+  assert.equal((await request(app).post(`/device-agent/policies/${current.id}/acknowledge`).set('x-test-agent', 'd1').send(ack)).body.status, 'active');
+  assert.equal((await request(app).post(`/device-agent/policies/${current.id}/acknowledge`).set('x-test-agent', 'd1').send(ack)).status, 409);
+  assert.equal((await request(app).get('/devices/d1/protection/format-wipe')).body.serverVerified, true);
+  const removing = await request(app).post('/devices/d1/protection/format-wipe/deactivate').set('Idempotency-Key', 'deactivation-request-01');
+  assert.equal(removing.body.status, 'removal_pending');
+  assert.equal(removing.body.policyInstalled, true);
+  const removed = await request(app).post(`/device-agent/policies/${current.id}/acknowledge`).set('x-test-agent', 'd1').send({...ack, requestId: removing.body.requestId, restrictions: {factoryResetBlocked: false, safeBootBlocked: false, addUserBlocked: false}});
+  assert.equal(removed.body.status, 'removed');
+  assert.equal((await request(app).get('/devices/d1/protection/format-wipe')).body.policyInstalled, false);
+  assert.equal((await request(app).post('/devices/ios1/protection/format-wipe/activate').set('Idempotency-Key', 'ios-activation-key-01')).status, 501);
+});
+test('two independent API limiters share PostgreSQL counts', {skip: !enabled}, async () => {
+  await ensureRateLimitSchema(db);
+  const makeApp = () => {const a = express(); a.use(createSharedRateLimiter({pool: db, max: 1, windowMs: 60000, keyFn: () => 'shared-ip'})); a.post('/auth/login', (_req, res) => res.sendStatus(200)); return a;};
+  assert.equal((await request(makeApp()).post('/auth/login')).status, 200);
+  assert.equal((await request(makeApp()).post('/auth/login')).status, 429);
+});
+test('R7 command delivery reaches the attested queue and reports a receipt without claiming OS proof', {skip: !enabled}, async () => {
+  const {enqueue,pull,acknowledge} = require('../apps/api/src/r7/commands.cjs');
+  const {mapAttestedCommand} = require('../apps/api/src/lib/device-command');
+  const command = await enqueue({pool:db,actor:{id:'u1'},deviceId:'d1',action:'LOCK_DEVICE',requestKey:'attested-command-request-01',stepUp:{verifiedAt:new Date(),method:'mfa'}});
+  assert.equal(mapAttestedCommand(command).status,'QUEUED');
+  const queue = await pull({pool:db,deviceId:'d1'});
+  assert.equal(queue[0].id,command.id);
+  await acknowledge({pool:db,deviceId:'d1',commandId:command.id,receiptHash:'a'.repeat(64),outcome:'executed',resultCode:'LOCKED',verifiedKeyId:'k1'});
+  const row=(await db.query('SELECT * FROM r7.commands WHERE id=$1',[command.id])).rows[0];
+  assert.equal(mapAttestedCommand(row).status,'EXECUTED');
+  assert.equal(mapAttestedCommand(row).osEnforcementVerified,false);
+});
+test('login context counts real account failures and ignores an untrusted country header', {skip: !enabled}, async () => {
+  const {recordFailure,loginContext}=require('../apps/api/src/security/login-context');
+  await recordFailure(db,'owner@example.test');
+  const context=await loginContext(db,{ip:'127.0.0.1',get:name=>name==='x-country-code'?'XX':undefined},'owner@example.test');
+  assert.equal(context.failedAttempts,1);
+  assert.equal(context.countryCode,null);
+});

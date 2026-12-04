@@ -26,6 +26,39 @@ public final class ISaveCloudCryptoModule: Module {
       try Self.decryptFile(sourceUri: sourceUri, destinationUri: destinationUri,
         keyBase64: keyBase64)
     }
+
+    AsyncFunction("encryptText") { (plaintext: String, keyBase64: String) throws -> String in
+      try Self.encryptText(plaintext: plaintext, keyBase64: keyBase64)
+    }
+
+    AsyncFunction("decryptText") { (ciphertextBase64: String, keyBase64: String) throws -> String in
+      try Self.decryptText(ciphertextBase64: ciphertextBase64, keyBase64: keyBase64)
+    }
+  }
+
+  private static func encryptText(plaintext: String, keyBase64: String) throws -> String {
+    let key = SymmetricKey(data: try decodeKey(keyBase64))
+    let nonce = AES.GCM.Nonce(data: try randomBytes(count: 12))
+    let sealed = try AES.GCM.seal(Data(plaintext.utf8), using: key, nonce: nonce,
+      authenticating: Data("ISCQ01".utf8))
+    var output = Data(nonce)
+    output.append(sealed.ciphertext)
+    output.append(sealed.tag)
+    return output.base64EncodedString()
+  }
+
+  private static func decryptText(ciphertextBase64: String, keyBase64: String) throws -> String {
+    guard let data = Data(base64Encoded: ciphertextBase64), data.count >= 28 else {
+      throw CryptoError.invalidKey
+    }
+    let nonce = try AES.GCM.Nonce(data: data.prefix(12))
+    let ciphertext = data.dropFirst(12).dropLast(16)
+    let tag = data.suffix(16)
+    let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag)
+    let key = SymmetricKey(data: try decodeKey(keyBase64))
+    let plaintext = try AES.GCM.open(box, using: key, authenticating: Data("ISCQ01".utf8))
+    guard let value = String(data: plaintext, encoding: .utf8) else { throw CryptoError.invalidKey }
+    return value
   }
 
   private static func encryptFile(sourceUri: String, destinationUri: String,

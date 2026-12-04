@@ -23,8 +23,8 @@ type Props = {
 export default function FamilyScreen({token, onActivity}: Props): React.JSX.Element {
   const {t} = useI18n();
   const [members, setMembers] = useState<FamilyMember[]>([]);
-  const [name, setName] = useState('Michael Coffie');
-  const [email, setEmail] = useState('michael@example.com');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -47,14 +47,23 @@ export default function FamilyScreen({token, onActivity}: Props): React.JSX.Elem
   }, [token]);
 
   async function handleInvite() {
+    const cleanName = name.trim();
+    const cleanEmail = email.trim();
+    // Nothing is sent until there is a real name and a plausible e-mail address.
+    if (!cleanName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setMessage("Enter the contact's name and a valid e-mail address.");
+      return;
+    }
     setSaving(true);
     setMessage('');
     try {
       const member = await inviteFamilyMember(token, {
-        email,
-        name,
+        email: cleanEmail,
+        name: cleanName,
         role: 'trusted_contact',
       });
+      setName('');
+      setEmail('');
       setMembers(current => [member, ...current]);
       setMessage(t('m.familyScreen.secureInviteSentToTrusted'));
       onActivity?.(`Family invite sent to ${member.email}`);
@@ -101,6 +110,8 @@ export default function FamilyScreen({token, onActivity}: Props): React.JSX.Elem
 
       {loading ? <ActivityIndicator color="#2563ff" /> : null}
       {message ? <Text style={styles.message}>{message}</Text> : null}
+
+      {!loading && !members.length && !message ? <Text style={styles.body}>No trusted contacts yet. Invite someone above.</Text> : null}
 
       {members.map(member => (
         <View key={member.id} style={styles.memberCard}>
@@ -159,56 +170,56 @@ function ActionLink({label, onPress}: {label: string; onPress: () => void}) {
 
 const styles = StyleSheet.create({
   stack: {
-    gap: 12,
+    gap: 8,
   },
   eyebrow: {
     color: '#0f56ff',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '900',
     textTransform: 'uppercase',
   },
   heading: {
     color: '#061b46',
-    fontSize: 24,
+    fontSize: 18,
     fontWeight: '900',
   },
   body: {
     color: '#42577a',
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 13,
+    lineHeight: 18,
   },
   card: {
     borderColor: '#d2def1',
-    borderRadius: 16,
+    borderRadius: 12,
     borderWidth: 1,
-    gap: 10,
-    padding: 14,
+    gap: 8,
+    padding: 10,
   },
   cardTitle: {
     color: '#061b46',
-    fontSize: 18,
+    fontSize: 15,
     fontWeight: '900',
   },
   input: {
     backgroundColor: '#ffffff',
     borderColor: '#c9d8f0',
-    borderRadius: 12,
+    borderRadius: 10,
     borderWidth: 1,
     color: '#061b46',
-    minHeight: 48,
-    paddingHorizontal: 12,
+    minHeight: 40,
+    paddingHorizontal: 10,
   },
   button: {
     alignItems: 'center',
     backgroundColor: '#2563ff',
-    borderRadius: 12,
+    borderRadius: 10,
     justifyContent: 'center',
-    minHeight: 48,
-    paddingHorizontal: 12,
+    minHeight: 40,
+    paddingHorizontal: 10,
   },
   buttonText: {
     color: '#ffffff',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '900',
   },
   disabled: {
@@ -220,12 +231,12 @@ const styles = StyleSheet.create({
   rowBetween: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 10,
+    gap: 8,
     justifyContent: 'space-between',
   },
   sectionTitle: {
     color: '#061b46',
-    fontSize: 18,
+    fontSize: 15,
     fontWeight: '900',
   },
   actionLink: {
@@ -234,27 +245,27 @@ const styles = StyleSheet.create({
   },
   message: {
     backgroundColor: '#eff6ff',
-    borderRadius: 12,
+    borderRadius: 10,
     color: '#0f3fb6',
     fontWeight: '800',
-    padding: 12,
+    padding: 8,
   },
   memberCard: {
     alignItems: 'flex-start',
     borderColor: '#d2def1',
-    borderRadius: 16,
+    borderRadius: 12,
     borderWidth: 1,
     flexDirection: 'row',
-    gap: 12,
-    padding: 14,
+    gap: 10,
+    padding: 10,
   },
   avatar: {
     alignItems: 'center',
     backgroundColor: '#2563ff',
-    borderRadius: 20,
-    height: 40,
+    borderRadius: 16,
+    height: 32,
     justifyContent: 'center',
-    width: 40,
+    width: 32,
   },
   avatarText: {
     color: '#ffffff',
@@ -262,12 +273,12 @@ const styles = StyleSheet.create({
   },
   memberBody: {
     flex: 1,
-    gap: 5,
+    gap: 3,
   },
   memberName: {
     color: '#061b46',
     flex: 1,
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '900',
   },
   muted: {
@@ -275,9 +286,9 @@ const styles = StyleSheet.create({
   },
   permission: {
     color: '#0f56ff',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '800',
-    marginTop: 3,
+    marginTop: 2,
   },
   badge: {
     borderRadius: 999,

@@ -32,8 +32,12 @@ config.resolver.useWatchman = 'true';
 // readlink).
 config.resolver.blockList = [
   ...[].concat(config.resolver.blockList || []),
-  /node_modules[\\/]@expo[\\/][^\\/]+[\\/]node_modules[\\/]/,
+  // ...except metro-runtime: with expo hoisted to the workspace root, @expo/metro's own metro-runtime (a different patch version from the
+  // root copy) is nested there, and Metro must be able to resolve its empty-module.js when bundling.
+  /node_modules[\\/]@expo[\\/][^\\/]+[\\/]node_modules[\\/](?!metro-runtime[\\/])/,
   /node_modules[\\/]\.pnpm[\\/]/,
+  // sharp is an API/web image library the app never bundles; its nested folders hold OneDrive placeholders that break the crawl (EINVAL readlink).
+  /node_modules[\\/]sharp[\\/]/,
   // Native Gradle/Xcode sources and build output are never bundled by Metro.
   /node_modules[\\/].*[\\/](android|ios|expo-module-gradle-plugin)[\\/]/,
 ];
@@ -41,11 +45,22 @@ config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
   path.resolve(workspaceRoot, 'node_modules'),
   path.resolve(workspaceRoot, 'node_modules/expo/node_modules'),
+  // An install that has not been refreshed since expo moved to the workspace root still keeps expo's own dependencies (expo-font, ...) here.
+  path.resolve(projectRoot, 'node_modules/expo/node_modules'),
 ];
 config.resolver.disableHierarchicalLookup = true;
 // extraNodeModules is only a fallback: a nested React copy otherwise wins.
 // React and the native renderer must use the exact workspace-pinned version.
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  // Expo's Metro wrapper imports its empty-module shim through a nested
+  // metro-runtime path. In workspace installs that nested path may be an
+  // incomplete OneDrive package placeholder, so resolve the workspace copy.
+  if (moduleName.replace(/\\/g, '/').endsWith('/metro-runtime/src/modules/empty-module.js')) {
+    return {
+      type: 'sourceFile',
+      filePath: path.resolve(workspaceRoot, 'node_modules/metro-runtime/src/modules/empty-module.js'),
+    };
+  }
   if (moduleName === 'react' || moduleName.startsWith('react/')) {
     return {
       type: 'sourceFile',

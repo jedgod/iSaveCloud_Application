@@ -15,6 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import {AppShell} from '@/components/app-shell';
+import {describeCommandError, sendDeviceCommand} from '@/features/protection/device-command';
 import {DashboardPlanBanner} from '@/components/auth/subscription-route-gate';
 import {
   getEntitlements,
@@ -184,6 +185,7 @@ export default function DashboardPage(): React.JSX.Element {
     null,
   );
   const [monitoringActive, setMonitoringActive] = useState(true);
+  const [lockingId, setLockingId] = useState('');
   const [selectedDevice, setSelectedDevice] = useState<Device | null>(null);
   const [showAllLocations, setShowAllLocations] = useState(false);
   const [wipeTarget, setWipeTarget] = useState<Device | null>(null);
@@ -365,19 +367,21 @@ export default function DashboardPage(): React.JSX.Element {
     return () => clearInterval(interval);
   }, [monitoringActive]);
 
-  const handleLock = (id: string): void => {
+  const handleLock = async (id: string): Promise<void> => {
     const target = devices.find(device => device.id === id);
     if (!target) {
       return;
     }
-
-    const willLock = !target.locked;
-    setDevices(previous =>
-      previous.map(device =>
-        device.id === id ? {...device, locked: willLock} : device,
-      ),
-    );
-    setStatusDialogMessage(`Device ${id} ${willLock ? 'locked' : 'unlocked'}.`);
+    if (lockingId) return;
+    setLockingId(id);
+    try {
+      await sendDeviceCommand(id, 'REMOTE_LOCK', 'Lock requested from Advanced Device Management');
+      setStatusDialogMessage(`Lock requested for ${target.name}. The device will report back when it has acted.`);
+    } catch (error) {
+      setStatusDialogMessage(describeCommandError(error));
+    } finally {
+      setLockingId('');
+    }
   };
 
   const handleWipe = (id: string): void => {
@@ -558,14 +562,12 @@ export default function DashboardPage(): React.JSX.Element {
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleLock(device.id)}
+                      disabled={device.locked || Boolean(lockingId)}
+                      onClick={() => void handleLock(device.id)}
                       className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold"
-                      aria-label={
-                        device.locked ? t('web.advanced.unlockDevice') : t('web.advanced.lockDevice')
-                      }
-                      title={device.locked ? t('web.advanced.unlockDevice') : t('web.advanced.lockDevice')}>
-                      <Lock className="mr-1 inline h-3.5 w-3.5" />{' '}
-                      {device.locked ? t('web.advanced.unlock') : t('web.advanced.lock')}
+                      aria-label={t('web.advanced.lockDevice')}
+                      title={t('web.advanced.lockDevice')}>
+                      <Lock className="mr-1 inline h-3.5 w-3.5" /> {t('web.advanced.lock')}
                     </button>
                     <button
                       type="button"
@@ -735,10 +737,11 @@ export default function DashboardPage(): React.JSX.Element {
             <div className="mt-6 flex gap-3">
               <button
                 type="button"
-                onClick={() => handleLock(selectedDevice.id)}
+                disabled={selectedDevice.locked || Boolean(lockingId)}
+                onClick={() => void handleLock(selectedDevice.id)}
                 className="flex-1 rounded-xl border border-slate-600 bg-slate-800 px-4 py-3 text-sm font-semibold">
                 <Lock className="mr-2 inline h-4 w-4" />{' '}
-                {selectedDevice.locked ? t('web.advanced.unlockDevice2') : t('web.advanced.lockDevice2')}
+                {lockingId === selectedDevice.id ? t('m.deviceListScreen.working') : t('web.advanced.lockDevice2')}
               </button>
               <button
                 type="button"

@@ -4,11 +4,16 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {pool} = require('../db');
 const {requireAuth} = require('../middleware/auth');
+const {PublicError} = require('../middleware/error-boundary');
+const {requireSensitiveAction} = require('../security/session-risk');
 
 const router = Router();
 
 function getUserId(req) {
-  return String(req.user?.id || req.user?.user_id || 'local-demo-user');
+  const id = req.user?.id || req.user?.user_id;
+  // Never fall back to a shared "demo" user: a request with no signed-in user is refused.
+  if (!id) throw new PublicError('UNAUTHENTICATED');
+  return String(id);
 }
 
 async function ensureMobileTables() {
@@ -86,6 +91,26 @@ async function ensureMobileTables() {
       ADD COLUMN IF NOT EXISTS avatar_url TEXT,
       ADD COLUMN IF NOT EXISTS account_deleted_at TIMESTAMP;
   `);
+}
+
+// Columns for the Device Triggers results the phone files in the Activity Log (a key so a retry never adds one twice, and the table's columns). ALTER TABLE takes a brief
+// table lock even when the column exists, so this runs once per server start, not on every request.
+let activitySchemaReady = null;
+function ensureActivitySchema() {
+  if (!activitySchemaReady) {
+    activitySchemaReady = pool
+      .query(`
+        ALTER TABLE mobile_activity_logs ADD COLUMN IF NOT EXISTS client_key TEXT;
+        ALTER TABLE mobile_activity_logs ADD COLUMN IF NOT EXISTS meta JSONB;
+        CREATE UNIQUE INDEX IF NOT EXISTS mobile_activity_logs_client_key
+          ON mobile_activity_logs (user_id, client_key) WHERE client_key IS NOT NULL;
+      `)
+      .catch(error => {
+        activitySchemaReady = null; // try again on the next request
+        throw error;
+      });
+  }
+  return activitySchemaReady;
 }
 
 async function logMobileActivity(
@@ -377,44 +402,6 @@ async function ensureMobileRecoveryTables() {
     ALTER TABLE recovery_cases
     ADD COLUMN IF NOT EXISTS police_report_ready BOOLEAN DEFAULT false
   `);
-}
-
-async function seedFamilyContacts(userId) {
-  const count = await pool.query(
-    'SELECT COUNT(*)::int AS count FROM family_contacts WHERE user_id = $1',
-    [userId],
-  );
-  if (count.rows[0]?.count > 0) return;
-
-  await pool.query(
-    `
-      INSERT INTO family_contacts (user_id, name, email, role, status, can_recover)
-      VALUES
-        ($1, 'Michael Coffie', 'michael@example.com', 'trusted_contact', 'active', true),
-        ($1, 'Mom', 'mom@example.com', 'viewer', 'pending', false)
-    `,
-    [userId],
-  );
-}
-
-async function seedActivity(userId) {
-  const count = await pool.query(
-    'SELECT COUNT(*)::int AS count FROM mobile_activity_logs WHERE user_id = $1',
-    [userId],
-  );
-  if (count.rows[0]?.count > 0) return;
-
-  await pool.query(
-    `
-      INSERT INTO mobile_activity_logs (user_id, type, title, description, severity)
-      VALUES
-        ($1, 'device', 'Device registered', 'Mom''s iPhone 14 was added to the vault.', 'info'),
-        ($1, 'location', 'Location heartbeat', 'Device location signal synchronized successfully.', 'info'),
-        ($1, 'warning', 'New SIM detected', 'Carrier/SIM metadata changed and was recorded for review.', 'warning'),
-        ($1, 'file', 'Evidence report exported', 'Basic evidence timeline PDF was generated.', 'info')
-    `,
-    [userId],
-  );
 }
 
 router.get('/mobile/recovery/active', requireAuth, async (req, res, next) => {
@@ -924,10 +911,10 @@ router.get('/mobile/activity', requireAuth, async (req, res, next) => {
   try {
     const userId = getUserId(req);
     await ensureMobileTables();
-    await seedActivity(userId);
+    await ensureActivitySchema();
     const result = await pool.query(
       `
-        SELECT id, type, title, description, severity, created_at AS "createdAt"
+        SELECT id, type, title, description, severity, meta, created_at AS "createdAt"
         FROM mobile_activity_logs
         WHERE user_id = $1
         ORDER BY created_at DESC
@@ -936,6 +923,49 @@ router.get('/mobile/activity', requireAuth, async (req, res, next) => {
       [userId],
     );
     res.json({items: result.rows});
+  } catch (error) {
+    next(error);
+  }
+});
+
+// The phone moves a result out of Recovery > Device Triggers into the Activity Log (cleared after its countdown, or dismissed). Only this one entry type can be written
+// from the app, the text is length-limited, the entry is the caller's own, and a repeat of the same clientKey is a no-op.
+router.post('/mobile/activity', requireAuth, async (req, res, next) => {
+  try {
+    const userId = getUserId(req);
+    const title = String(req.body?.title || '').trim().slice(0, 120);
+    const description = String(req.body?.description || '').trim().slice(0, 1000);
+    const severity = req.body?.severity === 'warning' ? 'warning' : 'info';
+    const clientKey = String(req.body?.clientKey || '').trim().slice(0, 120);
+    if (!title || !description || !clientKey) {
+      return res.status(400).json({error: 'A title, a description and a clientKey are required.'});
+    }
+    // The columns of the "Triggered Actions" table (Type / Action / File Transfer), validated so the table can trust them.
+    let meta = null;
+    if (req.body?.trigger !== undefined) {
+      const trigger = req.body.trigger;
+      const clean = value => String(value ?? '').trim().slice(0, 80);
+      if (!trigger || typeof trigger !== 'object' || !clean(trigger.type) || !['Performed', 'In-Queue', 'Initiated', 'Failed'].includes(trigger.action)) {
+        return res.status(400).json({error: 'trigger needs a type and a valid action.'});
+      }
+      meta = {kind: 'trigger', type: clean(trigger.type), action: trigger.action, purpose: clean(trigger.purpose), device: clean(trigger.device)};
+    }
+    // When it happened, not when it was filed: accepted only if it is a real time in the last 30 days and not in the future.
+    const asked = new Date(req.body?.occurredAt);
+    const now = Date.now();
+    const occurredAt = Number.isFinite(asked.getTime()) && asked.getTime() <= now + 60000 && asked.getTime() >= now - 30 * 86400000 ? asked : new Date(now);
+    await ensureMobileTables();
+    await ensureActivitySchema();
+    const result = await pool.query(
+      `
+        INSERT INTO mobile_activity_logs (user_id, type, title, description, severity, created_at, client_key, meta)
+        VALUES ($1, 'trigger', $2, $3, $4, $5, $6, $7::jsonb)
+        ON CONFLICT (user_id, client_key) WHERE client_key IS NOT NULL DO NOTHING
+        RETURNING id
+      `,
+      [userId, title, description, severity, occurredAt, clientKey, meta ? JSON.stringify(meta) : null],
+    );
+    res.status(result.rowCount ? 201 : 200).json({recorded: result.rowCount > 0});
   } catch (error) {
     next(error);
   }
@@ -1309,7 +1339,7 @@ router.patch('/account/profile', requireAuth, async (req, res, next) => {
   }
 });
 
-router.get('/account/export', requireAuth, async (req, res, next) => {
+router.get('/account/export', requireAuth, requireSensitiveAction('account.export'), async (req, res, next) => {
   try {
     const userId = getUserId(req);
     await ensureMobileTables();
@@ -1383,7 +1413,7 @@ router.get('/account/export', requireAuth, async (req, res, next) => {
   }
 });
 
-router.delete('/account/sessions', requireAuth, async (req, res, next) => {
+router.delete('/account/sessions', requireAuth, requireSensitiveAction('account.sessions.revoke-others'), async (req, res, next) => {
   try {
     const userId = getUserId(req);
     await ensureMobileTables();
@@ -1405,14 +1435,10 @@ router.delete('/account/sessions', requireAuth, async (req, res, next) => {
   }
 });
 
-router.delete('/account', requireAuth, async (req, res, next) => {
+router.delete('/account', requireAuth, requireSensitiveAction('account.delete'), async (req, res, next) => {
   const client = await pool.connect();
   try {
     const userId = getUserId(req);
-    if (userId === 'local-demo-user')
-      return res
-        .status(403)
-        .json({error: 'The demo account cannot be deleted'});
     if (String(req.body?.confirmation || '') !== 'DELETE') {
       return res
         .status(400)
@@ -1436,6 +1462,10 @@ router.delete('/account', requireAuth, async (req, res, next) => {
       `UPDATE auth_sessions SET revoked_at=NOW() WHERE "userId"=$1`,
       [userId],
     );
+    // R8.3: registration locations are erased with the account, except any under legal hold (kept until the hold is released).
+    await require('../services/registration-location').eraseForUser(client, String(userId));
+    // R8.4: the account's owner photos are erased with it (those under an open case/dispute hold stay until the hold ends).
+    await require('../idrims/photo-policy').cleanupOwnerPhotos(client, String(userId));
     await client.query('COMMIT');
     res.json({ok: true, deleted: true});
   } catch (error) {

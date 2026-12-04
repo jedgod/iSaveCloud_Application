@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardList,
+  Globe,
   CloudUpload,
   CreditCard,
   Database,
@@ -28,15 +29,19 @@ import {
   Save,
   Search,
   Send,
+  Scale,
   ShieldCheck,
   Ticket,
   TriangleAlert,
   UserCheck,
   Users,
+  UsersRound,
   X,
 } from 'lucide-react';
 import OperationsMenus from '@/components/operations-menus';
 import s from './staff.module.css';
+import {useSidebarPin} from '@/lib/use-sidebar-pin';
+import {ChevronLeft as EdgeLeft, ChevronRight as EdgeRight, PanelLeft as SideLeft, PanelRight as SideRight, Pin as PinIcon, PinOff as PinOffIcon} from 'lucide-react';
 import OperationsPanel, {
   operationsRequest,
   useOperationsSummary,
@@ -69,13 +74,18 @@ const nav = [
   ['Staff Overview', Home, 'overview'],
   ['Customer Queue', List, 'cases'],
   ['User Lookup', Search, 'cases'],
+  ['Ownership Reviews', ShieldCheck, 'cases'],
+  ['Device Disputes', Scale, 'cases'],
   ['Storage Assistance', Database, 'assistance'],
   ['Sharing & Recovery', Users, 'assistance'],
   ['Incident Monitor', TriangleAlert, 'monitor'],
   ['Customer Communications', Mail, 'communications'],
+  ['Request Reviews', ClipboardList, 'communications'],
   ['Knowledge Base', BookOpen, 'assistance'],
   ['Reports', ChartNoAxesColumn, 'impact'],
+  ['Complaints Map', Globe, 'impact'],
   ['Shift Handoff', ClipboardList, 'handoff'],
+  ['Staff User Mgt', UsersRound, 'overview'],
 ] as const;
 const assistance = [
   [
@@ -220,6 +230,7 @@ export default function StaffDashboard() {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState('Staff Overview');
   const [menu, setMenu] = useState(false);
+  const {pinned, toggle: togglePin, side, toggleSide, moved} = useSidebarPin('staff');
   const [allCases, setAllCases] = useState(false);
   const [dialog, setDialog] = useState<{title: string; body: string} | null>(
     null,
@@ -350,7 +361,7 @@ export default function StaffDashboard() {
       .includes(query.toLowerCase()),
   );
   return (
-    <div className={s.shell}>
+    <div className={`${s.shell} ${pinned ? '' : s.collapsed} ${side === 'right' ? s.right : ''} ${moved ? (side === 'right' ? s.movedRight : s.movedLeft) : ''}`}>
       <aside
         className={`${s.sidebar} ${menu ? s.open : ''}`}
         aria-label="Staff navigation">
@@ -360,6 +371,23 @@ export default function StaffDashboard() {
             iSaveCloud<small>Staff Center</small>
           </span>
         </a>
+        <button
+          type="button"
+          className={`${s.pin} ${s.pinTop}`}
+          onClick={toggleSide}
+          aria-label={side === 'left' ? 'Move sidebar to the right side' : 'Move sidebar to the left side'}
+          title={side === 'left' ? 'Move sidebar to the right' : 'Move sidebar to the left'}>
+          {side === 'left' ? <SideRight size={15} /> : <SideLeft size={15} />}
+        </button>
+        <button
+          type="button"
+          className={`${s.pin} ${s.pinBottom}`}
+          onClick={togglePin}
+          aria-pressed={pinned}
+          aria-label={pinned ? 'Unpin sidebar (collapse to icons)' : 'Pin sidebar open'}
+          title={pinned ? 'Unpin sidebar' : 'Pin sidebar'}>
+          {pinned ? <PinOffIcon size={15} /> : <PinIcon size={15} />}
+        </button>
         <nav>
           {nav.map(([label, Icon, target]) => (
             <a
@@ -376,9 +404,34 @@ export default function StaffDashboard() {
                   window.location.assign('/staff/reports');
                   return;
                 }
+                if (label === 'Ownership Reviews') {
+                  event.preventDefault();
+                  window.location.assign('/staff/ownership-reviews');
+                  return;
+                }
+                if (label === 'Device Disputes') {
+                  event.preventDefault();
+                  window.location.assign('/staff/device-disputes');
+                  return;
+                }
+                if (label === 'Request Reviews') {
+                  event.preventDefault();
+                  window.location.assign('/staff/reviews');
+                  return;
+                }
+                if (label === 'Complaints Map') {
+                  event.preventDefault();
+                  window.location.assign('/staff/complaints-map');
+                  return;
+                }
                 if (label === 'Shift Handoff') {
                   event.preventDefault();
                   window.location.assign('/staff/handoff');
+                  return;
+                }
+                if (label === 'Staff User Mgt') {
+                  event.preventDefault();
+                  window.location.assign('/staff/staff-management');
                   return;
                 }
                 if (label === 'Customer Communications') {
@@ -426,21 +479,15 @@ export default function StaffDashboard() {
             </a>
           ))}
         </nav>
-        <button
-          className={s.team}
-          onClick={() =>
-            show(
-              'Support Team',
-              `${data?.staff.name || 'Verifying staff access'} · ${
-                data?.staff.role || 'Staff'
-              }\nStaff access does not grant administrator or database permissions.`,
-            )
-          }>
-          <span className={s.avatar}>ST</span>
-          <span>Support Team</span>
-          <ChevronDown size={15} />
-        </button>
       </aside>
+      <button
+        type="button"
+        className={s.edge}
+        onClick={togglePin}
+        aria-label={pinned ? 'Collapse sidebar' : 'Expand sidebar'}
+        title={pinned ? 'Collapse sidebar' : 'Expand sidebar'}>
+        {pinned === (side === 'left') ? <EdgeLeft size={15} /> : <EdgeRight size={15} />}
+      </button>
       <header className={s.topbar}>
         <button
           className={s.menuButton}

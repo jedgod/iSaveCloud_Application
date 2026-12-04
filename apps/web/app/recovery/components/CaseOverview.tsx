@@ -16,9 +16,11 @@ import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {useI18n} from '@/components/i18n-provider';
+import {AvailableActions} from './AvailableActions';
 
 type RecoveryCase = {
   id?: string;
+  deviceId?: string;
   type?: string;
   status?: string;
   policeCaseNo?: string;
@@ -63,6 +65,15 @@ type CaseOverviewProps = {
   onRefreshLocation?: () => void;
   onPlaySound?: () => void;
   onStopLostMode?: () => void;
+  onEnableLostMode?: () => void;
+  onBackupNow?: () => void;
+  onPreserveEvidence?: () => void;
+  onSyncSecurityStatus?: () => void;
+  onRevokeAccess?: () => void;
+  onOpenResponseCenter?: () => void;
+  onMarkRecovered?: () => void;
+  /** Which action is running right now (lock, lost, locate, notify, backup, preserve, sync, stop). */
+  busyAction?: string;
   onManageContacts?: () => void;
   evidenceContent?: React.ReactNode;
   locationContent?: React.ReactNode;
@@ -91,8 +102,15 @@ export default function CaseOverview({
   onEditCase,
   onLockDevice,
   onRefreshLocation,
-  onPlaySound,
   onStopLostMode,
+  onEnableLostMode,
+  onBackupNow,
+  onPreserveEvidence,
+  onSyncSecurityStatus,
+  onRevokeAccess,
+  onOpenResponseCenter,
+  onMarkRecovered,
+  busyAction,
   onManageContacts,
   evidenceContent,
   locationContent,
@@ -109,29 +127,22 @@ export default function CaseOverview({
   const updatedAt = formatTimestamp(
     activeCase?.updatedAt ?? activeCase?.openedAt ?? activeCase?.createdAt,
   );
-  const caseStatus =
-    activeCase?.status === 'OPEN' ? 'Open' : activeCase?.status ?? 'Open';
-  const deviceStatus =
-    activeCase?.status === 'OPEN'
+  const rawStatus = String(activeCase?.status || '').toUpperCase();
+  const caseStatus = !activeCase ? '—' : rawStatus === 'OPEN' ? 'Open' : activeCase.status;
+  const deviceStatus = !activeCase
+    ? '—'
+    : rawStatus === 'LOST_MODE_ACTIVE' || rawStatus === 'LOCKED'
       ? t('web.devices.lostModeActive')
-      : activeCase?.status ?? t('web.devices.lostModeActive');
-  const contacts =
-    trustedContacts.length > 0
-      ? trustedContacts
-      : [
-          {
-            name: 'Maria Cruz',
-            phone: '+1 555-123-4567',
-            lastNotifiedAt: new Date().toISOString(),
-          },
-          {name: 'Carlos Cruz', email: 'carlos@example.com'},
-        ];
+      : rawStatus === 'RECOVERED' || rawStatus === 'CLOSED'
+        ? 'Recovered'
+        : 'Reported missing';
+  const contacts = trustedContacts;
 
   return (
     <>
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 text-white shadow-2xl">
-        <Tabs defaultValue="overview" className="w-full">
-          <TabsList className="mb-4 flex h-auto justify-start gap-8 bg-transparent p-0">
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 text-white shadow-2xl xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:rounded-xl xl:p-3">
+        <Tabs defaultValue="overview" className="w-full xl:flex xl:min-h-0 xl:flex-1 xl:flex-col">
+          <TabsList className="mb-4 flex h-auto justify-start gap-8 bg-transparent p-0 xl:mb-2 xl:shrink-0 xl:gap-6 xl:text-xs">
             <TabsTrigger className={tabTriggerClass} value="overview">
               {t('web.caseOverview.caseOverview')}
             </TabsTrigger>
@@ -149,10 +160,10 @@ export default function CaseOverview({
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="overview">
-            <div className="grid grid-cols-12 gap-4">
+          <TabsContent value="overview" className="xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
+            <div className="grid grid-cols-12 gap-4 xl:gap-2.5">
               <Panel title={t('web.caseOverview.caseInformation')}>
-                <InfoRow label={t('web.advanced.type')} value={activeCase?.type ?? 'Stolen'} />
+                <InfoRow label={t('web.advanced.type')} value={activeCase?.type ?? '—'} />
                 <InfoRow
                   label={t('web.caseOverview.caseStatus')}
                   value={caseStatus}
@@ -160,12 +171,12 @@ export default function CaseOverview({
                 />
                 <InfoRow
                   label={t('web.caseOverview.policeCaseNo')}
-                  value={activeCase?.policeCaseNo ?? 'SF-24-56789'}
+                  value={activeCase?.policeCaseNo ?? '—'}
                 />
                 <InfoRow
                   label={t('web.caseOverview.description')}
                   value={
-                    activeCase?.description ?? t('web.caseOverview.deviceStolenFromVehicle')
+                    activeCase?.description ?? '—'
                   }
                 />
                 <InfoRow label={t('web.caseOverview.openedAt')} value={openedAt} />
@@ -173,14 +184,14 @@ export default function CaseOverview({
 
                 <Button
                   variant="outline"
-                  className="mt-6 w-full border-cyan-500/50 bg-cyan-950/20 text-cyan-200 hover:bg-cyan-950/40"
+                  className="mt-6 w-full border-cyan-500/50 bg-cyan-950/20 text-cyan-200 hover:bg-cyan-950/40 xl:mt-2 xl:h-8 xl:text-xs"
                   onClick={onOpenCaseWorkspace}>
                   {t('web.caseOverview.openCaseWorkspace')}
                 </Button>
 
                 <Button
                   variant="outline"
-                  className="mt-2 w-full border-slate-700 bg-transparent"
+                  className="mt-2 w-full border-slate-700 bg-transparent xl:mt-1 xl:h-8 xl:text-xs"
                   onClick={onEditCase}>
                   {t('web.caseOverview.editCase')}
                 </Button>
@@ -189,83 +200,71 @@ export default function CaseOverview({
               <Panel title={t('web.caseOverview.deviceInformation')}>
                 <InfoRow
                   label={t('web.caseOverview.deviceName')}
-                  value={activeCase?.device?.name ?? 'iPhone 14 Pro Max'}
+                  value={activeCase?.device?.name ?? '—'}
                 />
                 <InfoRow
                   label={t('web.caseOverview.model')}
                   value={
                     activeCase?.device?.model ??
                     activeCase?.device?.type ??
-                    'A2894'
+                    '—'
                   }
                 />
                 <InfoRow
                   label={t('web.caseOverview.osVersion')}
-                  value={activeCase?.device?.osVersion ?? 'iOS 17.4.1'}
+                  value={activeCase?.device?.osVersion ?? '—'}
                 />
                 <InfoRow
                   label={t('web.caseOverview.serialNumber')}
-                  value={activeCase?.device?.serialNumber ?? 'F2LW12ABCD'}
+                  value={activeCase?.device?.serialNumber ?? '—'}
                 />
                 <InfoRow label={t('web.advanced.status')} value={deviceStatus} badge="danger" />
-                <InfoRow label={t('web.caseOverview.monitoring')} value="Active" badge="success" />
+                <InfoRow label={t('web.caseOverview.monitoring')} value={activeCase && (rawStatus === 'LOST_MODE_ACTIVE' || rawStatus === 'LOCKED') ? 'Active' : '—'} badge="success" />
 
                 <Button
                   variant="outline"
-                  className="mt-8 w-full border-slate-700 bg-transparent"
+                  className="mt-8 w-full border-slate-700 bg-transparent xl:mt-2 xl:h-8 xl:text-xs"
                   onClick={onViewDevice}>
                   {t('web.caseOverview.viewDevice')}
                 </Button>
               </Panel>
 
-              <Panel title={t('web.caseOverview.availableActions')}>
-                <ActionRow
-                  icon={Lock}
-                  title={t('web.advanced.lockDevice2')}
-                  note={t('web.caseOverview.issueSecureLockCommand')}
-                  onClick={onLockDevice}
+              <div className="col-span-12 rounded-xl border border-blue-700/60 bg-slate-950/30 p-5 lg:col-span-3 xl:min-h-0 xl:overflow-y-auto xl:p-3">
+                <AvailableActions
+                  caseStatus={activeCase?.status}
+                  hasCase={Boolean(activeCase?.id)}
+                  hasDevice={Boolean(activeCase?.deviceId)}
+                  busy={busyAction}
+                  handlers={{
+                    onLockDevice,
+                    onEnableLostMode,
+                    onRefreshLocation,
+                    onNotifyContacts,
+                    onStopLostMode,
+                    onBackupNow,
+                    onPreserveEvidence,
+                    onSyncSecurityStatus,
+                    onRevokeAccess,
+                    onOpenResponseCenter,
+                    onMarkRecovered,
+                    onDownloadPoliceReport,
+                    onDownloadEvidenceZip,
+                    onOpenCaseWorkspace,
+                    onEditCase,
+                  }}
                 />
-                <ActionRow
-                  icon={RefreshCw}
-                  title={t('web.caseOverview.refreshLocation')}
-                  note={t('web.caseOverview.getLatestLocation')}
-                  onClick={onRefreshLocation}
-                />
-                <ActionRow
-                  icon={Volume2}
-                  title={t('web.caseOverview.playSound')}
-                  note={t('web.caseOverview.sendRemoteAlert')}
-                  muted={false}
-                  onClick={onPlaySound}
-                />
-                <ActionRow
-                  icon={Users}
-                  title={t('web.caseOverview.notifyTrustedContacts')}
-                  note={t('web.caseOverview.sendAlerts')}
-                  onClick={onNotifyContacts}
-                />
+              </div>
 
-                <Button
-                  className="mt-8 w-full justify-between border border-red-900 bg-red-950/40 text-red-400 hover:bg-red-950/60"
-                  onClick={onStopLostMode}>
-                  <span className="flex items-center gap-2">
-                    <XCircle className="h-4 w-4" />
-                    {t('web.caseOverview.stopLostMode')}
-                  </span>
-                  <span className="text-xs">{t('web.caseOverview.requiresVerification')}</span>
-                </Button>
-              </Panel>
+              <div className="col-span-12 rounded-xl border border-slate-800 bg-slate-950/30 p-5 lg:col-span-3 xl:p-3">
+                <h3 className="mb-3 text-lg font-bold xl:mb-1.5 xl:text-sm">{t('web.caseOverview.quickDownloads')}</h3>
 
-              <div className="col-span-12 rounded-xl border border-slate-800 bg-slate-950/30 p-5 lg:col-span-3">
-                <h3 className="mb-3 text-lg font-bold">{t('web.caseOverview.quickDownloads')}</h3>
-
-                <div className="space-y-2">
+                <div className="space-y-2 xl:space-y-1">
                   <DownloadRow
                     title={t('web.caseOverview.cloudBackupLatest')}
                     meta={
                       latestBackup?.createdAt
                         ? formatTimestamp(latestBackup.createdAt)
-                        : t('web.caseOverview.may2020241040')
+                        : 'No backup available'
                     }
                     onClick={() =>
                       latestBackup && onDownloadBackup(latestBackup.id)
@@ -284,10 +283,13 @@ export default function CaseOverview({
                   />
                 </div>
 
-                <div className="my-4 h-px bg-slate-800" />
+                <div className="my-4 h-px bg-slate-800 xl:my-2" />
 
-                <h3 className="mb-4 text-lg font-bold">{t('web.caseOverview.trustedContacts')}</h3>
+                <h3 className="mb-4 flex items-center justify-between text-lg font-bold xl:mb-1.5 xl:text-sm">
+                  {t('web.caseOverview.trustedContacts')}
+                </h3>
 
+                {contacts.length === 0 ? <p className="mb-2 text-xs text-slate-400">No trusted contacts added yet.</p> : null}
                 {contacts.slice(0, 2).map((contact, index) => (
                   <ContactRow
                     key={contact.id ?? `${contact.name ?? 'contact'}-${index}`}
@@ -301,7 +303,7 @@ export default function CaseOverview({
 
                 <Button
                   variant="outline"
-                  className="mt-3 w-full border-slate-700 bg-transparent"
+                  className="mt-3 w-full border-slate-700 bg-transparent xl:mt-1 xl:h-8 xl:text-xs"
                   onClick={onManageContacts}>
                   {t('web.caseOverview.manageContacts')}
                 </Button>
@@ -309,7 +311,7 @@ export default function CaseOverview({
             </div>
           </TabsContent>
 
-          <TabsContent value="evidence">
+          <TabsContent value="evidence" className="xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
             {evidenceContent ?? (
               <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-5 text-sm text-slate-300">
                 {t('web.caseOverview.noEvidenceDataAvailable')}
@@ -317,7 +319,7 @@ export default function CaseOverview({
             )}
           </TabsContent>
 
-          <TabsContent value="location">
+          <TabsContent value="location" className="xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
             {locationContent ?? (
               <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-5 text-sm text-slate-300">
                 {t('web.caseOverview.noLocationDataAvailable')}
@@ -325,7 +327,7 @@ export default function CaseOverview({
             )}
           </TabsContent>
 
-          <TabsContent value="backup">
+          <TabsContent value="backup" className="xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
             {backupContent ?? (
               <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-5 text-sm text-slate-300">
                 {t('web.caseOverview.noBackupDataAvailable')}
@@ -333,7 +335,7 @@ export default function CaseOverview({
             )}
           </TabsContent>
 
-          <TabsContent value="audit">
+          <TabsContent value="audit" className="xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
             {auditContent ?? (
               <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-5 text-sm text-slate-300">
                 {t('web.caseOverview.noAuditDataAvailable')}
@@ -343,7 +345,7 @@ export default function CaseOverview({
         </Tabs>
       </section>
 
-      <section className="mt-5 grid gap-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 text-white md:grid-cols-3">
+      <section className="mt-5 grid gap-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 text-white md:grid-cols-3 xl:mt-0 xl:shrink-0 xl:gap-3 xl:rounded-xl xl:px-4 xl:py-2">
         <FooterItem
           icon={Shield}
           title={t('web.caseOverview.consentBasedRecovery')}
@@ -365,11 +367,27 @@ export default function CaseOverview({
   );
 }
 
-function Panel({title, children}: {title: string; children: React.ReactNode}) {
+function Panel({
+  title,
+  children,
+  sample,
+}: {
+  title: string;
+  children: React.ReactNode;
+  sample?: boolean;
+}) {
+  const {tx} = useI18n();
   return (
-    <div className="col-span-12 rounded-xl border border-slate-800 bg-slate-950/30 p-5 lg:col-span-3">
-      <h3 className="mb-5 text-lg font-bold">{title}</h3>
-      <div className="space-y-4 text-sm">{children}</div>
+    <div className="col-span-12 rounded-xl border border-slate-800 bg-slate-950/30 p-5 lg:col-span-3 xl:p-3">
+      <h3 className="mb-5 flex items-center justify-between text-lg font-bold xl:mb-2 xl:text-sm">
+        {title}
+        {sample ? (
+          <span className="rounded bg-amber-950/60 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+            {tx('Sample data')}
+          </span>
+        ) : null}
+      </h3>
+      <div className="space-y-4 text-sm xl:space-y-1.5 xl:text-xs">{children}</div>
     </div>
   );
 }
@@ -418,7 +436,7 @@ function ActionRow({
   return (
     <Button
       variant="outline"
-      className="h-12 w-full justify-between border-slate-800 bg-slate-900/60 hover:bg-slate-800"
+      className="h-12 w-full justify-between border-slate-800 bg-slate-900/60 hover:bg-slate-800 xl:h-9 xl:text-xs"
       onClick={onClick}>
       <span className="flex items-center gap-3">
         <Icon
@@ -426,7 +444,7 @@ function ActionRow({
         />
         {title}
       </span>
-      <span className="text-xs text-slate-400">{note}</span>
+      <span className="truncate pl-2 text-xs text-slate-400 xl:hidden 2xl:inline">{note}</span>
     </Button>
   );
 }
@@ -443,15 +461,15 @@ function DownloadRow({
   disabled?: boolean;
 }) {
   return (
-    <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/60 p-3">
-      <div>
-        <p className="text-sm font-semibold">{title}</p>
-        <p className="text-xs text-slate-400">{meta}</p>
+    <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/60 p-3 xl:p-1.5">
+      <div className="min-w-0">
+        <p className="truncate text-sm font-semibold xl:text-xs">{title}</p>
+        <p className="truncate text-xs text-slate-400 xl:text-[11px]">{meta}</p>
       </div>
       <Button
         size="icon"
         variant="outline"
-        className="border-slate-700 bg-transparent"
+        className="border-slate-700 bg-transparent xl:h-7 xl:w-7"
         onClick={onClick}
         disabled={disabled}>
         <Download className="h-4 w-4 text-cyan-300" />
@@ -470,8 +488,8 @@ function ContactRow({
   status: 'Notified' | 'Pending';
 }) {
   return (
-    <div className="mb-4 flex items-center gap-3">
-      <Users className="h-5 w-5 text-slate-300" />
+    <div className="mb-4 flex items-center gap-3 xl:mb-1.5 xl:gap-2">
+      <Users className="h-5 w-5 text-slate-300 xl:h-4 xl:w-4" />
       <div className="flex-1">
         <p className="text-sm font-medium">{name}</p>
         <p className="text-xs text-slate-400">{value}</p>
@@ -500,15 +518,15 @@ function FooterItem({
   green?: boolean;
 }) {
   return (
-    <div className="flex items-center gap-4">
+    <div className="flex items-center gap-4 xl:gap-2">
       <Icon
-        className={`h-8 w-8 ${green ? 'text-emerald-300' : 'text-slate-200'}`}
+        className={`h-8 w-8 xl:h-5 xl:w-5 ${green ? 'text-emerald-300' : 'text-slate-200'}`}
       />
       <div>
-        <p className={green ? 'font-bold text-emerald-300' : 'font-bold'}>
+        <p className={`${green ? 'font-bold text-emerald-300' : 'font-bold'} xl:text-xs`}>
           {title}
         </p>
-        <p className="text-sm text-slate-400">{text}</p>
+        <p className="text-sm text-slate-400 xl:hidden 2xl:block 2xl:text-xs">{text}</p>
       </div>
     </div>
   );

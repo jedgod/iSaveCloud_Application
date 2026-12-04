@@ -1,10 +1,6 @@
 const LOCAL_BACKEND_BASES = [
-  'http://localhost:4101/api',
-  'http://127.0.0.1:4101/api',
-  'http://localhost:4000/api',
-  'http://127.0.0.1:4000/api',
-  'http://localhost:3801/api',
-  'http://127.0.0.1:3801/api',
+  'http://localhost:4111/api',
+  'http://127.0.0.1:4111/api',
 ];
 
 function normalizeBase(value: string | undefined): string | null {

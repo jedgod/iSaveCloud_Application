@@ -1,39 +1,16 @@
 'use client';
 
-import React, {useEffect, useState} from 'react';
-import {
-  AlertTriangle,
-  Bell,
-  DatabaseBackup,
-  FileText,
-  Loader2,
-  Lock,
-  MapPin,
-  MessageSquare,
-  Phone,
-  Radar,
-  ShieldAlert,
-  ShieldCheck,
-  Signal,
-  Smartphone,
-  StopCircle,
-  Users,
-  X,
-} from 'lucide-react';
-
+import React, {useCallback, useEffect, useState} from 'react';
+import {AlertTriangle, Loader2, MessageSquare, Phone, ShieldAlert, StopCircle, X} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
 import {lostModeApi} from '../services/lost-mode.api';
 import {useI18n} from '@/components/i18n-provider';
 
-export function LostModeMenu({
-  recoveryCaseId,
-  deviceName,
-  open,
-  onOpenChange,
-  onActivated,
-  onStopped,
-}: {
+type Command = {id: string; command: string; status: string; failureReason?: string | null; issuedAt?: string};
+type StatusResponse = {lostMode?: {id?: string; status?: string; ownerMessage?: string; callbackNumber?: string} | null; commands?: Command[]};
+
+export function LostModeMenu({recoveryCaseId, deviceName, open, onOpenChange, onActivated, onStopped}: {
   recoveryCaseId: string;
   deviceName: string;
   open: boolean;
@@ -43,77 +20,58 @@ export function LostModeMenu({
 }) {
   const {t} = useI18n();
   const [loading, setLoading] = useState(false);
-  const [lostModeStatus, setLostModeStatus] = useState<any>(null);
-
-  const [aggressiveHeartbeat, setAggressiveHeartbeat] = useState(true);
-  const [continuousLocation, setContinuousLocation] = useState(true);
-  const [captureNetworkChanges, setCaptureNetworkChanges] = useState(true);
-  const [simChangeDetection, setSimChangeDetection] = useState(true);
-  const [tamperDetection, setTamperDetection] = useState(true);
-  const [disableFactoryReset, setDisableFactoryReset] = useState(true);
-  const [lockDevice, setLockDevice] = useState(true);
-  const [preserveBackup, setPreserveBackup] = useState(true);
-  const [evidenceTimelineEnabled, setEvidenceTimelineEnabled] = useState(true);
-  const [notifyTrustedContacts, setNotifyTrustedContacts] = useState(true);
-  const [generatePoliceCase, setGeneratePoliceCase] = useState(true);
-
-  const [ownerMessage, setOwnerMessage] = useState(
-    t('web.lostModeMenu.thisDeviceHasBeenReported'),
-  );
+  const [statusLoading, setStatusLoading] = useState(false);
+  const [lostModeStatus, setLostModeStatus] = useState<StatusResponse | null>(null);
+  const [error, setError] = useState('');
+  const [statusError, setStatusError] = useState('');
+  const [ownerMessage, setOwnerMessage] = useState(t('web.lostModeMenu.thisDeviceHasBeenReported'));
   const [callbackNumber, setCallbackNumber] = useState('');
-  const [heartbeatIntervalSeconds, setHeartbeatIntervalSeconds] = useState(30);
-  const [locationIntervalSeconds, setLocationIntervalSeconds] = useState(30);
 
-  const isActive = lostModeStatus?.lostMode?.status === 'ACTIVE';
-
-  async function loadStatus() {
-    if (!recoveryCaseId) {
-      return;
-    }
-
+  const loadStatus = useCallback(async () => {
+    if (!recoveryCaseId) return;
+    setStatusLoading(true);
     try {
-      const status = await lostModeApi.status(recoveryCaseId);
+      const status = await lostModeApi.status(recoveryCaseId) as StatusResponse;
       setLostModeStatus(status);
-    } catch {
-      setLostModeStatus(null);
+      setStatusError('');
+      if (status.lostMode?.ownerMessage) setOwnerMessage(status.lostMode.ownerMessage);
+      if (status.lostMode?.callbackNumber) setCallbackNumber(status.lostMode.callbackNumber);
+    } catch (cause) {
+      setStatusError(cause instanceof Error ? cause.message : 'Could not load Lost Mode status.');
+    } finally {
+      setStatusLoading(false);
     }
-  }
+  }, [recoveryCaseId]);
 
   useEffect(() => {
-    if (open) {
-      void loadStatus();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, recoveryCaseId]);
+    if (!open) return undefined;
+    void loadStatus();
+    const timer = setInterval(() => void loadStatus(), 5000);
+    return () => clearInterval(timer);
+  }, [open, loadStatus]);
 
-  if (!open) {
-    return null;
-  }
+  if (!open) return null;
+
+  const sessionState = String(lostModeStatus?.lostMode?.status || '').toUpperCase();
+  const isActive = sessionState === 'ACTIVE';
+  const isPending = sessionState === 'PENDING';
+  const isStopping = sessionState === 'STOPPING';
+  const isFailed = sessionState === 'FAILED';
+  const latest = lostModeStatus?.commands?.[0];
+  const latestFailure = latest?.status === 'FAILED' ? latest.failureReason : '';
+  const stateLabel = statusLoading && !lostModeStatus
+    ? 'Loading status…'
+    : isActive ? 'Active (device confirmed)' : isPending ? 'Waiting for device' : isStopping ? 'Stop waiting for device' : isFailed ? 'Activation failed' : 'Not active';
 
   async function activate() {
     setLoading(true);
-
+    setError('');
     try {
-      await lostModeApi.activate(recoveryCaseId, {
-        aggressiveHeartbeat,
-        continuousLocation,
-        captureNetworkChanges,
-        simChangeDetection,
-        tamperDetection,
-        disableFactoryReset,
-        lockDevice,
-        preserveBackup,
-        evidenceTimelineEnabled,
-        notifyTrustedContacts,
-        generatePoliceCase,
-        ownerMessage,
-        callbackNumber,
-        heartbeatIntervalSeconds,
-        locationIntervalSeconds,
-      });
-
+      await lostModeApi.activate(recoveryCaseId, {ownerMessage: ownerMessage.trim(), callbackNumber: callbackNumber.trim()});
       await loadStatus();
       onActivated?.();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not queue Lost Mode.');
     } finally {
       setLoading(false);
     }
@@ -121,442 +79,87 @@ export function LostModeMenu({
 
   async function stop() {
     setLoading(true);
-
+    setError('');
     try {
-      await lostModeApi.stop(
-        recoveryCaseId,
-        'Owner verified recovery and stopped Lost Mode.',
-      );
-
+      await lostModeApi.stop(recoveryCaseId, 'Owner verified recovery and requested Lost Mode stop.');
       await loadStatus();
       onStopped?.();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not queue the Lost Mode stop.');
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 p-6 backdrop-blur-sm">
-      <div className="mx-auto flex h-full max-w-7xl flex-col overflow-hidden rounded-3xl border border-slate-800 bg-[#071426] text-white shadow-2xl">
-        <header className="flex items-center justify-between border-b border-slate-800 p-6">
-          <div>
-            <p className="text-sm tracking-[0.3em] text-orange-300">
-              {t('web.devices.lostMode')}
-            </p>
-            <h2 className="mt-1 text-3xl font-black">{deviceName}</h2>
-            <p className="text-slate-400">
-              {t('web.lostModeMenu.escalatedTheftRecoveryModeWith')}
-            </p>
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 p-3 backdrop-blur-sm sm:p-6">
+      <div className="mx-auto my-3 flex max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-800 bg-[#071426] text-white shadow-2xl sm:my-6 sm:max-h-[calc(100dvh-3rem)] sm:rounded-3xl">
+        <header className="flex items-start justify-between gap-3 border-b border-slate-800 p-4 sm:p-6">
+          <div className="min-w-0">
+            <p className="text-xs tracking-[0.2em] text-orange-300 sm:text-sm">{t('web.devices.lostMode')}</p>
+            <h2 className="mt-1 truncate text-xl font-black sm:text-3xl">{deviceName}</h2>
+            <p className="text-sm text-slate-400">Recovery mode for the selected case</p>
           </div>
-
-          <div className="flex items-center gap-3">
-            <Badge
-              className={
-                isActive
-                  ? 'bg-red-950 text-red-300'
-                  : 'bg-slate-800 text-slate-300'
-              }>
-              {isActive ? t('web.activeRecoveryCase.lostModeActive') : t('web.lostModeMenu.notActive')}
-            </Badge>
-
-            <Button
-              size="icon"
-              variant="outline"
-              className="border-slate-700 bg-slate-900"
-              onClick={() => onOpenChange(false)}>
-              <X className="h-5 w-5" />
-            </Button>
-          </div>
+          <Button size="icon" variant="outline" aria-label="Close Lost Mode" className="shrink-0 border-slate-700 bg-slate-900" onClick={() => onOpenChange(false)}><X className="h-5 w-5" /></Button>
         </header>
 
-        <div className="grid flex-1 grid-cols-12 overflow-hidden">
-          <main className="col-span-8 overflow-y-auto p-6">
-            <div className="mb-5 rounded-2xl border border-orange-900/50 bg-orange-950/30 p-5">
-              <div className="flex gap-3">
-                <AlertTriangle className="h-6 w-6 text-orange-300" />
-                <div>
-                  <h3 className="font-bold text-orange-200">
-                    {t('web.lostModeMenu.highSecurityRecoveryAction')}
-                  </h3>
-                  <p className="mt-1 text-sm text-orange-100/80">
-                    {t('web.lostModeMenu.lostModeMarksTheDevice')}
-                  </p>
-                </div>
+        <main className="overflow-y-auto p-4 sm:p-6">
+          <div className="mb-5 rounded-xl border border-orange-900/50 bg-orange-950/30 p-4 sm:rounded-2xl sm:p-5">
+            <div className="flex gap-3">
+              <AlertTriangle className="h-6 w-6 shrink-0 text-orange-300" />
+              <div>
+                <h3 className="font-bold text-orange-200">{t('web.lostModeMenu.highSecurityRecoveryAction')}</h3>
+                <p className="mt-1 text-sm text-orange-100/80">Lost Mode displays your recovery message in the managed Android app and enters its kiosk lock screen. The device must be enrolled as Android Device Owner and online with iSaveCloud active to receive commands. This release does not start live tracking, faster heartbeats, backup, contact alerts, SIM/tamper monitoring, or factory reset prevention.</p>
               </div>
             </div>
+          </div>
 
-            <section className="grid grid-cols-2 gap-4">
-              <ToggleCard
-                icon={Radar}
-                title={t('web.lostModeMenu.aggressiveHeartbeat')}
-                text={t('web.lostModeMenu.requestFrequentAgentHeartbeatReports')}
-                checked={aggressiveHeartbeat}
-                onChange={setAggressiveHeartbeat}
-              />
+          <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <label className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:rounded-2xl">
+              <span className="mb-2 flex items-center gap-2 text-sm font-semibold"><MessageSquare className="h-4 w-4 text-cyan-300" />Recovery message</span>
+              <textarea maxLength={200} value={ownerMessage} onChange={event => setOwnerMessage(event.target.value)} className="min-h-28 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm outline-none focus:ring-2 focus:ring-cyan-500" />
+              <span className="mt-1 block text-right text-xs text-slate-500">{ownerMessage.length}/200</span>
+            </label>
+            <label className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:rounded-2xl">
+              <span className="mb-2 flex items-center gap-2 text-sm font-semibold"><Phone className="h-4 w-4 text-cyan-300" />Callback number</span>
+              <input maxLength={32} value={callbackNumber} onChange={event => setCallbackNumber(event.target.value)} placeholder="+1 555-123-4567" className="h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm outline-none focus:ring-2 focus:ring-cyan-500" />
+            </label>
+          </section>
 
-              <ToggleCard
-                icon={MapPin}
-                title={t('web.lostModeMenu.continuousLocationUpdates')}
-                text={t('web.lostModeMenu.requestRegularLocationUploadsFrom')}
-                checked={continuousLocation}
-                onChange={setContinuousLocation}
-              />
-
-              <ToggleCard
-                icon={Signal}
-                title={t('web.lostModeMenu.captureNetworkIpChanges')}
-                text={t('web.lostModeMenu.logNetworkCarrierIpAnd')}
-                checked={captureNetworkChanges}
-                onChange={setCaptureNetworkChanges}
-              />
-
-              <ToggleCard
-                icon={Smartphone}
-                title={t('web.lostModeMenu.simChangeDetection')}
-                text={t('web.lostModeMenu.recordSimCarrierChangesReported')}
-                checked={simChangeDetection}
-                onChange={setSimChangeDetection}
-              />
-
-              <ToggleCard
-                icon={ShieldAlert}
-                title={t('web.lostModeMenu.tamperDetection')}
-                text={t('web.lostModeMenu.logRootJailbreakAgentRemoval')}
-                checked={tamperDetection}
-                onChange={setTamperDetection}
-              />
-
-              <ToggleCard
-                icon={ShieldCheck}
-                title={t('web.lostModeMenu.disableFactoryReset')}
-                text={t('web.lockDeviceMenu.androidEnterpriseDeviceOwnerControl')}
-                checked={disableFactoryReset}
-                onChange={setDisableFactoryReset}
-              />
-
-              <ToggleCard
-                icon={Lock}
-                title={t('web.lostModeMenu.lockDeviceImmediately')}
-                text={t('web.lostModeMenu.queueLockCommandAsPart')}
-                checked={lockDevice}
-                onChange={setLockDevice}
-              />
-
-              <ToggleCard
-                icon={DatabaseBackup}
-                title={t('web.lostModeMenu.preserveBackupSnapshot')}
-                text={t('web.lostModeMenu.triggerEmergencyBackupPreservation')}
-                checked={preserveBackup}
-                onChange={setPreserveBackup}
-              />
-
-              <ToggleCard
-                icon={FileText}
-                title={t('web.lostModeMenu.enableEvidenceTimeline')}
-                text={t('web.lostModeMenu.recordLostModeEventsFor')}
-                checked={evidenceTimelineEnabled}
-                onChange={setEvidenceTimelineEnabled}
-              />
-
-              <ToggleCard
-                icon={Users}
-                title={t('web.lostModeMenu.notifyTrustedContacts')}
-                text={t('web.lostModeMenu.sendApprovedAlertsToTrusted')}
-                checked={notifyTrustedContacts}
-                onChange={setNotifyTrustedContacts}
-              />
-
-              <ToggleCard
-                icon={Bell}
-                title={t('web.lostModeMenu.generatePoliceCaseWorkflow')}
-                text={t('web.lostModeMenu.prepareReportPackageAndOwnership')}
-                checked={generatePoliceCase}
-                onChange={setGeneratePoliceCase}
-              />
-            </section>
-
-            <section className="mt-5 grid grid-cols-2 gap-4">
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-                <label className="mb-2 flex items-center gap-2 text-sm font-semibold">
-                  <MessageSquare className="h-4 w-4 text-cyan-300" />
-                  {t('web.lostModeMenu.ownerRecoveryMessage')}
-                </label>
-
-                <textarea
-                  title={t('web.lostModeMenu.ownerRecoveryMessage')}
-                  placeholder={t('web.lostModeMenu.messageShownOnTheDevice')}
-                  value={ownerMessage}
-                  onChange={e => setOwnerMessage(e.target.value)}
-                  className="min-h-28 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm outline-none placeholder:text-slate-500"
-                />
+          <section className="mt-5 rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:rounded-2xl sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold">Device status</h3>
+                <p className="mt-1 text-sm text-slate-300" aria-live="polite">{stateLabel}</p>
               </div>
-
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-                <label className="mb-2 flex items-center gap-2 text-sm font-semibold">
-                  <Phone className="h-4 w-4 text-cyan-300" />
-                  {t('web.lockDeviceMenu.callbackNumber')}
-                </label>
-
-                <input
-                  title={t('web.lockDeviceMenu.callbackNumber')}
-                  value={callbackNumber}
-                  onChange={e => setCallbackNumber(e.target.value)}
-                  placeholder="+1 555-123-4567"
-                  className="h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm outline-none placeholder:text-slate-500"
-                />
-
-                <div className="mt-5 grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="mb-2 block text-sm font-semibold">
-                      {t('web.lostModeMenu.heartbeatInterval')}
-                    </label>
-                    <input
-                      title={t('web.lostModeMenu.heartbeatIntervalSeconds')}
-                      type="number"
-                      min={15}
-                      max={3600}
-                      value={heartbeatIntervalSeconds}
-                      onChange={e =>
-                        setHeartbeatIntervalSeconds(Number(e.target.value))
-                      }
-                      className="h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-2 block text-sm font-semibold">
-                      {t('web.lostModeMenu.locationInterval')}
-                    </label>
-                    <input
-                      title={t('web.lostModeMenu.locationIntervalSeconds')}
-                      type="number"
-                      min={15}
-                      max={3600}
-                      value={locationIntervalSeconds}
-                      onChange={e =>
-                        setLocationIntervalSeconds(Number(e.target.value))
-                      }
-                      className="h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-            </section>
-          </main>
-
-          <aside className="col-span-4 overflow-y-auto border-l border-slate-800 p-6">
-            <LostModeSummary
-              isActive={isActive}
-              aggressiveHeartbeat={aggressiveHeartbeat}
-              continuousLocation={continuousLocation}
-              lockDevice={lockDevice}
-              preserveBackup={preserveBackup}
-              evidenceTimelineEnabled={evidenceTimelineEnabled}
-              notifyTrustedContacts={notifyTrustedContacts}
-              generatePoliceCase={generatePoliceCase}
-            />
-
-            <div className="mt-5 space-y-3">
-              <Button
-                disabled={loading || isActive}
-                onClick={() => void activate()}
-                className="h-12 w-full bg-orange-500 text-slate-950 hover:bg-orange-400">
-                {loading ? (
-                  <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                ) : (
-                  <ShieldAlert className="mr-2 h-5 w-5" />
-                )}
-                {t('web.lostModeMenu.activateLostMode')}
+              <Badge className={isActive ? 'bg-emerald-950 text-emerald-300' : isFailed ? 'bg-red-950 text-red-300' : 'bg-slate-800 text-slate-300'}>{stateLabel}</Badge>
+            </div>
+            {statusError ? <p role="alert" className="mt-3 break-words text-sm text-amber-300">Status could not be refreshed: {statusError}</p> : null}
+            {latestFailure ? <p role="alert" className="mt-3 break-words text-sm text-red-300">Device reported failure: {latestFailure}</p> : null}
+            {error ? <p role="alert" className="mt-3 break-words text-sm text-red-300">{error}</p> : null}
+            <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+              <Button disabled={loading || statusLoading || isActive || isPending || isStopping} onClick={() => void activate()} className="h-12 w-full bg-orange-500 text-slate-950 hover:bg-orange-400 sm:flex-1">
+                {loading ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <ShieldAlert className="mr-2 h-5 w-5" />}
+                {isPending ? 'Waiting for device' : 'Activate Lost Mode'}
               </Button>
-
-              <Button
-                disabled={loading || !isActive}
-                onClick={() => void stop()}
-                variant="outline"
-                className="h-12 w-full border-red-900 bg-red-950/40 text-red-300 hover:bg-red-950/60">
-                <StopCircle className="mr-2 h-5 w-5" />
-                {t('web.caseOverview.stopLostMode')}
+              <Button disabled={loading || statusLoading || !isActive} onClick={() => void stop()} variant="outline" className="h-12 w-full border-red-900 bg-red-950/40 text-red-300 hover:bg-red-950/60 sm:flex-1">
+                {loading ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <StopCircle className="mr-2 h-5 w-5" />}
+                {isStopping ? 'Stop waiting for device' : 'Stop Lost Mode'}
               </Button>
             </div>
+          </section>
 
-            <div className="mt-5 rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-              <h3 className="mb-4 text-lg font-bold">{t('web.lostModeMenu.workflowEnabled')}</h3>
-
-              <WorkflowItem label={t('web.lostModeMenu.startRecoveryWorkflow')} enabled />
-              <WorkflowItem
-                label={t('web.lostModeMenu.enableEvidenceCapture')}
-                enabled={evidenceTimelineEnabled}
-              />
-              <WorkflowItem
-                label={t('web.lostModeMenu.enableLiveTracking')}
-                enabled={continuousLocation}
-              />
-              <WorkflowItem
-                label={t('web.lostModeMenu.triggerEmergencyBackup')}
-                enabled={preserveBackup}
-              />
-              <WorkflowItem
-                label={t('web.lostModeMenu.notifyTrustedContacts')}
-                enabled={notifyTrustedContacts}
-              />
-              <WorkflowItem
-                label={t('web.lostModeMenu.generatePoliceCase')}
-                enabled={generatePoliceCase}
-              />
-            </div>
-
-            <div className="mt-5 rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-              <h3 className="mb-4 text-lg font-bold">{t('web.lostModeMenu.recentCommands')}</h3>
-
-              {lostModeStatus?.commands?.length ? (
-                <div className="space-y-3">
-                  {lostModeStatus.commands.map((cmd: any) => (
-                    <div
-                      key={cmd.id}
-                      className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-sm">
-                      <p className="font-semibold">{cmd.command}</p>
-                      <p className="text-slate-400">{cmd.status}</p>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-slate-400">
-                  {t('web.lostModeMenu.noLostModeCommandsYet')}
-                </p>
-              )}
-            </div>
-          </aside>
-        </div>
+          <section className="mt-5 rounded-xl border border-slate-800 bg-slate-900/70 p-4 sm:rounded-2xl sm:p-5">
+            <h3 className="mb-3 font-bold">Recent device commands</h3>
+            {lostModeStatus?.commands?.length ? <ul className="space-y-2" aria-live="polite">{lostModeStatus.commands.slice(0, 5).map(command => (
+              <li key={command.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-sm">
+                <span>{command.command === 'LOST_MODE_STOP' ? 'Stop Lost Mode' : 'Activate Lost Mode'}</span>
+                <span className={command.status === 'COMPLETED' ? 'text-emerald-300' : command.status === 'FAILED' || command.status === 'EXPIRED' ? 'text-red-300' : 'text-amber-300'}>{command.status}</span>
+              </li>
+            ))}</ul> : <p className="text-sm text-slate-400">No Lost Mode commands have been issued for this case.</p>}
+          </section>
+        </main>
       </div>
-    </div>
-  );
-}
-
-function ToggleCard({
-  icon: Icon,
-  title,
-  text,
-  checked,
-  onChange,
-}: {
-  icon: React.ElementType;
-  title: string;
-  text: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={() => onChange(!checked)}
-      className={[
-        'rounded-2xl border p-4 text-left transition',
-        checked
-          ? 'border-orange-500/50 bg-orange-500/10'
-          : 'border-slate-800 bg-slate-900/70',
-      ].join(' ')}>
-      <div className="flex items-start gap-3">
-        <Icon
-          className={
-            checked ? 'h-5 w-5 text-orange-300' : 'h-5 w-5 text-slate-400'
-          }
-        />
-        <div>
-          <p className="font-semibold">{title}</p>
-          <p className="mt-1 text-sm text-slate-400">{text}</p>
-        </div>
-      </div>
-    </button>
-  );
-}
-
-function LostModeSummary({
-  isActive,
-  aggressiveHeartbeat,
-  continuousLocation,
-  lockDevice,
-  preserveBackup,
-  evidenceTimelineEnabled,
-  notifyTrustedContacts,
-  generatePoliceCase,
-}: {
-  isActive: boolean;
-  aggressiveHeartbeat: boolean;
-  continuousLocation: boolean;
-  lockDevice: boolean;
-  preserveBackup: boolean;
-  evidenceTimelineEnabled: boolean;
-  notifyTrustedContacts: boolean;
-  generatePoliceCase: boolean;
-}) {
-  const {t} = useI18n();
-  return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-      <h3 className="text-lg font-bold">{t('web.lostModeMenu.lostModeSummary')}</h3>
-
-      <div className="mt-4 space-y-3 text-sm">
-        <Summary label={t('web.advanced.status')} value={isActive ? 'Active' : 'Not active'} />
-        <Summary
-          label={t('web.lostModeMenu.aggressiveHeartbeat')}
-          value={aggressiveHeartbeat ? 'Enabled' : 'Disabled'}
-        />
-        <Summary
-          label={t('web.lostModeMenu.liveLocation')}
-          value={continuousLocation ? 'Enabled' : 'Disabled'}
-        />
-        <Summary
-          label={t('web.lostModeMenu.deviceLock')}
-          value={lockDevice ? 'Enabled' : 'Disabled'}
-        />
-        <Summary
-          label={t('web.lostModeMenu.backupPreservation')}
-          value={preserveBackup ? 'Enabled' : 'Disabled'}
-        />
-        <Summary
-          label={t('web.lostModeMenu.evidenceTimeline')}
-          value={evidenceTimelineEnabled ? 'Enabled' : 'Disabled'}
-        />
-        <Summary
-          label={t('web.lostModeMenu.trustedContacts')}
-          value={notifyTrustedContacts ? 'Notify' : 'Skip'}
-        />
-        <Summary
-          label={t('web.lostModeMenu.policeCaseWorkflow')}
-          value={generatePoliceCase ? 'Enabled' : 'Disabled'}
-        />
-      </div>
-
-      <Badge className="mt-5 bg-red-950 text-red-300">
-        {t('web.lostModeMenu.highSecurityAuditedAction')}
-      </Badge>
-    </div>
-  );
-}
-
-function Summary({label, value}: {label: string; value: string}) {
-  return (
-    <div className="flex justify-between gap-4">
-      <span className="text-slate-400">{label}</span>
-      <span className="text-right text-slate-100">{value}</span>
-    </div>
-  );
-}
-
-function WorkflowItem({label, enabled}: {label: string; enabled: boolean}) {
-  const {t} = useI18n();
-  return (
-    <div className="mb-3 flex items-center justify-between gap-4 text-sm">
-      <span className={enabled ? 'text-slate-100' : 'text-slate-500'}>
-        {label}
-      </span>
-      <Badge
-        className={
-          enabled
-            ? 'bg-emerald-950 text-emerald-300'
-            : 'bg-slate-800 text-slate-400'
-        }>
-        {enabled ? t('web.backendControls.enabled') : t('web.activity.off')}
-      </Badge>
     </div>
   );
 }

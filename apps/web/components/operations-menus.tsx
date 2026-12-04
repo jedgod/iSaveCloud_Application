@@ -11,7 +11,10 @@ import {
 import {createPortal} from 'react-dom';
 import {
   Bell,
+  Check,
   ChevronDown,
+  ClipboardList,
+  List,
   LogOut,
   ShieldCheck,
   UserRound,
@@ -45,6 +48,19 @@ type MenuItem = {
   href?: string;
   action?: () => void;
   disabled?: boolean;
+  /** Small caption rendered above this item (starts a new group). */
+  section?: string;
+  /** Status dot colour; the item then behaves as a selectable (radio) option. */
+  dot?: string;
+  checked?: boolean;
+  badge?: string;
+};
+
+// Staff availability: green = active, yellow = idle (away), red = busy.
+const STAFF_STATUS: Record<string, {label: string; color: string}> = {
+  AVAILABLE: {label: 'Available', color: '#12ad6a'},
+  AWAY: {label: 'Away', color: '#f3a500'},
+  BUSY: {label: 'Busy', color: '#e03c43'},
 };
 
 function Dropdown({
@@ -100,7 +116,7 @@ function Dropdown({
     position();
     const controls = Array.from(
       menu.current?.querySelectorAll<HTMLElement>(
-        '[role="menuitem"]:not([disabled])',
+        '[role^="menuitem"]:not([disabled])',
       ) || [],
     );
     (initialLast.current ? controls.at(-1) : controls[0])?.focus();
@@ -166,7 +182,7 @@ function Dropdown({
             onKeyDown={event => {
               const controls = Array.from(
                 menu.current?.querySelectorAll<HTMLElement>(
-                  '[role="menuitem"]:not([disabled])',
+                  '[role^="menuitem"]:not([disabled])',
                 ) || [],
               );
               const current = controls.indexOf(
@@ -224,39 +240,47 @@ function Dropdown({
                 </div>
               </div>
             )}
-            {items.map((item, index) =>
-              item.href ? (
-                <a
-                  key={index}
-                  role="menuitem"
-                  href={item.href}
-                  className={s.item}
-                  onClick={() => close()}>
-                  {item.icon}
-                  <span>
-                    {item.label}
-                    {item.detail && <small>{item.detail}</small>}
-                  </span>
-                </a>
-              ) : (
-                <button
-                  key={index}
-                  type="button"
-                  role="menuitem"
-                  className={s.item}
-                  disabled={item.disabled}
-                  onClick={() => {
-                    close();
-                    item.action?.();
-                  }}>
-                  {item.icon}
-                  <span>
-                    {item.label}
-                    {item.detail && <small>{item.detail}</small>}
-                  </span>
-                </button>
-              ),
-            )}
+            {items.map((item, index) => (
+              <div key={index} className={s.itemWrap}>
+                {item.section && <div className={s.section}>{item.section}</div>}
+                {item.href ? (
+                  <a
+                    role="menuitem"
+                    href={item.href}
+                    className={s.item}
+                    onClick={() => close()}>
+                    {item.icon}
+                    <span>
+                      {item.label}
+                      {item.detail && <small>{item.detail}</small>}
+                    </span>
+                    {item.badge && <em className={s.badgeText}>{item.badge}</em>}
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    role={item.dot ? 'menuitemradio' : 'menuitem'}
+                    aria-checked={item.dot ? Boolean(item.checked) : undefined}
+                    className={s.item}
+                    disabled={item.disabled}
+                    onClick={() => {
+                      close();
+                      item.action?.();
+                    }}>
+                    {item.dot ? (
+                      <i className={s.itemDot} style={{background: item.dot}} />
+                    ) : (
+                      item.icon
+                    )}
+                    <span className={item.checked ? s.selected : undefined}>
+                      {item.label}
+                      {item.detail && <small>{item.detail}</small>}
+                    </span>
+                    {item.checked && <Check size={15} className={s.check} />}
+                  </button>
+                )}
+              </div>
+            ))}
           </div>,
           document.body,
         )}
@@ -291,6 +315,38 @@ export default function OperationsMenus({
   const cancel = useRef<HTMLButtonElement>(null);
   const environmentOpener = useRef<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
+  const [staff, setStaff] = useState<{status: string; handoffPending: boolean} | null>(null);
+  // Staff availability drives the status dot on the avatar and the Availability group in the menu.
+  useEffect(() => {
+    if (mode !== 'staff') return;
+    fetch('/api/operations/staff-me', {cache: 'no-store'})
+      .then(response => (response.ok ? response.json() : null))
+      .then(value => value && setStaff({status: value.status, handoffPending: Boolean(value.handoffPending)}))
+      .catch(() => undefined);
+    const sync = (event: Event) => {
+      const status = (event as CustomEvent<string>).detail;
+      setStaff(current => (current ? {...current, status} : current));
+    };
+    window.addEventListener('isc-staff-status', sync);
+    return () => window.removeEventListener('isc-staff-status', sync);
+  }, [mode]);
+  const setStatus = async (status: string) => {
+    const before = staff;
+    setStaff(current => (current ? {...current, status} : {status, handoffPending: false}));
+    try {
+      const response = await fetch('/api/operations/staff-me', {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({status}),
+      });
+      if (!response.ok) throw new Error('failed');
+      window.dispatchEvent(new CustomEvent('isc-staff-status', {detail: status}));
+    } catch {
+      setStaff(before);
+      setError('Could not change availability. Try again.');
+    }
+  };
+  const current = STAFF_STATUS[staff?.status ?? 'AVAILABLE'] ?? STAFF_STATUS.AVAILABLE;
   const load = useCallback(async () => {
     try {
       const response = await fetch('/api/operations/topbar', {
@@ -333,7 +389,7 @@ export default function OperationsMenus({
         headers: {'Content-Type': 'application/json'},
         body: '{}',
       });
-      const response = await fetch('/api/auth/logout', {method: 'POST'});
+      const response = await fetch('/api/auth/logout', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
       if (!response.ok)
         throw new Error('Unable to clear the current sign-in. Please retry.');
       authSessionStore.clear();
@@ -426,7 +482,17 @@ export default function OperationsMenus({
         label={`${mode === 'admin' ? 'Admin' : 'Staff'} profile menu`}
         trigger={
           <>
-            <span className={s.avatar}>{initials(user.name)}</span>
+            <span className={s.avatarWrap}>
+              <span className={s.avatar}>{initials(user.name)}</span>
+              {mode === 'staff' && staff && (
+                <i
+                  className={s.statusDot}
+                  style={{background: current.color}}
+                  title={current.label}
+                  aria-label={`Status: ${current.label}`}
+                />
+              )}
+            </span>
             <span className={s.profileText}>
               {user.name}
               <small>{user.role}</small>
@@ -437,10 +503,38 @@ export default function OperationsMenus({
         identity={user}
         items={[
           {
-            label: 'Profile & preferences',
+            label: mode === 'staff' ? 'My Account' : 'Profile & preferences',
             icon: <UserRound size={17} />,
-            href: '/settings/profile',
+            href: mode === 'staff' ? '/staff/account' : '/settings/profile',
           },
+          ...(mode === 'staff'
+            ? [
+                {
+                  label: 'My Queue',
+                  icon: <List size={17} />,
+                  href: '/staff/queue?tab=mine',
+                },
+                ...Object.entries(STAFF_STATUS).map(([key, value], index) => ({
+                  label: value.label,
+                  dot: value.color,
+                  checked: (staff?.status ?? 'AVAILABLE') === key,
+                  section: index === 0 ? 'Availability' : undefined,
+                  action: () => void setStatus(key),
+                })),
+                {
+                  label: 'Shift Handoff',
+                  icon: <ClipboardList size={17} />,
+                  href: '/staff/handoff',
+                  badge: staff?.handoffPending ? 'Pending' : undefined,
+                  section: ' ',
+                },
+                {
+                  label: 'Notification Preferences',
+                  icon: <Bell size={17} />,
+                  href: '/settings?tab=Notifications',
+                },
+              ]
+            : []),
           {
             label: 'Security & MFA',
             icon: <ShieldCheck size={17} />,
@@ -457,7 +551,7 @@ export default function OperationsMenus({
             href: mode === 'admin' ? '/admin/audit' : '/staff/reports',
           },
           {
-            label: 'Help & support',
+            label: mode === 'admin' ? 'Help & support' : 'Help & Support',
             icon: <Headphones size={17} />,
             href: mode === 'admin' ? '/admin/support' : '/staff/knowledge',
           },
@@ -466,6 +560,7 @@ export default function OperationsMenus({
             icon: <LogOut size={17} />,
             disabled: busy,
             action: () => void signOut(),
+            section: ' ',
           },
           ...(error
             ? [

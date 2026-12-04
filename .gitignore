@@ -108,3 +108,17 @@ apps/api/storage/
 !.yarn/releases
 !.yarn/sdks
 !.yarn/versions
+
+# Local scratch images and probes
+/tmp_*
+/tmp-*
+/tmp/
+/tmp_feature_check/
+
+# Local runtime data: uploaded ownership documents and test-upload leftovers (personal / generated, never committed)
+/storage/
+/data_upload_c-tainer/
+
+# Local Google service-account keys: never commit
+iSaveCloud-ggle.cloud/
+*-516205-*.json

@@ -12,8 +12,9 @@
   --warning: #f3a500;
   --danger: #e94b50;
   --radius: 9px;
+  --sidebar-w: 240px;
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   min-height: 100vh;
   background: var(--page);
   color: var(--text);
@@ -68,6 +69,12 @@
   display: grid;
   gap: 4px;
   overflow-y: auto;
+  /* Still scrolls (wheel, touch, keyboard), without a visible scrollbar line. */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.nav::-webkit-scrollbar {
+  display: none;
 }
 .navItem {
   display: flex;
@@ -245,5 +252,187 @@
   .profile span:last-child,
   .search kbd {
     display: none;
+  }
+}
+
+/* ---- Pin / unpin (desktop). Unpinned: an icon rail that slides open over the page on hover or keyboard focus. ---- */
+.logoRow {
+  position: relative;
+}
+.pin {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #8fa0bb;
+}
+.pin:hover {
+  background: #ffffff14;
+  color: #fff;
+}
+.pin[aria-pressed="true"] {
+  color: #20a6ff;
+}
+.navItem span,
+.logo span,
+.sidebarBottom span {
+  white-space: nowrap;
+}
+@media (max-width: 960px) {
+  .pin {
+    display: none;
+  }
+}
+@media (min-width: 961px) {
+  /* The column and the sidebar slide together, in both directions (pin and unpin). */
+  .shell {
+    transition: grid-template-columns 0.25s ease;
+  }
+  .sidebar {
+    width: var(--sidebar-w);
+    overflow: hidden;
+    transition: width 0.25s ease, box-shadow 0.25s ease;
+  }
+  .shell.collapsed {
+    --sidebar-w: 64px;
+  }
+  /* Unpinned: the rail slides open over the page while the pointer or keyboard focus is on it. */
+  .collapsed .sidebar:hover,
+  .collapsed .sidebar:focus-within {
+    width: 240px;
+    box-shadow: 10px 0 32px #0b162766;
+  }
+  .collapsed .sidebar:not(:hover):not(:focus-within) .navItem {
+    justify-content: center;
+    padding: 0;
+  }
+  .collapsed .sidebar:not(:hover):not(:focus-within) .logo {
+    padding: 0;
+    justify-content: center;
+  }
+  .collapsed .sidebar:not(:hover):not(:focus-within) .navItem span,
+  .collapsed .sidebar:not(:hover):not(:focus-within) .logo span,
+  .collapsed .sidebar:not(:hover):not(:focus-within) .sidebarBottom span,
+  .collapsed .sidebar:not(:hover):not(:focus-within) .pin {
+    display: none;
+  }
+  .collapsed .sidebar:not(:hover):not(:focus-within) .sidebarBottom {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  /* The round handle on the sidebar's edge: click to slide the sidebar in or out. */
+  .edge {
+    position: fixed;
+    top: 74px;
+    left: calc(var(--sidebar-w) - 13px);
+    z-index: 45;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 2px solid var(--page);
+    background: var(--navy-selected);
+    color: #fff;
+    box-shadow: 0 2px 8px #0b162755;
+    transition: left 0.25s ease, transform 0.15s ease;
+  }
+  .edge:hover {
+    transform: scale(1.12);
+  }
+  /* While the rail is open on hover it covers the handle's spot: hide the handle until it closes again. */
+  .collapsed .sidebar:is(:hover, :focus-within) ~ .edge {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+.edge {
+  display: none;
+}
+@media (min-width: 961px) {
+  .edge {
+    display: grid;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell,
+  .sidebar,
+  .edge {
+    transition: none !important;
+  }
+}
+.sidebarBottom svg,
+.navItem svg {
+  flex-shrink: 0;
+}
+.sidebarBottom span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- Sidebar on the right-hand side ---- */
+.pin.side {
+  right: 38px;
+}
+@media (min-width: 961px) {
+  .shell.right {
+    grid-template-columns: minmax(0, 1fr) var(--sidebar-w);
+  }
+  .right .sidebar {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end; /* the hover peek grows toward the page, not off screen */
+  }
+  .right .main {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .right.collapsed .sidebar:hover,
+  .right.collapsed .sidebar:focus-within {
+    box-shadow: -10px 0 32px #0b162766;
+  }
+  .right .edge {
+    left: auto;
+    right: calc(var(--sidebar-w) - 13px);
+    transition: right 0.25s ease, transform 0.15s ease;
+  }
+  /* Slide in from the new side right after a move. */
+  .movedLeft .sidebar {
+    animation: sidebarFromLeft 0.32s ease;
+  }
+  .movedRight .sidebar {
+    animation: sidebarFromRight 0.32s ease;
+  }
+}
+@keyframes sidebarFromLeft {
+  from { transform: translateX(-100%); opacity: 0.4; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes sidebarFromRight {
+  from { transform: translateX(100%); opacity: 0.4; }
+  to { transform: none; opacity: 1; }
+}
+@media (max-width: 960px) {
+  /* Phone/tablet drawer opens from the chosen side. */
+  .right .sidebar {
+    inset: 0 0 0 auto;
+    transform: translateX(100%);
+  }
+  .right .sidebar.open {
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .movedLeft .sidebar,
+  .movedRight .sidebar {
+    animation: none;
   }
 }

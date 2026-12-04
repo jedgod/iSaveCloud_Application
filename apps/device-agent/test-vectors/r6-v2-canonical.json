@@ -1,0 +1,55 @@
+{
+  "generatedFrom": "apps/api/src/r6/crypto.cjs canonical()",
+  "cases": [
+    {
+      "name": "post with json body",
+      "method": "POST",
+      "target": "/api/v1/r7/agent/commands/pull",
+      "deviceId": "dev-1",
+      "timestamp": "1790000000000",
+      "nonce": "0123456789abcdef01234567",
+      "body": "{}",
+      "expectedMessage": "R6-V2\nPOST\n/api/v1/r7/agent/commands/pull\ndev-1\n1790000000000\n0123456789abcdef01234567\n44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    {
+      "name": "lowercase method is upper-cased",
+      "method": "post",
+      "target": "/api/v1/r7/agent/commands/11111111-1111-4111-8111-111111111111/ack",
+      "deviceId": "dev-1",
+      "timestamp": "1790000000001",
+      "nonce": "aaaaaaaaaaaaaaaaaaaaaaaa",
+      "body": "{\"receiptHash\":\"00\",\"outcome\":\"executed\"}",
+      "expectedMessage": "R6-V2\nPOST\n/api/v1/r7/agent/commands/11111111-1111-4111-8111-111111111111/ack\ndev-1\n1790000000001\naaaaaaaaaaaaaaaaaaaaaaaa\n75241d05947b65c13814eababe99992075c34ff94348ce942233787bed140341"
+    },
+    {
+      "name": "query string is part of the target",
+      "method": "GET",
+      "target": "/api/v1/device-agent/heartbeat?deviceId=dev-1&x=1",
+      "deviceId": "dev-1",
+      "timestamp": "1790000000002",
+      "nonce": "bbbbbbbbbbbbbbbbbbbbbbbb",
+      "body": "",
+      "expectedMessage": "R6-V2\nGET\n/api/v1/device-agent/heartbeat?deviceId=dev-1&x=1\ndev-1\n1790000000002\nbbbbbbbbbbbbbbbbbbbbbbbb\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "unicode body is hashed as UTF-8 bytes",
+      "method": "POST",
+      "target": "/api/v1/r7/agent/commands/x/result",
+      "deviceId": "dev-ü",
+      "timestamp": "1790000000003",
+      "nonce": "cccccccccccccccccccccccc",
+      "body": "{\"evidence\":{\"note\":\"é漢字\"}}",
+      "expectedMessage": "R6-V2\nPOST\n/api/v1/r7/agent/commands/x/result\ndev-ü\n1790000000003\ncccccccccccccccccccccccc\nb2c2c9b4cf9132af552c00d1efb32c406c4cf6264026f1e15321c405807bd80a"
+    },
+    {
+      "name": "empty body",
+      "method": "POST",
+      "target": "/a",
+      "deviceId": "d",
+      "timestamp": "1",
+      "nonce": "n",
+      "body": "",
+      "expectedMessage": "R6-V2\nPOST\n/a\nd\n1\nn\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import {apiRequest} from '../../services/api';
 import {createIdempotencyKey} from '../../services/idempotency';
 import {
   deleteTemporaryBackupFile,
+  backupKeyFingerprint,
   getOrCreateBackupKey,
   decryptDownloadedFile,
   encryptFileForBackup,
@@ -102,21 +103,33 @@ async function createSnapshotSource(
   };
 }
 
-async function uploadEncryptedObject(
+export async function uploadEncryptedObject(
   url: string,
   encryptedUri: string,
 ): Promise<void> {
-  const response = await FileSystem.uploadAsync(url, encryptedUri, {
-    httpMethod: 'PUT',
-    uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-    headers: {
-      'Content-Type': 'application/octet-stream',
-    },
-  });
-
-  if (response.status < 200 || response.status >= 300) {
-    throw new Error(`Backup upload failed with status ${response.status}.`);
+  // One flaky moment on Wi-Fi must not sink a backup of hundreds of files: each object is retried (the store accepts the same signed upload again and only keeps a copy whose size and
+  // SHA-256 match). A refused or expired link (403/404) is final, so it is not retried.
+  let last = 'Backup upload failed.';
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    try {
+      const response = await FileSystem.uploadAsync(url, encryptedUri, {
+        httpMethod: 'PUT',
+        uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+        headers: {
+          'Content-Type': 'application/octet-stream',
+        },
+      });
+      if (response.status >= 200 && response.status < 300) return;
+      let code = '';
+      try { code = String(JSON.parse(response.body || '{}').code || ''); } catch { /* not JSON */ }
+      last = `Backup upload failed with status ${response.status}${code ? ` (${code})` : ''}.`;
+      if (response.status === 403 || response.status === 404 || response.status === 413) break;
+    } catch (error) {
+      last = `Backup upload failed: ${error instanceof Error ? error.message.slice(0, 120) : 'network error'}.`;
+    }
+    if (attempt < 4) await new Promise(resolve => setTimeout(resolve, attempt * 1500));
   }
+  throw new Error(last);
 }
 
 export async function prepareEncryptedBackupFile(input: {
@@ -175,10 +188,12 @@ export async function createBackupManifest(
     deviceId: string;
     clientWrappedKey: string;
     files: EncryptedBackupFile[];
+    /** The id of a backup the desktop already queued for this phone; the upload then completes that backup instead of creating a new one. */
+    backupId?: string;
   },
 ) {
   requireFeature('backup');
-  const backupId = Crypto.randomUUID();
+  const backupId = input.backupId || Crypto.randomUUID();
   return apiRequest('/backups/upload-sessions', {
     method: 'POST',
     token,
@@ -266,7 +281,7 @@ export async function runBackup(input: RunBackupInput): Promise<RunBackupResult>
     input.onProgress?.('Requesting signed upload session...');
     const uploadSession = await createBackupManifest(token, {
       deviceId,
-      clientWrappedKey: snapshotKeyBase64,
+      clientWrappedKey: await backupKeyFingerprint(),
       files: encryptedFiles,
     });
 

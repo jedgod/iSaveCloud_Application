@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: isavecloud_mdm
+    ports: ["5432:5432"]
+    volumes: ["mdm_pg:/var/lib/postgresql/data"]
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+  mdm-api:
+    build: .
+    env_file: .env
+    ports: ["3600:3600"]
+    depends_on: [postgres, redis]
+volumes:
+  mdm_pg:

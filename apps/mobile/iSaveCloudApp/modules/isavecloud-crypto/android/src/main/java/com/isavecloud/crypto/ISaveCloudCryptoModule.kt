@@ -57,6 +57,34 @@ class ISaveCloudCryptoModule : Module() {
         throw error
       }
     }
+
+    AsyncFunction("encryptText") { plaintext: String, keyBase64: String ->
+      encryptText(plaintext, keyBase64)
+    }
+
+    AsyncFunction("decryptText") { ciphertextBase64: String, keyBase64: String ->
+      decryptText(ciphertextBase64, keyBase64)
+    }
+  }
+
+  private fun encryptText(plaintext: String, keyBase64: String): String {
+    val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(decodeKey(keyBase64), "AES"), GCMParameterSpec(TAG_BITS, nonce))
+    cipher.updateAAD("ISCQ01".toByteArray(Charsets.US_ASCII))
+    val sealed = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+    return Base64.encodeToString(nonce + sealed, Base64.NO_WRAP)
+  }
+
+  private fun decryptText(ciphertextBase64: String, keyBase64: String): String {
+    val sealed = Base64.decode(ciphertextBase64, Base64.DEFAULT)
+    require(sealed.size >= 12 + TAG_BYTES) { "Invalid encrypted queue payload." }
+    val nonce = sealed.copyOfRange(0, 12)
+    val ciphertext = sealed.copyOfRange(12, sealed.size)
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(decodeKey(keyBase64), "AES"), GCMParameterSpec(TAG_BITS, nonce))
+    cipher.updateAAD("ISCQ01".toByteArray(Charsets.US_ASCII))
+    return cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
   }
 
   private fun encryptFile(sourceUri: String, destinationUri: String,

@@ -4,6 +4,7 @@ import {AlertTriangle, Lock, RotateCcw, ShieldCheck, Users} from 'lucide-react';
 import type {Device} from '@/features/devices/types/device.types';
 import type {RecoveryCase} from '../types/recovery.types';
 import {useI18n} from '@/components/i18n-provider';
+import {DeviceImage} from '@/components/device-image';
 
 type LostModePanelProps = {
   device: Device | null;
@@ -61,6 +62,7 @@ export function LostModePanel({
   return (
     <article className="rounded-3xl border border-white/10 bg-white/5 p-6">
       <div className="flex items-center gap-3">
+        {device ? <DeviceImage deviceId={device.id} className="h-12 w-12 object-contain" /> : null}
         <AlertTriangle className="h-5 w-5 text-amber-300" />
         <h2 className="text-xl font-black text-white">
           {t('web.lostModePanel.lostStolenRecoveryModule')}

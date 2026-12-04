@@ -1,0 +1,37 @@
+// MERGE THESE MODELS INTO prisma/schema.prisma BEFORE GENERATING A MIGRATION.
+// Existing application tenant/user models must be mapped before applying.
+model StorageReservation {
+ id String @id @default(uuid())
+ tenantId String
+ key String
+ bytes BigInt
+ status String @default("pending")
+ expiresAt DateTime
+ createdAt DateTime @default(now())
+ @@unique([tenantId,key])
+ @@index([tenantId,status,expiresAt])
+}
+model StorageObject {
+ id String @id @default(uuid())
+ tenantId String
+ objectKey String @unique
+ bytes BigInt
+ status String @default("active")
+ createdAt DateTime @default(now())
+ @@index([tenantId,status])
+}
+model Organization {
+ id String @id @default(uuid())
+ tenantId String @unique
+ suspended Boolean @default(false)
+ seatLimit Int @default(1)
+}
+model OrganizationMember {
+ id String @id @default(uuid())
+ tenantId String
+ userId String
+ role String
+ status String @default("active")
+ @@unique([tenantId,userId])
+ @@index([tenantId,status])
+}

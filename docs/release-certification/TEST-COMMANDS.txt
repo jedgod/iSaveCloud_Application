@@ -1,0 +1,14 @@
+EXECUTED (Windows 11, Node v22.18.0, npm 10.9.3, disposable local PostgreSQL via TEST_DATABASE_URL from apps/api/.env.test; a scratch DB is created and dropped per suite)
+
+1. Baseline full API regression, commit 03ec198 plus Codex uncommitted files, 2026-11-25
+   cwd: apps/api
+   cmd (per file, 47 files): RUN_DB_TESTS=1 npx jest -c jest.scratch.config.js --runInBand --forceExit test/<file>
+   result: 47 suites, 809 passed, 0 failed, 0 skipped (TEST-RESULTS.json)
+   log: evidence/postgresql/baseline-regression-03ec198-per-suite.txt
+   caveat: the runner did not capture per-suite duration or exit code; "exit 0" is inferred from every suite reporting all tests passed.
+
+2. R8.5 targeted, commit f4a2be8: v95 + v84 + v86 -> 3 suites, 43 passed, 0 failed (not a full regression).
+
+3. Web and mobile typechecks: exit 0 at 03ec198 (exact commands and durations not recorded).
+
+NOT EXECUTED against a release candidate: full API regression, npm ci / npm audit, npm run rehearse:r6-migrations, checkpoint verification, clean web build, Android clean assembleDebug, adb device identification, real-browser automation, iOS.

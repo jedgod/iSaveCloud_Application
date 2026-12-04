@@ -1,0 +1,92 @@
+name: iSaveCloud MDM Quality Gate
+
+# Status: NOT yet proven green. It has not run on GitHub. Two known gaps before it can be a release gate:
+#  1. isavecloud-mdm has no package-lock.json, so `npm install` is not reproducible. Commit a reviewed lockfile, then switch to `npm ci`.
+#  2. The integration tests need the platform's `public` tables (the MDM tenant is a platform account), which this job does not create.
+#     Only typecheck, schema validation, the unit tests and the build run here until that fixture exists.
+on:
+  pull_request:
+    branches: [main, feature/patps-arpe]
+    paths: ['isavecloud-mdm/**', '.github/workflows/mdm-quality.yml']
+  push:
+    branches: [feature/patps-arpe, feature/r2-production-closure]
+    paths: ['isavecloud-mdm/**', '.github/workflows/mdm-quality.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mdm-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mdm-checks:
+    name: MDM typecheck, unit tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: isavecloud-mdm
+    env:
+      NODE_ENV: test
+      PORT: 3600
+      # Placeholders for tests that read configuration. Test material only: not a secret, not usable anywhere real.
+      JWT_SECRET: ci-only-secret-that-is-longer-than-32-characters
+      MDM_DATA_KEY_REF: env://CI_MDM_DATA_KEY
+      CI_MDM_DATA_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      APP_BASE_URL: http://localhost:3000
+      PUBLIC_MDM_BASE_URL: http://localhost:3600
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          # No `cache: npm` here: setup-node's npm cache needs a lockfile, and there is not one yet.
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Validate Prisma schema
+        run: npm run prisma:validate
+        env:
+          DATABASE_URL: postgresql://isavecloud:test-password@localhost:5432/isavecloud_test
+
+      - name: Generate Prisma client
+        run: npm run prisma:generate
+        env:
+          DATABASE_URL: postgresql://isavecloud:test-password@localhost:5432/isavecloud_test
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm run test:unit -- --forceExit
+
+      - name: Production build
+        run: npm run build
+        env:
+          DATABASE_URL: postgresql://isavecloud:test-password@localhost:5432/isavecloud_test
+
+      - name: Dependency audit (high and critical)
+        run: npm audit --audit-level=high
+
+  docker-build:
+    name: Build MDM container
+    runs-on: ubuntu-latest
+    needs: [mdm-checks]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build container
+        run: docker build --pull --tag isavecloud-mdm:${{ github.sha }} ./isavecloud-mdm
+
+      - name: Verify the image runs as the unprivileged user
+        run: |
+          USER_ID="$(docker image inspect isavecloud-mdm:${{ github.sha }} --format '{{.Config.User}}')"
+          test "$USER_ID" = "node"
+
+      - name: Verify the image exposes the expected port
+        run: |
+          docker image inspect isavecloud-mdm:${{ github.sha }} --format '{{json .Config.ExposedPorts}}' | grep -q '3600/tcp'

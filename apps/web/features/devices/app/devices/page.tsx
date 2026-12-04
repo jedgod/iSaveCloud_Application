@@ -2,6 +2,7 @@
 
 import {useCallback, useEffect, useMemo, useState, type ReactNode} from 'react';
 import Link from 'next/link';
+import {createPortal} from 'react-dom';
 import {
   Bell,
   ChevronDown,
@@ -20,20 +21,19 @@ import {
   Plus,
   Search,
   Settings,
-  Shield,
   ShieldCheck,
   Smartphone,
-  Trash2,
-  Volume2,
   X,
 } from 'lucide-react';
+import {DeviceImage, deviceCategory} from '@/components/device-image';
 import {AppShell} from '@/components/app-shell';
 import {RegisterDeviceModal} from '@/features/devices/components/RegisterDeviceModal';
-import {OwnershipParityPanel} from '@/features/devices/components/OwnershipParityPanel';
-import {RegistrationMetadataPanel} from '@/features/devices/components/RegistrationMetadataPanel';
+import {DeviceInformationSheet} from '@/features/devices/components/DeviceInformationSheet';
 import {LastKnownLocationsPanel} from '@/features/devices/components/LastKnownLocationsPanel';
 import {deviceApi} from '@/features/devices/services/device.api';
+import {deviceLocationApi} from '@/features/devices/services/device-location.api';
 import {deviceMoreApi} from '@/features/devices/services/device-more.api';
+import {describeCommandError, sendDeviceCommand} from '@/features/protection/device-command';
 import {
   deviceLocationPanelApi,
   type LastKnownLocation,
@@ -69,12 +69,35 @@ type DashboardDevice = {
   storageTotalGb: number;
   serialNumber?: string;
   imei?: string;
+  // what the phone reported at registration (a snapshot with its time), the newest location report, and the latest backup of any state
+  snapshot?: {
+    reportedAt: string | null;
+    batteryPercent: number | null;
+    charging: boolean | null;
+    storageTotalBytes: number | null;
+    storageAvailableBytes: number | null;
+    networkType: string | null;
+    apiLevel: number | null;
+  } | null;
+  lat?: number;
+  lng?: number;
+  accuracyM?: number;
+  locationAt?: string;
+  address?: string;
+  backupLatestStatus?: string;
+  backupLatestAt?: string;
+  identifiers?: {
+    serial: {recorded: boolean; masked: string | null; source: string | null; enteredAt: string | null};
+    imei: {recorded: boolean; masked: string | null; source: string | null; enteredAt: string | null};
+    imei2: {recorded: boolean; masked: string | null; source: string | null; enteredAt: string | null};
+    appCannotRead: boolean;
+  };
 };
 
 const panel =
   'rounded-xl border border-[#17304f] bg-gradient-to-br from-[#0b1a2d] to-[#071321] shadow-[0_12px_34px_rgba(0,0,0,.22)]';
 const selectClass =
-  'h-10 rounded-lg border border-[#294260] bg-[#071321] px-3 text-xs text-white outline-none';
+  'h-10 rounded-lg border border-[#294260] bg-[#071321] px-3 text-xs text-white outline-none xl:h-9 xl:w-[104px] xl:px-2 2xl:w-auto';
 
 export default function MyDevicesPage() {
   const {t} = useI18n();
@@ -83,10 +106,12 @@ export default function MyDevicesPage() {
   const [busy, setBusy] = useState('');
   const [registerOpen, setRegisterOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{id: string; n: number} | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [wipeOpen, setWipeOpen] = useState(false);
   const [wipeCode, setWipeCode] = useState('');
   const [details, setDetails] = useState<any>(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('ALL');
   const [type, setType] = useState('ALL');
@@ -128,6 +153,9 @@ export default function MyDevicesPage() {
               Date.parse(b.completedAt || b.createdAt) -
               Date.parse(a.completedAt || a.createdAt),
           )[0];
+        const latestBackup = backups
+          .filter(item => item.deviceId === raw.id)
+          .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
         const activeCase = cases.find(
           item =>
             item.deviceId === raw.id &&
@@ -164,6 +192,15 @@ export default function MyDevicesPage() {
           storageTotalGb: Number(raw.storageTotalGb || 0),
           serialNumber: raw.serialNumber,
           imei: raw.imei,
+          snapshot: raw.snapshot || null,
+          lat: typeof location?.lat === 'number' ? location.lat : undefined,
+          lng: typeof location?.lng === 'number' ? location.lng : undefined,
+          accuracyM: typeof location?.accuracy === 'number' ? location.accuracy : undefined,
+          locationAt: location?.recordedAt || undefined,
+          address: location?.address || undefined,
+          backupLatestStatus: latestBackup?.status,
+          backupLatestAt: latestBackup?.completedAt || latestBackup?.createdAt,
+          identifiers: raw.identifiers,
         };
       });
       setDevices(mapped);
@@ -199,6 +236,10 @@ export default function MyDevicesPage() {
     events.forEach(name => eventSource.addEventListener(name, refresh));
     return () => eventSource.close();
   }, [load]);
+  // On tall screens the table has room for more rows, so start at 10 per page (the selector still offers 8, 10 and 20).
+  useEffect(() => {
+    if (window.innerHeight >= 1000) setLimit(10);
+  }, []);
   useEffect(() => {
     setPage(1);
   }, [query, status, type, platform, protectedOnly, backupOnly, limit]);
@@ -279,10 +320,7 @@ export default function MyDevicesPage() {
     setBusy(kind);
     try {
       if (kind === 'lock')
-        await deviceMoreApi.lock(target.id, {
-          requirePin: true,
-          triggerLostMode: false,
-        });
+        await sendDeviceCommand(target.id, 'REMOTE_LOCK', 'Lock requested from My Devices');
       if (kind === 'sound')
         await deviceMoreApi.playSiren(target.id, {durationSeconds: 30});
       if (kind === 'backup')
@@ -304,11 +342,7 @@ export default function MyDevicesPage() {
               })
             )?.id;
           if (!caseId) throw new Error(t('web.devices.unableToCreateRecoveryCase'));
-          await recoveryApi.activateLostMode(caseId, {
-            lockDevice: true,
-            continuousLocation: true,
-            preserveBackup: true,
-          });
+          await recoveryApi.activateLostMode(caseId, {});
         }
       }
       const labels: Record<string, string> = {
@@ -321,7 +355,7 @@ export default function MyDevicesPage() {
       toast.success(`${labels[kind]} for ${target.name}`);
       await load();
     } catch (error: any) {
-      toast.error(error?.message || t('web.devices.deviceActionFailed'));
+      toast.error(kind === 'lock' ? describeCommandError(error) : error?.message || t('web.devices.deviceActionFailed'));
     } finally {
       setBusy('');
     }
@@ -331,10 +365,39 @@ export default function MyDevicesPage() {
     setSelectedId(target.id);
     setInfoOpen(true);
     setDetails(null);
+    setDetailsLoading(true);
     try {
       setDetails(await deviceMoreApi.details(target.id));
     } catch {
       setDetails(null);
+    } finally {
+      setDetailsLoading(false);
+    }
+  }
+
+  async function locate(target: DashboardDevice) {
+    setSelectedId(target.id);
+    setFocusRequest({id: target.id, n: Date.now()});
+    setBusy(`locate:${target.id}`);
+    try {
+      const result = await deviceLocationApi.locate(target.id);
+      toast.success(result.message || `Location requested for ${target.name}.`);
+      if (result.lastLocation) {
+        setFocusRequest({id: target.id, n: Date.now()});
+      }
+    } catch (error: any) {
+      let message = String(error?.message || t('web.devices.deviceActionFailed'));
+      try {
+        const detail = JSON.parse(message);
+        if (detail.code === 'STEP_UP_REQUIRED') message = 'Confirm your password in this session, then request the location again.';
+        else if (detail.code === 'MFA_STEP_UP_REQUIRED') message = 'Complete two-step verification in this session, then request the location again.';
+        else message = detail.message || detail.error || message;
+      } catch {
+        // Keep the API's plain-text error when it is not a JSON response.
+      }
+      toast.error(message);
+    } finally {
+      setBusy('');
     }
   }
 
@@ -360,21 +423,27 @@ export default function MyDevicesPage() {
   return (
     <AppShell
       backgroundClassName="bg-[#020b17] text-white"
-      contentClassName="w-full space-y-4 p-4 md:p-6">
-      <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex items-center gap-4">
-          <div className="grid h-12 w-12 place-items-center rounded-xl bg-blue-600/15 text-blue-400">
+      contentClassName="flex w-full flex-col gap-4 p-4 md:p-6 xl:h-screen xl:gap-2.5 xl:overflow-hidden xl:px-6 xl:py-3">
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between xl:shrink-0 xl:gap-3">
+        <div className="flex items-center gap-4 xl:gap-3">
+          <div className="grid h-12 w-12 place-items-center rounded-xl bg-blue-600/15 text-blue-400 xl:h-9 xl:w-9">
             <Smartphone size={27} />
           </div>
           <div>
-            <h1 className="text-2xl font-black md:text-3xl">{t('nav.devices')}</h1>
-            <p className="mt-1 text-xs text-slate-300">
+            <h1 className="text-2xl font-black md:text-3xl xl:text-xl">{t('nav.devices')}</h1>
+            <p className="mt-1 text-xs text-slate-300 xl:mt-0">
               {t('web.devices.registerMonitorProtectLockAnd')}
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="hidden items-center gap-3 rounded-xl border border-emerald-500/10 bg-emerald-500/5 px-4 py-2.5 sm:flex">
+        <div className="flex flex-wrap items-center gap-4 xl:gap-3">
+          {/* One device-management experience: enrolled (MDM-managed) phones and tablets live on their own page, with capability-aware actions. */}
+          <Link
+            href="/devices/managed"
+            className="inline-flex items-center gap-2 rounded-xl border border-blue-500/30 bg-blue-500/10 px-4 py-2.5 text-xs font-bold text-blue-200 hover:bg-blue-500/20 xl:px-3 xl:py-1.5">
+            <ShieldCheck size={16} aria-hidden="true" /> Managed devices
+          </Link>
+          <div className="hidden items-center gap-3 rounded-xl border border-emerald-500/10 bg-emerald-500/5 px-4 py-2.5 sm:flex xl:px-3 xl:py-1">
             <ShieldCheck
               className={stats.secure ? 'text-emerald-400' : 'text-amber-400'}
             />
@@ -400,13 +469,13 @@ export default function MyDevicesPage() {
           </Link>
           <button
             onClick={() => setRegisterOpen(true)}
-            className="flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-bold hover:bg-blue-500">
+            className="flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-bold hover:bg-blue-500 xl:h-8 xl:px-3 xl:text-xs">
             <Plus size={18} /> {t('web.devices.registerNewDevice')}
           </button>
         </div>
       </header>
 
-      <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:shrink-0 xl:grid-cols-6 xl:gap-2.5">
         <Stat
           icon={<Smartphone />}
           label={t('web.devices.totalDevices')}
@@ -451,16 +520,16 @@ export default function MyDevicesPage() {
         />
       </section>
 
-      <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_400px]">
-        <div className="min-w-0 space-y-3">
-          <section className={`${panel} flex flex-col gap-2 p-3 lg:flex-row`}>
-            <label className="flex min-w-0 flex-1 items-center gap-3 rounded-lg border border-[#294260] bg-[#050e1a] px-3">
+      <div className="grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] xl:gap-2.5 2xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+        <div className="flex min-h-0 min-w-0 flex-col gap-3 xl:gap-2.5">
+          <section className={`${panel} flex flex-col gap-2 p-3 lg:flex-row xl:shrink-0 xl:p-2`}>
+            <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-[#294260] bg-[#050e1a] px-3 xl:min-w-[110px]">
               <Search size={17} className="text-slate-500" />
               <input
                 value={query}
                 onChange={event => setQuery(event.target.value)}
                 placeholder={t('web.devices.searchDevicesByNameModel')}
-                className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none"
+                className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none xl:h-9"
               />
             </label>
             <Select
@@ -483,15 +552,15 @@ export default function MyDevicesPage() {
             />
             <button
               onClick={() => setMoreFilters(value => !value)}
-              className={`flex h-10 items-center justify-center gap-2 rounded-lg border border-[#294260] px-4 text-xs ${
+              className={`flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-[#294260] px-4 text-xs xl:h-9 xl:px-2.5 ${
                 moreFilters ? 'bg-blue-600' : 'bg-[#071321]'
               }`}>
-              <Filter size={15} /> {t('web.devices.moreFilters')} <ChevronDown size={13} />
+              <Filter size={15} /> <span className="xl:hidden 2xl:inline">{t('web.devices.moreFilters')}</span> <ChevronDown size={13} />
             </button>
           </section>
           {moreFilters && (
             <section
-              className={`${panel} flex flex-wrap items-center gap-5 px-4 py-3 text-xs`}>
+              className={`${panel} flex flex-wrap items-center gap-5 px-4 py-3 text-xs xl:shrink-0 xl:py-2`}>
               <label className="flex items-center gap-2">
                 <input
                   type="checkbox"
@@ -523,24 +592,23 @@ export default function MyDevicesPage() {
             </section>
           )}
 
-          <section className={`${panel} overflow-hidden`}>
-            <div className="flex items-center justify-between px-5 py-4">
+          <section className={`${panel} flex flex-col overflow-hidden xl:min-h-0 xl:flex-1`}>
+            <div className="flex items-center justify-between px-5 py-4 xl:shrink-0 xl:py-2">
               <h2 className="font-bold">{t('web.devices.devices')}{filtered.length})</h2>
               {loading && (
                 <Loader2 className="animate-spin text-blue-400" size={18} />
               )}
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-225 text-left text-xs">
-                <thead className="border-y border-[#17304f] bg-[#071422] text-slate-400">
+            <div className="overflow-x-auto xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
+              <table className="w-full min-w-225 text-left text-xs xl:min-w-0">
+                <thead className="sticky top-0 z-10 border-y border-[#17304f] bg-[#071422] text-slate-400">
                   <tr>
-                    <th className="px-5 py-3">{t('web.dashboard.device')}</th>
-                    <th className="px-3 py-3">{t('web.advanced.status')}</th>
-                    <th className="px-3 py-3">{t('web.dashboard.protection')}</th>
-                    <th className="px-3 py-3">{t('web.advanced.lastSeen')}</th>
-                    <th className="px-3 py-3">{t('web.backendControls.backup')}</th>
-                    <th className="px-3 py-3">{t('web.devices.location')}</th>
-                    <th className="px-5 py-3 text-right">{t('web.advanced.actions')}</th>
+                    <th className="px-5 py-3 xl:px-3 xl:py-1.5">{t('web.dashboard.device')}</th>
+                    <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.advanced.status')}</th>
+                    <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.dashboard.protection')}</th>
+                    <th className="px-3 py-3 xl:px-2 xl:py-1.5">{t('web.advanced.lastSeen')}</th>
+                    <th className="px-3 py-3 xl:hidden xl:px-2 xl:py-1.5 2xl:table-cell">{t('web.backendControls.backup')}</th>
+                    <th className="px-5 py-3 text-right xl:px-3 xl:py-1.5">{t('web.advanced.actions')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#142840]">
@@ -552,6 +620,7 @@ export default function MyDevicesPage() {
                       select={() => setSelectedId(device.id)}
                       lock={() => void action('lock', device)}
                       info={() => void openInfo(device)}
+                      locate={() => void locate(device)}
                       busy={busy}
                     />
                   ))}
@@ -559,7 +628,7 @@ export default function MyDevicesPage() {
               </table>
             </div>
             {!loading && !visible.length && (
-              <div className="py-16 text-center">
+              <div className="py-16 text-center xl:py-8">
                 <HardDrive className="mx-auto text-slate-600" size={38} />
                 <p className="mt-3 font-semibold">{t('web.devices.noDevicesFound')}</p>
                 <p className="mt-1 text-xs text-slate-500">
@@ -567,7 +636,7 @@ export default function MyDevicesPage() {
                 </p>
               </div>
             )}
-            <div className="flex flex-col items-center justify-between gap-3 border-t border-[#17304f] px-5 py-4 text-xs text-slate-300 sm:flex-row">
+            <div className="flex flex-col items-center justify-between gap-3 border-t border-[#17304f] px-5 py-4 text-xs text-slate-300 sm:flex-row xl:shrink-0 xl:py-2">
               <p>
                 {t('web.activity.showing')} {filtered.length ? (page - 1) * limit + 1 : 0} to{' '}
                 {Math.min(page * limit, filtered.length)} of {filtered.length}{' '}
@@ -603,76 +672,17 @@ export default function MyDevicesPage() {
           </section>
         </div>
 
-        <aside className="space-y-3">
-          <LastKnownLocationsPanel />
-          <section className={`${panel} p-4`}>
-            <h2 className="font-bold">{t('web.dashboard.quickActions')}</h2>
-            <p className="mt-1 truncate text-[10px] text-slate-400">
-              {selected
-                ? `Selected: ${selected.name}`
-                : t('web.devices.selectADeviceToManage')}
-            </p>
-            <div className="mt-4 grid grid-cols-3 gap-2">
-              <Quick
-                icon={<Lock />}
-                label={t('web.advanced.lockDevice2')}
-                disabled={
-                  !selected || selected.status === 'LOCKED' || Boolean(busy)
-                }
-                onClick={() => void action('lock')}
-              />
-              <Quick
-                icon={<Trash2 />}
-                label={t('web.protection.wipeDevice')}
-                danger
-                disabled={!selected || Boolean(busy)}
-                onClick={() => setWipeOpen(true)}
-              />
-              <Quick
-                icon={<Lock />}
-                label={selected?.lostMode ? t('web.devices.disableLost') : t('web.deviceListPanel.lostMode')}
-                amber
-                disabled={!selected || Boolean(busy)}
-                onClick={() => void action('lost')}
-              />
-              <Quick
-                icon={<Volume2 />}
-                label={t('web.caseOverview.playSound')}
-                purple
-                disabled={!selected || Boolean(busy)}
-                onClick={() => void action('sound')}
-              />
-              <Quick
-                icon={<Cloud />}
-                label={t('web.protection.backupNow')}
-                cyan
-                disabled={!selected || Boolean(busy)}
-                onClick={() => void action('backup')}
-              />
-              <Quick
-                icon={<CircleHelp />}
-                label={t('web.devices.deviceInfo')}
-                disabled={!selected}
-                onClick={() => selected && void openInfo(selected)}
-              />
-            </div>
-            <button
-              disabled={!selected || Boolean(busy)}
-              onClick={() => void action('scan')}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-[#294260] bg-[#091727] py-3 text-xs font-semibold hover:bg-[#10243d] disabled:opacity-35">
-              {busy === 'scan' ? (
-                <Loader2 className="animate-spin" size={16} />
-              ) : (
-                <Shield size={16} className="text-blue-400" />
-              )}{' '}
-              {t('web.devices.scanForThreats')}
-            </button>
-          </section>
+        <aside className="min-h-0 xl:h-full">
+          <LastKnownLocationsPanel
+            selectedDeviceId={selectedId}
+            onSelectDevice={setSelectedId}
+            focusRequest={focusRequest}
+          />
         </aside>
       </div>
 
       <footer
-        className={`${panel} flex flex-col items-center justify-between gap-3 px-5 py-4 text-xs text-slate-400 sm:flex-row`}>
+        className={`${panel} flex flex-col items-center justify-between gap-3 px-5 py-4 text-xs text-slate-400 sm:flex-row xl:shrink-0 xl:px-4 xl:py-1.5 xl:text-[11px]`}>
         <p className="flex items-center gap-2">
           <ShieldCheck size={16} className="text-blue-400" /> {t('web.devices.allDevicesAreEncryptedAnd')}
         </p>
@@ -690,42 +700,20 @@ export default function MyDevicesPage() {
         onSubmit={register}
       />
       {infoOpen && selected && (
-        <Modal close={() => setInfoOpen(false)} title={selected.name}>
-          <div className="grid grid-cols-2 gap-3 text-xs">
-            {[
-              ['Model', selected.model],
-              ['Platform', `${selected.platform} ${selected.osVersion || ''}`],
-              ['Status', selected.status],
-              ['Trust', selected.trustStatus || 'Pending'],
-              [
-                'Battery',
-                selected.battery === undefined
-                  ? 'Unknown'
-                  : `${selected.battery}%`,
-              ],
-              ['Location', selected.location],
-              [
-                'Storage',
-                `${selected.storageUsedGb} / ${selected.storageTotalGb} GB`,
-              ],
-              [
-                'Serial',
-                selected.serialNumber || selected.imei || 'Not provided',
-              ],
-            ].map(([label, value]) => (
-              <div key={label} className="rounded-lg bg-[#091727] p-3">
-                <p className="text-slate-500">{label}</p>
-                <p className="mt-1 break-words font-semibold">
-                  {String(value)}
-                </p>
-              </div>
-            ))}
-          </div>
-          {details && (
-            <RegistrationMetadataPanel metadata={details.registrationMetadata} />
-          )}
-          <OwnershipParityPanel deviceId={selected.id} />
-        </Modal>
+        <DeviceInformationSheet
+          device={selected}
+          metadata={details?.registrationMetadata}
+          loading={detailsLoading}
+          onClose={() => setInfoOpen(false)}
+          onIdentifiersSaved={async () => {
+            await load();
+            try {
+              setDetails(await deviceMoreApi.details(selected.id));
+            } catch {
+              /* the list is already refreshed */
+            }
+          }}
+        />
       )}
       {wipeOpen && selected && (
         <Modal
@@ -787,18 +775,18 @@ function Stat({
     purple: 'text-fuchsia-400 bg-fuchsia-500/10 border-fuchsia-500/25',
   };
   return (
-    <article className={`${panel} p-4`}>
-      <div className="flex items-center gap-3">
+    <article className={`${panel} p-4 xl:px-3 xl:py-2`}>
+      <div className="flex items-center gap-3 xl:gap-2.5">
         <div
-          className={`grid h-10 w-10 place-items-center rounded-xl border ${colors[tone]}`}>
+          className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl border xl:h-8 xl:w-8 ${colors[tone]}`}>
           {icon}
         </div>
-        <div>
-          <p className="text-xs font-semibold">{label}</p>
-          <p className="mt-1 text-2xl font-black">{value}</p>
+        <div className="min-w-0">
+          <p className="truncate text-xs font-semibold">{label}</p>
+          <p className="mt-1 text-2xl font-black xl:mt-0 xl:text-xl xl:leading-tight">{value}</p>
         </div>
       </div>
-      <p className="mt-3 text-[10px] text-slate-400">{note}</p>
+      <p className="mt-3 truncate text-[10px] text-slate-400 xl:mt-1">{note}</p>
     </article>
   );
 }
@@ -833,6 +821,7 @@ function DeviceRow({
   select,
   lock,
   info,
+  locate,
   busy,
 }: {
   device: DashboardDevice;
@@ -840,6 +829,7 @@ function DeviceRow({
   select: () => void;
   lock: () => void;
   info: () => void;
+  locate: () => void;
   busy: string;
 }) {
   const {t} = useI18n();
@@ -849,26 +839,20 @@ function DeviceRow({
       className={`cursor-pointer hover:bg-blue-500/5 ${
         active ? 'bg-blue-500/[.06]' : ''
       }`}>
-      <td className="px-5 py-3">
-        <div className="flex items-center gap-3">
-          <div className="grid h-9 w-9 place-items-center rounded-lg border border-[#284360] bg-[#10243c] text-blue-300">
-            {device.type === 'PHONE' || device.type === 'TABLET' ? (
-              <Smartphone size={17} />
-            ) : device.type === 'LAPTOP' ? (
-              <Laptop size={17} />
-            ) : (
-              <Monitor size={17} />
-            )}
+      <td className="px-5 py-3 xl:px-3 xl:py-1.5">
+        <div className="flex items-center gap-3 xl:gap-2">
+          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-[#284360] bg-[#10243c] text-blue-300">
+            <DeviceImage deviceId={device.id} category={deviceCategory(device.type, device.platform)} className="h-8 w-8 object-contain" />
           </div>
           <div>
-            <p className="max-w-52 truncate font-semibold">{device.name}</p>
-            <p className="mt-1 text-[10px] text-slate-500">
+            <p className="max-w-52 truncate font-semibold xl:max-w-36 2xl:max-w-52">{device.name}</p>
+            <p className="mt-1 max-w-52 truncate text-[10px] text-slate-500 xl:mt-0 xl:max-w-36 2xl:max-w-52">
               {device.model} · {device.platform} {device.osVersion}
             </p>
           </div>
         </div>
       </td>
-      <td className="px-3 py-3">
+      <td className="px-3 py-3 xl:px-2 xl:py-1.5">
         <span
           className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[10px] font-bold ${statusTone(
             device,
@@ -877,7 +861,7 @@ function DeviceRow({
           {device.lostMode ? t('web.devices.lostMode') : device.status}
         </span>
       </td>
-      <td className="px-3 py-3">
+      <td className="px-3 py-3 xl:px-2 xl:py-1.5">
         <span
           className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] ${
             device.protected
@@ -888,8 +872,8 @@ function DeviceRow({
           {device.protected ? t('web.advanced.protected') : t('web.devices.review')}
         </span>
       </td>
-      <td className="px-3 py-3">{relative(device.lastSeenAt)}</td>
-      <td className="px-3 py-3">
+      <td className="px-3 py-3 xl:px-2 xl:py-1.5">{relative(device.lastSeenAt)}</td>
+      <td className="px-3 py-3 xl:hidden xl:px-2 xl:py-1.5 2xl:table-cell">
         <p>
           {device.lastBackupAt
             ? relative(device.lastBackupAt)
@@ -899,14 +883,20 @@ function DeviceRow({
           {formatBytes(device.backupSizeBytes)}
         </p>
       </td>
-      <td className="px-3 py-3">
-        <p className="max-w-44 truncate">{device.location}</p>
-        <p className="mt-1 text-[10px] text-slate-500">
-          {device.battery === undefined ? '' : `${device.battery}% battery`}
-        </p>
-      </td>
-      <td className="px-5 py-3">
+      <td className="px-5 py-3 xl:px-3 xl:py-1.5">
         <div className="flex justify-end gap-1">
+          <button
+            type="button"
+            title={t('web.devices.location')}
+            aria-label={`Request location for ${device.name}`}
+            disabled={busy === `locate:${device.id}`}
+            onClick={event => {
+              event.stopPropagation();
+              locate();
+            }}
+            className="rounded p-2 text-cyan-300 hover:bg-white/10 disabled:cursor-wait disabled:opacity-50 xl:p-1.5">
+            {busy === `locate:${device.id}` ? <Loader2 size={15} className="animate-spin" /> : <MapPin size={15} />}
+          </button>
           <button
             title={t('web.advanced.lockDevice')}
             disabled={device.status === 'LOCKED' || Boolean(busy)}
@@ -914,7 +904,7 @@ function DeviceRow({
               event.stopPropagation();
               lock();
             }}
-            className="rounded p-2 hover:bg-white/10 disabled:opacity-30">
+            className="rounded p-2 hover:bg-white/10 disabled:opacity-30 xl:p-1.5">
             <Lock size={15} />
           </button>
           <button
@@ -923,50 +913,12 @@ function DeviceRow({
               event.stopPropagation();
               info();
             }}
-            className="rounded bg-[#10243c] p-2 hover:bg-[#173452]">
+            className="rounded bg-[#10243c] p-2 hover:bg-[#173452] xl:p-1.5">
             <MoreHorizontal size={15} />
           </button>
         </div>
       </td>
     </tr>
-  );
-}
-function Quick({
-  icon,
-  label,
-  onClick,
-  disabled,
-  danger,
-  amber,
-  purple,
-  cyan,
-}: {
-  icon: ReactNode;
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-  danger?: boolean;
-  amber?: boolean;
-  purple?: boolean;
-  cyan?: boolean;
-}) {
-  const tone = danger
-    ? 'text-rose-400'
-    : amber
-    ? 'text-amber-400'
-    : purple
-    ? 'text-fuchsia-400'
-    : cyan
-    ? 'text-cyan-400'
-    : 'text-blue-300';
-  return (
-    <button
-      disabled={disabled}
-      onClick={onClick}
-      className="flex min-h-18 flex-col items-center justify-center gap-2 rounded-lg border border-[#294260] bg-[#091727] p-2 text-[10px] font-semibold hover:bg-[#10243d] disabled:opacity-35">
-      <span className={tone}>{icon}</span>
-      {label}
-    </button>
   );
 }
 function Modal({
@@ -978,8 +930,9 @@ function Modal({
   title: string;
   children: ReactNode;
 }) {
-  return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4 backdrop-blur-sm">
+  // Portalled to document.body with a z-index above the Leaflet layers, so map tooltips and controls can never draw over a dialog.
+  return createPortal(
+    <div className="fixed inset-0 z-[2000] grid place-items-center bg-black/75 p-4 backdrop-blur-sm">
       <div
         className={`${panel} max-h-[90vh] w-full max-w-lg overflow-y-auto p-6`}>
         <div className="mb-5 flex items-start justify-between">
@@ -990,7 +943,8 @@ function Modal({
         </div>
         <div className="space-y-4">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 function platformForType(type: unknown) {

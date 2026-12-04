@@ -8,6 +8,7 @@ import {
   getAccessTokenFromCookies,
   setSessionCookies,
 } from '@/lib/auth-cookies';
+import {guardMutation} from '@/lib/csrf';
 import {allowLocalAuthFallback, getBackendBases} from '@/lib/backend-bases';
 
 const ALLOWED_AUTH_METHODS = new Set(['POST', 'OPTIONS']);
@@ -17,6 +18,7 @@ const PROTECTED_ROUTE_MIN_PLAN: Array<
 > = [
   ['/dashboard', 'free'],
   ['/protection', 'free'],
+  ['/automation', 'free'],
   ['/billing', 'free'],
   ['/devices', 'free'],
   ['/files', 'free'],
@@ -188,8 +190,8 @@ function buildAllowedOrigins(requestOrigin: string): Set<string> {
   const origins = parseAllowedOrigins(process.env.AUTH_ALLOWED_ORIGINS);
 
   origins.add(requestOrigin);
-  origins.add('http://localhost:3800');
-  origins.add('http://127.0.0.1:3800');
+  origins.add('http://localhost:3810');
+  origins.add('http://127.0.0.1:3810');
 
   return origins;
 }
@@ -222,6 +224,16 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
         {error: 'Cross-origin auth requests are not allowed'},
         {status: 403},
       );
+    }
+
+    if (request.method !== 'OPTIONS') {
+      const guard = guardMutation(request, requestOrigin, [ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE]);
+      if (!guard.ok) {
+        return NextResponse.json(
+          {error: 'Cross-origin auth requests are not allowed', code: 'CSRF_REJECTED'},
+          {status: 403},
+        );
+      }
     }
 
     if (request.method === 'OPTIONS') {
@@ -290,9 +302,11 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
       const database = pathname === '/admin/database' || pathname.startsWith('/admin/database/');
       // Support Tickets is day-to-day staff work; every other admin page stays administrator-only.
       const support = pathname === '/admin/support' || pathname.startsWith('/admin/support/');
+      // R8.4: the Device Catalog is staff work too. The page only shows what the API lets this account see: the catalog permission is enforced server-side.
+      const catalog = pathname === '/admin/catalog' || pathname.startsWith('/admin/catalog/');
       const allowed = database
         ? ['SUPER_ADMIN', 'DATABASE_ADMIN']
-        : support
+        : support || catalog
         ? ['STAFF', 'ADMIN', 'SUPER_ADMIN', 'DATABASE_ADMIN']
         : ['ADMIN', 'SUPER_ADMIN', 'DATABASE_ADMIN'];
       return allowed.includes(role)
@@ -302,6 +316,7 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
 
     if (
       entitlements.trial?.expired &&
+      !['/recovery', '/devices', '/recovery-device'].some(path => pathname === path || pathname.startsWith(`${path}/`)) &&
       pathname !== '/billing' &&
       !pathname.startsWith('/billing/') &&
       pathname !== '/dashboard' &&
@@ -337,6 +352,7 @@ export const config = {
     '/api/auth/:path*',
     '/dashboard/:path*',
     '/protection/:path*',
+    '/automation/:path*',
     '/billing/:path*',
     '/devices/:path*',
     '/files/:path*',

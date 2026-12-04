@@ -10,20 +10,24 @@ type Props = {
   loading: boolean;
   error: string | null;
   onCancel: () => void;
-  onConfirm: (password: string) => void;
+  onConfirm: (password: string, mfaCode?: string) => void;
+  requireMfaCode?: boolean;
 };
 
-export function StepUpPasswordModal({visible, loading, error, onCancel, onConfirm}: Props): React.JSX.Element {
+export function StepUpPasswordModal({visible, loading, error, onCancel, onConfirm, requireMfaCode = false}: Props): React.JSX.Element {
   const {t} = useI18n();
   const [password, setPassword] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
 
   function confirm() {
     if (!password) return;
-    onConfirm(password);
+    if (requireMfaCode && mfaCode.replace(/\s/g, '').length !== 6) return;
+    onConfirm(password, requireMfaCode ? mfaCode.replace(/\s/g, '') : undefined);
   }
 
   function cancel() {
     setPassword('');
+    setMfaCode('');
     onCancel();
   }
 
@@ -47,6 +51,17 @@ export function StepUpPasswordModal({visible, loading, error, onCancel, onConfir
             isPassword
             autoFocus
           />
+
+          {requireMfaCode ? (
+            <AuthTextField
+              label="Authenticator code"
+              icon="keypad-outline"
+              placeholder="6-digit code"
+              value={mfaCode}
+              onChangeText={setMfaCode}
+              keyboardType="number-pad"
+            />
+          ) : null}
 
           {error ? <Text style={styles.error}>{error}</Text> : null}
 

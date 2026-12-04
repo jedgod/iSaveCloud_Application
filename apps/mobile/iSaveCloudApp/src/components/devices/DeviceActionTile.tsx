@@ -54,7 +54,7 @@ export function DeviceActionTile({
       >
         <Ionicons
           name={icon}
-          size={20}
+          size={16}
           color={iconColor}
         />
       </View>
@@ -75,7 +75,7 @@ const styles = StyleSheet.create({
   // Equal-width cell in a four-per-row grid (the row supplies the gaps).
   tile: {
     flex: 1,
-    minHeight: 88,
+    minHeight: 62,
     paddingHorizontal: 4,
     alignItems: "center",
     justifyContent: "center",
@@ -103,9 +103,9 @@ const styles = StyleSheet.create({
   },
 
   iconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
+    width: 28,
+    height: 28,
+    borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
   },

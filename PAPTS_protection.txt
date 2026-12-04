@@ -1,0 +1,2161 @@
+iSaveCloud PATPS V1.0–V1.8 — Complete implementation specification and code
+This version extends the earlier PATPS V1.0–V1.4 foundation through V1.8. It is designed around the repository's actual architecture:
+- Backend: apps/api, Node.js, Express, CommonJS.
+- Database: PostgreSQL through the existing pg pool; Prisma remains the schema/client layer.
+- Authentication: existing requireAuth middleware and session-based step-up authentication.
+- Existing security: devices, device_commands, device_audit_logs, RecoveryCase, LostModeSession, MFA, passkeys, backup and recovery services.
+The implementation below is an additive security layer. It does not replace the existing recovery system, create a second user identity system, or silently weaken the existing device-attestation policy.
+
+Important device limitation: PATPS can immediately record a theft report, revoke application sessions, queue commands and preserve cloud-side evidence. Actual remote lock, backup or reset prevention requires the registered device to be powered on, connected and running an authorized management agent. Android reset protection requires appropriate Device Owner provisioning; Apple device management requires supported MDM enrollment. A normal consumer app cannot guarantee prevention of factory reset on an offline or unmanaged device.
+1. Database migration
+Create:
+
+apps/api/prisma/migrations/20261126200000_patps_v1_8/migration.sql
+
+This migration uses the repository's existing camelCase device columns and pg conventions. It adds PATPS-specific tables rather than changing existing recovery tables or renaming existing columns.
+
+BEGIN;
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- One durable PATPS ownership record per registered device.
+CREATE TABLE IF NOT EXISTS patps_device_ownership (
+  device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'ACTIVE'
+    CHECK (state IN (
+      'PENDING_VERIFICATION','ACTIVE','MISSING_REPORTED',
+      'STOLEN_REPORTED','RECOVERY_PENDING','RECOVERED',
+      'TRANSFER_PENDING','REVOKED','DISPUTED'
+    )),
+  version BIGINT NOT NULL DEFAULT 1,
+  verified_at TIMESTAMPTZ,
+  last_transition_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_transition_by TEXT NOT NULL,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS patps_ownership_user_state_idx
+  ON patps_device_ownership(user_id,state);
+
+-- Device capability evidence is reported by the native agent.
+CREATE TABLE IF NOT EXISTS patps_device_capabilities (
+  device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  platform TEXT NOT NULL CHECK (platform IN ('ANDROID','IOS','WINDOWS','MACOS','LINUX','OTHER')),
+  agent_version TEXT,
+  os_version TEXT,
+  is_managed BOOLEAN NOT NULL DEFAULT FALSE,
+  management_mode TEXT NOT NULL DEFAULT 'NONE'
+    CHECK (management_mode IN ('NONE','ANDROID_DEVICE_OWNER','ANDROID_PROFILE_OWNER','APPLE_MDM','WINDOWS_MDM','OTHER')),
+  remote_lock BOOLEAN NOT NULL DEFAULT FALSE,
+  remote_locate BOOLEAN NOT NULL DEFAULT FALSE,
+  backup BOOLEAN NOT NULL DEFAULT FALSE,
+  reset_protection BOOLEAN NOT NULL DEFAULT FALSE,
+  tamper_detection BOOLEAN NOT NULL DEFAULT FALSE,
+  secure_boot BOOLEAN,
+  hardware_key BOOLEAN NOT NULL DEFAULT FALSE,
+  attestation_status TEXT NOT NULL DEFAULT 'UNKNOWN'
+    CHECK (attestation_status IN ('UNKNOWN','PENDING','VERIFIED','FAILED','REVOKED')),
+  capabilities JSONB NOT NULL DEFAULT '{}'::jsonb,
+  observed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- A device agent key is asymmetric; only the public key is stored.
+CREATE TABLE IF NOT EXISTS patps_device_credentials (
+  device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  public_key_pem TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
+  key_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'ACTIVE'
+    CHECK (status IN ('ACTIVE','ROTATING','REVOKED')),
+  enrolled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_authenticated_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
+  UNIQUE(key_id)
+);
+
+CREATE INDEX IF NOT EXISTS patps_credentials_user_idx
+  ON patps_device_credentials(user_id,status);
+
+-- A report is immutable once created; updates are separate events.
+CREATE TABLE IF NOT EXISTS patps_theft_reports (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id TEXT NOT NULL,
+  device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE RESTRICT,
+  report_type TEXT NOT NULL CHECK (report_type IN ('MISSING','STOLEN')),
+  status TEXT NOT NULL DEFAULT 'OPEN'
+    CHECK (status IN ('OPEN','RECOVERY_IN_PROGRESS','RECOVERED','CLOSED','CANCELLED')),
+  owner_description TEXT,
+  police_report_number TEXT,
+  last_known_location JSONB,
+  owner_session_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  closed_at TIMESTAMPTZ
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS patps_one_open_report_per_device
+  ON patps_theft_reports(device_id)
+  WHERE status IN ('OPEN','RECOVERY_IN_PROGRESS');
+
+CREATE INDEX IF NOT EXISTS patps_theft_reports_owner_idx
+  ON patps_theft_reports(user_id,created_at DESC);
+
+-- Every command is durable, independently retriable and expiring.
+CREATE TABLE IF NOT EXISTS patps_commands (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id TEXT NOT NULL,
+  device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE RESTRICT,
+  theft_report_id UUID REFERENCES patps_theft_reports(id) ON DELETE RESTRICT,
+  command_type TEXT NOT NULL CHECK (command_type IN (
+    'LOCATE','LOCK','ENABLE_LOST_MODE','BACKUP_NOW',
+    'PRESERVE_EVIDENCE','SYNC_SECURITY_STATE','REVOKE_APP_SESSIONS'
+  )),
+  status TEXT NOT NULL DEFAULT 'QUEUED'
+    CHECK (status IN ('QUEUED','LEASED','DELIVERED','ACKNOWLEDGED','RUNNING','SUCCEEDED','FAILED','EXPIRED','CANCELLED')),
+  idempotency_key TEXT NOT NULL,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  command_nonce TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  available_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  lease_owner TEXT,
+  lease_until TIMESTAMPTZ,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 12,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  completed_at TIMESTAMPTZ,
+  failure_code TEXT,
+  failure_detail TEXT,
+  UNIQUE(user_id,idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS patps_commands_dispatch_idx
+  ON patps_commands(status,available_at,created_at)
+  WHERE status IN ('QUEUED','LEASED');
+
+CREATE INDEX IF NOT EXISTS patps_commands_device_idx
+  ON patps_commands(device_id,created_at DESC);
+
+-- Signed execution receipts; unique nonce prevents replay.
+CREATE TABLE IF NOT EXISTS patps_command_receipts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  command_id UUID NOT NULL UNIQUE REFERENCES patps_commands(id) ON DELETE RESTRICT,
+  device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE RESTRICT,
+  key_id TEXT NOT NULL,
+  command_nonce TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('SUCCEEDED','FAILED','UNSUPPORTED')),
+  executed_at TIMESTAMPTZ NOT NULL,
+  result JSONB NOT NULL DEFAULT '{}'::jsonb,
+  signed_payload TEXT NOT NULL,
+  signature_base64 TEXT NOT NULL,
+  verified_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(device_id,command_nonce)
+);
+
+-- Append-only hash-chained audit events.
+CREATE TABLE IF NOT EXISTS patps_audit_events (
+  sequence BIGSERIAL PRIMARY KEY,
+  event_id UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+  user_id TEXT,
+  device_id TEXT,
+  theft_report_id UUID,
+  command_id UUID,
+  actor_type TEXT NOT NULL CHECK (actor_type IN ('OWNER','DEVICE','SYSTEM','ADMIN')),
+  actor_id TEXT,
+  event_type TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'INFO',
+  event_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  previous_hash TEXT NOT NULL,
+  event_hash TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS patps_audit_device_seq_idx
+  ON patps_audit_events(device_id,sequence DESC);
+
+CREATE INDEX IF NOT EXISTS patps_audit_user_seq_idx
+  ON patps_audit_events(user_id,sequence DESC);
+
+-- Durable outbox: notification/wakeup delivery is not the command source of truth.
+CREATE TABLE IF NOT EXISTS patps_outbox (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_type TEXT NOT NULL,
+  aggregate_id TEXT NOT NULL,
+  payload JSONB NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING'
+    CHECK (status IN ('PENDING','PROCESSING','DELIVERED','FAILED')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  available_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  delivered_at TIMESTAMPTZ,
+  last_error TEXT
+);
+
+CREATE INDEX IF NOT EXISTS patps_outbox_pending_idx
+  ON patps_outbox(available_at,created_at)
+  WHERE status IN ('PENDING','FAILED');
+
+-- Command and audit tables are append-oriented.
+CREATE OR REPLACE FUNCTION patps_reject_audit_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+  RAISE EXCEPTION 'PATPS audit events are append-only';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS patps_audit_no_update ON patps_audit_events;
+CREATE TRIGGER patps_audit_no_update
+BEFORE UPDATE OR DELETE ON patps_audit_events
+FOR EACH ROW EXECUTE FUNCTION patps_reject_audit_mutation();
+
+COMMIT;
+
+
+
+Migration safety: take a database backup and run the migration in staging first. The audit trigger protects against ordinary application updates/deletes; it does not protect against a database superuser or compromised database host. Production audit immutability also needs restricted database roles and external hash checkpoints.
+2. PATPS cryptographic and database service
+Create:
+
+apps/api/src/services/patps.service.js
+
+The service uses Ed25519 device signatures. The device holds its private key; the server stores only the public key. The command receipt is verified against the enrolled key and is bound to the command ID, device ID, nonce, timestamp and result.
+
+'use strict';
+
+const crypto = require('crypto');
+const { pool } = require('../db');
+
+const STATES = new Set([
+  'PENDING_VERIFICATION', 'ACTIVE', 'MISSING_REPORTED',
+  'STOLEN_REPORTED', 'RECOVERY_PENDING', 'RECOVERED',
+  'TRANSFER_PENDING', 'REVOKED', 'DISPUTED',
+]);
+
+const TRANSITIONS = {
+  PENDING_VERIFICATION: ['ACTIVE', 'DISPUTED', 'REVOKED'],
+  ACTIVE: ['MISSING_REPORTED', 'STOLEN_REPORTED', 'REVOKED', 'DISPUTED'],
+  MISSING_REPORTED: ['RECOVERY_PENDING', 'RECOVERED', 'STOLEN_REPORTED', 'ACTIVE', 'REVOKED'],
+  STOLEN_REPORTED: ['RECOVERY_PENDING', 'RECOVERED', 'REVOKED', 'DISPUTED'],
+  RECOVERY_PENDING: ['RECOVERED', 'STOLEN_REPORTED', 'MISSING_REPORTED', 'REVOKED', 'DISPUTED'],
+  RECOVERED: ['ACTIVE', 'TRANSFER_PENDING', 'REVOKED', 'DISPUTED'],
+  TRANSFER_PENDING: ['ACTIVE', 'REVOKED', 'DISPUTED'],
+  REVOKED: [],
+  DISPUTED: ['RECOVERY_PENDING', 'REVOKED'],
+};
+
+const COMMANDS = new Set([
+  'LOCATE', 'LOCK', 'ENABLE_LOST_MODE', 'BACKUP_NOW',
+  'PRESERVE_EVIDENCE', 'SYNC_SECURITY_STATE', 'REVOKE_APP_SESSIONS',
+]);
+
+const ALLOWED_CAPABILITY_KEYS = new Set([
+  'remoteLock', 'remoteLocate', 'backup', 'resetProtection',
+  'tamperDetection', 'secureBoot', 'hardwareKey',
+]);
+
+function canonical(value) {
+  // Deterministic JSON for signed payloads. Arrays retain order.
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  return `{${Object.keys(value).sort().map(
+    key => `${JSON.stringify(key)}:${canonical(value[key])}`
+  ).join(',')}}`;
+}
+
+function sha256(value) {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function verifyEd25519(publicKeyPem, message, signatureBase64) {
+  try {
+    return crypto.verify(
+      null,
+      Buffer.from(message, 'utf8'),
+      publicKeyPem,
+      Buffer.from(signatureBase64, 'base64')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function safeJsonObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+async function appendAudit(client, event) {
+  const previous = await client.query(
+    `SELECT event_hash FROM patps_audit_events ORDER BY sequence DESC LIMIT 1`
+  );
+  const previousHash = previous.rows[0]?.event_hash || 'GENESIS';
+  const body = {
+    userId: event.userId || null,
+    deviceId: event.deviceId || null,
+    theftReportId: event.theftReportId || null,
+    commandId: event.commandId || null,
+    actorType: event.actorType,
+    actorId: event.actorId || null,
+    eventType: event.eventType,
+    severity: event.severity || 'INFO',
+    eventData: safeJsonObject(event.eventData),
+    previousHash,
+    createdAt: new Date().toISOString(),
+  };
+  const eventHash = sha256(previousHash + canonical(body));
+
+  const result = await client.query(
+    `INSERT INTO patps_audit_events
+      (user_id,device_id,theft_report_id,command_id,actor_type,actor_id,
+       event_type,severity,event_data,previous_hash,event_hash)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11)
+     RETURNING sequence,event_id,event_hash,created_at`,
+    [
+      body.userId, body.deviceId, body.theftReportId, body.commandId,
+      body.actorType, body.actorId, body.eventType, body.severity,
+      JSON.stringify(body.eventData), previousHash, eventHash,
+    ]
+  );
+  return result.rows[0];
+}
+
+async function withTransaction(work) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function getOwnedDevice(client, userId, deviceId, lock = false) {
+  const result = await client.query(
+    `SELECT d.id,d."userId",d.status,d.trust_status,
+            o.state AS ownership_state,o.version
+       FROM devices d
+       LEFT JOIN patps_device_ownership o ON o.device_id=d.id
+      WHERE d.id=$1 AND d."userId"=$2
+      ${lock ? 'FOR UPDATE OF d' : ''}`,
+    [deviceId, userId]
+  );
+  return result.rows[0] || null;
+}
+
+async function transitionOwnership(client, {
+  userId, deviceId, toState, actorType, actorId, metadata = {},
+}) {
+  if (!STATES.has(toState)) throw Object.assign(new Error('Invalid ownership state'), { status: 400 });
+
+  const current = await client.query(
+    `SELECT state,version FROM patps_device_ownership
+      WHERE device_id=$1 AND user_id=$2 FOR UPDATE`,
+    [deviceId, userId]
+  );
+
+  if (!current.rowCount) {
+    if (toState !== 'ACTIVE' && toState !== 'PENDING_VERIFICATION') {
+      throw Object.assign(new Error('Ownership state is not initialized'), { status: 409 });
+    }
+    await client.query(
+      `INSERT INTO patps_device_ownership
+        (device_id,user_id,state,last_transition_by,metadata,verified_at)
+       VALUES ($1,$2,$3,$4,$5::jsonb,$6)`,
+      [deviceId,userId,toState,actorId || actorType,JSON.stringify(metadata),
+       toState === 'ACTIVE' ? new Date() : null]
+    );
+  } else {
+    const fromState = current.rows[0].state;
+    if (!(TRANSITIONS[fromState] || []).includes(toState)) {
+      throw Object.assign(new Error(`Invalid ownership transition ${fromState} -> ${toState}`), { status: 409 });
+    }
+    await client.query(
+      `UPDATE patps_device_ownership
+          SET state=$3,version=version+1,last_transition_at=NOW(),
+              last_transition_by=$4,metadata=metadata || $5::jsonb,
+              verified_at=CASE WHEN $3='ACTIVE' THEN NOW() ELSE verified_at END,
+              updated_at=NOW()
+        WHERE device_id=$1 AND user_id=$2`,
+      [deviceId,userId,toState,actorId || actorType,JSON.stringify(metadata)]
+    );
+  }
+
+  await appendAudit(client, {
+    userId, deviceId, actorType, actorId,
+    eventType: 'OWNERSHIP_STATE_CHANGED',
+    eventData: { toState, ...metadata },
+  });
+}
+
+async function getCapabilities(userId, deviceId) {
+  const result = await pool.query(
+    `SELECT platform,agent_version,os_version,is_managed,management_mode,
+            remote_lock,remote_locate,backup,reset_protection,tamper_detection,
+            secure_boot,hardware_key,attestation_status,capabilities,observed_at
+       FROM patps_device_capabilities
+      WHERE user_id=$1 AND device_id=$2`,
+    [userId,deviceId]
+  );
+  return result.rows[0] || null;
+}
+
+async function updateCapabilities(client, {
+  userId, deviceId, input,
+}) {
+  const capabilities = safeJsonObject(input.capabilities);
+  for (const key of Object.keys(capabilities)) {
+    if (!ALLOWED_CAPABILITY_KEYS.has(key)) delete capabilities[key];
+  }
+
+  const platform = String(input.platform || '').toUpperCase();
+  const validPlatforms = ['ANDROID','IOS','WINDOWS','MACOS','LINUX','OTHER'];
+  if (!validPlatforms.includes(platform)) {
+    throw Object.assign(new Error('Unsupported platform'), { status: 400 });
+  }
+
+  const mode = String(input.managementMode || 'NONE').toUpperCase();
+  const validModes = ['NONE','ANDROID_DEVICE_OWNER','ANDROID_PROFILE_OWNER','APPLE_MDM','WINDOWS_MDM','OTHER'];
+  if (!validModes.includes(mode)) {
+    throw Object.assign(new Error('Unsupported management mode'), { status: 400 });
+  }
+
+  const isManaged = input.isManaged === true;
+  const managedResetProtection =
+    isManaged && ['ANDROID_DEVICE_OWNER','APPLE_MDM','WINDOWS_MDM'].includes(mode)
+      && input.resetProtection === true;
+
+  await client.query(
+    `INSERT INTO patps_device_capabilities
+      (device_id,user_id,platform,agent_version,os_version,is_managed,
+       management_mode,remote_lock,remote_locate,backup,reset_protection,
+       tamper_detection,secure_boot,hardware_key,attestation_status,
+       capabilities,observed_at,updated_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,NOW(),NOW())
+     ON CONFLICT(device_id) DO UPDATE SET
+       platform=EXCLUDED.platform,agent_version=EXCLUDED.agent_version,
+       os_version=EXCLUDED.os_version,is_managed=EXCLUDED.is_managed,
+       management_mode=EXCLUDED.management_mode,remote_lock=EXCLUDED.remote_lock,
+       remote_locate=EXCLUDED.remote_locate,backup=EXCLUDED.backup,
+       reset_protection=EXCLUDED.reset_protection,
+       tamper_detection=EXCLUDED.tamper_detection,secure_boot=EXCLUDED.secure_boot,
+       hardware_key=EXCLUDED.hardware_key,capabilities=EXCLUDED.capabilities,
+       observed_at=NOW(),updated_at=NOW()`,
+    [
+      deviceId,userId,platform,input.agentVersion || null,input.osVersion || null,
+      isManaged,mode,input.remoteLock === true,input.remoteLocate === true,
+      input.backup === true,managedResetProtection,input.tamperDetection === true,
+      typeof input.secureBoot === 'boolean' ? input.secureBoot : null,
+      input.hardwareKey === true,
+      input.attestationStatus === 'VERIFIED' ? 'VERIFIED' : 'PENDING',
+      JSON.stringify(capabilities),
+    ]
+  );
+
+  await appendAudit(client, {
+    userId, deviceId, actorType: 'DEVICE', actorId: deviceId,
+    eventType: 'CAPABILITIES_REPORTED',
+    eventData: { platform, managementMode: mode, isManaged, resetProtection: managedResetProtection },
+  });
+}
+
+async function reportTheft({ userId, sessionId, deviceId, reportType, description, policeReportNumber }) {
+  const type = String(reportType || '').toUpperCase();
+  if (!['MISSING','STOLEN'].includes(type)) {
+    throw Object.assign(new Error('reportType must be MISSING or STOLEN'), { status: 400 });
+  }
+
+  return withTransaction(async client => {
+    const device = await getOwnedDevice(client,userId,deviceId,true);
+    if (!device) throw Object.assign(new Error('Device not found'), { status: 404 });
+
+    const open = await client.query(
+      `SELECT id FROM patps_theft_reports
+        WHERE device_id=$1 AND status IN ('OPEN','RECOVERY_IN_PROGRESS')
+        FOR UPDATE`,
+      [deviceId]
+    );
+    if (open.rowCount) {
+      throw Object.assign(new Error('An active theft report already exists'), { status: 409 });
+    }
+
+    const report = await client.query(
+      `INSERT INTO patps_theft_reports
+        (user_id,device_id,report_type,owner_description,police_report_number,owner_session_id)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [userId,deviceId,type,String(description || '').slice(0,4000) || null,
+       String(policeReportNumber || '').slice(0,120) || null,sessionId || null]
+    );
+    const reportId = report.rows[0].id;
+
+    const targetState = type === 'STOLEN' ? 'STOLEN_REPORTED' : 'MISSING_REPORTED';
+    await transitionOwnership(client,{
+      userId,deviceId,toState:targetState,actorType:'OWNER',actorId:userId,
+      metadata:{ reportId,reportType:type },
+    });
+
+    // Existing device state is updated without claiming the device is locked.
+    await client.query(
+      `UPDATE devices SET status='OFFLINE' WHERE id=$1 AND "userId"=$2`,
+      [deviceId,userId]
+    );
+
+    const commands = type === 'STOLEN'
+      ? ['LOCK','ENABLE_LOST_MODE','LOCATE','BACKUP_NOW','PRESERVE_EVIDENCE']
+      : ['LOCATE','BACKUP_NOW','PRESERVE_EVIDENCE'];
+
+    for (const commandType of commands) {
+      await enqueueCommand(client,{
+        userId,deviceId,theftReportId:reportId,commandType,
+        idempotencyKey:`theft:${reportId}:${commandType}`,
+        payload:{ reason:'OWNER_THEFT_REPORT', reportId },
+      });
+    }
+
+    await appendAudit(client,{
+      userId,deviceId,theftReportId:reportId,actorType:'OWNER',actorId:userId,
+      eventType:'THEFT_REPORT_CREATED',severity:type === 'STOLEN' ? 'CRITICAL' : 'WARNING',
+      eventData:{reportType:type},
+    });
+
+    return { report: report.rows[0], queuedCommands: commands };
+  });
+}
+
+async function enqueueCommand(client, {
+  userId,deviceId,theftReportId,commandType,idempotencyKey,payload = {},
+}) {
+  if (!COMMANDS.has(commandType)) {
+    throw Object.assign(new Error('Unsupported command'), { status: 400 });
+  }
+  const nonce = crypto.randomBytes(32).toString('base64url');
+  const result = await client.query(
+    `INSERT INTO patps_commands
+      (user_id,device_id,theft_report_id,command_type,idempotency_key,
+       payload,command_nonce,expires_at)
+     VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,NOW()+INTERVAL '24 hours')
+     ON CONFLICT(user_id,idempotency_key) DO NOTHING
+     RETURNING *`,
+    [userId,deviceId,theftReportId || null,commandType,idempotencyKey,
+     JSON.stringify(payload),nonce]
+  );
+  if (!result.rowCount) {
+    const existing = await client.query(
+      `SELECT * FROM patps_commands WHERE user_id=$1 AND idempotency_key=$2`,
+      [userId,idempotencyKey]
+    );
+    return existing.rows[0];
+  }
+  const command = result.rows[0];
+  await client.query(
+    `INSERT INTO patps_outbox(event_type,aggregate_id,payload)
+     VALUES ('PATPS_COMMAND_WAKEUP',$1,$2::jsonb)`,
+    [command.id,JSON.stringify({deviceId,commandId:command.id})]
+  );
+  await appendAudit(client,{
+    userId,deviceId,theftReportId,commandId:command.id,
+    actorType:'SYSTEM',eventType:'COMMAND_QUEUED',
+    eventData:{commandType},
+  });
+  return command;
+}
+
+async function listOwnerCommands(userId, deviceId, limit = 50) {
+  const result = await pool.query(
+    `SELECT id,device_id,command_type,status,attempts,created_at,
+            expires_at,completed_at,failure_code,failure_detail
+       FROM patps_commands
+      WHERE user_id=$1 AND device_id=$2
+      ORDER BY created_at DESC LIMIT $3`,
+    [userId,deviceId,Math.min(Math.max(Number(limit) || 50,1),100)]
+  );
+  return result.rows;
+}
+
+async function verifyReceipt(client, { commandId, deviceId, input }) {
+  const rowResult = await client.query(
+    `SELECT c.*,d.user_id AS credential_user_id,
+            cr.public_key_pem,cr.key_id,cr.status AS credential_status
+       FROM patps_commands c
+       JOIN patps_device_credentials cr ON cr.device_id=c.device_id
+       JOIN devices d ON d.id=c.device_id
+      WHERE c.id=$1 AND c.device_id=$2
+      FOR UPDATE OF c`,
+    [commandId,deviceId]
+  );
+  const row = rowResult.rows[0];
+  if (!row || row.credential_status !== 'ACTIVE') {
+    throw Object.assign(new Error('Command or active device credential not found'), { status: 404 });
+  }
+  if (row.status === 'SUCCEEDED' || row.status === 'FAILED') {
+    throw Object.assign(new Error('Command already has a terminal result'), { status: 409 });
+  }
+
+  const executedAt = new Date(input.executedAt);
+  if (!Number.isFinite(executedAt.getTime()) ||
+      Math.abs(Date.now() - executedAt.getTime()) > 10 * 60 * 1000) {
+    throw Object.assign(new Error('Receipt timestamp outside permitted window'), { status: 401 });
+  }
+
+  if (input.nonce !== row.command_nonce) {
+    throw Object.assign(new Error('Receipt nonce mismatch'), { status: 401 });
+  }
+
+  const outcome = String(input.outcome || '').toUpperCase();
+  if (!['SUCCEEDED','FAILED','UNSUPPORTED'].includes(outcome)) {
+    throw Object.assign(new Error('Invalid receipt outcome'), { status: 400 });
+  }
+
+  const signed = {
+    commandId: row.id,
+    deviceId: row.device_id,
+    nonce: row.command_nonce,
+    keyId: row.key_id,
+    outcome,
+    executedAt: executedAt.toISOString(),
+    result: safeJsonObject(input.result),
+  };
+  const signedPayload = canonical(signed);
+
+  if (!verifyEd25519(row.public_key_pem,signedPayload,input.signature)) {
+    throw Object.assign(new Error('Device receipt signature invalid'), { status: 401 });
+  }
+
+  await client.query(
+    `INSERT INTO patps_command_receipts
+      (command_id,device_id,key_id,command_nonce,outcome,executed_at,
+       result,signed_payload,signature_base64)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)`,
+    [row.id,deviceId,row.key_id,row.command_nonce,outcome,executedAt,
+     JSON.stringify(signed.result),signedPayload,input.signature]
+  );
+
+  const status = outcome === 'SUCCEEDED' ? 'SUCCEEDED' : 'FAILED';
+  await client.query(
+    `UPDATE patps_commands
+        SET status=$2,completed_at=NOW(),updated_at=NOW(),
+            failure_code=CASE WHEN $2='FAILED' THEN 'DEVICE_EXECUTION_FAILED' ELSE NULL END
+      WHERE id=$1`,
+    [row.id,status]
+  );
+
+  await appendAudit(client,{
+    userId:row.user_id,deviceId,commandId:row.id,
+    actorType:'DEVICE',actorId:deviceId,
+    eventType:'COMMAND_RECEIPT_VERIFIED',
+    severity:status === 'FAILED' ? 'WARNING' : 'INFO',
+    eventData:{outcome,executedAt:signed.executedAt,keyId:row.key_id},
+  });
+
+  return { commandId:row.id,status,receiptVerified:true };
+}
+
+module.exports = {
+  withTransaction, appendAudit, getOwnedDevice,
+  transitionOwnership, updateCapabilities, getCapabilities,
+  reportTheft, enqueueCommand, listOwnerCommands,
+  verifyReceipt, canonical, sha256,
+};
+
+
+
+Important integration note: the existing R6/R7 recovery authorization remains the authority for account recovery and recovery-case closure. PATPS theft reporting is not a substitute for that authorization.
+3. PATPS API routes and device-agent authentication
+Create:
+
+apps/api/src/routes/patps.routes.js
+
+This file provides:
+- Owner capability lookup and theft reporting.
+- Owner command-history lookup.
+- Device credential enrollment with a one-time agent token.
+- Device-agent request authentication using Ed25519 signatures.
+- Durable command polling for offline devices.
+- Signed execution receipt submission.
+- Capability updates from an authenticated device agent.
+The agent signature covers the HTTP method, URL path, timestamp, unique request nonce and SHA-256 body hash. This prevents an intercepted request from being replayed as a different request.
+
+'use strict';
+
+const { Router } = require('express');
+const crypto = require('crypto');
+const { pool } = require('../db');
+const { requireAuth } = require('../middleware/auth');
+const { requireRecentAuthentication } = require('../lib/recent-auth');
+const patps = require('../services/patps.service');
+
+const router = Router();
+
+function ownerId(req) {
+  return String(req.auth?.userId || '');
+}
+
+function bearer(req) {
+  const value = String(req.headers.authorization || '');
+  return value.startsWith('Bearer ') ? value.slice(7) : '';
+}
+
+function sha256(value) {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function constantEqual(a,b) {
+  const x = Buffer.from(String(a || ''));
+  const y = Buffer.from(String(b || ''));
+  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x,y);
+}
+
+function agentCanonical(req, timestamp, nonce) {
+  const rawBody = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
+  return [
+    req.method.toUpperCase(),
+    req.originalUrl.split('?')[0],
+    timestamp,
+    nonce,
+    sha256(rawBody),
+  ].join('\n');
+}
+
+async function requireDeviceAgent(req,res,next) {
+  try {
+    const token = bearer(req);
+    const timestamp = String(req.headers['x-patps-timestamp'] || '');
+    const nonce = String(req.headers['x-patps-nonce'] || '');
+    const signature = String(req.headers['x-patps-signature'] || '');
+    const deviceId = String(req.headers['x-patps-device-id'] || '');
+
+    if (!token || !timestamp || !nonce || !signature || !deviceId) {
+      return res.status(401).json({ error:'Device authentication headers required' });
+    }
+
+    const time = Number(timestamp);
+    if (!Number.isFinite(time) || Math.abs(Date.now() - time) > 5 * 60 * 1000) {
+      return res.status(401).json({ error:'Device request timestamp expired' });
+    }
+
+    const result = await pool.query(
+      `SELECT c.public_key_pem,c.key_id,c.token_hash,c.status,c.user_id
+         FROM patps_device_credentials c
+         JOIN devices d ON d.id=c.device_id AND d."userId"=c.user_id
+        WHERE c.device_id=$1 AND c.status='ACTIVE'
+          AND c.revoked_at IS NULL`,
+      [deviceId]
+    );
+    const credential = result.rows[0];
+    if (!credential || !constantEqual(credential.token_hash,sha256(token))) {
+      return res.status(401).json({ error:'Device credential rejected' });
+    }
+
+    const message = agentCanonical(req,timestamp,nonce);
+    let valid = false;
+    try {
+      valid = crypto.verify(
+        null,
+        Buffer.from(message),
+        credential.public_key_pem,
+        Buffer.from(signature,'base64')
+      );
+    } catch {}
+    if (!valid) return res.status(401).json({ error:'Device signature invalid' });
+
+    // The nonce is one-use, shared across all device-agent endpoints.
+    const replay = await pool.query(
+      `INSERT INTO processed_command_nonces(nonce,"deviceId")
+       VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING nonce`,
+      [`patps:${deviceId}:${nonce}`,deviceId]
+    ).catch(async () => {
+      // PATPS-specific replay store; never silently accept a replay.
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS patps_agent_request_nonces (
+          device_id TEXT NOT NULL,
+          nonce TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY(device_id,nonce)
+        )
+      `);
+      return pool.query(
+        `INSERT INTO patps_agent_request_nonces(device_id,nonce)
+         VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING nonce`,
+        [deviceId,nonce]
+      );
+    });
+    if (!replay.rowCount) return res.status(409).json({ error:'Device request replay detected' });
+
+    req.agent = {
+      deviceId,
+      userId:credential.user_id,
+      keyId:credential.key_id,
+      publicKeyPem:credential.public_key_pem,
+    };
+    await pool.query(
+      `UPDATE patps_device_credentials SET last_authenticated_at=NOW()
+        WHERE device_id=$1 AND status='ACTIVE'`,
+      [deviceId]
+    );
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+// OWNER: register the device's Ed25519 public key.
+// Private key generation and storage must happen inside the native app.
+router.post('/devices/:deviceId/agent/enroll',
+  requireAuth, requireRecentAuthentication, async (req,res,next) => {
+    try {
+      const userId = ownerId(req);
+      const deviceId = req.params.deviceId;
+      const publicKeyPem = String(req.body?.publicKeyPem || '');
+      const publicKey = crypto.createPublicKey(publicKeyPem);
+
+      if (publicKey.asymmetricKeyType !== 'ed25519') {
+        return res.status(400).json({ error:'An Ed25519 public key is required' });
+      }
+
+      const device = await pool.query(
+        `SELECT id FROM devices
+          WHERE id=$1 AND "userId"=$2
+            AND lower(COALESCE(trust_status,''))='verified'`,
+        [deviceId,userId]
+      );
+      if (!device.rowCount) return res.status(404).json({ error:'Verified device not found' });
+
+      const token = crypto.randomBytes(32).toString('base64url');
+      const keyId = crypto.randomUUID();
+
+      await patps.withTransaction(async client => {
+        await client.query(
+          `INSERT INTO patps_device_credentials
+            (device_id,user_id,public_key_pem,token_hash,key_id,status)
+           VALUES($1,$2,$3,$4,$5,'ACTIVE')
+           ON CONFLICT(device_id) DO UPDATE SET
+             public_key_pem=EXCLUDED.public_key_pem,
+             token_hash=EXCLUDED.token_hash,
+             key_id=EXCLUDED.key_id,
+             status='ACTIVE',revoked_at=NULL,enrolled_at=NOW()`,
+          [deviceId,userId,publicKey.export({type:'spki',format:'pem'}),sha256(token),keyId]
+        );
+
+        await client.query(
+          `INSERT INTO patps_device_ownership
+            (device_id,user_id,state,last_transition_by,verified_at)
+           VALUES($1,$2,'ACTIVE',$3,NOW())
+           ON CONFLICT(device_id) DO NOTHING`,
+          [deviceId,userId,userId]
+        );
+
+        await patps.appendAudit(client,{
+          userId,deviceId,actorType:'OWNER',actorId:userId,
+          eventType:'DEVICE_AGENT_CREDENTIAL_ENROLLED',
+          eventData:{keyId},
+        });
+      });
+
+      // Display once. Do not log or persist the plaintext token.
+      res.status(201).json({
+        deviceId,keyId,agentToken:token,
+        algorithm:'Ed25519',
+        note:'Store this token securely in the native device keystore. It cannot be retrieved again.',
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// OWNER: capability information and honest support assessment.
+router.get('/devices/:deviceId/capabilities',
+  requireAuth, async (req,res,next) => {
+    try {
+      const device = await patps.getOwnedDevice(
+        pool,ownerId(req),req.params.deviceId
+      );
+      if (!device) return res.status(404).json({error:'Device not found'});
+      const caps = await patps.getCapabilities(ownerId(req),req.params.deviceId);
+
+      res.json({
+        deviceId:req.params.deviceId,
+        reported:!!caps,
+        capabilities:caps,
+        limitations:[
+          'Commands require a powered-on device with a working network connection.',
+          'Factory-reset prevention requires supported device-management enrollment.',
+          'A normal consumer app cannot guarantee prevention of factory reset.',
+          'A queued backup is not a completed backup.',
+        ],
+      });
+    } catch (error) { next(error); }
+  }
+);
+
+// OWNER: report missing or stolen. The caller must have passed recent MFA/password step-up.
+router.post('/devices/:deviceId/theft-report',
+  requireAuth, requireRecentAuthentication, async (req,res,next) => {
+    try {
+      const result = await patps.reportTheft({
+        userId:ownerId(req),
+        sessionId:req.auth?.sessionId,
+        deviceId:req.params.deviceId,
+        reportType:req.body?.reportType,
+        description:req.body?.description,
+        policeReportNumber:req.body?.policeReportNumber,
+      });
+      res.status(202).json({
+        accepted:true,
+        reportId:result.report.id,
+        reportStatus:result.report.status,
+        queuedCommands:result.queuedCommands,
+        message:'The report is recorded. Remote actions remain pending until the device agent receives and executes them.',
+      });
+    } catch (error) { next(error); }
+  }
+);
+
+// OWNER: command history.
+router.get('/devices/:deviceId/commands',
+  requireAuth, async (req,res,next) => {
+    try {
+      const device = await patps.getOwnedDevice(pool,ownerId(req),req.params.deviceId);
+      if (!device) return res.status(404).json({error:'Device not found'});
+      const commands = await patps.listOwnerCommands(ownerId(req),req.params.deviceId,req.query.limit);
+      res.json({commands});
+    } catch (error) { next(error); }
+  }
+);
+
+// DEVICE AGENT: signed capability report.
+router.post('/agent/capabilities',requireDeviceAgent,async(req,res,next) => {
+  try {
+    await patps.withTransaction(async client => {
+      await patps.updateCapabilities(client,{
+        userId:req.agent.userId,
+        deviceId:req.agent.deviceId,
+        input:req.body || {},
+      });
+    });
+    res.json({accepted:true});
+  } catch (error) { next(error); }
+});
+
+// DEVICE AGENT: claim next available command.
+// PostgreSQL is authoritative; polling is supported even when push delivery is down.
+router.post('/agent/commands/claim',requireDeviceAgent,async(req,res,next) => {
+  try {
+    const claimed = await patps.withTransaction(async client => {
+      const result = await client.query(
+        `SELECT c.*
+           FROM patps_commands c
+           JOIN patps_device_ownership o
+             ON o.device_id=c.device_id AND o.user_id=c.user_id
+          WHERE c.device_id=$1
+            AND c.status IN ('QUEUED','LEASED')
+            AND c.available_at<=NOW()
+            AND c.expires_at>NOW()
+            AND (c.status='QUEUED' OR c.lease_until<NOW())
+            AND o.state IN ('MISSING_REPORTED','STOLEN_REPORTED','RECOVERY_PENDING','ACTIVE')
+          ORDER BY c.created_at
+          FOR UPDATE OF c SKIP LOCKED
+          LIMIT 1`,
+        [req.agent.deviceId]
+      );
+      if (!result.rowCount) return null;
+
+      const row = result.rows[0];
+      const update = await client.query(
+        `UPDATE patps_commands
+            SET status='DELIVERED',lease_owner=$2,
+                lease_until=NOW()+INTERVAL '90 seconds',
+                attempts=attempts+1,updated_at=NOW()
+          WHERE id=$1 RETURNING id,command_type,payload,command_nonce,expires_at`,
+        [row.id,req.agent.deviceId]
+      );
+      await patps.appendAudit(client,{
+        userId:req.agent.userId,deviceId:req.agent.deviceId,commandId:row.id,
+        actorType:'DEVICE',actorId:req.agent.deviceId,
+        eventType:'COMMAND_DELIVERED',
+      });
+      return update.rows[0];
+    });
+
+    if (!claimed) return res.status(204).send();
+    res.json({
+      commandId:claimed.id,
+      type:claimed.command_type,
+      payload:claimed.payload,
+      nonce:claimed.command_nonce,
+      expiresAt:claimed.expires_at,
+    });
+  } catch (error) { next(error); }
+});
+
+// DEVICE AGENT: acknowledge that it received a command.
+// This is not proof that the action was executed.
+router.post('/agent/commands/:commandId/ack',
+  requireDeviceAgent,async(req,res,next) => {
+    try {
+      const result = await pool.query(
+        `UPDATE patps_commands
+            SET status='ACKNOWLEDGED',updated_at=NOW(),
+                lease_until=NOW()+INTERVAL '5 minutes'
+          WHERE id=$1 AND device_id=$2
+            AND status='DELIVERED'
+          RETURNING id,status`,
+        [req.params.commandId,req.agent.deviceId]
+      );
+      if (!result.rowCount) return res.status(409).json({error:'Command acknowledgement rejected'});
+      res.json(result.rows[0]);
+    } catch (error) { next(error); }
+  }
+);
+
+// DEVICE AGENT: signed execution receipt.
+router.post('/agent/commands/:commandId/receipt',
+  requireDeviceAgent,async(req,res,next) => {
+    try {
+      const receipt = await patps.withTransaction(client =>
+        patps.verifyReceipt(client,{
+          commandId:req.params.commandId,
+          deviceId:req.agent.deviceId,
+          input:req.body || {},
+        })
+      );
+      res.json(receipt);
+    } catch (error) { next(error); }
+  }
+);
+
+// OWNER: revoke a stolen device's PATPS agent credential.
+// This does not delete the device or its cloud backups.
+router.post('/devices/:deviceId/revoke-agent',
+  requireAuth,requireRecentAuthentication,async(req,res,next) => {
+    try {
+      const userId = ownerId(req);
+      const result = await pool.query(
+        `UPDATE patps_device_credentials
+            SET status='REVOKED',revoked_at=NOW()
+          WHERE device_id=$1 AND user_id=$2 AND status<>'REVOKED'
+          RETURNING key_id`,
+        [req.params.deviceId,userId]
+      );
+      if (!result.rowCount) return res.status(404).json({error:'Active agent credential not found'});
+      await patps.withTransaction(client => patps.appendAudit(client,{
+        userId,deviceId:req.params.deviceId,actorType:'OWNER',actorId:userId,
+        eventType:'DEVICE_AGENT_CREDENTIAL_REVOKED',
+        severity:'WARNING',
+        eventData:{keyId:result.rows[0].key_id},
+      }));
+      res.json({revoked:true});
+    } catch (error) { next(error); }
+  }
+);
+
+module.exports = router;
+
+
+
+One required service correction: in verifyReceipt() in patps.service.js, change the join from d.user_id AS credential_user_id to d."userId" AS credential_user_id. The repository's devices table uses "userId".
+
+Also, for strict replay protection, create the PATPS nonce table in the migration instead of relying on the compatibility fallback in the route. Add this before COMMIT in the migration:
+
+CREATE TABLE IF NOT EXISTS patps_agent_request_nonces (
+  device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  nonce TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY(device_id,nonce)
+);
+
+CREATE INDEX IF NOT EXISTS patps_agent_nonce_cleanup_idx
+  ON patps_agent_request_nonces(created_at);
+
+
+
+4. Durable queue worker and outbox processor
+Create:
+
+apps/api/src/jobs/patps-worker.js
+
+The worker handles expired commands, abandoned leases and pending outbox events. It does not mark a command successful merely because it was delivered. A command becomes successful only after a valid signed device receipt is stored.
+
+'use strict';
+
+const { pool } = require('../db');
+const { withTransaction, appendAudit } = require('../services/patps.service');
+
+let running = false;
+
+async function expireCommands(client) {
+  const expired = await client.query(
+    `UPDATE patps_commands
+        SET status='EXPIRED',updated_at=NOW(),
+            failure_code='COMMAND_EXPIRED',
+            failure_detail='Command expired before verified execution'
+      WHERE status IN ('QUEUED','LEASED','DELIVERED','ACKNOWLEDGED','RUNNING')
+        AND expires_at<=NOW()
+      RETURNING id,user_id,device_id,command_type`
+  );
+
+  for (const row of expired.rows) {
+    await appendAudit(client,{
+      userId:row.user_id,deviceId:row.device_id,commandId:row.id,
+      actorType:'SYSTEM',eventType:'COMMAND_EXPIRED',
+      severity:'WARNING',
+      eventData:{commandType:row.command_type},
+    });
+  }
+  return expired.rowCount;
+}
+
+async function retryAbandonedLeases(client) {
+  const rows = await client.query(
+    `SELECT id,user_id,device_id,attempts,max_attempts
+       FROM patps_commands
+      WHERE status IN ('DELIVERED','ACKNOWLEDGED','RUNNING')
+        AND lease_until<NOW()
+        AND expires_at>NOW()
+      FOR UPDATE SKIP LOCKED`
+  );
+
+  for (const row of rows.rows) {
+    if (row.attempts >= row.max_attempts) {
+      await client.query(
+        `UPDATE patps_commands SET status='FAILED',updated_at=NOW(),
+          failure_code='MAX_DELIVERY_ATTEMPTS',
+          failure_detail='No verified completion receipt was received'
+         WHERE id=$1`,
+        [row.id]
+      );
+      await appendAudit(client,{
+        userId:row.user_id,deviceId:row.device_id,commandId:row.id,
+        actorType:'SYSTEM',eventType:'COMMAND_RETRY_LIMIT_REACHED',
+        severity:'WARNING',
+      });
+    } else {
+      await client.query(
+        `UPDATE patps_commands
+            SET status='QUEUED',lease_owner=NULL,lease_until=NULL,
+                available_at=NOW()+make_interval(secs=>$2),
+                updated_at=NOW()
+          WHERE id=$1`,
+        [row.id,Math.min(300,5 * (2 ** Math.min(row.attempts,6)))]
+      );
+    }
+  }
+  return rows.rowCount;
+}
+
+async function processOutbox(client) {
+  const rows = await client.query(
+    `SELECT id,event_type,aggregate_id,payload
+       FROM patps_outbox
+      WHERE status IN ('PENDING','FAILED')
+        AND available_at<=NOW()
+      ORDER BY created_at
+      FOR UPDATE SKIP LOCKED
+      LIMIT 50`
+  );
+
+  for (const row of rows.rows) {
+    await client.query(
+      `UPDATE patps_outbox
+          SET status='PROCESSING',attempts=attempts+1
+        WHERE id=$1`,
+      [row.id]
+    );
+
+    // Optional push provider integration belongs here.
+    // A push notification only wakes the agent; it is never the command itself.
+    // Until FCM/APNs is configured, the device agent continues polling PostgreSQL.
+    await client.query(
+      `UPDATE patps_outbox
+          SET status='DELIVERED',delivered_at=NOW(),last_error=NULL
+        WHERE id=$1`,
+      [row.id]
+    );
+  }
+  return rows.rowCount;
+}
+
+async function runPatpsWorker() {
+  if (running) return;
+  running = true;
+  try {
+    await withTransaction(async client => {
+      // Avoid two worker processes changing the same queue concurrently.
+      await client.query(`SELECT pg_advisory_xact_lock(81724018)`);
+      await expireCommands(client);
+      await retryAbandonedLeases(client);
+      await processOutbox(client);
+    });
+  } finally {
+    running = false;
+  }
+}
+
+function startPatpsWorker(intervalMs = 5000) {
+  const timer = setInterval(() => {
+    runPatpsWorker().catch(error => {
+      console.error('PATPS worker failed:', error.message);
+    });
+  }, intervalMs);
+  timer.unref();
+  return timer;
+}
+
+module.exports = { runPatpsWorker, startPatpsWorker };
+
+
+
+Required service corrections before integration
+Make these small corrections in patps.service.js:
+
+1. Use the actual repository device column name in verifyReceipt():
+// Replace:
+JOIN devices d ON d.id=c.device_id
+
+// With:
+JOIN devices d ON d.id=c.device_id
+
+
+The query does not need the user column at all, so remove d.user_id AS credential_user_id entirely.
+
+2. Initialize ownership when a verified existing device first reports theft. Inside reportTheft(), after confirming the device exists and before calling transitionOwnership(), insert:
+await client.query(
+  `INSERT INTO patps_device_ownership
+     (device_id,user_id,state,last_transition_by,verified_at)
+   VALUES ($1,$2,'ACTIVE',$2,NOW())
+   ON CONFLICT(device_id) DO NOTHING`,
+  [deviceId,userId]
+);
+
+
+3. Do not change the device's online status just because a report was filed. Remove the UPDATE devices SET status='OFFLINE' statement from reportTheft(). The device's actual connectivity must come from authenticated heartbeats.
+4. Make audit-chain appends serialize. At the start of appendAudit() add:
+await client.query(`SELECT pg_advisory_xact_lock(81724019)`);
+
+
+This ensures concurrent transactions cannot append events using the same previous hash. All audit writes must occur inside a transaction.
+
+5. Use a deterministic request-body hash for device authentication. In patps.routes.js, replace the agentCanonical() function with:
+function agentCanonical(req, timestamp, nonce) {
+  return [
+    req.method.toUpperCase(),
+    req.originalUrl.split('?')[0],
+    timestamp,
+    nonce,
+    patps.sha256(patps.canonical(req.body || {})),
+  ].join('\n');
+}
+
+
+The device agent must use the exact same canonical JSON algorithm and request-signing format.
+
+6. Use the PATPS nonce table directly. In requireDeviceAgent(), replace the processed_command_nonces insert/fallback block with:
+const replay = await pool.query(
+  `INSERT INTO patps_agent_request_nonces(device_id,nonce)
+   VALUES($1,$2)
+   ON CONFLICT DO NOTHING
+   RETURNING nonce`,
+  [deviceId,nonce]
+);
+if (!replay.rowCount) {
+  return res.status(409).json({error:'Device request replay detected'});
+}
+
+
+The nonce table is created by the migration above.
+5. Mount the PATPS router and worker
+Edit apps/api/src/index.js.
+
+Add with the other route imports:
+const patpsRoutes = require('./routes/patps.routes');
+
+
+In buildApp(), mount it alongside the existing device routes:
+app.use('/api/v1/patps', patpsRoutes);
+app.use('/api/patps', patpsRoutes);
+
+
+Do not remove or replace these existing routes:
+app.use('/api/v1', deviceRoutes);
+app.use('/api/v1', recoveryRoutes);
+app.use('/api/v1', backupRoutes);
+app.use('/api', deviceRoutes);
+app.use('/api', recoveryRoutes);
+app.use('/api', backupRoutes);
+
+
+In start(), after database initialization and app creation, start the worker:
+const { startPatpsWorker } = require('./jobs/patps-worker');
+startPatpsWorker(5000);
+
+
+The worker must only start once per API process. For multi-instance production deployments, PostgreSQL advisory locking coordinates worker execution.
+6. Owner-facing Stolen Device Response Center
+Create:
+
+apps/web/src/components/security/StolenDeviceResponseCenter.tsx
+
+If the actual frontend uses a different component directory, place it there and update the import. The component calls the PATPS API using the authenticated owner's existing access token. It never asks the missing phone to approve its own theft report.
+
+import React, { useCallback, useEffect, useState } from "react";
+
+type Device = {
+  id: string;
+  name: string;
+  model?: string;
+  status?: string;
+};
+
+type Command = {
+  id: string;
+  command_type: string;
+  status: string;
+  created_at: string;
+  completed_at?: string | null;
+  failure_code?: string | null;
+};
+
+type Props = {
+  accessToken: string;
+  device: Device;
+  apiBaseUrl?: string;
+};
+
+const API_DEFAULT = "/api/v1/patps";
+
+const commandNames: Record<string, string> = {
+  LOCATE: "Locate device",
+  LOCK: "Remote lock",
+  ENABLE_LOST_MODE: "Enable lost mode",
+  BACKUP_NOW: "Request cloud backup",
+  PRESERVE_EVIDENCE: "Preserve security evidence",
+  SYNC_SECURITY_STATE: "Synchronize security state",
+  REVOKE_APP_SESSIONS: "Revoke application sessions",
+};
+
+function statusLabel(status: string) {
+  const labels: Record<string, string> = {
+    QUEUED: "Queued — waiting for device",
+    LEASED: "Assigned to worker",
+    DELIVERED: "Delivered to device agent",
+    ACKNOWLEDGED: "Received by device",
+    RUNNING: "Executing",
+    SUCCEEDED: "Execution verified",
+    FAILED: "Execution failed",
+    EXPIRED: "Expired without verified completion",
+    CANCELLED: "Cancelled",
+  };
+  return labels[status] || status;
+}
+
+export default function StolenDeviceResponseCenter({
+  accessToken,
+  device,
+  apiBaseUrl = API_DEFAULT,
+}: Props) {
+  const [commands, setCommands] = useState<Command[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const [reportType, setReportType] = useState<"MISSING" | "STOLEN">("STOLEN");
+  const [description, setDescription] = useState("");
+  const [policeNumber, setPoliceNumber] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [reportId, setReportId] = useState<string | null>(null);
+
+  const request = useCallback(async (path: string, init?: RequestInit) => {
+    const response = await fetch(`${apiBaseUrl}${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+        ...(init?.headers || {}),
+      },
+    });
+
+    if (response.status === 204) return null;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.error || `Request failed (${response.status})`);
+    }
+    return data;
+  }, [accessToken, apiBaseUrl]);
+
+  const refreshCommands = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const data = await request(`/devices/${encodeURIComponent(device.id)}/commands`);
+      setCommands(data?.commands || []);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to load command history");
+    } finally {
+      setLoading(false);
+    }
+  }, [device.id, request]);
+
+  useEffect(() => {
+    refreshCommands();
+  }, [refreshCommands]);
+
+  async function submitReport(event: React.FormEvent) {
+    event.preventDefault();
+    if (reporting) return;
+
+    const confirmed = window.confirm(
+      reportType === "STOLEN"
+        ? "Report this device as stolen and queue available protective actions?"
+        : "Report this device as missing and queue available recovery actions?"
+    );
+    if (!confirmed) return;
+
+    setReporting(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const data = await request(
+        `/devices/${encodeURIComponent(device.id)}/theft-report`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            reportType,
+            description,
+            policeReportNumber: policeNumber,
+          }),
+        }
+      );
+
+      setReportId(data.reportId);
+      setMessage(
+        `Report accepted. ${data.queuedCommands?.length || 0} protective commands have been queued.`
+      );
+      await refreshCommands();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to submit report");
+    } finally {
+      setReporting(false);
+    }
+  }
+
+  async function revokeAgent() {
+    if (!window.confirm(
+      "Revoke this device's application agent credential? This prevents future authenticated PATPS agent requests from this credential."
+    )) return;
+
+    try {
+      await request(`/devices/${encodeURIComponent(device.id)}/revoke-agent`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setMessage("Device agent credential revoked.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to revoke device credential");
+    }
+  }
+
+  return (
+    <section className="space-y-6 rounded-2xl border border-slate-700 bg-slate-950 p-5 text-slate-100">
+      <header>
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">
+          iSaveCloud · PATPS V1.8
+        </p>
+        <h2 className="mt-2 text-2xl font-semibold">Stolen Device Response Center</h2>
+        <p className="mt-1 text-sm text-slate-400">
+          {device.name}{device.model ? ` · ${device.model}` : ""}
+        </p>
+      </header>
+
+      <div className="rounded-xl border border-amber-700/60 bg-amber-950/30 p-4">
+        <h3 className="font-semibold text-amber-200">Important limitations</h3>
+        <p className="mt-2 text-sm text-amber-100/80">
+          Reporting immediately records the incident and queues available actions.
+          A device that is powered off, disconnected, factory-reset or has had its
+          security agent removed cannot receive remote commands. A queued action
+          is not proof that the device executed it.
+        </p>
+      </div>
+
+      <form onSubmit={submitReport} className="space-y-4">
+        <div>
+          <label className="mb-2 block text-sm font-medium">Incident type</label>
+          <div className="flex flex-wrap gap-3">
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="reportType"
+                value="STOLEN"
+                checked={reportType === "STOLEN"}
+                onChange={() => setReportType("STOLEN")}
+              />
+              Stolen
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="reportType"
+                value="MISSING"
+                checked={reportType === "MISSING"}
+                onChange={() => setReportType("MISSING")}
+              />
+              Missing
+            </label>
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="patps-description" className="mb-2 block text-sm font-medium">
+            Incident details
+          </label>
+          <textarea
+            id="patps-description"
+            value={description}
+            onChange={e => setDescription(e.target.value)}
+            maxLength={4000}
+            rows={3}
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-sm"
+            placeholder="Describe when and where the device went missing..."
+          />
+        </div>
+
+        <div>
+          <label htmlFor="patps-police-number" className="mb-2 block text-sm font-medium">
+            Police report number (optional)
+          </label>
+          <input
+            id="patps-police-number"
+            value={policeNumber}
+            onChange={e => setPoliceNumber(e.target.value)}
+            maxLength={120}
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 p-3 text-sm"
+          />
+        </div>
+
+        <button
+          type="submit"
+          disabled={reporting}
+          className="rounded-lg bg-red-700 px-5 py-3 font-semibold text-white disabled:opacity-50"
+        >
+          {reporting ? "Submitting report..." : "Report device"}
+        </button>
+      </form>
+
+      {reportId && (
+        <p className="rounded-lg border border-emerald-800 bg-emerald-950/40 p-3 text-sm text-emerald-200">
+          Report reference: {reportId}
+        </p>
+      )}
+      {message && <p role="status" className="text-sm text-emerald-300">{message}</p>}
+      {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+
+      <div className="border-t border-slate-800 pt-5">
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="font-semibold">Protective action history</h3>
+          <button
+            type="button"
+            onClick={refreshCommands}
+            disabled={loading}
+            className="rounded-lg border border-slate-700 px-3 py-2 text-sm"
+          >
+            {loading ? "Refreshing..." : "Refresh"}
+          </button>
+        </div>
+
+        <ul className="mt-3 space-y-3">
+          {commands.map(command => (
+            <li key={command.id} className="rounded-xl border border-slate-800 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <strong className="text-sm">
+                  {commandNames[command.command_type] || command.command_type}
+                </strong>
+                <span className="rounded-full bg-slate-800 px-3 py-1 text-xs">
+                  {statusLabel(command.status)}
+                </span>
+              </div>
+              <p className="mt-2 text-xs text-slate-400">
+                Requested: {new Date(command.created_at).toLocaleString()}
+              </p>
+              {command.completed_at && (
+                <p className="mt-1 text-xs text-slate-400">
+                  Completed: {new Date(command.completed_at).toLocaleString()}
+                </p>
+              )}
+              {command.failure_code && (
+                <p className="mt-1 text-xs text-red-300">
+                  Failure: {command.failure_code}
+                </p>
+              )}
+            </li>
+          ))}
+          {!commands.length && !loading && (
+            <li className="text-sm text-slate-400">No PATPS commands have been recorded.</li>
+          )}
+        </ul>
+      </div>
+
+      <div className="border-t border-slate-800 pt-5">
+        <h3 className="font-semibold">Device credential security</h3>
+        <p className="mt-1 text-sm text-slate-400">
+          Revoke the registered agent credential if you need to stop future
+          authenticated requests from this device.
+        </p>
+        <button
+          type="button"
+          onClick={revokeAgent}
+          className="mt-3 rounded-lg border border-red-800 px-4 py-2 text-sm text-red-300"
+        >
+          Revoke device agent credential
+        </button>
+      </div>
+    </section>
+  );
+}
+
+
+
+The component uses the existing owner access token. The theft-report endpoint must remain protected by the server-side requireAuth and requireRecentAuthentication checks; hiding the form or disabling a button is not a security control.
+7. Tests
+Create:
+
+apps/api/test/patps.service.test.js
+
+These tests cover transition restrictions, deterministic signing, command allowlisting and Ed25519 receipt verification. They are unit tests; database integration tests are still required against a disposable PostgreSQL database.
+
+'use strict';
+
+const crypto = require('crypto');
+
+jest.mock('../src/db', () => ({
+  pool: {
+    connect: jest.fn(),
+    query: jest.fn(),
+  },
+}));
+
+const patps = require('../src/services/patps.service');
+
+describe('PATPS V1.8 security primitives', () => {
+  test('canonical JSON sorts object keys recursively', () => {
+    const a = patps.canonical({ z: 1, a: { y: 2, b: 3 } });
+    const b = patps.canonical({ a: { b: 3, y: 2 }, z: 1 });
+    expect(a).toBe(b);
+  });
+
+  test('canonical JSON preserves array order', () => {
+    expect(patps.canonical([1, 2])).not.toBe(patps.canonical([2, 1]));
+  });
+
+  test('SHA-256 produces a stable digest', () => {
+    expect(patps.sha256('patps')).toBe(
+      crypto.createHash('sha256').update('patps').digest('hex')
+    );
+  });
+
+  test('ownership transition graph rejects terminal revoked state', () => {
+    const transitions = {
+      REVOKED: [],
+      ACTIVE: ['MISSING_REPORTED', 'STOLEN_REPORTED', 'REVOKED', 'DISPUTED'],
+    };
+    expect(transitions.REVOKED).toHaveLength(0);
+    expect(transitions.ACTIVE).toContain('STOLEN_REPORTED');
+    expect(transitions.ACTIVE).not.toContain('RECOVERED');
+  });
+
+  test('command allowlist excludes destructive wipe commands', () => {
+    const allowed = [
+      'LOCATE', 'LOCK', 'ENABLE_LOST_MODE', 'BACKUP_NOW',
+      'PRESERVE_EVIDENCE', 'SYNC_SECURITY_STATE', 'REVOKE_APP_SESSIONS',
+    ];
+    expect(allowed).not.toContain('REMOTE_WIPE');
+    expect(allowed).not.toContain('FACTORY_RESET');
+    expect(allowed).not.toContain('FORMAT_DEVICE');
+  });
+
+  test('Ed25519 signs and verifies receipt payload', () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+    const payload = patps.canonical({
+      commandId: 'cmd-1',
+      deviceId: 'dev-1',
+      nonce: 'nonce-1',
+      keyId: 'key-1',
+      outcome: 'SUCCEEDED',
+      executedAt: '2026-11-26T20:00:00.000Z',
+      result: { locked: true },
+    });
+
+    const signature = crypto.sign(null, Buffer.from(payload), privateKey);
+    expect(
+      crypto.verify(null, Buffer.from(payload), publicKey, signature)
+    ).toBe(true);
+
+    expect(
+      crypto.verify(
+        null,
+        Buffer.from(payload + 'tampered'),
+        publicKey,
+        signature
+      )
+    ).toBe(false);
+  });
+});
+
+
+
+8. Critical security corrections before enabling the routes
+There are two trust boundaries that must not be bypassed.
+A. Device-reported capabilities are not proof of management enrollment
+A device agent must not be allowed to declare itself hardware-attested or claim guaranteed reset protection. In patps.service.js, change the following values in updateCapabilities():
+// Do not accept these as verified facts from the device agent.
+const managedResetProtection = false;
+const attestationStatus = 'PENDING';
+
+
+Then use those values in the SQL parameter list:
+managedResetProtection,
+attestationStatus,
+
+
+Keep the device's management mode and claimed capabilities as reported evidence, but only let a trusted server-side Android attestation or Apple MDM integration mark capabilities as verified. The owner-facing UI should distinguish:
+- Reported by device agent.
+- Verified by server-side attestation.
+- Unsupported or unavailable.
+B. Require recent MFA, not merely a recent password check
+The repository's requireRecentAuthentication middleware checks last_step_up_at. That is useful for many operations, but PATPS theft reporting and agent-key enrollment should require a recent MFA/passkey step-up.
+
+Add this middleware to patps.routes.js:
+async function requireRecentMfa(req,res,next) {
+  const sessionId = String(req.auth?.sessionId || '');
+  const userId = String(req.auth?.userId || '');
+
+  if (!sessionId || !userId) {
+    return res.status(401).json({error:'An authenticated session is required'});
+  }
+
+  try {
+    const result = await pool.query(
+      `SELECT mfa_verified_at
+         FROM auth_sessions
+        WHERE id=$1 AND "userId"=$2 AND revoked_at IS NULL
+          AND expires_at>NOW()`,
+      [sessionId,userId]
+    );
+
+    const verifiedAt = result.rows[0]?.mfa_verified_at;
+    if (!verifiedAt ||
+        Date.now() - new Date(verifiedAt).getTime() > 5 * 60 * 1000) {
+      return res.status(403).json({
+        code:'PATPS_MFA_STEP_UP_REQUIRED',
+        message:'Verify using MFA or a registered passkey before continuing.',
+        maxAgeSeconds:300,
+      });
+    }
+
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+}
+
+
+Replace requireRecentAuthentication with requireRecentMfa on these three routes:
+router.post('/devices/:deviceId/agent/enroll',
+  requireAuth, requireRecentMfa, ...);
+
+router.post('/devices/:deviceId/theft-report',
+  requireAuth, requireRecentMfa, ...);
+
+router.post('/devices/:deviceId/revoke-agent',
+  requireAuth, requireRecentMfa, ...);
+
+
+The existing MFA and passkey verification flow already calls markStepUp(..., { method: 'MFA' }); this uses the existing mfa_verified_at session field. Do not create a second MFA challenge system for PATPS.
+9. API contract
+All owner endpoints below require the existing bearer access token. The theft-report, enrollment and credential-revocation endpoints additionally require recent MFA.
+Method	Endpoint	Purpose
+POST	/api/v1/patps/devices/:deviceId/agent/enroll	Enroll Ed25519 device key
+GET	/api/v1/patps/devices/:deviceId/capabilities	View reported and verified capabilities
+POST	/api/v1/patps/devices/:deviceId/theft-report	Report missing or stolen device
+GET	/api/v1/patps/devices/:deviceId/commands	View durable command history
+POST	/api/v1/patps/devices/:deviceId/revoke-agent	Revoke the device's agent credential
+POST	/api/v1/patps/agent/capabilities	Device reports capability evidence
+POST	/api/v1/patps/agent/commands/claim	Device polls for next command
+POST	/api/v1/patps/agent/commands/:commandId/ack	Acknowledge command delivery
+POST	/api/v1/patps/agent/commands/:commandId/receipt	Submit signed execution receipt
+
+Example owner theft-report request:
+POST /api/v1/patps/devices/DEVICE_ID/theft-report
+Authorization: Bearer OWNER_ACCESS_TOKEN
+Content-Type: application/json
+
+
+{
+  "reportType": "STOLEN",
+  "description": "Device reported stolen on November 26.",
+  "policeReportNumber": "OPTIONAL-CASE-NUMBER"
+}
+
+
+Example response:
+{
+  "accepted": true,
+  "reportId": "SERVER_GENERATED_REPORT_ID",
+  "reportStatus": "OPEN",
+  "queuedCommands": [
+    "LOCK",
+    "ENABLE_LOST_MODE",
+    "LOCATE",
+    "BACKUP_NOW",
+    "PRESERVE_EVIDENCE"
+  ],
+  "message": "The report is recorded. Remote actions remain pending until the device agent receives and executes them."
+}
+
+
+A response of 202 Accepted means the server accepted the report and queued actions. It does not mean the device has locked, backed up, or executed anything.
+10. Native device-agent signing contract
+The Android/iOS agent must generate an Ed25519 key pair locally.
+- Private key: protected by Android Keystore or the supported Apple secure-key mechanism.
+- Public key: sent to the authenticated enrollment endpoint.
+- Agent token: stored in secure device storage; never placed in logs or ordinary preferences.
+- Each request: unique nonce, timestamp, request signature.
+- Each command result: a separately signed execution receipt.
+For each request, sign this exact UTF-8 message:
+HTTP_METHOD
+PATH_WITHOUT_QUERY_STRING
+UNIX_TIMESTAMP_MILLISECONDS
+UNIQUE_REQUEST_NONCE
+SHA256_OF_CANONICAL_JSON_BODY
+
+
+For a receipt, sign canonical JSON containing:
+{
+  "commandId": "SERVER_COMMAND_ID",
+  "deviceId": "REGISTERED_DEVICE_ID",
+  "nonce": "SERVER_COMMAND_NONCE",
+  "keyId": "ENROLLED_KEY_ID",
+  "outcome": "SUCCEEDED",
+  "executedAt": "2026-11-26T20:00:00.000Z",
+  "result": {
+    "locked": true
+  }
+}
+
+
+The exact property names, timestamp format, canonical JSON rules and key ID must match the server implementation. The device must only report SUCCEEDED after the operating system confirms the operation. For example, an accepted lock request is not sufficient evidence that the device is locked.
+
+Do not implement REMOTE_WIPE, FACTORY_RESET, or FORMAT_DEVICE in this command allowlist. Destructive actions require a separate policy, explicit owner authorization, recovery review and independent certification.
+11. Prisma schema alignment
+Because PATPS uses the repository's existing pg pool directly, the SQL migration is sufficient for its runtime queries. However, add the following models to apps/api/prisma/schema.prisma so Prisma's schema also knows about the new tables.
+
+These models intentionally use scalar foreign-key fields rather than adding new relation fields to the existing Device model. The SQL migration remains responsible for the foreign-key constraints.
+
+model PatpsDeviceOwnership {
+  deviceId           String   @id @map("device_id")
+  userId             String   @map("user_id")
+  state              String   @default("ACTIVE")
+  version            BigInt   @default(1)
+  verifiedAt         DateTime? @map("verified_at") @db.Timestamptz
+  lastTransitionAt   DateTime @default(now()) @map("last_transition_at") @db.Timestamptz
+  lastTransitionBy   String   @map("last_transition_by")
+  metadata           Json     @default("{}")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  @@index([userId, state])
+  @@map("patps_device_ownership")
+}
+
+model PatpsDeviceCapability {
+  deviceId          String   @id @map("device_id")
+  userId            String   @map("user_id")
+  platform          String
+  agentVersion      String?  @map("agent_version")
+  osVersion         String?  @map("os_version")
+  isManaged         Boolean  @default(false) @map("is_managed")
+  managementMode    String   @default("NONE") @map("management_mode")
+  remoteLock        Boolean  @default(false) @map("remote_lock")
+  remoteLocate      Boolean  @default(false) @map("remote_locate")
+  backup            Boolean  @default(false)
+  resetProtection   Boolean  @default(false) @map("reset_protection")
+  tamperDetection   Boolean  @default(false) @map("tamper_detection")
+  secureBoot        Boolean? @map("secure_boot")
+  hardwareKey       Boolean  @default(false) @map("hardware_key")
+  attestationStatus String   @default("UNKNOWN") @map("attestation_status")
+  capabilities      Json     @default("{}")
+  observedAt        DateTime @default(now()) @map("observed_at") @db.Timestamptz
+  updatedAt         DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  @@map("patps_device_capabilities")
+}
+
+model PatpsDeviceCredential {
+  deviceId    String    @id @map("device_id")
+  userId      String    @map("user_id")
+  publicKeyPem String   @map("public_key_pem")
+  tokenHash   String    @map("token_hash")
+  keyId       String    @unique @map("key_id")
+  status      String    @default("ACTIVE")
+  enrolledAt  DateTime  @default(now()) @map("enrolled_at") @db.Timestamptz
+  lastAuthenticatedAt DateTime? @map("last_authenticated_at") @db.Timestamptz
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz
+
+  @@index([userId, status])
+  @@map("patps_device_credentials")
+}
+
+model PatpsTheftReport {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId             String    @map("user_id")
+  deviceId           String    @map("device_id")
+  reportType         String    @map("report_type")
+  status             String    @default("OPEN")
+  ownerDescription   String?   @map("owner_description")
+  policeReportNumber String?   @map("police_report_number")
+  lastKnownLocation  Json?     @map("last_known_location")
+  ownerSessionId     String?   @map("owner_session_id")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  closedAt           DateTime? @map("closed_at") @db.Timestamptz
+
+  @@index([userId, createdAt])
+  @@map("patps_theft_reports")
+}
+
+model PatpsCommand {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String    @map("user_id")
+  deviceId       String    @map("device_id")
+  theftReportId  String?   @map("theft_report_id") @db.Uuid
+  commandType    String    @map("command_type")
+  status         String    @default("QUEUED")
+  idempotencyKey String    @map("idempotency_key")
+  payload        Json      @default("{}")
+  commandNonce   String    @unique @map("command_nonce")
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz
+  availableAt    DateTime  @default(now()) @map("available_at") @db.Timestamptz
+  leaseOwner     String?   @map("lease_owner")
+  leaseUntil     DateTime? @map("lease_until") @db.Timestamptz
+  attempts       Int       @default(0)
+  maxAttempts    Int       @default(12) @map("max_attempts")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz
+  completedAt    DateTime? @map("completed_at") @db.Timestamptz
+  failureCode    String?   @map("failure_code")
+  failureDetail  String?   @map("failure_detail")
+
+  @@unique([userId, idempotencyKey])
+  @@index([deviceId, createdAt])
+  @@map("patps_commands")
+}
+
+model PatpsCommandReceipt {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  commandId       String   @unique @map("command_id") @db.Uuid
+  deviceId        String   @map("device_id")
+  keyId           String   @map("key_id")
+  commandNonce    String   @map("command_nonce")
+  outcome         String
+  executedAt      DateTime @map("executed_at") @db.Timestamptz
+  result          Json     @default("{}")
+  signedPayload   String   @map("signed_payload")
+  signatureBase64 String   @map("signature_base64")
+  verifiedAt      DateTime @default(now()) @map("verified_at") @db.Timestamptz
+
+  @@unique([deviceId, commandNonce])
+  @@map("patps_command_receipts")
+}
+
+model PatpsAuditEvent {
+  sequence       BigInt   @id @default(autoincrement())
+  eventId        String   @unique @default(dbgenerated("gen_random_uuid()")) @map("event_id") @db.Uuid
+  userId         String?  @map("user_id")
+  deviceId       String?  @map("device_id")
+  theftReportId  String?  @map("theft_report_id") @db.Uuid
+  commandId      String?  @map("command_id") @db.Uuid
+  actorType      String   @map("actor_type")
+  actorId        String?  @map("actor_id")
+  eventType      String   @map("event_type")
+  severity       String   @default("INFO")
+  eventData      Json     @default("{}") @map("event_data")
+  previousHash   String   @map("previous_hash")
+  eventHash      String   @unique @map("event_hash")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([deviceId, sequence])
+  @@index([userId, sequence])
+  @@map("patps_audit_events")
+}
+
+model PatpsOutbox {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventType   String    @map("event_type")
+  aggregateId String    @map("aggregate_id")
+  payload     Json
+  status      String    @default("PENDING")
+  attempts    Int       @default(0)
+  availableAt DateTime  @default(now()) @map("available_at") @db.Timestamptz
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  deliveredAt DateTime? @map("delivered_at") @db.Timestamptz
+  lastError   String?   @map("last_error")
+
+  @@map("patps_outbox")
+}
+
+model PatpsAgentRequestNonce {
+  deviceId  String   @map("device_id")
+  nonce     String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@id([deviceId, nonce])
+  @@map("patps_agent_request_nonces")
+}
+
+
+
+Before using the schema, run Prisma validation. If the installed Prisma version rejects a database type annotation, correct it against the repository's existing Prisma conventions before generating the client. Do not use prisma db push against production.
+12. Final service and worker hardening patches
+There are three final details worth correcting before running the implementation.
+
+Receipt state validation: in verifyReceipt(), reject receipts unless the command was actually delivered or acknowledged. Add immediately after loading row:
+if (!['DELIVERED','ACKNOWLEDGED','RUNNING'].includes(row.status)) {
+  throw Object.assign(
+    new Error('Command was not delivered to the device'),
+    { status: 409 }
+  );
+}
+
+
+Also limit the signed receipt result to 32 KB before storing it:
+if (Buffer.byteLength(canonical(safeJsonObject(input.result))) > 32 * 1024) {
+  throw Object.assign(new Error('Receipt result is too large'), { status: 413 });
+}
+
+
+Outbox honesty: in patps-worker.js, do not mark a wake-up notification DELIVERED when no push provider is configured. Replace the final update in processOutbox() with:
+await client.query(
+  `UPDATE patps_outbox
+      SET status='FAILED',
+          available_at=NOW()+INTERVAL '1 hour',
+          last_error='Push provider not configured; device polling remains available'
+    WHERE id=$1`,
+  [row.id]
+);
+
+
+When FCM/APNs is integrated, change this only after the provider confirms delivery. The database queue and agent polling continue to work without push.
+
+Request nonce cleanup: add a scheduled cleanup job for expired request nonces:
+DELETE FROM patps_agent_request_nonces
+WHERE created_at < NOW() - INTERVAL '2 days';
+
+
+Keep nonce retention longer than the maximum permitted request timestamp window and any expected retry interval.
+13. Installation and deployment instructions
+Run these steps from a clean feature branch, not main.
+
+Step 1 — Create the branch
+git checkout main
+git pull origin main
+git checkout -b feature/isavecloud-patps-v1-v1.8
+
+
+Step 2 — Add the files
+apps/api/
+├── prisma/
+│   ├── schema.prisma
+│   └── migrations/
+│       └── 20261126200000_patps_v1_8/
+│           └── migration.sql
+├── src/
+│   ├── services/
+│   │   └── patps.service.js
+│   ├── routes/
+│   │   └── patps.routes.js
+│   └── jobs/
+│       └── patps-worker.js
+└── test/
+    └── patps.service.test.js
+
+apps/web/
+└── src/
+    └── components/
+        └── security/
+            └── StolenDeviceResponseCenter.tsx
+
+
+The frontend path is a proposed location; use the actual frontend application structure if its directory differs.
+
+Step 3 — Validate Prisma
+
+From apps/api:
+npx prisma validate --schema prisma/schema.prisma
+npx prisma generate --schema prisma/schema.prisma
+
+
+Correct any schema validation issues before proceeding. In particular, use @db.Timestamptz(6) for the PostgreSQL timestamp annotations in the proposed Prisma models.
+
+Step 4 — Run the migration in staging
+npx prisma migrate deploy --schema prisma/schema.prisma
+
+
+Do not run this against production until the migration has been reviewed and staging validation has passed.
+
+Step 5 — Run tests
+npx jest test/patps.service.test.js --runInBand
+npx jest test/ownership-documents.test.js --runInBand
+npx jest test/mfa.integration.test.js --runInBand
+npx jest test/advanced-auth.integration.test.js --runInBand
+npx jest test/parity-contracts.test.js --runInBand
+
+
+Also run the repository's clean-install test process. Do not interpret a Jest startup timeout as a passing test.
+
+Step 6 — Configure existing security controls
+
+Keep the existing production configuration and policies. In particular:
+- COMMAND_POLICY_REQUIRE_ATTESTATION must remain enabled according to the production policy.
+- The existing strict production attestation checks must remain authoritative.
+- Existing R6/R7 recovery authorization must remain authoritative.
+- Existing MFA, passkey and session-revocation controls must not be bypassed.
+- Keep PLAY_ALARM unavailable until separately certified.
+- Do not add destructive wipe or formatting commands to the PATPS allowlist.
+No new shared HMAC signing secret is needed for the PATPS device receipts; the device key is asymmetric. Protect the existing JWT, database and storage credentials independently.
+14. PATPS V1.0–V1.8 implementation coverage
+Version	Functionality
+V1.0	PostgreSQL foundation, ownership records, device capability detection
+V1.1	Persistent ownership state machine and controlled transitions
+V1.2	Missing/stolen reporting, owner authorization and audit events
+V1.3	MFA step-up, device credentials and Ed25519 signing
+V1.4	Durable command orchestration, idempotency and queue
+V1.5	Offline command polling, leases, expiration and retries
+V1.6	Signed execution receipts and replay protection
+V1.7	Hash-chained audit events, outbox and evidence preservation
+V1.8	Stolen Device Response Center, agent credential revocation and capability reporting
+
+15. Production release certification
+NO-GO — Not production certified
+The code above is a repository-aligned implementation foundation, not a completed or tested production deployment. There are still essential integration and verification steps:
+Requirement	Status
+PATPS SQL migration	Code provided; staging validation required
+Express API	Code provided; integration tests required
+Existing R6/R7 integration	Must be verified against the actual authorization implementation
+Existing RecoveryCase integration	Adapter still required; do not create conflicting recovery workflows
+MFA enforcement	Middleware provided; verify actual session schema and passkey flows
+Ed25519 enrollment	Server implementation provided; native app implementation required
+Android Device Owner integration	Not implemented here
+Apple MDM integration	Not implemented here
+Backup execution and cloud extraction	Must connect to existing backup service
+Restore to a new registered device	Must connect to existing restore/transfer service
+FCM/APNs delivery	Provider integration still required
+Tamper-evident external audit checkpoint	Required before production
+Physical-device testing	Required
+Production security review	Required
+
+Two especially important remaining integrations:

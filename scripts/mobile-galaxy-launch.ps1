@@ -4,7 +4,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptDir
 $mobilePath = Join-Path $repoRoot "apps/mobile/iSaveCloudApp"
 $metroPort = 8081
-$apiPort = 4101
+$apiPort = 4111
 
 function Write-Step {
     param([string]$Message)

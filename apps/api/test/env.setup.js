@@ -8,6 +8,9 @@ const dotenv = require('dotenv');
 dotenv.config({path: path.resolve(__dirname, '../.env.test'), override: true});
 
 process.env.NODE_ENV = 'test';
+process.env.LOG_FORMAT = 'off'; // keep the structured request log out of test output (it has its own unit test)
+// Registration is throttled per account in production (10/hour); burst tests register many devices for one account.
+process.env.DEVICE_REGISTRATION_RATE_LIMIT_PER_HOUR = process.env.DEVICE_REGISTRATION_RATE_LIMIT_PER_HOUR || '1000';
 
 // src/index.js unconditionally reloads apps/api/.env with override:true
 // whenever NODE_ENV !== 'production' (a deliberate dev convenience so the

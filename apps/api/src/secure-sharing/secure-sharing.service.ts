@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
-import { createHash, randomBytes } from "crypto";
+import { createHash } from "crypto";
+import { newPasscode, newShareCode } from "../lib/share-credentials";
 import { PrismaService } from "../prisma/prisma.service";
 
 @Injectable()
@@ -7,7 +8,7 @@ export class SecureSharingService {
   constructor(private prisma: PrismaService) {}
 
   private code() {
-    return `SHR-${randomBytes(5).toString("hex").toUpperCase()}`;
+    return newShareCode();
   }
 
   private hash(value: string) {
@@ -42,7 +43,7 @@ export class SecureSharingService {
     const expiresAt = new Date();
     expiresAt.setHours(expiresAt.getHours() + Number(body.expiresInHours ?? 48));
 
-    const passcode = body.passcode ?? randomBytes(3).toString("hex").toUpperCase();
+    const passcode = body.passcode ?? newPasscode();
 
     const share = await this.prisma.secureShare.create({
       data: {

@@ -1,9 +1,11 @@
 import React, {useEffect, useState} from 'react';
-import {ActivityIndicator, AppState, StyleSheet, View} from 'react-native';
+import {ActivityIndicator, AppState, Pressable, Text, StyleSheet, View} from 'react-native';
 import {SafeAreaProvider} from 'react-native-safe-area-context';
 import {I18nProvider} from './i18n/I18nProvider';
 import AuthScreen from './features/auth/AuthScreen';
 import {logout} from './features/auth/auth.service';
+import {clearOwnershipProofFiles} from './services/ownershipProofFiles.service';
+import {clearTriggerHistory} from './features/recovery/triggerHistory.service';
 import type {AuthSession} from './features/auth/types';
 import DashboardScreen from './features/dashboard/DashboardScreen';
 import OnboardingFlow from './features/onboarding/OnboardingFlow';
@@ -12,7 +14,11 @@ import type {OnboardingStatus} from './features/onboarding/onboarding.types';
 import {onPushMfaApprovalTapped} from './notifications/notificationHandlers';
 import {startOfflineSyncMonitor} from './offline/networkMonitor';
 import {verifyMobileRuntime} from './services/runtime.service';
-import {BiometricUnavailableError, requireBiometric} from './security/biometric';
+import {startDeviceCommandAgent} from './services/deviceCommandAgent';
+import {registerPushWake} from './services/backupWake';
+import {startRegistrationLocationLinkHandler} from './features/devices/registrationLocation.service';
+import {restoreCookieSession} from './services/api';
+import {requireBiometric} from './security/biometric';
 import {sessionGuard} from './security/sessionGuard';
 import {tokenVault} from './security/tokenVault';
 
@@ -29,6 +35,8 @@ export default function App(): React.JSX.Element {
 function AppContent(): React.JSX.Element {
 	const [session, setSession] = useState<AuthSession | null>(null);
 	const [restoring, setRestoring] = useState(true);
+	const [setupError, setSetupError] = useState(false);
+	const [setupAttempt, setSetupAttempt] = useState(0);
 	const [onboardingStatus, setOnboardingStatus] = useState<OnboardingStatus | null>(null);
 	const [pendingPushApprovalChallengeId, setPendingPushApprovalChallengeId] = useState<string | null>(null);
 
@@ -47,30 +55,24 @@ function AppContent(): React.JSX.Element {
 		}
 
 		let cancelled = false;
+		setSetupError(false);
 		getOnboardingStatus(session.accessToken)
 			.then(status => {
 				if (!cancelled) setOnboardingStatus(status);
 			})
-			.catch(() => {
-				if (!cancelled) {
-					setOnboardingStatus({
-						onboardingComplete: true,
-						recoveryPinCreated: false,
-						biometricPreferenceSet: false,
-						recoverySecretIssued: false,
-					});
-				}
-			});
+			.catch(() => { if (!cancelled) setSetupError(true); });
 
 		return () => {
 			cancelled = true;
 		};
-	}, [session?.accessToken]);
+	}, [session?.accessToken, setupAttempt]);
 
 	useEffect(() => {
 		tokenVault
 			.load()
+			.then(stored => stored ?? restoreCookieSession()) // browser reload: recover the session from the HttpOnly cookie
 			.then(setSession)
+			.catch(() => setSession(null)) // secure-store or cookie failure: show sign-in rather than hang or reject unhandled
 			.finally(() => setRestoring(false));
 	}, []);
 
@@ -83,19 +85,22 @@ function AppContent(): React.JSX.Element {
 				sessionGuard.markActivity();
 				return;
 			}
-			if (onboardingStatus?.biometricPreferenceEnabled !== true) {
+			if (!onboardingStatus) {
+                setSession(null);
+                void logout().catch(() => tokenVault.clear());
+                return;
+            }
+			if (onboardingStatus.biometricPreferenceEnabled !== true) {
 				sessionGuard.reset();
 				return;
 			}
 			requireBiometric('Unlock iSaveCloud')
 				.then(() => sessionGuard.reset())
-				.catch(error => {
-					if (error instanceof BiometricUnavailableError) {
-						sessionGuard.reset();
-						return;
-					}
-					setSession(null);
-				});
+				.catch(() => {
+                    // Hardware unavailability requires account authentication; it never clears the lock.
+                    setSession(null);
+                    void logout().catch(() => tokenVault.clear());
+                });
 		});
 		return () => sub.remove();
 	}, [onboardingStatus?.biometricPreferenceEnabled, session]);
@@ -107,6 +112,7 @@ function AppContent(): React.JSX.Element {
 
 		const stop = startOfflineSyncMonitor({
 			getToken: async () => session.accessToken,
+			getUserId: () => session.userId || session.user.id,
 			intervalMs: 30_000,
 			maxJobsPerFlush: 30,
 		});
@@ -116,7 +122,24 @@ function AppContent(): React.JSX.Element {
 		};
 	}, [session?.accessToken]);
 
+	// Pull and run the commands queued for this phone (scan, lost mode on/off) while the user is signed in.
+	useEffect(() => {
+		if (!session?.accessToken) {
+			return;
+		}
+		const stopCommands = startDeviceCommandAgent();
+		void registerPushWake(); // lets the desktop and the schedule wake this phone when iSaveCloud is closed
+		// R8.3: the QR on the web registration page opens the app to record this phone's own registration location (with consent).
+		const stopLink = startRegistrationLocationLinkHandler();
+		return () => {
+			stopLink();
+			if (typeof stopCommands === 'function') stopCommands();
+		};
+	}, [session?.accessToken]);
+
 	async function authenticated(next: AuthSession) {
+		clearOwnershipProofFiles(); // anything left from a previous account (e.g. the app was killed before sign-out) is removed before this one starts
+		clearTriggerHistory();
 		await tokenVault.save(next);
 		sessionGuard.reset();
 		setSession(next);
@@ -135,6 +158,13 @@ function AppContent(): React.JSX.Element {
 		);
 	}
 
+	if (session && setupError) return (
+        <View style={styles.loading}>
+          <Text>Unable to verify account setup. Retry to continue securely.</Text>
+          <Pressable accessibilityRole="button" onPress={() => setSetupAttempt(n => n + 1)}><Text>Retry setup check</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => void signOut()}><Text>Sign out</Text></Pressable>
+        </View>
+    );
 	return (
 		<View style={styles.safeArea}>
 			{session && !onboardingStatus ? (

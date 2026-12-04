@@ -1,0 +1,31 @@
+name: R6 isolated build gates
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['apps/mobile/**','apps/ios/**','apps/api/src/r6/**','apps/api/db/migrations/**']
+permissions: {contents: read}
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: android-actions/setup-android@v3
+      - run: chmod +x gradlew && ./gradlew --no-daemon assembleDebug
+        working-directory: apps/mobile/iSaveCloudApp/android
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: bash scripts/ios-build.sh
+  api-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22',cache: npm}
+      - run: npm ci
+      - run: npm test -- --runInBand
+        working-directory: apps/api

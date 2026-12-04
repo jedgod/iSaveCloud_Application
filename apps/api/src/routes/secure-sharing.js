@@ -3,6 +3,8 @@ const { PrismaClient } = require('@prisma/client');
 const { createHash, randomBytes } = require('crypto');
 const { requireAuth } = require('../middleware/auth');
 
+const {requireRecentAuthentication} = require('../lib/recent-auth');
+const {newPasscode, newShareCode} = require('../lib/share-credentials');
 const router = express.Router();
 const prisma = new PrismaClient();
 router.use('/secure-sharing', requireAuth);
@@ -17,18 +19,18 @@ function resolveWebBaseUrl() {
 
   const normalized = String(configured || '').trim().replace(/\/$/, '');
   if (!normalized) {
-    return 'http://localhost:3800';
+    return 'http://localhost:3810';
   }
 
   if (/^https?:\/\/localhost:3000(?:$|\/)/i.test(normalized)) {
-    return normalized.replace('localhost:3000', 'localhost:3800');
+    return normalized.replace('localhost:3000', 'localhost:3810');
   }
 
   return normalized;
 }
 
 function code() {
-  return `SHR-${randomBytes(5).toString('hex').toUpperCase()}`;
+  return newShareCode();
 }
 
 function hash(value) {
@@ -66,14 +68,14 @@ router.get('/secure-sharing', async (req, res) => {
   }
 });
 
-router.post('/secure-sharing', async (req, res) => {
+router.post('/secure-sharing', requireRecentAuthentication,  async (req, res) => {
   try {
     const body = req.body || {};
 
     const expiresAt = new Date();
     expiresAt.setHours(expiresAt.getHours() + Number(body.expiresInHours ?? 48));
 
-    const passcode = body.passcode || randomBytes(3).toString('hex').toUpperCase();
+    const passcode = body.passcode || newPasscode();
     const userId = ownerId(req);
 
     const share = await prisma.secureShare.create({
@@ -140,7 +142,7 @@ router.patch('/secure-sharing/:id/revoke', async (req, res) => {
   }
 });
 
-router.patch('/secure-sharing/:id/extend', async (req, res) => {
+router.patch('/secure-sharing/:id/extend', requireRecentAuthentication,  async (req, res) => {
   try {
     const { id } = req.params;
     const hours = Number(req.body?.hours ?? 48);

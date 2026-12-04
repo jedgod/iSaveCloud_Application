@@ -49,6 +49,7 @@ import {
   type RecoveryTab,
 } from "../components/recovery/RecoveryBottomNavigation";
 import {useI18n} from '../i18n/I18nProvider';
+import {DeviceTriggersPanel, type TriggerIntent} from "../components/recovery/DeviceTriggersPanel";
 
 type ScreenName =
   | "DASHBOARD"
@@ -58,7 +59,8 @@ type ScreenName =
   | "MORE"
   | "RECOVERY_CASE"
   | "ALL_CASES"
-  | "ACTIVITY";
+  | "ACTIVITY"
+  | "PROTECTION";
 
 type Props = {
   accessToken?: string | null;
@@ -66,11 +68,16 @@ type Props = {
     screen: ScreenName,
     id?: string,
   ) => void;
+  /** Set by a Dashboard shortcut (Lost Mode, Report): opens that flow in Device Triggers. */
+  intent?: TriggerIntent | null;
+  onIntentHandled?: () => void;
 };
 
 export function RecoveryCenterScreen({
   accessToken,
   onNavigate,
+  intent,
+  onIntentHandled,
 }: Props) {
   const {t} = useI18n();
   const insets =
@@ -96,6 +103,7 @@ export function RecoveryCenterScreen({
     useCallback(
       async (
         manual = false,
+        silent = false, // a background refresh (after a trigger) must not interrupt with a dialog
       ) => {
         if (!accessToken) {
           setData(
@@ -115,7 +123,7 @@ export function RecoveryCenterScreen({
             ),
           );
         } catch (error) {
-          Alert.alert(
+          if (!silent) Alert.alert(
             t('m.recoveryCenterScreen.unableToLoadRecoveryCenter'),
             error instanceof Error
               ? error.message
@@ -280,6 +288,16 @@ export function RecoveryCenterScreen({
             }
           />
 
+          <DeviceTriggersPanel
+            accessToken={accessToken}
+            activeCaseId={data.activeCase?.id}
+            activeCaseDeviceId={data.activeCase?.deviceId}
+            onProtection={() => onNavigate?.("PROTECTION")}
+            onChanged={() => void load(true, true)}
+            intent={intent}
+            onIntentHandled={onIntentHandled}
+          />
+
           <View style={styles.casesCard}>
             <View style={styles.casesHeader}>
               <Text style={styles.sectionTitle}>
@@ -303,7 +321,7 @@ export function RecoveryCenterScreen({
               <View style={styles.empty}>
                 <Ionicons
                   name="folder-open-outline"
-                  size={38}
+                  size={28}
                   color={
                     recoveryTheme.colors
                       .primaryBright
@@ -385,9 +403,9 @@ const styles = StyleSheet.create({
   },
 
   content: {
-    paddingHorizontal: 18,
-    paddingTop: 8,
-    gap: 14,
+    paddingHorizontal: 12,
+    paddingTop: 2,
+    gap: 8,
   },
 
   headerRow: {
@@ -398,9 +416,9 @@ const styles = StyleSheet.create({
   },
 
   bell: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
@@ -412,11 +430,11 @@ const styles = StyleSheet.create({
 
   badge: {
     position: "absolute",
-    right: -2,
-    top: -3,
-    minWidth: 22,
-    height: 22,
-    borderRadius: 11,
+    right: -3,
+    top: -4,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor:
@@ -427,35 +445,34 @@ const styles = StyleSheet.create({
     color:
       recoveryTheme.colors
         .textPrimary,
-    fontSize: 11,
+    fontSize: 9,
     fontWeight: "900",
   },
 
   heading: {
-    marginTop: 2,
+    marginTop: 0,
     color:
       recoveryTheme.colors
         .textPrimary,
-    fontSize: 30,
+    fontSize: 22,
     fontWeight: "900",
-    letterSpacing: -1,
+    letterSpacing: -0.4,
   },
 
   subtitle: {
-    marginTop: -10,
+    marginTop: -6,
     color:
       recoveryTheme.colors
         .textSecondary,
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 12,
+    lineHeight: 16,
   },
 
   casesCard: {
-    paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 8,
-    borderRadius:
-      recoveryTheme.radius.large,
+    paddingHorizontal: 12,
+    paddingTop: 12,
+    paddingBottom: 2,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor:
       recoveryTheme.colors.border,
@@ -474,7 +491,7 @@ const styles = StyleSheet.create({
     color:
       recoveryTheme.colors
         .textPrimary,
-    fontSize: 24,
+    fontSize: 16,
     fontWeight: "900",
   },
 
@@ -482,33 +499,33 @@ const styles = StyleSheet.create({
     color:
       recoveryTheme.colors
         .primaryBright,
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: "900",
   },
 
   empty: {
-    minHeight: 150,
+    minHeight: 84,
     alignItems: "center",
     justifyContent: "center",
   },
 
   emptyTitle: {
-    marginTop: 14,
+    marginTop: 6,
     color:
       recoveryTheme.colors
         .textPrimary,
-    fontSize: 19,
+    fontSize: 15,
     fontWeight: "900",
   },
 
   emptyText: {
-    maxWidth: 290,
-    marginTop: 8,
+    maxWidth: 260,
+    marginTop: 3,
     color:
       recoveryTheme.colors
         .textSecondary,
-    fontSize: 14,
-    lineHeight: 21,
+    fontSize: 12,
+    lineHeight: 17,
     textAlign: "center",
   },
 
@@ -519,7 +536,7 @@ const styles = StyleSheet.create({
     borderTopColor: recoveryTheme.colors.border,
     borderTopWidth: 1,
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 4,
   },
 
   loading: {

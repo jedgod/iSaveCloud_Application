@@ -1,0 +1,1559 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.isavecloud.example/v8.3/prod-schema.schema.json",
+  "title": "iSaveCloud v8.3 Sanitized PostgreSQL Schema Fingerprint",
+  "description": "Structural metadata only; never include credentials, row data, connection strings, or unredacted sensitive literals. This specification is not a production fingerprint.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "fingerprintMetadata",
+    "database",
+    "schemas",
+    "reviewNotes"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "8.3.0"
+    },
+    "fingerprintMetadata": {
+      "$ref": "#/$defs/fingerprintMetadata"
+    },
+    "database": {
+      "$ref": "#/$defs/database"
+    },
+    "schemas": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/dbSchema"
+      }
+    },
+    "migrationHistory": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/migration"
+      }
+    },
+    "applicationInventory": {
+      "$ref": "#/$defs/applicationInventory"
+    },
+    "comparison": {
+      "$ref": "#/$defs/comparison"
+    },
+    "reviewNotes": {
+      "$ref": "#/$defs/reviewNotes"
+    }
+  },
+  "$defs": {
+    "fingerprintMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "generatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "toolName": {
+          "type": "string"
+        },
+        "toolVersion": {
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "production-readonly",
+            "staging-readonly",
+            "clean-install",
+            "synthetic-template"
+          ]
+        },
+        "redactionMode": {
+          "enum": [
+            "default",
+            "strict"
+          ]
+        },
+        "schemaOnly": {
+          "const": true
+        },
+        "rowsExported": {
+          "const": false
+        },
+        "fingerprintSha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "generatedAt",
+        "source",
+        "redactionMode",
+        "schemaOnly",
+        "rowsExported"
+      ]
+    },
+    "privilegeEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "roleLabel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "isSuperuser": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "canCreateDatabase": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "canCreateRole": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "canCreateInPublic": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "roleMemberships": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tablePrivilegeSummary": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tablePrivilege"
+          }
+        },
+        "verifiedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "verifiedReadOnly": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": []
+    },
+    "tablePrivilege": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        },
+        "select": {
+          "type": "boolean"
+        },
+        "insert": {
+          "type": "boolean"
+        },
+        "update": {
+          "type": "boolean"
+        },
+        "delete": {
+          "type": "boolean"
+        },
+        "truncate": {
+          "type": "boolean"
+        },
+        "references": {
+          "type": "boolean"
+        },
+        "trigger": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema",
+        "table"
+      ]
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "databaseLabel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "serverLabel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "postgresVersion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "encoding": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "collation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timezone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "extensions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/extension"
+          }
+        },
+        "privilegeEvidence": {
+          "$ref": "#/$defs/privilegeEvidence"
+        }
+      },
+      "required": [
+        "privilegeEvidence"
+      ]
+    },
+    "extension": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schema": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "dbSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "ownerRoleLabel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/table"
+          }
+        },
+        "views": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/view"
+          }
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/routine"
+          }
+        },
+        "sequences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sequence"
+          }
+        },
+        "types": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/customType"
+          }
+        },
+        "policies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/policy"
+          }
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "tables"
+      ]
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "ordinary",
+            "partitioned",
+            "foreign",
+            "materialized",
+            "unknown"
+          ]
+        },
+        "comment": {
+          "$ref": "#/$defs/redactedLiteral"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/column"
+          }
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/constraint"
+          }
+        },
+        "indexes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/index"
+          }
+        },
+        "triggers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/trigger"
+          }
+        },
+        "partitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/partition"
+          }
+        },
+        "rowLevelSecurity": {
+          "$ref": "#/$defs/rls"
+        },
+        "ownershipDomain": {
+          "enum": [
+            "identity",
+            "billing",
+            "devices",
+            "recovery",
+            "backup",
+            "evidence",
+            "files",
+            "staff",
+            "operations",
+            "other",
+            "unknown"
+          ]
+        },
+        "createdByMigration": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "columns"
+      ]
+    },
+    "redactedLiteral": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "absent",
+            "safe",
+            "redacted",
+            "unknown"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ]
+    },
+    "column": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "dataType": {
+          "type": "string"
+        },
+        "udtName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "isNullable": {
+          "type": "boolean"
+        },
+        "ordinalPosition": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "default": {
+          "$ref": "#/$defs/redactedLiteral"
+        },
+        "identityGeneration": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "generatedExpression": {
+          "$ref": "#/$defs/redactedLiteral"
+        },
+        "collation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxLength": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "numericPrecision": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "numericScale": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "comment": {
+          "$ref": "#/$defs/redactedLiteral"
+        }
+      },
+      "required": [
+        "name",
+        "dataType",
+        "isNullable",
+        "ordinalPosition",
+        "default"
+      ]
+    },
+    "constraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "primary_key",
+            "foreign_key",
+            "unique",
+            "check",
+            "exclusion",
+            "other"
+          ]
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "referencedSchema": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "referencedTable": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "referencedColumns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "onUpdate": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onDelete": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deferrable": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "initiallyDeferred": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "validated": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "definition": {
+          "$ref": "#/$defs/redactedLiteral"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "columns"
+      ]
+    },
+    "index": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unique": {
+          "type": "boolean"
+        },
+        "primary": {
+          "type": "boolean"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "includeColumns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "predicate": {
+          "$ref": "#/$defs/redactedLiteral"
+        },
+        "expression": {
+          "$ref": "#/$defs/redactedLiteral"
+        },
+        "valid": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ready": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "unique",
+        "primary",
+        "columns"
+      ]
+    },
+    "trigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "timing": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "functionName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "definition": {
+          "$ref": "#/$defs/redactedLiteral"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "partition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bound": {
+          "$ref": "#/$defs/redactedLiteral"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "rls": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "forced": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": []
+    },
+    "view": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "materialized": {
+          "type": "boolean"
+        },
+        "definition": {
+          "$ref": "#/$defs/redactedLiteral"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/column"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "materialized",
+        "definition"
+      ]
+    },
+    "routine": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "identityArguments": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returnType": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "language": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "securityDefiner": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "definition": {
+          "$ref": "#/$defs/redactedLiteral"
+        }
+      },
+      "required": [
+        "name",
+        "definition"
+      ]
+    },
+    "sequence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "ownedByTable": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ownedByColumn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "increment": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minimum": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maximum": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cycle": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "customType": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "enum",
+            "domain",
+            "composite",
+            "range",
+            "other"
+          ]
+        },
+        "enumLabels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "definition": {
+          "$ref": "#/$defs/redactedLiteral"
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ]
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "usingExpression": {
+          "$ref": "#/$defs/redactedLiteral"
+        },
+        "checkExpression": {
+          "$ref": "#/$defs/redactedLiteral"
+        }
+      },
+      "required": [
+        "name",
+        "table"
+      ]
+    },
+    "grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "objectType": {
+          "type": "string"
+        },
+        "objectName": {
+          "type": "string"
+        },
+        "granteeRoleLabel": {
+          "type": "string"
+        },
+        "privileges": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "objectType",
+        "objectName",
+        "granteeRoleLabel",
+        "privileges"
+      ]
+    },
+    "migration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "system": {
+          "enum": [
+            "prisma",
+            "sql-runner",
+            "manual",
+            "unknown"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "checksum": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "applied": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "appliedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rolledBack": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sourcePath": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "order": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "system",
+        "name"
+      ]
+    },
+    "applicationInventory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expectedTables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "knownDriftCandidates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "migrationDirectories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "importantRelationships": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/relationshipExpectation"
+          }
+        }
+      },
+      "required": []
+    },
+    "relationshipExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sourceTable": {
+          "type": "string"
+        },
+        "sourceColumn": {
+          "type": "string"
+        },
+        "targetTable": {
+          "type": "string"
+        },
+        "targetColumn": {
+          "type": "string"
+        },
+        "expectedTypeCompatibility": {
+          "enum": [
+            "exact",
+            "cast-required",
+            "unknown"
+          ]
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sourceTable",
+        "sourceColumn",
+        "targetTable",
+        "targetColumn"
+      ]
+    },
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "baselineFingerprintSha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "generatedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "missingTables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unexpectedTables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "columnDifferences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/difference"
+          }
+        },
+        "constraintDifferences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/difference"
+          }
+        },
+        "indexDifferences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/difference"
+          }
+        },
+        "migrationConflicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/difference"
+          }
+        },
+        "deploymentOrderRisks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/difference"
+          }
+        },
+        "proposals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/proposal"
+          }
+        },
+        "releaseVerdict": {
+          "enum": [
+            "NO-GO",
+            "REVIEW-ONLY",
+            "NOT-EVALUATED"
+          ]
+        }
+      },
+      "required": [
+        "releaseVerdict"
+      ]
+    },
+    "difference": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "expected": {
+          "$ref": "#/$defs/redactedLiteral"
+        },
+        "actual": {
+          "$ref": "#/$defs/redactedLiteral"
+        },
+        "severity": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low",
+            "informational",
+            "unknown"
+          ]
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "category",
+        "severity"
+      ]
+    },
+    "proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "additiveOnly": {
+          "type": "boolean"
+        },
+        "requiresApproval": {
+          "const": true
+        },
+        "rollbackRisk": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deploymentDependency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sqlExecuted": {
+          "const": false
+        }
+      },
+      "required": [
+        "id",
+        "description",
+        "additiveOnly",
+        "requiresApproval",
+        "sqlExecuted"
+      ]
+    },
+    "reviewNotes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reviewed": {
+          "type": "boolean"
+        },
+        "reviewer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reviewedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "definitionsWithLiterals": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "redactedPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unknownDefaults": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "containsCredentials": {
+          "const": false
+        },
+        "containsUserRows": {
+          "const": false
+        },
+        "approvedForSharing": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "reviewed",
+        "definitionsWithLiterals",
+        "redactedPaths",
+        "unknownDefaults",
+        "warnings",
+        "containsCredentials",
+        "containsUserRows",
+        "approvedForSharing"
+      ]
+    }
+  }
+}

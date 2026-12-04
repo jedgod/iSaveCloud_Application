@@ -1,0 +1,43 @@
+The recognition and image-matching system is built, but in the dev database it has no catalog data, so every device still shows a generic image. I haven't checked a device screen on the phone or desktop for this.
+
+What's implemented
+
+Server (IDRIMS): the code is in apps/api/src/idrims/, with the catalog tables created by the two 20261126_idrims_* migrations.
+Recognition: it looks up a device's manufacturer and model against known names for each catalog model, and uses the confirmed colour when there is one. See match.js.
+Fallback: it only offers a catalog image if the image file is actually stored. Otherwise the device gets a generic image for its category: android, iphone, tablet, laptop, desktop or unknown.
+Other server pieces: there are staff catalog admin screens, an owner-photo policy, and a record of models it couldn't recognise. I haven't opened these.
+Mobile: GET /devices/:id/image feeds a DeviceImage component, which appears on the Devices list, the device card and the Dashboard recovery case. Images are held in memory only and cleared at sign-out.
+Web: there is a device-image component, used on the Dashboard, Devices list, Recovery, register-device and Lost Mode screens.
+What's missing
+
+No catalog data: the dev database's models, aliases, images and media tables all have zero rows, so nothing can match.
+Generic image on every device: your Galaxy A03s and any other registered device get the category fallback.
+Unchecked: I didn't check on the devices that have a manufacturer and model recorded. That query failed because my script used a column name this database doesn't have, so I don't know what the devices table holds.
+To see it working
+
+Load a few real models into the catalog, for example Galaxy A03s, through the admin catalog screen. Each needs its aliases and an approved image.
+Register or refresh a device so its manufacturer and model are filled in.
+Open the Devices list on both web and mobile.
+I'd need to build the real catalog entries and image files, which means sourcing images I'm allowed to use. Do you want me to start with a handful of common models, or is there an image set you already have?
+
+=========================================================
+Ownership transfer is built on the server, the web app and the mobile app, and the transfer test suite (v95) was passing earlier. I haven't run the whole flow end to end with two accounts on a real phone.
+
+How it works (R8.5, in device-transfer.js and device-transfers.js):
+
+Start: only the verified current owner can start a transfer. They need a recent sign-in, a fresh two-step code, and a confirmation. The invitation is tied to the recipient's e-mail address. The secret link is shown once, and only its hash is stored.
+Accept: the recipient accepts with the secret. Nothing moves yet, and the owner can cancel or the recipient can decline.
+Complete: ownership changes only when the recipient enrols the device's own hardware key. That happens in the same database transaction as the enrolment, so either both succeed or neither does.
+Blocked cases: a transfer is refused while a recovery case, an ownership dispute or a legal hold applies. This is checked at invitation, at acceptance and again at completion.
+What the previous owner keeps: the previous owner's registration location, pairing codes, owner photos, pending commands, keys and trust record are removed or revoked. Their location history, backups, files, reports and trusted contacts stay with them.
+Notifications: transfer notifications are stored and shown in the app.
+
+Where it appears
+Mobile: the Transfer button in Recovery > Device Triggers opens the transfer sheet. It is DeviceTransferModal.tsx, with the API calls in deviceTransfer.service.ts. My earlier device test confirmed the sheet opens, and it needs two-step verification on the account.
+Web: OwnershipTransferPanel.tsx starts a transfer, and /accept-transfer is where the recipient accepts.
+
+Not done
+-Completion on a device: completing a transfer needs the recipient to enrol the phone's hardware key. I haven't been able to do that on the Galaxy, because real attestation and enrolment is one of the open certification items.
+Earlier "no permission" message: you saw "Turn on two-step verification in settings to sender or..." when testing transfer. That came from the two-step requirement.
+-Related button: the older /devices/:id/transfer-backup route is a different feature, for moving a backup to another device. I didn't change it.
+If you want, I can run the two-account flow on the scratch database and report each step.

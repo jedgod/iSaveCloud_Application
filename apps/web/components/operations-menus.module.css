@@ -253,3 +253,55 @@
     display: none;
   }
 }
+
+.avatarWrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.statusDot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+}
+.itemWrap {
+  display: contents;
+}
+.section {
+  margin: 4px 10px 0;
+  padding-top: 6px;
+  border-top: 1px solid #e6edf6;
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: #71819b;
+}
+.itemDot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin: 0 4px 0 3px;
+  flex-shrink: 0;
+}
+.selected {
+  font-weight: 700;
+}
+.check {
+  margin-left: auto;
+  color: #2563eb;
+  flex-shrink: 0;
+}
+.badgeText {
+  margin-left: auto;
+  font-style: normal;
+  font-size: 11px;
+  background: #fff1dc;
+  color: #b86800;
+  padding: 1px 8px;
+  border-radius: 10px;
+}

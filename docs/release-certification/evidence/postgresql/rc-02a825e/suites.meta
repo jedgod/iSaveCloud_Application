@@ -1,0 +1,4 @@
+sha=02a825ec1e4f05a69b7cddb58c1a414ec95aff8c dirty_files=0 cwd=/c/isc-r86/apps/api node=v22.18.0 npm=10.9.3
+cmd=RUN_DB_TESTS=1 npx jest -c jest.scratch.config.js --runInBand --forceExit --json <file>
+start=2026-11-26T02:47:31Z
+finish=2026-11-26T03:24:35Z

@@ -41,6 +41,8 @@ export default function RecoverySecretScreen({token, onDone}: Props): React.JSX.
   async function copySecret() {
     if (!recoverySecret) return;
     await Clipboard.setStringAsync(recoverySecret);
+    // Do not leave the secret on the clipboard: clear it after a minute if it is still there.
+    setTimeout(() => { void Clipboard.getStringAsync().then(current => (current === recoverySecret ? Clipboard.setStringAsync('') : undefined)).catch(() => undefined); }, 60000);
     Alert.alert(t('m.recoverySecretScreen.copied'), t('m.recoverySecretScreen.storeItInASecure'));
   }
 

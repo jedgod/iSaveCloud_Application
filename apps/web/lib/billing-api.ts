@@ -1,4 +1,5 @@
 import {PLAN_CATALOG} from './plan-catalog';
+import {authSessionStore} from './auth-client';
 
 export type BillingPlan = {
   id: 'free' | 'basic' | 'pro' | 'enterprise';
@@ -62,11 +63,25 @@ const PACK_FILE_BY_ID: Record<string, string> = {
   'security-whitepaper': 'isavecloud-security-whitepaper.pdf',
 };
 
+// Used only when the billing service cannot be reached. It names the signed-in user from the stored session; it never invents a person.
+function fallbackUser(): BillingContext['user'] {
+  try {
+    if (typeof window !== 'undefined') {
+      const user = authSessionStore.read()?.user as {id?: string; userId?: string; name?: string; email?: string} | undefined;
+      const name = String(user?.name || user?.email || '').trim();
+      if (name) return {id: String(user?.id || user?.userId || 'session-user'), name, role: 'Account Owner'};
+    }
+  } catch {
+    // no readable session
+  }
+  return {id: 'unknown', name: 'Account', role: 'Account Owner'};
+}
+
 function buildFallbackBillingContext(country?: string): BillingContext {
   const countryCode = String(country || 'US').toUpperCase();
 
   return {
-    user: {id: 'local-user', name: 'Local Demo User', role: 'Account Owner'},
+    user: fallbackUser(),
     region: {
       countryCode,
       countryName:

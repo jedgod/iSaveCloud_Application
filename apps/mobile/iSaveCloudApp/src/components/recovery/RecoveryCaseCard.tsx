@@ -61,7 +61,7 @@ export function RecoveryCaseCard({
       <View style={styles.iconWrap}>
         <Ionicons
           name="folder-open"
-          size={24}
+          size={20}
           color={
             recoveryTheme.colors
               .textPrimary
@@ -99,7 +99,7 @@ export function RecoveryCaseCard({
 
       <Ionicons
         name="chevron-forward"
-        size={24}
+        size={20}
         color={
           recoveryTheme.colors
             .textMuted
@@ -123,7 +123,7 @@ function formatStatus(
 
 const styles = StyleSheet.create({
   row: {
-    minHeight: 130,
+    minHeight: 68,
     flexDirection: "row",
     alignItems: "center",
     borderBottomWidth: 1,
@@ -136,9 +136,9 @@ const styles = StyleSheet.create({
   },
 
   iconWrap: {
-    width: 56,
-    height: 56,
-    borderRadius: 18,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor:
@@ -147,31 +147,31 @@ const styles = StyleSheet.create({
 
   copy: {
     flex: 1,
-    marginLeft: 16,
+    marginLeft: 10,
   },
 
   title: {
     color:
       recoveryTheme.colors
         .textPrimary,
-    fontSize: 19,
+    fontSize: 15,
     fontWeight: "900",
   },
 
   statusLine: {
-    marginTop: 8,
+    marginTop: 3,
     color:
       recoveryTheme.colors
         .textSecondary,
-    fontSize: 14,
+    fontSize: 12,
   },
 
   updated: {
-    marginTop: 6,
+    marginTop: 2,
     color:
       recoveryTheme.colors
         .textMuted,
-    fontSize: 13,
+    fontSize: 11,
   },
 });
 

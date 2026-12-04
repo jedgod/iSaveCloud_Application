@@ -11,7 +11,7 @@ type RevenueCatResult<T = undefined> = {
 const REVENUECAT_API_KEY =
   process.env.NEXT_PUBLIC_REVENUECAT_PUBLIC_KEY ||
   process.env.REVENUECAT_PUBLIC_KEY ||
-  'test_jSjytXTaOOpctezPADpFIlLTpkv';
+  '';
 
 const ENTITLEMENT_BY_PLAN: Record<PlanId, string> = {
   basic: 'basic_access',

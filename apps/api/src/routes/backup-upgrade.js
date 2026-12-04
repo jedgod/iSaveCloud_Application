@@ -5,7 +5,10 @@ const {Router} = require('express');
 const {pool} = require('../db');
 const {requireAuth, requireFeature} = require('../middleware/auth');
 const quota = require('../services/backup-quota');
+const {requireRecentAuthentication} = require('../lib/recent-auth');
+const {NOT_ON_HOLD_SQL, assertNotOnLegalHold, legalHoldResponse} = require('../lib/legal-hold');
 const objectStorage = require('../services/backup-object-storage');
+const schedule = require('../services/backup-schedule');
 
 const router = Router();
 const ACTIVE_CASE_STATUSES = ['OPEN', 'TRACKING', 'POLICE_REPORTED'];
@@ -23,11 +26,14 @@ function isEightByteBase64(value) {
 }
 
 function errorResponse(res, error, fallback = 'Backup operation failed.') {
-  const code = error?.code || 'BACKUP_OPERATION_FAILED';
+  const rawCode = String(error?.code || '');
+  const known = /^(BACKUP_|LEGAL_HOLD)/.test(rawCode);
+  const code = known ? rawCode : 'BACKUP_OPERATION_FAILED';
   const status = code === 'BACKUP_QUOTA_EXCEEDED' ? 402 :
     code === 'BACKUP_SUBSCRIPTION_REQUIRED' ? 402 :
     code === 'BACKUP_STORAGE_NOT_CONFIGURED' ? 503 : 400;
-  return res.status(status).json({code, error: error?.message || fallback});
+  // Only our own BACKUP_* errors carry a client-safe message; anything else (database, storage SDK, filesystem) gets the fallback.
+  return res.status(status).json({code, error: known ? (error?.message || fallback) : fallback});
 }
 
 function requireIdempotency(req, res, next) {
@@ -88,7 +94,7 @@ function signedCommand({commandId, deviceId, type, nonce, expiresAt, parameters,
   const payload = {commandId,deviceId,type,nonce,expiresAt:expiresAt.toISOString(),parameters,idempotencyKey};
   const privateKey = commandPem('BACKUP_COMMAND_PRIVATE_KEY_PEM', 'backup-private.pem');
   const publicKey = commandPem('BACKUP_COMMAND_PUBLIC_KEY_PEM', 'backup-public.pem');
-  const issuer = String(process.env.BACKUP_COMMAND_ISSUER || process.env.PUBLIC_API_URL || 'http://localhost:4000').replace(/\/$/, '');
+  const issuer = String(process.env.BACKUP_COMMAND_ISSUER || process.env.PUBLIC_API_URL || 'http://localhost:4111').replace(/\/$/, '');
   const now = Math.floor(Date.now()/1000);
   const header = {alg:'RS256',typ:'JWT',kid:crypto.createHash('sha256').update(publicKey).digest('base64url').slice(0,24)};
   const claims = {...payload,iss:issuer,aud:`device:${deviceId}`,iat:now,exp:Math.floor(expiresAt.getTime()/1000),jti:nonce};
@@ -100,7 +106,7 @@ function signedCommand({commandId, deviceId, type, nonce, expiresAt, parameters,
 router.get('/backup-command-public-key', (_req,res) => {
   try {
     const publicKey=commandPem('BACKUP_COMMAND_PUBLIC_KEY_PEM','backup-public.pem');
-    res.json({algorithm:'RS256',issuer:String(process.env.BACKUP_COMMAND_ISSUER||process.env.PUBLIC_API_URL||'http://localhost:4000').replace(/\/$/,''),publicKey,fingerprint:crypto.createHash('sha256').update(publicKey).digest('base64url')});
+    res.json({algorithm:'RS256',issuer:String(process.env.BACKUP_COMMAND_ISSUER||process.env.PUBLIC_API_URL||'http://localhost:4111').replace(/\/$/,''),publicKey,fingerprint:crypto.createHash('sha256').update(publicKey).digest('base64url')});
   } catch(error) { errorResponse(res,error,'Backup command verification key is unavailable.'); }
 });
 
@@ -127,7 +133,7 @@ router.get('/backups/readiness', async (req, res) => {
         FROM devices WHERE "userId"=$1 ORDER BY "updatedAt" DESC`, [req.auth.userId]),
       pool.query(`SELECT id, status, "completedAt", "createdAt", metadata
         FROM device_backups WHERE "userId"=$1 ORDER BY "createdAt" DESC`, [req.auth.userId]),
-      pool.query(`SELECT enabled, schedule FROM backup_policies WHERE user_id=$1 AND enabled=TRUE LIMIT 1`, [req.auth.userId]),
+      pool.query(`SELECT enabled, schedule, next_run_at, device_id FROM backup_policies WHERE user_id=$1 AND enabled=TRUE ORDER BY next_run_at ASC NULLS LAST LIMIT 1`, [req.auth.userId]),
     ]);
     const devices = devicesResult.rows;
     const backups = backupsResult.rows;
@@ -157,7 +163,8 @@ router.get('/backups/readiness', async (req, res) => {
       encryptionReady: true,
       automaticBackupEnabled: Boolean(policy),
       lastSuccessfulBackup: lastSuccessful,
-      nextScheduledBackup: policy ? 'Managed by the active device backup policy' : null,
+      nextScheduledBackup: policy?.next_run_at ? new Date(policy.next_run_at).toISOString() : null,
+      nextScheduledDescription: policy ? schedule.describeSchedule(policy.schedule) : null,
       restoreTestStatus: verified.length ? 'PASSED' : 'NOT_RUN',
       backupSuccessRate: backups.length ? Math.round((completed.length / backups.length) * 100) : 0,
       protectedFiles: completed.reduce((sum, backup) => sum + Number(backup.metadata?.fileCount || 0), 0),
@@ -229,7 +236,8 @@ router.get('/backups/policies', async (req, res) => {
         d.type AS device_type,
         d.model AS device_model,
         d.status AS device_status,
-        d.trust_status AS device_trust_status
+        d.trust_status AS device_trust_status,
+        (SELECT b.status::text FROM device_backups b WHERE b.id=p.last_backup_id) AS last_backup_status
       FROM backup_policies p
       JOIN devices d ON d.id=p.device_id AND d."userId"=p.user_id
       WHERE p.user_id=$1
@@ -251,13 +259,22 @@ router.get('/backups/policies', async (req, res) => {
         minimumBatteryPercent: row.minimum_battery_percent,
         selectedFolders: row.selected_folders || [],
         retentionDays: row.retention_days,
+        timezone: row.timezone || 'UTC',
+        description: schedule.describeSchedule(row.schedule),
+        nextRunAt: row.enabled && row.next_run_at ? new Date(row.next_run_at).toISOString() : null,
+        lastRunAt: row.last_run_at ? new Date(row.last_run_at).toISOString() : null,
+        lastResult: row.last_result || null,
+        lastBackupStatus: row.last_backup_status || null,
         updatedAt: row.updated_at,
       })),
     });
   } catch (error) { errorResponse(res, error, 'Unable to load scheduled backup policies.'); }
 });
 
-router.patch('/backups/:backupId/legal-hold', requireFeature('backup:team'), async (req, res) => {
+// Applying a hold only reduces what can be destroyed; RELEASING one needs recent step-up (MFA-level on MFA accounts).
+const releaseNeedsStepUp = (req, res, next) => (req.body?.enabled === true ? next() : requireRecentAuthentication(req, res, next));
+
+router.patch('/backups/:backupId/legal-hold', requireFeature('backup:team'), releaseNeedsStepUp, async (req, res) => {
   try {
     const enabled = req.body?.enabled === true;
     const result = await pool.query(`UPDATE device_backups
@@ -265,6 +282,7 @@ router.patch('/backups/:backupId/legal-hold', requireFeature('backup:team'), asy
       WHERE id=$2 AND "userId"=$3 RETURNING id, metadata`,
       [JSON.stringify({legalHold:enabled,legalHoldUpdatedAt:new Date().toISOString()}), req.params.backupId, req.auth.userId]);
     if (!result.rows[0]) return res.status(404).json({error:'Backup snapshot was not found.'});
+    await pool.query(`INSERT INTO device_audit_logs(id,"userId",action,severity,metadata,"createdAt") VALUES($1,$2,$3,'WARNING',$4::jsonb,NOW())`,[crypto.randomUUID(),req.auth.userId,enabled?'BACKUP_LEGAL_HOLD_SET':'BACKUP_LEGAL_HOLD_RELEASED',JSON.stringify({backupId:req.params.backupId})]);
     res.json({id:result.rows[0].id,legalHold:enabled,metadata:result.rows[0].metadata});
   } catch (error) { errorResponse(res, error, 'Unable to update legal hold.'); }
 });
@@ -292,7 +310,9 @@ router.get('/backups/policy/:deviceId', async (req, res) => {
     const owned = await pool.query('SELECT id FROM devices WHERE id=$1 AND "userId"=$2', [req.params.deviceId,req.auth.userId]);
     if (!owned.rows[0]) return res.status(404).json({error:'Device not found'});
     const result = await pool.query('SELECT * FROM backup_policies WHERE user_id=$1 AND device_id=$2', [req.auth.userId,req.params.deviceId]);
-    res.json(result.rows[0] || {deviceId:req.params.deviceId,enabled:true,schedule:'0 2 * * *',wifiOnly:true,chargingOnly:false,minimumBatteryPercent:20,selectedFolders:[],retentionDays:30});
+    const row=result.rows[0];
+    res.json(row ? {deviceId:row.device_id,enabled:row.enabled,schedule:row.schedule,description:schedule.describeSchedule(row.schedule),timezone:row.timezone||'UTC',wifiOnly:row.wifi_only,chargingOnly:row.charging_only,minimumBatteryPercent:row.minimum_battery_percent,selectedFolders:row.selected_folders||[],retentionDays:row.retention_days,nextRunAt:row.enabled&&row.next_run_at?new Date(row.next_run_at).toISOString():null,lastRunAt:row.last_run_at?new Date(row.last_run_at).toISOString():null,lastResult:row.last_result||null,configured:true}
+      : {deviceId:req.params.deviceId,enabled:false,schedule:'0 2 * * *',description:schedule.describeSchedule('0 2 * * *'),timezone:'UTC',wifiOnly:true,chargingOnly:false,minimumBatteryPercent:20,selectedFolders:[],retentionDays:30,nextRunAt:null,lastRunAt:null,lastResult:null,configured:false});
   } catch (error) { errorResponse(res,error,'Unable to load backup policy.'); }
 });
 
@@ -304,10 +324,17 @@ router.put('/backups/policy/:deviceId', requireFeature('backup:basic'), async (r
     const battery = Math.max(0,Math.min(100,Number(req.body?.minimumBatteryPercent ?? 20)));
     const retention = Math.max(1,Math.min(3650,Number(req.body?.retentionDays ?? 30)));
     const folders = Array.isArray(req.body?.selectedFolders) ? req.body.selectedFolders.map(String).slice(0,100) : [];
-    const row = (await pool.query(`INSERT INTO backup_policies(user_id,device_id,enabled,schedule,wifi_only,charging_only,minimum_battery_percent,selected_folders,retention_days)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9) ON CONFLICT(user_id,device_id) DO UPDATE SET enabled=$3,schedule=$4,wifi_only=$5,charging_only=$6,minimum_battery_percent=$7,selected_folders=$8::jsonb,retention_days=$9,updated_at=NOW() RETURNING *`,
-      [req.auth.userId,req.params.deviceId,req.body?.enabled!==false,String(req.body?.schedule||'0 2 * * *').slice(0,100),req.body?.wifiOnly!==false,req.body?.chargingOnly===true,battery,JSON.stringify(folders),retention])).rows[0];
-    res.json(row);
+    const scheduleText = String(req.body?.schedule||'0 2 * * *').trim().slice(0,100);
+    if (!schedule.parseSchedule(scheduleText)) return res.status(400).json({code:'BACKUP_SCHEDULE_INVALID',error:'Choose a daily, weekly or every-few-hours schedule.'});
+    const timezone = String(req.body?.timezone||'UTC').slice(0,64);
+    if (!schedule.validTimezone(timezone)) return res.status(400).json({code:'BACKUP_SCHEDULE_INVALID',error:'The time zone is not recognised.'});
+    const enabled = req.body?.enabled!==false;
+    const next = enabled ? schedule.nextRun(scheduleText,new Date(),timezone) : null;
+    const row = (await pool.query(`INSERT INTO backup_policies(user_id,device_id,enabled,schedule,wifi_only,charging_only,minimum_battery_percent,selected_folders,retention_days,timezone,next_run_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11) ON CONFLICT(user_id,device_id) DO UPDATE SET enabled=$3,schedule=$4,wifi_only=$5,charging_only=$6,minimum_battery_percent=$7,selected_folders=$8::jsonb,retention_days=$9,timezone=$10,next_run_at=$11,updated_at=NOW() RETURNING *`,
+      [req.auth.userId,req.params.deviceId,enabled,scheduleText,req.body?.wifiOnly!==false,req.body?.chargingOnly===true,battery,JSON.stringify(folders),retention,timezone,next])).rows[0];
+    await pool.query(`INSERT INTO device_audit_logs(id,"userId","deviceId",action,severity,metadata,"createdAt") VALUES($1,$2,$3,'BACKUP_SCHEDULE_UPDATED','INFO',$4::jsonb,NOW())`,[crypto.randomUUID(),req.auth.userId,req.params.deviceId,JSON.stringify({enabled,schedule:scheduleText,timezone})]).catch(()=>undefined);
+    res.json({deviceId:row.device_id,enabled:row.enabled,schedule:row.schedule,description:schedule.describeSchedule(row.schedule),timezone:row.timezone,wifiOnly:row.wifi_only,chargingOnly:row.charging_only,minimumBatteryPercent:row.minimum_battery_percent,retentionDays:row.retention_days,nextRunAt:row.enabled&&row.next_run_at?new Date(row.next_run_at).toISOString():null,configured:true});
   } catch (error) { errorResponse(res,error,'Unable to save backup policy.'); }
 });
 
@@ -320,7 +347,8 @@ router.post('/backups/upload-sessions', requireFeature('backup:basic'), requireI
   try {
     await quota.ensureBackupStorageSchema();
     if (!deviceId || files.length < 1 || files.length > 10000) return res.status(400).json({error:'A device and 1-10,000 encrypted files are required.'});
-    if (wrappedKey.length < 32 || wrappedKey.startsWith('REPLACE_WITH_')) return res.status(400).json({code:'WRAPPED_KEY_REQUIRED',error:'A public-key wrapped per-snapshot key is required.'});
+    // The server must never hold a usable backup key. Accept only a key fingerprint ('fp1:' + SHA-256 hex) or a key already wrapped for a recoverable recipient ('wrap1:' + base64); a raw key is refused.
+    if (!/^(fp1:[0-9a-f]{64}|wrap1:[A-Za-z0-9+/=_-]{48,})$/.test(wrappedKey)) return res.status(400).json({code:'WRAPPED_KEY_REQUIRED',error:'Send a key fingerprint or a wrapped key, never the raw backup key.'});
     const device = (await pool.query(`SELECT id FROM devices WHERE id=$1 AND "userId"=$2 AND lower(COALESCE(trust_status,''))='verified'`, [deviceId,req.auth.userId])).rows[0];
     if (!device) return res.status(404).json({error:'Verified source device was not found.'});
     const normalized = files.map((file,index) => ({
@@ -340,6 +368,12 @@ router.post('/backups/upload-sessions', requireFeature('backup:basic'), requireI
     if (total>maxSnapshot) return res.status(413).json({code:'SNAPSHOT_TOO_LARGE',error:'The backup snapshot exceeds the configured limit.'});
     const existingBackup = (await pool.query('SELECT * FROM device_backups WHERE id=$1 AND "userId"=$2', [backupId,req.auth.userId])).rows[0];
     if (existingBackup && existingBackup.status !== 'QUEUED') return res.status(409).json({code:'BACKUP_ALREADY_EXISTS',error:'This backup request was already accepted.',backupId,status:existingBackup.status});
+    // An upload that attaches to a queued desktop request must come from the device the request was for, and before that request expired (it lives for one hour).
+    if (existingBackup && String(existingBackup.deviceId) !== deviceId) return res.status(409).json({code:'BACKUP_DEVICE_MISMATCH',error:'This backup request was made for a different device.'});
+    if (existingBackup && Date.now() - new Date(existingBackup.createdAt).getTime() > 60*60*1000) {
+      await pool.query(`UPDATE device_backups SET status='EXPIRED'::"BackupStatus","updatedAt"=NOW() WHERE id=$1 AND "userId"=$2 AND status='QUEUED'::"BackupStatus"`,[backupId,req.auth.userId]);
+      return res.status(410).json({code:'BACKUP_REQUEST_EXPIRED',error:'This backup request expired before the phone started it. Start a new backup.'});
+    }
     reservation = await quota.reserve({userId:req.auth.userId,user:req.user,backupId,bytes:total});
     const uploadUrls = await Promise.all(normalized.map(async file => ({path:file.path,...await objectStorage.createUploadUrl({objectKey:file.objectKey,sizeBytes:file.encryptedSize,ciphertextHash:file.encryptedHash})})));
     const client = await pool.connect();
@@ -389,6 +423,9 @@ router.post('/backups/:backupId/commit', requireFeature('backup:basic'), require
       const reservation = (await client.query(`UPDATE storage_reservations SET status='COMMITTED',committed_at=NOW(),updated_at=NOW() WHERE id=$1 AND user_id=$2 AND backup_id=$3 AND status='ACTIVE' RETURNING id`,[backup.metadata?.reservationId,req.auth.userId,backup.id])).rows[0];
       if (!reservation) throw Object.assign(new Error('Active storage reservation was not found.'),{code:'RESERVATION_NOT_ACTIVE'});
       await client.query(`UPDATE backup_files SET status='VERIFIED',updated_at=NOW() WHERE backup_id=$1 AND user_id=$2`,[backup.id,req.auth.userId]);
+      // a desktop-requested backup: its job and command finish with the committed upload
+      const finishedJob = await client.query(`UPDATE backup_jobs SET status='COMPLETED'::"BackupStatus",progress=100,"completedAt"=NOW() WHERE "backupId"=$1 AND "userId"=$2 RETURNING "commandId"`,[backup.id,req.auth.userId]);
+      for (const row of finishedJob.rows) if (row.commandId) await client.query(`UPDATE device_commands SET status='COMPLETED',"completedAt"=NOW() WHERE id=$1 AND "userId"=$2 AND status IN ('QUEUED','SENT','ACKNOWLEDGED','RUNNING')`,[row.commandId,req.auth.userId]);
       await client.query(`UPDATE device_backups SET status='COMPLETED'::"BackupStatus","sizeBytes"=$1,checksum=$2,"fileKey"=$3,"completedAt"=NOW(),metadata=COALESCE(metadata,'{}'::jsonb)||$4::jsonb,"updatedAt"=NOW() WHERE id=$5 AND "userId"=$6`,
         [total.toString(),manifestHash,`users/${req.auth.userId}/backups/${backup.id}/`,JSON.stringify({objectVerifiedAt:new Date().toISOString(),verification:'S3_HEAD_SIZE_AND_CIPHERTEXT_SHA256'}),backup.id,req.auth.userId]);
       await client.query('COMMIT');
@@ -441,26 +478,36 @@ router.post('/backups/restore-jobs/:jobId/complete', requireIdempotency, async (
   } catch(error){errorResponse(res,error,'Unable to verify restore completion.');}
 });
 
-router.delete('/backups/:backupId', requireFeature('backup:basic'), async (req,res) => {
+router.delete('/backups/:backupId', requireFeature('backup:basic'), requireRecentAuthentication, async (req,res) => {
   const client=await pool.connect();
   try {
     await quota.ensureBackupStorageSchema();
-    const backup=(await client.query('SELECT * FROM device_backups WHERE id=$1 AND "userId"=$2',[req.params.backupId,req.auth.userId])).rows[0];
-    if(!backup)return res.status(404).json({error:'Backup not found'});
+    // Lock the row first so a legal hold cannot be released or applied between the check and the delete.
+    await client.query('BEGIN');
+    const backup=(await client.query('SELECT * FROM device_backups WHERE id=$1 AND "userId"=$2 FOR UPDATE',[req.params.backupId,req.auth.userId])).rows[0];
+    if(!backup){await client.query('ROLLBACK');return res.status(404).json({error:'Backup not found'});}
+    assertNotOnLegalHold(backup); // throws LegalHoldError BEFORE any object storage is touched
     const files=(await client.query('SELECT object_key FROM backup_files WHERE backup_id=$1 AND user_id=$2',[backup.id,req.auth.userId])).rows;
     if(files.length){
       for(const file of files)await objectStorage.deleteObject(file.object_key);
     }else if(backup.fileKey && !String(backup.fileKey).endsWith('/')){
       await objectStorage.deleteObject(backup.fileKey);
     }
-    await client.query('BEGIN');
     await client.query(`UPDATE storage_reservations SET status='RELEASED',released_at=NOW(),updated_at=NOW() WHERE backup_id=$1 AND user_id=$2 AND status='ACTIVE'`,[backup.id,req.auth.userId]);
     await client.query('DELETE FROM backup_files WHERE backup_id=$1 AND user_id=$2',[backup.id,req.auth.userId]);
-    await client.query('DELETE FROM device_backups WHERE id=$1 AND "userId"=$2',[backup.id,req.auth.userId]);
+    const removed=await client.query(`DELETE FROM device_backups WHERE id=$1 AND "userId"=$2 AND ${NOT_ON_HOLD_SQL}`,[backup.id,req.auth.userId]);
+    if(removed.rowCount!==1){const heldError=new Error('Backup is under legal hold');heldError.code='LEGAL_HOLD';throw heldError;}
     await client.query(`INSERT INTO device_audit_logs(id,"userId","deviceId",action,severity,metadata,"createdAt") VALUES($1,$2,$3,'BACKUP_DELETED','WARNING',$4::jsonb,NOW())`,[crypto.randomUUID(),req.auth.userId,backup.deviceId,JSON.stringify({backupId:backup.id,objectDeletionConfirmed:true,sizeBytes:Number(backup.sizeBytes||0)})]);
     await client.query('COMMIT');
     res.json({id:backup.id,deleted:true,objectDeletionConfirmed:true});
-  }catch(error){await client.query('ROLLBACK');errorResponse(res,error,'Backup was not deleted because object deletion could not be confirmed.');}finally{client.release();}
+  }catch(error){
+    await client.query('ROLLBACK').catch(()=>undefined);
+    if(error?.code==='LEGAL_HOLD'){
+      await pool.query(`INSERT INTO device_audit_logs(id,"userId",action,severity,metadata,"createdAt") VALUES($1,$2,'BACKUP_DELETE_REFUSED_LEGAL_HOLD','WARNING',$3::jsonb,NOW())`,[crypto.randomUUID(),req.auth.userId,JSON.stringify({backupId:req.params.backupId})]).catch(()=>undefined);
+      return legalHoldResponse(res);
+    }
+    errorResponse(res,error,'Backup was not deleted because object deletion could not be confirmed.');
+  }finally{client.release();}
 });
 
 router.post('/recovery/cases/:caseId/emergency-backup', requireFeature('backup:basic'), requireIdempotency, requireStepUp, async (req,res) => {
@@ -507,8 +554,11 @@ router.post('/backups', requireFeature('backup:basic'), requireIdempotency, asyn
     await client.query(`INSERT INTO backup_jobs(id,"userId","deviceId","backupId","backupType",status,progress,"commandId","requestedBy","createdAt") VALUES($1,$2,$3,$4,$5::"BackupType",'QUEUED'::"BackupStatus",0,$6,'USER',NOW())`,[jobId,req.auth.userId,device.id,backupId,backupType,commandId]);
     await client.query(`INSERT INTO device_commands(id,"userId","deviceId",command,status,reason,payload,"issuedAt","expiresAt",nonce,server_signature,updated_at) VALUES($1,$2,$3,'BACKUP_NOW','QUEUED',$4,$5::jsonb,NOW(),$6,$7,$8,NOW())`,[commandId,req.auth.userId,device.id,String(req.body?.reason||'User requested backup'),JSON.stringify(signed.payload),expiresAt,nonce,signed.signature]);
     await client.query('COMMIT');
+    void require('../services/push-fcm').wakeDevice(req.auth.userId, device.id, 'BACKUP'); // best effort: nudges a closed app to check in
     res.status(202).json({backup:{id:backupId,status:'QUEUED',deviceId:device.id,backupType},job:{id:jobId,status:'QUEUED'},command:{id:commandId,status:'QUEUED'}});
   }catch(error){await client.query('ROLLBACK');errorResponse(res,error);}finally{client.release();}
 });
 
+router.signedCommand = signedCommand;
+router.ensureCommandSchema = ensureCommandSchema;
 module.exports = router;

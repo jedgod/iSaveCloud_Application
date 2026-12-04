@@ -1,0 +1,83 @@
+# Isolated reference staging for the architecture evidenced in this repository.
+# Actual production hosting is not established. No production service is referenced or changed.
+name: isavecloud-r6r7-staging
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: isavecloud_r6r7_staging_test
+      POSTGRES_USER: isave_r6r7_staging
+      POSTGRES_PASSWORD: ${STAGING_DB_PASSWORD:?independent staging database password required}
+    volumes: [r6r7_pgdata:/var/lib/postgresql/data]
+    networks: [r6r7]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U isave_r6r7_staging -d isavecloud_r6r7_staging_test"]
+      interval: 5s
+      retries: 10
+  redis:
+    image: redis:7
+    command: ["redis-server","--requirepass","${STAGING_REDIS_PASSWORD:?independent staging Redis password required}","--appendonly","yes"]
+    volumes: [r6r7_redisdata:/data]
+    networks: [r6r7]
+  clamav:
+    image: clamav/clamav:stable
+    networks: [r6r7]
+  api:
+    build:
+      context: ../..
+      dockerfile: infrastructure/staging/Dockerfile.api
+    image: isavecloud-r6r7-staging:local-review
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports: ["127.0.0.1:14111:4000"]
+    networks: [r6r7]
+    volumes:
+      - ./r6r7-trust:/run/isavecloud/trust:ro
+      - ./.secrets/r7-checkpoint-private.pem:/run/isavecloud/r7-checkpoint-private.pem:ro
+      - r6r7_storage:/workspace/apps/api/storage
+      - r6r7_uploads:/workspace/data_upload_c-tainer
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      DATABASE_URL: postgresql://isave_r6r7_staging:${STAGING_DB_PASSWORD}@postgres:5432/isavecloud_r6r7_staging_test
+      REDIS_URL: redis://:${STAGING_REDIS_PASSWORD}@redis:6379
+      JWT_SECRET: ${STAGING_JWT_SECRET:?required}
+      REFRESH_TOKEN_PEPPER: ${STAGING_REFRESH_PEPPER:?required}
+      MFA_ENCRYPTION_KEY_V1: ${STAGING_MFA_KEY:?required}
+      MFA_ACTIVE_KEY_VERSION: "1"
+      DEVICE_IDENTIFIER_ACTIVE_KEY_VERSION: "1"
+      DEVICE_IDENTIFIER_ENCRYPTION_KEY_V1: ${STAGING_DEVICE_ID_KEY:?required}
+      DEVICE_IDENTIFIER_HMAC_KEY: ${STAGING_DEVICE_ID_HMAC_KEY:?required}
+      R6_AGENT_SIGNING: required
+      R6_STRICT_BOOT: "true"
+      COMMAND_POLICY_REQUIRE_ATTESTATION: "true"
+      ALLOW_DEV_AUTH: "false"
+      ENABLE_DEMO_AUTH: "false"
+      R6_ANDROID_ROOTS_FILE: /run/isavecloud/trust/android-roots.pem
+      R6_ANDROID_CERT_DIGESTS: ${STAGING_ANDROID_CERT_DIGESTS:?genuine staging application signer digest required}
+      R6_ANDROID_REVOCATION_CHECK: "true"
+      R6_PLAY_INTEGRITY_SA_FILE: /run/isavecloud/trust/play-integrity-service-account.json
+      R7_CHECKPOINT_PRIVATE_KEY_FILE: /run/isavecloud/r7-checkpoint-private.pem
+      R7_CHECKPOINT_INTERVAL_MINUTES: "5"
+      ANDROID_FORMAT_POLICY_DELIVERY_ENABLED: "false"
+      MALWARE_SCAN_MODE: clamd
+      CLAMAV_HOST: clamav
+      OCR_EXTERNAL_ENABLED: "false"
+      CORS_ALLOWED_ORIGINS: ${STAGING_WEB_ORIGIN:?confirmed HTTPS staging web origin required}
+      PUBLIC_WEB_URL: ${STAGING_WEB_ORIGIN:?required}
+      RESEND_API_KEY: ${STAGING_EMAIL_API_KEY:?dedicated staging mail credential required}
+      PASSWORD_RESET_FROM: ${STAGING_EMAIL_FROM:?staging sender required}
+      PASSWORD_RESET_OUTBOX_KEY: ${STAGING_OUTBOX_KEY:?required}
+      RECOVERY_REPORT_SIGNING_KEY: ${STAGING_REPORT_SIGNING_KEY:?required}
+      OPERATIONS_ADMIN_CHANGES_REQUIRE_SUPER_ADMIN: "true"
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:4000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      retries: 6
+volumes:
+  r6r7_pgdata: {}
+  r6r7_redisdata: {}
+  r6r7_storage: {}
+  r6r7_uploads: {}
+networks:
+  r6r7: {}

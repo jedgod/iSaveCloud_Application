@@ -11,10 +11,14 @@ import {
   Text,
   View,
 } from 'react-native';
-import {setOfflineDeviceId} from '../offline/syncQueue';
 import {apiRequest} from '../services/api';
 import {runBackup} from '../features/backup/backup.service';
+import BackupFoldersCard from '../features/backup/BackupFoldersCard';
+import BackupKeyCard from '../features/backup/BackupKeyCard';
+import {listSources} from '../features/backup/backupSources';
+import {runFolderBackup} from '../features/backup/remoteBackup';
 import {useI18n} from '../i18n/I18nProvider';
+import {AppBottomDock} from '../components/navigation/AppBottomNavigation';
 
 type Route = 'dashboard' | 'devices' | 'recovery' | 'family' | 'more';
 
@@ -141,10 +145,6 @@ export function StorageBackupScreen({
     void refresh();
   }, [refresh]);
 
-  useEffect(() => {
-    if (selectedDevice?.id) void setOfflineDeviceId(selectedDevice.id);
-  }, [selectedDevice?.id]);
-
   const usagePercent = useMemo(() => {
     if (usage.totalBytes <= 0) return 0;
     return Math.min(100, Math.round((usage.usedBytes / usage.totalBytes) * 100));
@@ -165,6 +165,15 @@ export function StorageBackupScreen({
     setSubmitting(true);
     setMessage('');
     try {
+      // With folders chosen, back those up (the same path a desktop request uses). Without any, fall back to the small app snapshot this button always made.
+      if ((await listSources()).length) {
+        const run = await runFolderBackup({deviceId: selectedDevice.id, backupType: 'FULL', onProgress: (_percent, text) => setMessage(text)});
+        const left = run.skipped.tooLarge + run.skipped.unreadable + run.skipped.overLimit;
+        setMessage(`Backed up ${run.fileCount} file${run.fileCount === 1 ? '' : 's'}, encrypted${left ? `. ${left} file${left === 1 ? ' was' : 's were'} left out (too large, unreadable or over the run limit)` : ''}.`);
+        onActivity?.(`Backup completed for ${selectedDevice.name} (${run.backupId})`);
+        await refresh(true);
+        return;
+      }
       const result = await runBackup({
         token,
         deviceId: selectedDevice.id,
@@ -256,6 +265,10 @@ export function StorageBackupScreen({
             />
           </View>
 
+          <BackupFoldersCard />
+
+          <BackupKeyCard />
+
           <BackupSourceCard
             busy={submitting}
             canBackup={canBackup}
@@ -278,7 +291,7 @@ export function StorageBackupScreen({
           <SnapshotsList backups={backups.slice(0, 5)} devices={devices} />
         </ScrollView>
 
-        <BottomNavigation active="more" onChange={onNavigate} />
+        <AppBottomDock activeTab="MORE" onChange={tab => onNavigate(tab.toLowerCase() as Route)} />
 
         {loading ? (
           <View style={styles.loading}>
@@ -339,7 +352,7 @@ function MetricCard({
     <View style={styles.metricCard}>
       <View style={styles.metricTop}>
         <View style={[styles.metricIcon, {backgroundColor: iconBackground}]}>
-          <Ionicons name={icon} size={24} color="#FFFFFF" />
+          <Ionicons name={icon} size={17} color="#FFFFFF" />
         </View>
         <View style={styles.metricCopy}>
           <Text style={styles.metricLabel}>{label}</Text>
@@ -390,7 +403,7 @@ function BackupSourceCard({
       <Text style={styles.sourceTitle}>{t('m.autoBackupScreen.backupSource')}</Text>
       <View style={styles.deviceRow}>
         <View style={styles.deviceIcon}>
-          <Ionicons name="phone-portrait" size={34} color={colors.primaryBright} />
+          <Ionicons name="phone-portrait" size={24} color={colors.primaryBright} />
         </View>
         <View style={styles.deviceCopy}>
           <Text style={styles.deviceName}>{source?.name ?? t('m.autoBackupScreen.noRegisteredDevice')}</Text>
@@ -446,7 +459,7 @@ function BackupSourceCard({
             {busy ? (
               <ActivityIndicator color="#FFFFFF" />
             ) : (
-              <Ionicons name="shield-checkmark" size={26} color="#FFFFFF" />
+              <Ionicons name="shield-checkmark" size={20} color="#FFFFFF" />
             )}
           </View>
           <View style={styles.backupCopy}>
@@ -543,44 +556,6 @@ function StatusMessage({
   );
 }
 
-function BottomNavigation({
-  active,
-  onChange,
-}: {
-  active: Route;
-  onChange: (route: Route) => void;
-}): React.JSX.Element {
-  const {t} = useI18n();
-  const tabs: Array<{id: Route; icon: keyof typeof Ionicons.glyphMap; label: string}> = [
-    {id: 'dashboard', icon: 'home-outline', label: t('nav.dashboard')},
-    {id: 'devices', icon: 'phone-portrait-outline', label: t('web.userProfileDropdown.devices')},
-    {id: 'recovery', icon: 'locate-outline', label: t('m.dashboardScreen.recovery')},
-    {id: 'family', icon: 'people-outline', label: t('nav.family')},
-    {id: 'more', icon: 'menu', label: t('web.deviceMoreMenu.more')},
-  ];
-  return (
-    <View style={styles.nav}>
-      {tabs.map(tab => {
-        const selected = tab.id === active;
-        return (
-          <Pressable
-            accessibilityRole="button"
-            key={tab.id}
-            onPress={() => onChange(tab.id)}
-            style={[styles.navItem, selected && styles.navItemActive]}>
-            <Ionicons
-              name={tab.icon}
-              size={24}
-              color={selected ? colors.primaryBright : colors.textMuted}
-            />
-            <Text style={[styles.navLabel, selected && styles.navLabelActive]}>{tab.label}</Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
-
 function formatBytes(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '0 MB';
   if (value < 1024 ** 3) return `${(value / 1024 / 1024).toFixed(1)} MB`;
@@ -612,65 +587,65 @@ function formatLastSeen(value?: string | null): string {
 const styles = StyleSheet.create({
   root: {backgroundColor: colors.background, flex: 1},
   safe: {flex: 1},
-  content: {gap: 16, paddingBottom: 112, paddingHorizontal: 16, paddingTop: 10},
+  content: {gap: 10, paddingBottom: 100, paddingHorizontal: 16, paddingTop: 6},
   pressed: {opacity: 0.76},
   disabled: {opacity: 0.48},
   backButton: {alignItems: 'center', alignSelf: 'flex-start', backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 16, borderWidth: 1, flexDirection: 'row', minHeight: 52, paddingHorizontal: 15},
-  backText: {color: colors.primaryBright, fontSize: 17, fontWeight: '900', marginLeft: 8},
-  heading: {color: colors.text, fontSize: 34, fontWeight: '900'},
-  subtitle: {color: colors.textSecondary, fontSize: 16, lineHeight: 24, marginTop: -8},
-  hero: {alignItems: 'center', borderColor: colors.borderBright, borderRadius: 18, borderWidth: 1, flexDirection: 'row', minHeight: 210, overflow: 'hidden', padding: 20},
+  backText: {color: colors.primaryBright, fontSize: 15, fontWeight: '900', marginLeft: 8},
+  heading: {color: colors.text, fontSize: 24, fontWeight: '900'},
+  subtitle: {color: colors.textSecondary, fontSize: 13, lineHeight: 18, marginTop: -4},
+  hero: {alignItems: 'center', borderColor: colors.borderBright, borderRadius: 18, borderWidth: 1, flexDirection: 'row', minHeight: 112, overflow: 'hidden', padding: 14},
   heroCopy: {flex: 1, zIndex: 2},
-  heroEyebrow: {color: colors.success, fontSize: 12, fontWeight: '900'},
-  heroTitle: {color: colors.text, fontSize: 25, fontWeight: '900', lineHeight: 31, marginTop: 18},
-  heroSubtitle: {color: colors.textSecondary, fontSize: 14, lineHeight: 21, marginTop: 12},
-  heroVisual: {alignItems: 'center', height: 160, justifyContent: 'center', width: 132},
+  heroEyebrow: {color: colors.success, fontSize: 10.5, fontWeight: '900'},
+  heroTitle: {color: colors.text, fontSize: 18, fontWeight: '900', lineHeight: 23, marginTop: 4},
+  heroSubtitle: {color: colors.textSecondary, fontSize: 12, lineHeight: 17, marginTop: 4},
+  heroVisual: {transform: [{scale: 0.62}], alignItems: 'center', height: 96, justifyContent: 'center', width: 92},
   cloudCircle: {alignItems: 'center', borderRadius: 48, elevation: 14, height: 96, justifyContent: 'center', shadowColor: colors.primaryBright, shadowOffset: {height: 10, width: 0}, shadowOpacity: 0.7, shadowRadius: 22, width: 120},
   heroShield: {alignItems: 'center', backgroundColor: 'rgba(26,103,255,0.96)', borderRadius: 18, bottom: -12, height: 56, justifyContent: 'center', position: 'absolute', width: 56},
   platformOuter: {alignItems: 'center', backgroundColor: 'rgba(30,104,255,0.23)', borderRadius: 75, bottom: 4, height: 46, justifyContent: 'center', position: 'absolute', width: 148},
   platformInner: {backgroundColor: 'rgba(14,52,130,0.65)', borderColor: colors.cyan, borderRadius: 62, borderWidth: 2, height: 34, width: 124},
   metricRow: {flexDirection: 'row', gap: 10},
-  metricCard: {backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 16, borderWidth: 1, flex: 1, minHeight: 142, padding: 14},
+  metricCard: {backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 16, borderWidth: 1, flex: 1, minHeight: 92, padding: 10},
   metricTop: {alignItems: 'center', flexDirection: 'row'},
-  metricIcon: {alignItems: 'center', borderRadius: 25, height: 50, justifyContent: 'center', width: 50},
+  metricIcon: {alignItems: 'center', borderRadius: 17, height: 34, justifyContent: 'center', width: 34},
   metricCopy: {flex: 1, marginLeft: 10},
   metricLabel: {color: colors.textSecondary, fontSize: 11, fontWeight: '800'},
-  metricValue: {color: colors.text, fontSize: 21, fontWeight: '900', marginTop: 9},
+  metricValue: {color: colors.text, fontSize: 17, fontWeight: '900', marginTop: 5},
   metricBadge: {borderRadius: 999, paddingHorizontal: 8, paddingVertical: 6},
   metricBadgeText: {fontSize: 10, fontWeight: '900'},
-  progressTrack: {backgroundColor: colors.surfaceMuted, borderRadius: 999, height: 7, marginTop: 18, overflow: 'hidden'},
+  progressTrack: {backgroundColor: colors.surfaceMuted, borderRadius: 999, height: 5, marginTop: 8, overflow: 'hidden'},
   progressFill: {backgroundColor: colors.success, borderRadius: 999, height: '100%'},
-  metricFooter: {color: colors.textSecondary, fontSize: 12, marginTop: 8},
-  sourceCard: {backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 18, borderWidth: 1, padding: 18},
-  sourceTitle: {color: colors.primaryBright, fontSize: 21, fontWeight: '900'},
-  deviceRow: {alignItems: 'center', flexDirection: 'row', marginTop: 20},
-  deviceIcon: {alignItems: 'center', backgroundColor: colors.primaryMuted, borderRadius: 16, height: 78, justifyContent: 'center', width: 70},
-  deviceCopy: {flex: 1, marginLeft: 15},
-  deviceName: {color: colors.text, fontSize: 22, fontWeight: '900'},
-  deviceMeta: {color: colors.textSecondary, fontSize: 13, lineHeight: 20, marginTop: 8},
-  telemetryRow: {flexDirection: 'row', gap: 5, marginTop: 16},
-  telemetry: {alignItems: 'center', backgroundColor: colors.surfaceMuted, borderRadius: 12, flex: 1, minHeight: 82, padding: 7},
-  telemetryLabel: {color: colors.textSecondary, fontSize: 10, marginTop: 5},
-  telemetryValue: {color: colors.text, fontSize: 11, fontWeight: '800', marginTop: 4},
-  notice: {alignItems: 'flex-start', backgroundColor: colors.warningSoft, borderRadius: 14, flexDirection: 'row', marginTop: 16, padding: 13},
+  metricFooter: {color: colors.textSecondary, fontSize: 11, marginTop: 4},
+  sourceCard: {backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 18, borderWidth: 1, padding: 12},
+  sourceTitle: {color: colors.primaryBright, fontSize: 16, fontWeight: '900'},
+  deviceRow: {alignItems: 'center', flexDirection: 'row', marginTop: 8},
+  deviceIcon: {alignItems: 'center', backgroundColor: colors.primaryMuted, borderRadius: 12, height: 52, justifyContent: 'center', width: 48},
+  deviceCopy: {flex: 1, marginLeft: 10},
+  deviceName: {color: colors.text, fontSize: 17, fontWeight: '900'},
+  deviceMeta: {color: colors.textSecondary, fontSize: 12, lineHeight: 16, marginTop: 3},
+  telemetryRow: {flexDirection: 'row', gap: 5, marginTop: 8},
+  telemetry: {alignItems: 'center', backgroundColor: colors.surfaceMuted, borderRadius: 12, flex: 1, minHeight: 56, padding: 5},
+  telemetryLabel: {color: colors.textSecondary, fontSize: 10, marginTop: 3},
+  telemetryValue: {color: colors.text, fontSize: 11, fontWeight: '800', marginTop: 2},
+  notice: {alignItems: 'flex-start', backgroundColor: colors.warningSoft, borderRadius: 14, flexDirection: 'row', marginTop: 8, padding: 9},
   noticeText: {color: colors.textSecondary, flex: 1, fontSize: 12, lineHeight: 18, marginLeft: 9},
-  backupButtonWrap: {marginTop: 20},
-  backupButton: {alignItems: 'center', borderRadius: 15, flexDirection: 'row', minHeight: 78, paddingHorizontal: 15},
-  backupShield: {alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 14, height: 46, justifyContent: 'center', width: 46},
+  backupButtonWrap: {marginTop: 8},
+  backupButton: {alignItems: 'center', borderRadius: 15, flexDirection: 'row', minHeight: 52, paddingHorizontal: 15},
+  backupShield: {alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 11, height: 34, justifyContent: 'center', width: 34},
   backupCopy: {flex: 1, marginLeft: 12},
-  backupTitle: {color: colors.text, fontSize: 16, fontWeight: '900'},
-  backupSubtitle: {color: 'rgba(255,255,255,0.82)', fontSize: 12, marginTop: 4},
-  snapshotsCard: {backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 18, borderWidth: 1, padding: 18},
+  backupTitle: {color: colors.text, fontSize: 14, fontWeight: '900'},
+  backupSubtitle: {color: 'rgba(255,255,255,0.82)', fontSize: 11, marginTop: 2},
+  snapshotsCard: {backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 18, borderWidth: 1, padding: 12},
   snapshotsHeader: {alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between'},
-  snapshotsTitle: {color: colors.primaryBright, fontSize: 20, fontWeight: '900'},
+  snapshotsTitle: {color: colors.primaryBright, fontSize: 16, fontWeight: '900'},
   link: {color: colors.primaryBright, fontSize: 13, fontWeight: '900'},
-  emptySnapshotsRow: {alignItems: 'center', flexDirection: 'row', justifyContent: 'center', minHeight: 130},
-  emptyIcon: {alignItems: 'center', backgroundColor: colors.primaryMuted, borderRadius: 36, height: 72, justifyContent: 'center', width: 72},
-  emptyCopy: {flex: 1, marginLeft: 18},
-  emptyTitle: {color: colors.text, fontSize: 16, fontWeight: '900'},
-  emptyText: {color: colors.textSecondary, fontSize: 13, marginTop: 7},
+  emptySnapshotsRow: {alignItems: 'center', flexDirection: 'row', justifyContent: 'center', minHeight: 70},
+  emptyIcon: {alignItems: 'center', backgroundColor: colors.primaryMuted, borderRadius: 22, height: 44, justifyContent: 'center', width: 44},
+  emptyCopy: {flex: 1, marginLeft: 12},
+  emptyTitle: {color: colors.text, fontSize: 14, fontWeight: '900'},
+  emptyText: {color: colors.textSecondary, fontSize: 12, marginTop: 3},
   snapshotRow: {alignItems: 'center', backgroundColor: colors.surfaceElevated, borderColor: colors.border, borderRadius: 15, borderWidth: 1, flexDirection: 'row', marginTop: 12, minHeight: 82, padding: 12},
-  snapshotIcon: {alignItems: 'center', backgroundColor: colors.primaryMuted, borderRadius: 14, height: 46, justifyContent: 'center', width: 46},
+  snapshotIcon: {alignItems: 'center', backgroundColor: colors.primaryMuted, borderRadius: 11, height: 34, justifyContent: 'center', width: 34},
   snapshotCopy: {flex: 1, marginLeft: 12},
   snapshotName: {color: colors.text, fontSize: 14, fontWeight: '900'},
   snapshotMeta: {color: colors.textSecondary, fontSize: 11, marginTop: 5},
@@ -678,10 +653,10 @@ const styles = StyleSheet.create({
   statusMessage: {alignItems: 'center', backgroundColor: colors.primaryMuted, borderRadius: 14, flexDirection: 'row', padding: 13},
   warningMessage: {backgroundColor: colors.warningSoft},
   statusMessageText: {color: colors.textSecondary, flex: 1, fontSize: 12, fontWeight: '700', lineHeight: 18, marginLeft: 9},
-  nav: {backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 18, borderWidth: 1, bottom: 8, flexDirection: 'row', left: 12, padding: 7, position: 'absolute', right: 12},
-  navItem: {alignItems: 'center', borderRadius: 14, flex: 1, justifyContent: 'center', minHeight: 62},
+  nav: {backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 16, borderWidth: 1, bottom: 6, flexDirection: 'row', left: 12, padding: 4, position: 'absolute', right: 12},
+  navItem: {alignItems: 'center', borderRadius: 14, flex: 1, justifyContent: 'center', minHeight: 50},
   navItemActive: {backgroundColor: colors.primaryMuted},
-  navLabel: {color: colors.textMuted, fontSize: 9, fontWeight: '700', marginTop: 4},
+  navLabel: {color: colors.textMuted, fontSize: 9, fontWeight: '700', marginTop: 2},
   navLabelActive: {color: colors.primaryBright},
   loading: {alignItems: 'center', backgroundColor: 'rgba(1,7,18,0.62)', bottom: 0, justifyContent: 'center', left: 0, position: 'absolute', right: 0, top: 0},
 });

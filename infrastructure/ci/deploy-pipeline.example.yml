@@ -1,0 +1,59 @@
+# EXAMPLE deployment pipeline (build -> security checks -> staging -> approval -> production, with rollback gates).
+# It lives outside .github/workflows on purpose so GitHub does not run it. To adopt: copy to .github/workflows/deploy.yml,
+# create the GitHub Environments "staging" and "production" (production with required reviewers), add the secrets, then review.
+name: deploy
+on:
+  workflow_dispatch:
+    inputs:
+      git_ref:
+        description: "Commit or tag to deploy (must already have passed the release gates)"
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.git_ref }}
+      - id: meta
+        run: echo "image=registry.example.invalid/isavecloud-api:${{ inputs.git_ref }}" >> "$GITHUB_OUTPUT"
+      - run: docker build -f apps/api/Dockerfile -t "${{ steps.meta.outputs.image }}" apps/api
+      # push step omitted on purpose: add your registry login and push here
+  security:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.git_ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/check-no-secrets.cjs
+      - run: npm ci --ignore-scripts
+      - run: npm audit --omit=dev --audit-level=high
+      # add: container image scan (for example Trivy) on needs.build.outputs.image, fail on HIGH or CRITICAL
+  staging:
+    needs: [build, security]
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.git_ref }}
+      - run: echo "deploy ${{ needs.build.outputs.image }} to staging using infrastructure/staging/docker-compose.staging.example.yml"
+      - run: echo "run additive migrations against the STAGING database, then smoke tests (npm run smoke:runtime) and the browser e2e"
+  production:
+    needs: [build, staging]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: echo "1 backup taken and verified, 2 migrations applied (additive only; blocking ones in a window), 3 deploy new image, 4 /health/ready green"
+      - run: echo "ROLLBACK GATE - error rate or p95 over threshold for 10 minutes means redeploy the previous image; schema rollback only with the documented rollback file"

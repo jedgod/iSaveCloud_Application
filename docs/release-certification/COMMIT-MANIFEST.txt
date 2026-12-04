@@ -1,0 +1,18 @@
+f4a2be8fcd3480d34274657e6ec4b3326da74b56 2026-11-25T16:24:34-05:00 R8.5: secure ownership transfer (backend)
+03ec198e56fe18a948eed8f8a7bd6d686d9c17fd 2026-11-25T15:41:54-05:00 R8.4 corrections: paired-scan provenance label, no arbitrary image URLs, read-only scratch DB inventory
+b1237c4da91fa27aaf55a12fa385623d3bf002c1 2026-11-25T04:24:58-05:00 Mobile: verified on a physical phone; compact setup/registration/My Devices; Photos action; real ClamAV check
+8b94f0259c22f1465eea77920e445fc631c67984 2026-11-25T01:06:34-05:00 R8.3/R8.4 follow-ups: QR pairing, legal-hold control, legacy reconcile, photo export, phone photos, NFC hand-off, compact registration
+8d381e00269c1cf19954230e262c4a60cede48f2 2026-11-25T00:22:36-05:00 R8.3/R8.4 evidence, browser and physical-phone checks, My Devices image, staff catalog access
+36296cffcd10e9439a407ef5cedcc0b69be0836c 2026-11-24T23:38:10-05:00 R8.4 IDRIMS: representative device images, staff catalog, owner photos
+bcf2ca943c788269226f42ecf06c53d8db1dfdba 2026-11-24T22:52:10-05:00 R8.3: device registration location and origin tracking (DRLOT)
+6c85384f28f7502643f461beb393c7cc5e7988e7 2026-11-24T21:28:35-05:00 Registration: local USB device agent with phone picker, self-hosted browser OCR
+db3b7e8b1f1967ec87ea3913f7e191218fd2d70f 2026-11-24T17:29:52-05:00 Assessment hardening and registration integrity (Claude Code + Codex)
+9d4e26729299f354603552861fc70db46c256d3a 2026-11-24T01:41:00-05:00 R8: final location security evidence report and privacy controls draft for legal review
+feda54e0ff50ce772f55788f5392e3e526f94a52 2026-11-23T23:48:01-05:00 R8.2: all location writers go through one service and one table; R6 signing enforced on every reporting route
+44ec1190a81d7f43a9ddbdd6a448d03d86242239 2026-11-23T23:29:52-05:00 Mobile build: declare expo 57.0.33 at the workspace root so it hoists with expo-notifications
+
+Pushed to origin (as last reported, not re-verified): db3b7e8..b1237c4, six commits.
+Local only, NOT pushed: 03ec198 (R8.4 corrections), f4a2be8 (R8.5 backend).
+Not merged. Not deployed.
+Codex uncommitted files in the tree during the baseline run: .dockerignore, apps/api/.dockerignore, apps/api/jest.config.js, apps/api/src/db.js, apps/api/src/routes/health.js, apps/api/src/security/production-config.js, apps/api/test/helpers/scratch-db.js, scratch-global-setup.js, v82 test, ConfirmDeviceScreen.tsx, scripts/smoke-runtime.mjs, scripts/test-assessment-hardening.cjs, apps/web/next-env.d.ts, apps/web/tsconfig.json
+Final release candidate SHA: NOT ESTABLISHED.

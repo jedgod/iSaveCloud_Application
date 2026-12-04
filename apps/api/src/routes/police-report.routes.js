@@ -1,103 +1,35 @@
 const { Router } = require('express');
-const PDFDocument = require('pdfkit');
-const QRCode = require('qrcode');
-const crypto = require('crypto');
-const { pool } = require('../db');
-const { renderPoliceRecoveryReport } = require('./police-report-renderer');
+const { requireAuth } = require('../middleware/auth');
+const { requireRecentAuthentication } = require('../lib/recent-auth');
+const gate = require('../lib/police-report-gate');
 
+// The PDF/JSON generators live in routes/recovery.js and sit behind `gate.policeReportGate`. This router only records the owner's
+// explicit attestation (an earlier copy of the report generator here was unauthenticated and was removed; it was shadowed by the
+// recovery router but would have become live if the mount order changed).
 const router = Router();
 
-router.get('/recovery-cases/:caseId/police-report', async (req, res) => {
+router.post('/recovery-cases/:caseId/police-report/attest', requireAuth, requireRecentAuthentication, async (req, res, next) => {
   try {
-    const { caseId } = req.params;
-    const data = await loadPoliceReportData(caseId);
-
-    const verificationUrl = `https://isavecloud.com/verify/${data.verificationId}`;
-    const hash = crypto.createHash('sha256').update(JSON.stringify(data)).digest('hex');
-    const qrDataUrl = await QRCode.toDataURL(verificationUrl, { margin: 1, width: 240 });
-    const qrBuffer = Buffer.from(qrDataUrl.split(',')[1], 'base64');
-
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="police-report-${caseId}.pdf"`);
-
-    const doc = new PDFDocument({ size: 'A4', margin: 18, bufferPages: true });
-    doc.pipe(res);
-
-    renderPoliceRecoveryReport({
-      doc,
-      data,
-      hash,
-      qrBuffer,
-      verificationUrl,
+    if (req.body?.accept !== true || req.body?.statementVersion !== gate.ATTESTATION_VERSION) {
+      return res.status(400).json({ code: 'ATTESTATION_NOT_ACCEPTED', error: 'You must accept the current ownership statement.' });
+    }
+    const userId = req.auth.userId;
+    const owned = await gate.loadOwnedCase(req.params.caseId, userId);
+    if (!owned) return res.status(404).json({ error: 'Recovery case not found' });
+    if (!gate.isVerified(owned)) {
+      return res.status(409).json({ code: 'OWNERSHIP_NOT_VERIFIED', error: 'Device ownership must be verified before a police report can be produced.' });
+    }
+    await gate.audit(userId, owned.deviceId, 'POLICE_REPORT_OWNER_ATTESTED', 'INFO', {
+      caseId: String(owned.id),
+      statementVersion: gate.ATTESTATION_VERSION,
+      statementSha256: gate.ATTESTATION_STATEMENT_SHA256,
+      sessionId: req.auth.sessionId || null,
+      ip: req.ip || null,
     });
-
-    doc.end();
+    res.json({ attested: true, statementVersion: gate.ATTESTATION_VERSION, validForHours: gate.ATTESTATION_VALID_MS / 3600000 });
   } catch (error) {
-    res.status(500).json({ error: error.message || 'Unable to generate police report PDF' });
+    next(error);
   }
 });
-
-async function loadPoliceReportData(caseId) {
-  const recoveryCase = await pool.query(
-    `
-    SELECT
-      rc.*,
-      COALESCE(u.full_name, u.name, 'N/A') AS owner_full_name,
-      COALESCE(u.account_id, u.id::text, 'N/A') AS owner_account_id,
-      COALESCE(u.email, 'N/A') AS owner_email,
-      COALESCE(u.phone, 'N/A') AS owner_phone,
-      COALESCE(u.address, 'N/A') AS owner_address,
-      COALESCE(u.emergency_contact, 'N/A') AS emergency_contact,
-      COALESCE(u.government_id_type, 'N/A') AS government_id_type,
-      COALESCE(u.government_id_last4, 'N/A') AS government_id_last4,
-      COALESCE(d.name, 'Unknown Device') AS device_name,
-      COALESCE(d.model, 'N/A') AS model,
-      COALESCE(d.imei, 'N/A') AS imei,
-      COALESCE(d.serial_number, d."serialNumber", 'N/A') AS serial_number,
-      COALESCE(d.device_id, d.id::text) AS device_identifier,
-      COALESCE(d.os_version, d.platform, 'N/A') AS os_version,
-      COALESCE(d.color, 'N/A') AS color,
-      COALESCE(d.storage_capacity, d.storage_total_gb::text, 'N/A') AS storage_capacity,
-      COALESCE(d.carrier, 'N/A') AS carrier,
-      COALESCE(d.find_my_enabled, d.monitoring_enabled, false) AS find_my_enabled,
-      COALESCE(d.activation_lock, d.factory_reset_protection_enabled, false) AS activation_lock
-    FROM recovery_cases rc
-    LEFT JOIN users u ON u.id = rc."userId"
-    LEFT JOIN devices d ON d.id = rc."deviceId"
-    WHERE rc.id = $1
-    LIMIT 1
-    `,
-    [caseId]
-  );
-
-  if (!recoveryCase.rows[0]) {
-    throw new Error(`Recovery case not found: ${caseId}`);
-  }
-
-  const caseRef = recoveryCase.rows[0];
-  const caseKey = caseRef.case_id || caseRef.id;
-
-  const [evidence, locations, commands, backups, attachments, custody] = await Promise.all([
-    pool.query('SELECT * FROM evidence_events WHERE case_id = $1 ORDER BY created_at ASC', [caseKey]).catch(() => pool.query('SELECT * FROM recovery_evidence WHERE recovery_case_id = $1 ORDER BY created_at ASC', [caseRef.id])),
-    pool.query('SELECT * FROM location_points WHERE case_id = $1 ORDER BY created_at ASC', [caseKey]).catch(() => pool.query('SELECT * FROM recovery_location_points WHERE recovery_case_id = $1 ORDER BY created_at ASC', [caseRef.id])),
-    pool.query('SELECT * FROM recovery_commands WHERE case_id = $1 ORDER BY created_at ASC', [caseKey]).catch(() => pool.query('SELECT * FROM device_commands WHERE device_id = $1 OR "deviceId" = $1 ORDER BY issued_at ASC', [caseRef.device_id || caseRef.deviceId])),
-    pool.query('SELECT * FROM backup_snapshots WHERE case_id = $1 ORDER BY created_at DESC', [caseKey]).catch(() => pool.query('SELECT * FROM device_backups WHERE device_id = $1 OR "deviceId" = $1 ORDER BY created_at DESC', [caseRef.device_id || caseRef.deviceId])),
-    pool.query(`SELECT * FROM secure_files WHERE case_id = $1 OR folder IN ('Ownership Proof','Evidence','Insurance','Reports','Backups') ORDER BY created_at DESC`, [caseKey]).catch(() => pool.query(`SELECT * FROM secure_files WHERE folder IN ('Ownership Proof','Evidence','Insurance','Reports','Backups') ORDER BY created_at DESC`)),
-    pool.query('SELECT * FROM chain_of_custody WHERE case_id = $1 ORDER BY created_at ASC', [caseKey]),
-  ]);
-
-  return {
-    reportId: `POL-${caseKey}`,
-    verificationId: `VER-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
-    generatedAt: new Date(),
-    case: caseRef,
-    evidence: evidence.rows,
-    locations: locations.rows,
-    commands: commands.rows,
-    backups: backups.rows,
-    attachments: attachments.rows,
-    custody: custody.rows,
-  };
-}
 
 module.exports = router;

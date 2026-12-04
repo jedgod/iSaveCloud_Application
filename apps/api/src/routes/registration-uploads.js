@@ -5,6 +5,8 @@ const path = require('path');
 const {pool} = require('../db');
 const {resolveUserId} = require('../lib/request-user');
 const {requireAuth} = require('../middleware/auth');
+const {allowUpload} = require('../lib/upload-scan-guard');
+const {ensureOnce} = require('../lib/schema-once');
 
 const router = Router();
 router.use(requireAuth);
@@ -22,7 +24,24 @@ const MIME_EXTENSIONS = {
   'image/bmp': '.bmp',
   'image/tiff': '.tiff',
   'application/pdf': '.pdf',
+  'image/heic': '.heic',
+  'image/heif': '.heif',
 };
+
+// Uploaded bytes must actually look like the declared type (a data URL's MIME is attacker-controlled).
+const SIGNATURES = {
+  'image/png': b => b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  'image/jpeg': b => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  'image/jpg': b => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  'image/gif': b => b.length > 6 && b.subarray(0, 4).toString('latin1') === 'GIF8',
+  'image/webp': b => b.length > 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP',
+  'image/bmp': b => b.length > 2 && b.subarray(0, 2).toString('latin1') === 'BM',
+  'image/tiff': b => b.length > 4 && (b.subarray(0, 4).equals(Buffer.from([0x49, 0x49, 0x2a, 0x00])) || b.subarray(0, 4).equals(Buffer.from([0x4d, 0x4d, 0x00, 0x2a]))),
+  'application/pdf': b => b.length > 5 && b.subarray(0, 5).toString('latin1') === '%PDF-',
+  'image/heic': b => b.length > 12 && b.subarray(4, 8).toString('latin1') === 'ftyp',
+  'image/heif': b => b.length > 12 && b.subarray(4, 8).toString('latin1') === 'ftyp',
+};
+const MAX_UPLOADS_PER_USER = Math.max(1, Number(process.env.REGISTRATION_UPLOAD_MAX_PER_USER || 200));
 
 function parseDataUrl(dataUrl) {
   const match = String(dataUrl || '').match(/^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/);
@@ -39,9 +58,7 @@ function cleanFileName(value) {
   return name || 'upload';
 }
 
-function extensionFor(mimeType, fileName) {
-  const fromName = path.extname(String(fileName || '')).toLowerCase();
-  if (fromName && fromName.length <= 10) return fromName;
+function extensionFor(mimeType) {
   return MIME_EXTENSIONS[mimeType] || '.bin';
 }
 
@@ -61,7 +78,11 @@ function folderForUpload({uploadKind, documentType}) {
   return 'Licence';
 }
 
-async function ensureUploadSchema() {
+function ensureUploadSchema() {
+  return ensureOnce('registration-uploads', ensureUploadSchemaDdl);
+}
+
+async function ensureUploadSchemaDdl(pool) {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS registration_uploads (
       id TEXT PRIMARY KEY,
@@ -89,6 +110,17 @@ async function ensureUploadSchema() {
   `);
 }
 
+router.get('/registration-uploads', async (req, res) => {
+  try {
+    await ensureUploadSchema();
+    const code = String(req.query.code || '');
+    if (!/^ISC-[A-Z0-9-]{8,64}$/.test(code)) return res.status(400).json({error: 'Invalid registration code.'});
+    const result = await pool.query(`SELECT id,"uploadKind","documentType","originalFileName","mimeType","deviceId" FROM registration_uploads WHERE "userId"=$1 AND "deviceRegistrationCode"=$2 ORDER BY "createdAt" DESC`, [String(req.auth.userId), code]);
+    res.set('Cache-Control', 'private, no-store');
+    res.json({uploads: result.rows});
+  } catch { res.status(503).json({error: 'Unable to resume registration uploads.'}); }
+});
+
 router.post('/registration-uploads', async (req, res) => {
   try {
     await ensureUploadSchema();
@@ -108,6 +140,15 @@ router.post('/registration-uploads', async (req, res) => {
     if (parsed.bytes.length > 15 * 1024 * 1024) {
       return res.status(413).json({error: 'Uploaded file is too large.'});
     }
+    const signatureCheck = SIGNATURES[parsed.mimeType];
+    if (!MIME_EXTENSIONS[parsed.mimeType] || !signatureCheck || !signatureCheck(parsed.bytes)) {
+      return res.status(415).json({error: 'Unsupported or mismatched file type.'});
+    }
+    if (!(await allowUpload({buffer: parsed.bytes, userId, req, res, pool, route: 'registration-uploads', mime: parsed.mimeType}))) return;
+    const existing = await pool.query('SELECT COUNT(*)::int AS count FROM registration_uploads WHERE "userId" = $1', [String(userId)]);
+    if (Number(existing.rows[0]?.count || 0) >= MAX_UPLOADS_PER_USER) {
+      return res.status(429).json({error: 'Upload limit reached for this account.'});
+    }
 
     const storageFolder = folderForUpload({uploadKind, documentType});
     const targetDirectory = path.join(UPLOAD_ROOT, storageFolder);
@@ -116,7 +157,7 @@ router.post('/registration-uploads', async (req, res) => {
     const id = crypto.randomUUID();
     const storedName = `${new Date().toISOString().replace(/[:.]/g, '-')}-${id}-${cleanFileName(
       fileName,
-    )}${extensionFor(parsed.mimeType, fileName)}`;
+    )}${extensionFor(parsed.mimeType)}`;
     const storagePath = path.join(targetDirectory, storedName);
     await fs.writeFile(storagePath, parsed.bytes);
 
@@ -147,7 +188,7 @@ router.post('/registration-uploads', async (req, res) => {
     res.status(201).json({
       id,
       storageFolder,
-      storagePath,
+      storagePath: `${storageFolder}/${storedName}`, // relative; the absolute server path is never returned
       originalFileName: String(fileName || 'upload'),
       sizeBytes: parsed.bytes.length,
     });
@@ -164,15 +205,20 @@ router.post('/registration-uploads/link-device', async (req, res) => {
     if (!deviceRegistrationCode || !deviceId) {
       return res.status(400).json({error: 'deviceRegistrationCode and deviceId are required.'});
     }
-    const result = await pool.query(
-      `
-        UPDATE registration_uploads
-        SET "deviceId" = $1
-        WHERE "userId" = $2 AND "deviceRegistrationCode" = $3
-      `,
-      [String(deviceId), String(userId), String(deviceRegistrationCode)],
-    );
-    res.json({linked: result.rowCount});
+    const owned = await pool.query('SELECT 1 FROM devices WHERE id = $1 AND "userId" = $2', [String(deviceId), String(userId)]);
+    if (!owned.rowCount) {
+      return res.status(404).json({error: 'Device not found.'});
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const linked = await require('../services/registration-evidence').linkRegistrationEvidence(client, {userId, deviceId: String(deviceId), code: String(deviceRegistrationCode), uploadIds: req.body.uploadIds});
+      await client.query('COMMIT');
+      res.json({linked});
+    } catch (error) {
+      await client.query('ROLLBACK');
+      res.status(error.status || 503).json({code: error.code, error: error.status ? error.message : 'Unable to link evidence.'});
+    } finally { client.release(); }
   } catch (error) {
     res.status(500).json({error: error.message || 'Failed to link uploaded files.'});
   }

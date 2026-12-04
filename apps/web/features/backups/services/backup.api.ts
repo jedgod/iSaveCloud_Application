@@ -44,6 +44,7 @@ export type BackupReadiness = {
   automaticBackupEnabled: boolean;
   lastSuccessfulBackup?: string | null;
   nextScheduledBackup?: string | null;
+  nextScheduledDescription?: string | null;
   restoreTestStatus: 'PASSED' | 'NOT_RUN' | 'FAILED';
   backupSuccessRate: number;
   protectedFiles: number;
@@ -81,6 +82,12 @@ export type BackupPolicySummary = {
   minimumBatteryPercent: number;
   selectedFolders: string[];
   retentionDays: number;
+  timezone?: string;
+  description?: string;
+  nextRunAt?: string | null;
+  lastRunAt?: string | null;
+  lastResult?: string | null;
+  lastBackupStatus?: string | null;
   updatedAt?: string;
 };
 

@@ -11,6 +11,7 @@ import {Platform} from 'react-native';
 import {requireBiometric} from '../../security/biometric';
 import {getInstallationIdentity} from '../../security/deviceIdentity';
 import {apiRequest, getApiBase} from '../../services/api';
+import {currentMobilePlatform, webMobileDetails} from '../../services/devicePlatform';
 import {createIdempotencyKey} from '../../services/idempotency';
 import {appendNativeFile, sendAuthenticatedNativeMultipart} from '../../services/multipart';
 import type {OwnershipDocumentDraft} from './receipt.types';
@@ -118,8 +119,9 @@ export async function registerDevice(token: string, payload: DeviceRegistrationP
   formData.append('metadata', JSON.stringify({
     ...payload,
     installationId: payload.installationId || installationId,
-    osFamily: Platform.OS === 'ios' ? 'iOS' : 'Android',
-    platform: Platform.OS,
+    // On web (e.g. Safari on an iPhone) Platform.OS is 'web'; report the phone's OS read from the browser instead.
+    osFamily: currentMobilePlatform() === 'ios' ? 'iOS' : 'Android',
+    platform: currentMobilePlatform() ?? Platform.OS,
   }));
 
   const proofFiles: Array<[string, string]> = [
@@ -170,11 +172,15 @@ function parseJson(value: string): Record<string, unknown> {
 }
 
 export async function detectCurrentMobileDevice(): Promise<Partial<DeviceRegistrationPayload>> {
-  if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
+  const platform = currentMobilePlatform();
+  if (!platform) {
     throw new Error('Device registration is available only on Android and iOS.');
   }
+  // Web build on a phone browser: the OS comes from the user agent and native-only details (vendor ID, disk space) are unavailable.
+  const web = webMobileDetails();
+  const isNative = !web;
   const {installationId} = await getInstallationIdentity();
-  const vendorIdentifier = Platform.OS === 'ios' ? (await Application.getIosIdForVendorAsync().catch(() => null)) || undefined : undefined;
+  const vendorIdentifier = isNative && platform === 'ios' ? (await Application.getIosIdForVendorAsync().catch(() => null)) || undefined : undefined;
   const locale = Localization.getLocales()[0];
   const calendar = Localization.getCalendars()[0];
   const power = await Battery.getPowerStateAsync().catch(() => null);
@@ -184,43 +190,46 @@ export async function detectCurrentMobileDevice(): Promise<Partial<DeviceRegistr
   const pushToken = notificationsEnabled
     ? await Notifications.getExpoPushTokenAsync().then(result => result.data).catch(() => undefined)
     : undefined;
-  const manufacturer = Platform.OS === 'ios' ? 'Apple' : Device.manufacturer || undefined;
-  const modelIdentifier = Device.modelId || Device.modelName || undefined;
+  const manufacturer = platform === 'ios' ? 'Apple' : Device.manufacturer || undefined;
+  const modelIdentifier = Device.modelId || Device.modelName || web?.model || undefined;
   const appIdentifier = Application.applicationId || undefined;
-  const fingerprintSource = [Platform.OS, installationId, manufacturer, modelIdentifier, appIdentifier].filter(Boolean).join('|');
+  const fingerprintSource = [platform, installationId, manufacturer, modelIdentifier, appIdentifier].filter(Boolean).join('|');
   const deviceFingerprint = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, fingerprintSource);
-  const deviceType = Device.deviceType === Device.DeviceType.TABLET ? 'TABLET' : 'PHONE';
+  const deviceType = (web ? web.isTablet : Device.deviceType === Device.DeviceType.TABLET) ? 'TABLET' : 'PHONE';
+  const appleFallback = deviceType === 'TABLET' ? 'iPad' : 'iPhone';
+  // expo-file-system's Paths getters throw on web (no native module).
+  const diskSpace = (read: () => number) => { try { return isNative ? read() : undefined; } catch { return undefined; } };
 
   return {
-    apiLevel: Platform.OS === 'android' ? Device.platformApiLevel || undefined : undefined,
+    apiLevel: platform === 'android' && isNative ? Device.platformApiLevel || undefined : undefined,
     appIdentifier,
     appVersion: Application.nativeApplicationVersion || undefined,
-    availableStorageBytes: Paths.availableDiskSpace,
+    availableStorageBytes: diskSpace(() => Paths.availableDiskSpace),
     batteryLevel: power && power.batteryLevel >= 0 ? power.batteryLevel : undefined,
     batteryState: power ? String(power.batteryState) : undefined,
-    brand: Platform.OS === 'ios' ? 'Apple' : Device.brand || undefined,
+    brand: platform === 'ios' ? 'Apple' : Device.brand || undefined,
     buildNumber: Application.nativeBuildVersion || undefined,
     detectedAt: new Date().toISOString(),
     deviceFingerprint,
     deviceImageUrl: '/devices/generic-phone.svg',
-    deviceName: Device.deviceName || (deviceType === 'TABLET' ? 'iPad' : 'iPhone'),
+    deviceName: Device.deviceName || web?.model || appleFallback,
     deviceType,
     installationId: installationId || undefined,
     isCharging: power ? power.batteryState === Battery.BatteryState.CHARGING || power.batteryState === Battery.BatteryState.FULL : undefined,
     isInternetConnected: network?.isInternetReachable ?? network?.isConnected ?? undefined,
     language: locale?.languageTag,
     manufacturer,
-    model: Device.modelName || (deviceType === 'TABLET' ? 'iPad' : 'iPhone'),
+    model: Device.modelName || web?.model || appleFallback,
     modelNumber: modelIdentifier,
     networkType: network?.type ? String(network.type) : undefined,
     notificationsEnabled,
-    osFamily: Platform.OS === 'ios' ? 'iOS' : 'Android',
-    osVersion: Device.osVersion || String(Platform.Version),
+    osFamily: platform === 'ios' ? 'iOS' : 'Android',
+    osVersion: (isNative ? Device.osVersion || String(Platform.Version) : web?.osVersion) || undefined,
     pushToken,
     region: locale?.regionCode || undefined,
     registrationSource: 'mobile_auto_manual',
     timeZone: calendar?.timeZone || undefined,
-    totalStorageBytes: Paths.totalDiskSpace,
+    totalStorageBytes: diskSpace(() => Paths.totalDiskSpace),
     vendorIdentifier,
   };
 }
@@ -230,15 +239,17 @@ export async function detectIosDevice(): Promise<Partial<DeviceRegistrationPaylo
 }
 
 export function buildMobileAutoPayload(): Partial<DeviceRegistrationPayload> {
+  const web = webMobileDetails();
+  const ios = currentMobilePlatform() === 'ios';
   return {
-    brand: Platform.OS === 'ios' ? 'Apple' : Device.brand || '',
+    brand: ios ? 'Apple' : Device.brand || '',
     deviceImageUrl: '/devices/generic-phone.svg',
-    deviceName: Device.deviceName || `${Platform.OS === 'ios' ? 'iPhone' : 'Android'} Device`,
-    deviceType: Device.deviceType === Device.DeviceType.TABLET ? 'TABLET' : 'PHONE',
-    model: Device.modelName || '',
+    deviceName: Device.deviceName || web?.model || `${ios ? 'iPhone' : 'Android'} Device`,
+    deviceType: (web ? web.isTablet : Device.deviceType === Device.DeviceType.TABLET) ? 'TABLET' : 'PHONE',
+    model: Device.modelName || web?.model || '',
     modelNumber: Device.modelId || undefined,
-    osFamily: Platform.OS === 'ios' ? 'iOS' : 'Android',
-    osVersion: Device.osVersion || String(Platform.Version),
+    osFamily: ios ? 'iOS' : 'Android',
+    osVersion: (web ? web.osVersion : Device.osVersion || String(Platform.Version)) || '',
     registrationSource: 'mobile_auto',
   };
 }
@@ -263,6 +274,19 @@ export async function locateDevice(token: string, deviceId: string, currentDevic
 
 export async function issueDeviceCommand(token: string, deviceId: string, command: string, currentDeviceId: string): Promise<{id?: string; command?: string; status?: string}> {
   await requireBiometric(`Confirm ${command.toLowerCase().replace(/_/g, ' ')}`);
+  const normalized = command.toUpperCase();
+  const mdmType = ['LOCK_DEVICE','REMOTE_LOCK','REMOTE_LOCK_DEVICE','LOCK'].includes(normalized) ? 'DeviceLock'
+    : ['LOST_MODE','ENABLE_LOST_MODE'].includes(normalized) ? 'EnableLostMode'
+      : ['STOP_LOST_MODE','DISABLE_LOST_MODE'].includes(normalized) ? 'DisableLostMode' : null;
+  if (mdmType) {
+    const found = await apiRequest<{devices:Array<{id:string;legacyDeviceId?:string}>}>(`/mdm/devices?legacyDeviceId=${encodeURIComponent(deviceId)}`, {method:'GET', token});
+    const managed = found.devices?.find(item => item.legacyDeviceId === deviceId);
+    if (!managed) throw new Error('This device is not linked to the tenant MDM command center. Enroll it in Android Enterprise or supervised Apple MDM first.');
+    return apiRequest('/mdm/commands', {
+      body:{deviceId:managed.id,type:mdmType,...(mdmType==='EnableLostMode'?{params:{message:'This device has been reported lost.'}}:{}),currentDeviceId},
+      method:'POST', token, idempotencyKey:createIdempotencyKey(`tenant-mdm:${deviceId}:${mdmType}`),
+    });
+  }
   return apiRequest(`/devices/${deviceId}/commands`, {
     body: {command, commandType: command, currentDeviceId, reason: 'Mobile app device action'}, method: 'POST', token,
     idempotencyKey: createIdempotencyKey(`command:${deviceId}:${command}`),

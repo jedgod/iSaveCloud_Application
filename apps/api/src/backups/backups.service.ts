@@ -1,3 +1,4 @@
+import { isOnLegalHold } from "../lib/legal-hold";
 import {
   BadRequestException,
   Injectable,
@@ -274,6 +275,9 @@ export class BackupsService {
 
   async deleteBackup(userId: string, backupId: string) {
     const backup = await this.getBackup(userId, backupId);
+    if (isOnLegalHold((backup as { metadata?: unknown }).metadata)) {
+      throw new Error("Backup is under legal hold");
+    }
 
     await this.audit({
       userId,

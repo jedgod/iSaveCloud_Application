@@ -17,7 +17,8 @@ import {
   Mail,
 } from 'lucide-react';
 
-import {loginWithPreference, sessionStore} from '../../lib/auth';
+import {completeMfaLogin, loginWithPreference, MfaRequiredError, sessionStore} from '../../lib/auth';
+import {isPlausibleMfaCode, normalizeMfaCode, type MfaChallenge} from '../../lib/mfa-login';
 import {useI18n} from '@/components/i18n-provider';
 
 function getDashboardRouteForRole(role: string | undefined): string {
@@ -37,6 +38,8 @@ function LoginPageContent() {
   const [showPassword, setShowPassword] = useState(false);
   const [authStatus, setAuthStatus] = useState('');
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [mfaChallenge, setMfaChallenge] = useState<MfaChallenge | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
   const candidate = searchParams.get('redirectTo') || searchParams.get('next');
   const redirectTo =
     candidate?.startsWith('/') &&
@@ -56,6 +59,48 @@ function LoginPageContent() {
       router.prefetch(redirectTo);
     }
   }, [redirectTo, router]);
+
+  const finishSignIn = (session: Awaited<ReturnType<typeof loginWithPreference>>) => {
+    sessionStore.save(session, rememberMe ? 'local' : 'session');
+    setAuthStatus(t('login.signInSuccess'));
+    const requestedDestination =
+      redirectTo?.startsWith('/') && !redirectTo.startsWith('//') && !/[\\\s]/.test(redirectTo)
+        && !(redirectTo === '/dashboard' && getDashboardRouteForRole(session.user?.role) !== '/dashboard')
+        ? redirectTo
+        : null;
+    window.location.assign(
+      requestedDestination || getDashboardRouteForRole(session.user?.role),
+    );
+  };
+
+  const handleMfaSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isSigningIn || !mfaChallenge) return;
+    const code = normalizeMfaCode(mfaCode);
+    if (!isPlausibleMfaCode(code)) {
+      setAuthStatus('Enter the 6-digit code from your authenticator app, or a recovery code.');
+      return;
+    }
+    try {
+      setIsSigningIn(true);
+      setAuthStatus('Verifying...');
+      const session = await completeMfaLogin(mfaChallenge.challengeToken, code, rememberMe);
+      setMfaCode('');
+      setMfaChallenge(null);
+      finishSignIn(session);
+    } catch (error) {
+      setMfaCode('');
+      setAuthStatus(error instanceof Error ? error.message : t('login.signInFailed'));
+      setIsSigningIn(false);
+    }
+  };
+
+  const cancelMfa = () => {
+    setMfaChallenge(null);
+    setMfaCode('');
+    setPassword('');
+    setAuthStatus('');
+  };
 
   const handleEmailPasswordSignIn = async (
     event: React.FormEvent<HTMLFormElement>,
@@ -79,18 +124,15 @@ function LoginPageContent() {
         password,
         rememberMe,
       );
-      sessionStore.save(session, rememberMe ? 'local' : 'session');
-      setAuthStatus(t('login.signInSuccess'));
-      const requestedDestination =
-        redirectTo?.startsWith('/') && !redirectTo.startsWith('//') && !/[\\\s]/.test(redirectTo)
-          && !(redirectTo === '/dashboard' && getDashboardRouteForRole(session.user?.role) !== '/dashboard')
-          ? redirectTo
-          : null;
-      window.location.assign(
-        requestedDestination ||
-          getDashboardRouteForRole(session.user?.role),
-      );
+      finishSignIn(session);
     } catch (error) {
+      if (error instanceof MfaRequiredError) {
+        setPassword(''); // the challenge token now carries the first factor; the password is not kept in the page
+        setMfaChallenge(error.challenge);
+        setAuthStatus('');
+        setIsSigningIn(false);
+        return;
+      }
       setAuthStatus(
         error instanceof Error ? error.message : t('login.signInFailed'),
       );
@@ -185,7 +227,18 @@ function LoginPageContent() {
             className={`relative px-5 py-6 sm:px-10 lg:overflow-y-auto lg:py-8 ${
               isDarkMode ? 'bg-[#111827]' : 'bg-[#f6f8fd]'
             }`}>
-            <div className="flex justify-end gap-4">
+            <div className="flex items-center justify-between gap-4">
+              {/* Fallback: leave the sign-in page and return to the public home page. */}
+              <a
+                href="/"
+                className={`flex items-center gap-2 rounded-none border px-4 py-2.5 text-sm font-semibold shadow-sm transition ${
+                  isDarkMode
+                    ? 'border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                    : 'border-slate-200 bg-white text-slate-900 hover:bg-slate-50'
+                }`}>
+                <span aria-hidden="true">←</span> Back to home
+              </a>
+              <div className="flex gap-4">
               <button
                 type="button"
                 aria-label={t('login.toggleTheme')}
@@ -226,6 +279,7 @@ function LoginPageContent() {
                   ))}
                 </select>
               </div>
+              </div>
             </div>
 
             <div className="mt-8 grid gap-6 xl:grid-cols-[1fr_250px]">
@@ -248,6 +302,52 @@ function LoginPageContent() {
                   {t('login.signInTo')}
                 </p>
 
+                {mfaChallenge ? (
+                  <form
+                    className="mt-7 space-y-5"
+                    aria-label="Two-step verification"
+                    onSubmit={handleMfaSubmit}>
+                    <p className={`text-sm ${isDarkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                      Enter the 6-digit code from your authenticator app, or one of your recovery codes.
+                    </p>
+                    <div>
+                      <label
+                        htmlFor="mfa-code"
+                        className={`text-xs font-bold ${isDarkMode ? 'text-slate-200' : 'text-slate-900'}`}>
+                        Verification code
+                      </label>
+                      <input
+                        id="mfa-code"
+                        name="mfa-code"
+                        autoFocus
+                        autoComplete="one-time-code"
+                        inputMode="text"
+                        maxLength={40}
+                        value={mfaCode}
+                        onChange={event => setMfaCode(event.target.value)}
+                        placeholder="123456"
+                        className={`mt-2 w-full rounded-none border px-4 py-3.5 outline-none ${
+                          isDarkMode
+                            ? 'border-slate-700 bg-slate-800 text-white placeholder:text-slate-400'
+                            : 'border-slate-200 bg-white text-slate-900'
+                        }`}
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isSigningIn}
+                      className="flex w-full items-center justify-center gap-2.5 rounded-none bg-blue-600 py-4 text-base font-bold text-white shadow-[0_8px_20px_rgba(37,99,235,0.35)] hover:bg-blue-700">
+                      <ShieldCheck size={18} />
+                      {isSigningIn ? 'Verifying...' : 'Verify and sign in'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={cancelMfa}
+                      className="w-full text-sm font-semibold text-blue-600">
+                      Use a different account
+                    </button>
+                  </form>
+                ) : (
                 <form
                   className="mt-7 space-y-5"
                   onSubmit={handleEmailPasswordSignIn}>
@@ -360,6 +460,7 @@ function LoginPageContent() {
                     {isSigningIn ? t('login.signingIn') : t('login.signIn')}
                   </button>
                 </form>
+                )}
 
                 {authStatus ? (
                   <p

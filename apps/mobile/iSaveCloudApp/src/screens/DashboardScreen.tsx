@@ -37,6 +37,8 @@ import type {
   DashboardDevice,
   DashboardTab,
 } from "../types/dashboard.types";
+import {ReadinessChart} from "../components/dashboard/ReadinessChart";
+import {AppBottomNavigation} from "../components/navigation/AppBottomNavigation";
 import {useI18n} from '../i18n/I18nProvider';
 
 type ScreenName =
@@ -81,6 +83,11 @@ export function DashboardScreen({
         planName: initialPlanName || dashboardFallback.planName,
       },
     );
+
+  useEffect(() => {
+    // the plan is read from the server after the screen opens, and again after an upgrade elsewhere
+    if (initialPlanName) setData(current => (current.planName === initialPlanName ? current : {...current, planName: initialPlanName}));
+  }, [initialPlanName]);
 
   const [loading, setLoading] =
     useState(false);
@@ -274,13 +281,11 @@ export function DashboardScreen({
             ]}
           >
             <StatusChip
-              icon="shield-checkmark"
-              title={t('web.advanced.protected')}
-              subtitle={t('web.dashboard.allSystemsSecure')}
-              color={colors.success}
-              background={
-                colors.successSoft
-              }
+              icon={data.protection === "verified" ? "shield-checkmark" : "shield-outline"}
+              title={data.protection === "verified" ? t('web.advanced.protected') : data.protection === "last_verified_offline" ? "Last verified" : data.protection === "unknown" ? "Checking" : "Not verified"}
+              subtitle={data.protection === "verified" ? "Device verified" : data.protection === "last_verified_offline" ? "Device offline" : data.protection === "unknown" ? "One moment" : "Enrol this device"}
+              color={data.protection === "verified" ? colors.success : data.protection === "unknown" ? colors.textMuted : colors.warning}
+              background={data.protection === "verified" ? colors.successSoft : "#2E2108"}
             />
 
             <StatusChip
@@ -313,68 +318,16 @@ export function DashboardScreen({
               </Text>
 
               <Ionicons
-                name="chevron-forward"
-                size={22}
+                name="chevron-forward" size={16}
                 color={colors.textMuted}
               />
             </View>
 
-            <View
-              style={[
-                styles.readinessBody,
-                compact &&
-                  styles.readinessCompact,
-              ]}
-            >
-              <CircularProgress
-                value={
-                  data.recoveryReadiness
-                    .score
-                }
-                label={
-                  data.recoveryReadiness
-                    .label
-                }
-                size={
-                  compact
-                    ? 126
-                    : 150
-                }
-              />
-
-              <View style={styles.checklist}>
-                <Text style={styles.checklistTitle}>
-                  {t('m.recoveryScoreCard.addMoreProtectionLayers')}
-                </Text>
-
-                {data.recoveryReadiness.items.map(
-                  (item) => (
-                    <View
-                      key={item.id}
-                      style={styles.checkRow}
-                    >
-                      <Ionicons
-                        name={
-                          item.complete
-                            ? "checkmark-circle"
-                            : "alert-circle-outline"
-                        }
-                        size={20}
-                        color={
-                          item.complete
-                            ? colors.success
-                            : colors.warning
-                        }
-                      />
-
-                      <Text style={styles.checkText}>
-                        {item.label}
-                      </Text>
-                    </View>
-                  ),
-                )}
-              </View>
-            </View>
+            <ReadinessChart
+              score={data.recoveryReadiness.score}
+              label={data.recoveryReadiness.label}
+              items={data.recoveryReadiness.items}
+            />
           </Card>
 
           <Card>
@@ -430,7 +383,7 @@ export function DashboardScreen({
                 data.summary
                   .onlineDevices,
               )}
-              subtitle={`${data.summary.totalDevices} total devices`}
+              subtitle={`${data.summary.totalDevices} total`}
               color={
                 colors.primaryBright
               }
@@ -567,15 +520,12 @@ function Hero({
       <View style={styles.heroCopy}>
         <Logo />
 
-        <Text style={styles.tagline}>
-          {t('sidebar.tagline')}
-        </Text>
 
         <Text style={styles.greeting}>
           {t('m.dashboardScreen.hello2')} {firstNameOf(userName)} 👋
         </Text>
 
-        <Text style={styles.heroSubtitle}>
+        <Text style={styles.heroSubtitle} numberOfLines={1}>
           {t('m.dashboardScreen.yourDevicesAndDataAre')}
         </Text>
       </View>
@@ -590,7 +540,7 @@ function Hero({
         >
           <Ionicons
             name="shield-checkmark"
-            size={44}
+            size={24}
             color="#8DDFFF"
           />
         </LinearGradient>
@@ -602,8 +552,7 @@ function Hero({
           }
         >
           <Ionicons
-            name="notifications-outline"
-            size={24}
+            name="notifications-outline" size={18}
             color={colors.text}
           />
 
@@ -698,8 +647,7 @@ function StatusChip({
         ]}
       >
         <Ionicons
-          name={icon}
-          size={20}
+          name={icon} size={15}
           color={color}
         />
       </View>
@@ -713,7 +661,7 @@ function StatusChip({
 
       <Text
         style={styles.statusSubtitle}
-        numberOfLines={2}
+        numberOfLines={1}
       >
         {subtitle}
       </Text>
@@ -724,7 +672,6 @@ function StatusChip({
 function QuickAction({
   icon,
   title,
-  subtitle,
   color,
   bg,
   onPress,
@@ -755,19 +702,15 @@ function QuickAction({
         ]}
       >
         <Ionicons
-          name={icon}
-          size={28}
+          name={icon} size={18}
           color={color}
         />
       </View>
 
-      <Text style={styles.quickTitle}>
+      <Text style={styles.quickTitle} numberOfLines={1}>
         {title}
       </Text>
 
-      <Text style={styles.quickSubtitle}>
-        {subtitle}
-      </Text>
     </Pressable>
   );
 }
@@ -808,8 +751,7 @@ function DeviceCard({
       <View style={styles.deviceRow}>
         <View style={styles.phoneTile}>
           <Ionicons
-            name="phone-portrait"
-            size={44}
+            name="phone-portrait" size={24}
             color={
               colors.primaryBright
             }
@@ -922,8 +864,7 @@ function MetricCard({
           ]}
         >
           <Ionicons
-            name={icon}
-            size={19}
+            name={icon} size={14}
             color={color}
           />
         </View>
@@ -1094,87 +1035,9 @@ function BottomNavigation({
   onChange,
 }: {
   active: DashboardTab;
-  onChange: (
-    tab: DashboardTab,
-  ) => void;
+  onChange: (tab: DashboardTab) => void;
 }) {
-  const {t} = useI18n();
-  const tabs: Array<{
-    id: DashboardTab;
-    icon:
-      keyof typeof Ionicons.glyphMap;
-    label: string;
-  }> = [
-    {
-      id: "DASHBOARD",
-      icon: "home",
-      label: t('nav.dashboard'),
-    },
-    {
-      id: "DEVICES",
-      icon:
-        "phone-portrait-outline",
-      label: t('web.userProfileDropdown.devices'),
-    },
-    {
-      id: "RECOVERY",
-      icon: "locate-outline",
-      label: t('m.dashboardScreen.recovery'),
-    },
-    {
-      id: "FAMILY",
-      icon: "people-outline",
-      label: t('nav.family'),
-    },
-    {
-      id: "MORE",
-      icon: "menu-outline",
-      label: t('web.deviceMoreMenu.more'),
-    },
-  ];
-
-  return (
-    <View style={styles.nav}>
-      {tabs.map((tab) => {
-        const selected =
-          tab.id === active;
-
-        return (
-          <Pressable
-            key={tab.id}
-            onPress={() =>
-              onChange(tab.id)
-            }
-            style={[
-              styles.navItem,
-              selected &&
-                styles.navItemActive,
-            ]}
-          >
-            <Ionicons
-              name={tab.icon}
-              size={25}
-              color={
-                selected
-                  ? colors.primaryBright
-                  : colors.textMuted
-              }
-            />
-
-            <Text
-              style={[
-                styles.navLabel,
-                selected &&
-                  styles.navLabelActive,
-              ]}
-            >
-              {tab.label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
+  return <AppBottomNavigation activeTab={active} onChange={onChange} />;
 }
 
 const styles = StyleSheet.create({
@@ -1187,9 +1050,9 @@ const styles = StyleSheet.create({
   },
 
   content: {
-    paddingHorizontal: 18,
-    paddingTop: 8,
-    gap: 16,
+    paddingHorizontal: 12,
+    paddingTop: 2,
+    gap: 8,
   },
 
   pressed: {
@@ -1202,13 +1065,13 @@ const styles = StyleSheet.create({
   },
 
   hero: {
-    minHeight: 170,
+    minHeight: 78,
     flexDirection: "row",
   },
 
   heroCopy: {
     flex: 1,
-    paddingTop: 12,
+    paddingTop: 0,
   },
 
   logoRow: {
@@ -1229,57 +1092,57 @@ const styles = StyleSheet.create({
   },
 
   tagline: {
-    marginTop: 8,
+    marginTop: 4,
     color: colors.textSecondary,
-    fontSize: 15,
+    fontSize: 12,
     fontWeight: "600",
   },
 
   greeting: {
-    marginTop: 14,
+    marginTop: 6,
     color: colors.text,
-    fontSize: 24,
+    fontSize: 18,
     fontWeight: "900",
     letterSpacing: -0.5,
   },
 
   heroSubtitle: {
-    marginTop: 8,
+    marginTop: 2,
     color: colors.textSecondary,
-    fontSize: 15,
+    fontSize: 12,
   },
 
   heroArt: {
-    width: 104,
+    width: 64,
     alignItems: "center",
     // Below the absolutely-positioned bell so the two never overlap.
     justifyContent: "flex-end",
   },
 
   heroShield: {
-    width: 92,
-    height: 92,
-    borderRadius: 46,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
     shadowColor:
       colors.primaryBright,
     shadowOpacity: 0.55,
-    shadowRadius: 26,
+    shadowRadius: 8,
     shadowOffset: {
       width: 0,
       height: 12,
     },
-    elevation: 12,
+    elevation: 3,
   },
 
   notification: {
     position: "absolute",
-    top: 10,
+    top: 0,
     right: 0,
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
@@ -1289,11 +1152,11 @@ const styles = StyleSheet.create({
 
   badge: {
     position: "absolute",
-    right: -2,
-    top: -3,
-    minWidth: 22,
-    height: 22,
-    borderRadius: 11,
+    right: -3,
+    top: -4,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.danger,
@@ -1301,13 +1164,13 @@ const styles = StyleSheet.create({
 
   badgeText: {
     color: colors.text,
-    fontSize: 11,
+    fontSize: 9,
     fontWeight: "900",
   },
 
   statusRow: {
     flexDirection: "row",
-    gap: 10,
+    gap: 6,
   },
 
   statusWrap: {
@@ -1316,39 +1179,39 @@ const styles = StyleSheet.create({
 
   statusChip: {
     flex: 1,
-    minHeight: 96,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    borderRadius: 18,
+    minHeight: 58,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
   },
 
   statusIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
+    width: 24,
+    height: 24,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
   },
 
   statusTitle: {
-    marginTop: 10,
+    marginTop: 4,
     color: colors.text,
-    fontSize: 13,
+    fontSize: 11,
     fontWeight: "800",
   },
 
   statusSubtitle: {
-    marginTop: 4,
+    marginTop: 0,
     color: colors.textSecondary,
-    fontSize: 11,
+    fontSize: 9,
   },
 
   card: {
-    padding: 18,
-    borderRadius: 24,
+    padding: 10,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
@@ -1362,25 +1225,33 @@ const styles = StyleSheet.create({
 
   cardTitle: {
     color: colors.text,
-    fontSize: 19,
+    fontSize: 14,
     fontWeight: "900",
   },
 
   cardTitleCompact: {
     flexShrink: 1,
-    fontSize: 16,
+    fontSize: 13,
   },
 
   readinessBody: {
-    marginTop: 16,
+    marginTop: 6,
     flexDirection: "row",
     alignItems: "center",
-    gap: 20,
+    gap: 10,
+    justifyContent: "space-between",
+  },
+
+  readinessDivider: {
+    alignSelf: "stretch",
+    width: 1,
+    marginVertical: 2,
+    backgroundColor: colors.border,
   },
 
   readinessCompact: {
-    flexDirection: "column",
-    alignItems: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
   },
 
   progressCenter: {
@@ -1391,63 +1262,73 @@ const styles = StyleSheet.create({
 
   progressRing: {
     borderColor: colors.warning,
-    borderWidth: 11,
+    borderWidth: 8,
     position: "absolute",
     shadowColor: colors.warning,
     shadowOpacity: 0.55,
-    shadowRadius: 12,
+    shadowRadius: 8,
   },
 
   progressValue: {
     color: colors.text,
-    fontSize: 33,
+    fontSize: 26,
     fontWeight: "900",
   },
 
   progressLabel: {
-    marginTop: 2,
+    marginTop: 0,
     color: colors.warning,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "800",
   },
 
   checklist: {
-    flex: 1,
+    flex: 0,
+    flexShrink: 1,
   },
 
   checklistTitle: {
-    marginBottom: 12,
+    marginBottom: 2,
     color: colors.textSecondary,
-    fontSize: 14,
+    fontSize: 11,
   },
 
   checkRow: {
-    minHeight: 34,
+    minHeight: 18,
     flexDirection: "row",
     alignItems: "center",
   },
 
   checkText: {
-    marginLeft: 9,
+    marginLeft: 5,
     color: colors.textSecondary,
-    fontSize: 14,
+    fontSize: 11,
   },
 
   quickRow: {
-    marginTop: 18,
+    marginTop: 8,
     flexDirection: "row",
     justifyContent: "space-between",
+    flexWrap: "wrap",
+    rowGap: 8,
+    columnGap: 8,
   },
 
   quickItem: {
-    width: "16.66%",
+    width: "31%",
     alignItems: "center",
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceElevated,
   },
 
   quickIcon: {
-    width: 58,
-    height: 58,
-    borderRadius: 18,
+    width: 30,
+    height: 30,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
@@ -1455,9 +1336,9 @@ const styles = StyleSheet.create({
   },
 
   quickTitle: {
-    marginTop: 9,
+    marginTop: 5,
     color: colors.text,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "800",
     textAlign: "center",
   },
@@ -1470,28 +1351,28 @@ const styles = StyleSheet.create({
   },
 
   deviceSection: {
-    gap: 12,
+    gap: 6,
   },
 
   deviceCard: {
     flex: 1,
-    padding: 18,
-    borderRadius: 24,
+    padding: 10,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
   },
 
   deviceRow: {
-    marginTop: 18,
+    marginTop: 6,
     flexDirection: "row",
     alignItems: "center",
   },
 
   phoneTile: {
-    width: 70,
-    height: 92,
-    borderRadius: 16,
+    width: 44,
+    height: 52,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor:
@@ -1500,41 +1381,41 @@ const styles = StyleSheet.create({
 
   onlineDot: {
     position: "absolute",
-    right: 4,
-    bottom: 6,
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    right: 2,
+    bottom: 3,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
     borderWidth: 2,
     borderColor: colors.surface,
   },
 
   deviceCopy: {
     flex: 1,
-    marginLeft: 15,
+    marginLeft: 10,
   },
 
   deviceName: {
     color: colors.text,
-    fontSize: 18,
+    fontSize: 14,
     fontWeight: "900",
   },
 
   deviceMeta: {
-    marginTop: 6,
+    marginTop: 1,
     color: colors.textSecondary,
-    fontSize: 13,
+    fontSize: 11,
   },
 
   lastSeen: {
-    marginTop: 8,
+    marginTop: 1,
     color: colors.primaryBright,
-    fontSize: 13,
+    fontSize: 11,
   },
 
   healthPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: colors.success,
@@ -1542,16 +1423,16 @@ const styles = StyleSheet.create({
 
   healthText: {
     color: colors.success,
-    fontSize: 12,
+    fontSize: 10,
     fontWeight: "900",
   },
 
   emptyDevice: {
     flex: 1,
-    minHeight: 172,
+    minHeight: 84,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 24,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
@@ -1572,15 +1453,15 @@ const styles = StyleSheet.create({
   metricGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 10,
+    gap: 6,
   },
 
   metricCard: {
     width: "48%",
     flexGrow: 1,
-    minHeight: 132,
-    padding: 16,
-    borderRadius: 18,
+    minHeight: 66,
+    padding: 8,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
@@ -1592,82 +1473,82 @@ const styles = StyleSheet.create({
   },
 
   metricIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 11,
+    width: 22,
+    height: 22,
+    borderRadius: 7,
     alignItems: "center",
     justifyContent: "center",
   },
 
   metricTitle: {
     flexShrink: 1,
-    marginLeft: 8,
+    marginLeft: 6,
     color: colors.textSecondary,
-    fontSize: 13,
+    fontSize: 11,
     fontWeight: "700",
   },
 
   metricValue: {
-    marginTop: 15,
+    marginTop: 4,
     color: colors.text,
-    fontSize: 24,
+    fontSize: 17,
     fontWeight: "900",
   },
 
   metricSubtitle: {
-    marginTop: 5,
+    marginTop: 0,
     color: colors.textSecondary,
-    fontSize: 12,
+    fontSize: 10,
   },
 
   alertCard: {
-    minHeight: 94,
+    minHeight: 50,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 18,
-    borderRadius: 24,
+    paddingHorizontal: 10,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
   },
 
   alertIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 15,
+    width: 32,
+    height: 32,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
   },
 
   alertCopy: {
     flex: 1,
-    marginLeft: 14,
+    marginLeft: 8,
   },
 
   alertTitle: {
     color: colors.text,
-    fontSize: 15,
+    fontSize: 13,
     fontWeight: "900",
   },
 
   alertMessage: {
-    marginTop: 5,
+    marginTop: 1,
     color: colors.textSecondary,
-    fontSize: 13,
+    fontSize: 11,
   },
 
   activityCard: {
-    paddingHorizontal: 18,
-    paddingTop: 18,
-    paddingBottom: 8,
-    borderRadius: 24,
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    paddingBottom: 2,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
   },
 
   activityRow: {
-    minHeight: 72,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
   },
@@ -1678,9 +1559,9 @@ const styles = StyleSheet.create({
   },
 
   activityIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
+    width: 28,
+    height: 28,
+    borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor:
@@ -1689,24 +1570,24 @@ const styles = StyleSheet.create({
 
   activityCopy: {
     flex: 1,
-    marginLeft: 12,
+    marginLeft: 8,
   },
 
   activityTitle: {
     color: colors.text,
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: "800",
   },
 
   activitySubtitle: {
-    marginTop: 4,
+    marginTop: 0,
     color: colors.textSecondary,
-    fontSize: 12,
+    fontSize: 10,
   },
 
   activityTime: {
     color: colors.textSecondary,
-    fontSize: 12,
+    fontSize: 10,
   },
 
   loading: {
@@ -1722,15 +1603,15 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
     borderTopWidth: 1,
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 4,
   },
 
   nav: {
     flexDirection: "row",
-    paddingHorizontal: 10,
-    paddingTop: 8,
-    paddingBottom: 10,
-    borderRadius: 24,
+    paddingHorizontal: 6,
+    paddingTop: 4,
+    paddingBottom: 4,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
@@ -1738,10 +1619,10 @@ const styles = StyleSheet.create({
 
   navItem: {
     flex: 1,
-    minHeight: 66,
+    minHeight: 50,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 16,
+    borderRadius: 12,
   },
 
   navItemActive: {
@@ -1750,7 +1631,7 @@ const styles = StyleSheet.create({
   },
 
   navLabel: {
-    marginTop: 5,
+    marginTop: 2,
     color: colors.textMuted,
     fontSize: 10,
     fontWeight: "700",

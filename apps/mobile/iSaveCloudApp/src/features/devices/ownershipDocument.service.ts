@@ -31,6 +31,37 @@ export async function getOwnershipDocuments(token: string, deviceId: string) {
   return result.documents || [];
 }
 
+export type OwnershipUploadResult = {
+  id: string;
+  ownershipScore: number | null;
+  verificationStatus: string;
+  /** Whether the serial number / IMEI shown on the document is the one on record for this device. */
+  identifierMatch: 'MATCH' | 'NO_MATCH' | 'NOT_PROVIDED' | 'NOTHING_ON_RECORD';
+};
+
+/** Uploads one ownership document for a device that is already registered. A reviewer approves it; uploading alone verifies nothing. */
+export async function uploadOwnershipDocument(token: string, deviceId: string, document: OwnershipDocumentDraft): Promise<OwnershipUploadResult> {
+  const formData = new FormData();
+  appendNativeFile(formData, 'file', {name: document.fileName, type: document.mimeType, uri: document.uri});
+  formData.append('type', document.type);
+  formData.append('source', document.source);
+  formData.append('metadata', JSON.stringify(document.metadata));
+  const response = await sendAuthenticatedNativeMultipart(
+    `${getApiBase()}/devices/${encodeURIComponent(deviceId)}/ownership-documents`,
+    formData,
+    token,
+    {Accept: 'application/json'},
+  );
+  const result = parseJson(response.body) as Partial<OwnershipUploadResult> & {error?: string};
+  if (response.status < 200 || response.status >= 300) throw new Error(result.error || 'The document could not be uploaded.');
+  return {
+    id: String(result.id || ''),
+    ownershipScore: typeof result.ownershipScore === 'number' ? result.ownershipScore : null,
+    verificationStatus: String(result.verificationStatus || 'PENDING_REVIEW'),
+    identifierMatch: result.identifierMatch || 'NOT_PROVIDED',
+  };
+}
+
 export async function extractOwnershipDocument(
   token: string,
   document: OwnershipDocumentDraft,

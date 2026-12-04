@@ -1,0 +1,567 @@
+iSAVECLOUD - DEPARTMENT-BY-DEPARTMENT ASSESSMENT
+=================================================================================
+Date:      2026-11-22
+Branch:    security/isavecloud-release-hardening (HEAD 10d85f4, pushed to origin)
+Scope:     monorepo iSaveCloudApp_FS_NATIVE (API, Next.js web, Expo mobile/web,
+           device-agent, shared packages, CI, docs)
+Method:    repository inspection (file counts, structure, CI workflow, docs),
+           plus the test and verification evidence produced during phases H1,
+           H2, H2.1 and H2.2 (see docs/h2-security-evidence.md and
+           docs/h2-2-security-notes.md).
+Reader:    product owner / engineering lead deciding on release readiness.
+
+HOW TO READ THIS
+- "VERIFIED" = I ran it and saw the result on this Windows machine.
+- "INSPECTED" = I read the code or config but did not exercise it.
+- "NOT ASSESSED" = no evidence either way. Nothing here is guessed.
+- Ratings: 1 = absent, 2 = prototype, 3 = works but gaps that block release,
+  4 = release-capable with listed caveats, 5 = strong. Ratings are my
+  judgement, not a measurement.
+- Production schema, live traffic, real devices, real users and the production
+  deployment were NOT examined. Production remains UNVERIFIED.
+
+=================================================================================
+1. EXECUTIVE SUMMARY
+=================================================================================
+OVERALL VERDICT: NO-GO for production. Unchanged from earlier phases.
+
+The security-critical backend is in much better shape than at the start of the
+hardening work. The release is held back by (a) things that cannot be verified
+from a developer machine (production schema, real devices, GitHub Actions run,
+credential rotation), (b) a handful of product gaps that make security features
+unusable in some clients (Next web has no MFA sign-in step), and (c) repository
+hygiene that makes it hard to know which code is the real product.
+
+Scorecard (1-5)
+  Backend / API engineering ................ 4   strong, one capacity limit
+  Application security ..................... 4   hardened; unverified in prod
+  Database / data ........................... 3   migrations split in three places
+  Web frontend (Next.js) .................... 3   builds, tested in a browser, MFA gap
+  Mobile (Expo / React Native) .............. 3   typechecks only; no device tests
+  Device agent / native control ............. 2   skeleton only
+  Billing / revenue ......................... 3   hardened, owner actions pending
+  Privacy / legal / compliance .............. 2   legal review not done
+  DevOps / release / infrastructure ......... 3   CI written, never run
+  QA / testing .............................. 4   broad API tests, thin client tests
+  Operations / admin / support .............. 3   admin surfaces exist, runbooks thin
+  Product / UX consistency .................. 3   Next vs Expo parity gaps
+  Repository / engineering governance ....... 2   ~3,275 tracked files, 20+ stale copies
+
+Five things that matter most (detail in section 15)
+  1. Rotate the RevenueCat credentials and fix the webhook URL (owner action).
+  2. Provide the sanitized production schema fingerprint so drift can be judged.
+  3. Authorize and watch the first GitHub Actions run (branch is now pushed);
+     the npm audit gate is expected to fail on js-yaml (high).
+  4. Decide the Next web MFA sign-in gap (MFA users cannot sign in there).
+  5. Remove or archive the stale duplicate pack directories and the root clutter
+     so reviewers and scanners look at one codebase.
+
+=================================================================================
+2. BACKEND / API ENGINEERING   (apps/api)            Rating: 4
+=================================================================================
+What exists (INSPECTED)
+- Express 4 service, about 162 source files / 32k lines (77 TS, 84 JS), 36 route
+  modules (auth, mfa, passkeys, push-mfa, trusted-devices, devices, backups,
+  secure-files, secure-sharing, recovery, billing, revenuecat-webhook, operations,
+  admin, staff, ocr, ownership-documents, police-report, onboarding, parity,
+  mobile-modules, production-readiness, health, ...).
+- Raw pg plus Prisma side by side. Services layer is small (6 files); most logic
+  lives in route files (auth.js 1,026 lines, mobile-modules.js 1,637 lines,
+  secure-files.js 918 lines). Large route files are the main maintainability risk.
+- Central error boundary: every 5xx body is replaced by a fixed message, code and
+  request id; originals are logged server-side only (VERIFIED by tests).
+- Health endpoints: /health/live and /health/ready (DB, 2 s timeout).
+- Upload size handling: dedicated parser ceiling for base64 upload routes, real
+  decoded-size quota checks, 15 MB storage cap.
+
+Verified results
+- Full API suite on disposable PostgreSQL: 26 suites, 431 tests, all passed
+  (main checkout and again in a clean `npm ci` worktree).
+- Synthetic capacity run (one laptop, not production): health 792 req/s,
+  readiness 598, authenticated read 141, guarded destructive path 116,
+  sign-in about 4-5 per second per process.
+- Database outage under load: 7 of 1,173 requests failed, the pool then recovered
+  without a restart.
+
+Findings
+  B1 (High)   Sign-in throughput is the capacity ceiling (~4-5/s/process, p50 ~2 s
+              at 10 concurrent). CORRECTION (2026-11-22): hashing is already
+              asynchronous scrypt (libuv threadpool), so it does not block the
+              event loop; the limit is CPU and threadpool size. A
+              login surge (marketing event, outage recovery, app-wide logout)
+              would queue. Options: more instances, hashing off the event loop
+              (worker threads), or a deliberate cost-parameter decision.
+  B2 (Medium) apps/api/src/index.ts is a stale second entry point: it mounts only
+              the billing router with cors({origin: true, credentials: true}).
+              Nothing runs it today (package.json, PM2 and Dockerfile use
+              index.js), but a future "tsc build then start" would silently
+              ship a wide-open CORS configuration. Delete it or fence it.
+  B3 (Medium) Mixed JS and TS with duplicate modules (db.js / db.ts,
+              police-report-renderer .js and .ts, billing.routes.ts,
+              recovery.routes .js and .ts). Which one is live is not obvious.
+  B4 (Medium) Lazy schema creation (CREATE TABLE IF NOT EXISTS at first use) in
+              several modules. Convenient, but a missing table costs a failing
+              query per request (measured ~120 ms per write when
+              operations_settings was absent) and hides schema drift.
+  B5 (Medium) In-memory rate limiter. No shared store in this branch, so limits
+              are per process. Redis behaviour was proven only on the separate
+              v8.3 branch (20/20 tests on a Redis container).
+  B6 (Low)    Readiness does not check migrations or the rate-limiter store.
+  B7 (Low)    Logging is per-process stdout/PM2 files; no structured-log or
+              metrics pipeline was found.
+
+=================================================================================
+3. APPLICATION SECURITY   (cross-cutting)            Rating: 4
+=================================================================================
+Delivered and VERIFIED in this hardening programme
+- Authentication: single-use TOTP codes (replay refused, atomic), per-user
+  step-up lockout (5 failures in 15 min -> 15 min lock, 429 + Retry-After),
+  fails closed on database or decryption errors.
+- Step-up on destructive routes: backup restore/delete, device wipe/freeze/
+  remove/delete, secure-file delete/share, share-link create/extend, ownership
+  document delete, account deletion, account export, revoke-other-sessions,
+  location-history erase. Risk-based: changed IP/user agent or a session older
+  than 12 h requires a fresh 60-second proof; reuse-flagged sessions denied.
+- Sessions: opt-in HttpOnly cookie session for browser clients (refresh token
+  never in a response body, SameSite=Strict, Origin allowlist, HMAC CSRF token
+  bound to the session).
+- Uploads: ClamAV (clamd) scanning before storage; infected -> 422, scanner
+  failure -> 503 (fail closed). Tested against a real ClamAV container (EICAR).
+- Secrets: scripts/check-no-secrets.cjs (RevenueCat keys, private keys, AWS ids,
+  long hex, non-placeholder values in *.example). Clean over tracked files.
+- Share links: entropy raised (codes 128 bits, generated passcodes ~59 bits).
+- Error handling: no SQL, paths, connection strings or stacks reach clients.
+- Real-browser test (Chrome): 26/26 checks - cookie flags, no token in storage,
+  step-up dialog behaviour, cross-origin forged request rejected, MFA flow.
+- Audit immutability: migration PREPARED (not applied) with 7 tests; blocks
+  UPDATE/DELETE/TRUNCATE on device_audit_logs while keeping FK SET NULL working.
+
+Findings
+  S1 (Critical, owner) RevenueCat secret key, Authorization and HMAC secret were
+              exposed in a working-tree file and this session. Never committed
+              or pushed (history searched), but they must be rotated.
+              The webhook URL also points at the wrong host (see section 7).
+  S2 (High)   Next web login has no MFA challenge step. An MFA-enabled account
+              cannot complete sign-in on the Next web app. Either the UI gets
+              the step, or MFA accounts are told to use another client.
+  S3 (High)   Audit immutability is prepared but not applied. Until it is, a
+              database operator or a compromised app role can rewrite
+              device_audit_logs. A table owner/superuser can still disable the
+              trigger afterwards; the next layers are role REVOKE and an
+              external write-once log sink. Other audit tables
+              (device_security_events, file activity) are not covered.
+  S4 (High)   npm audit --omit=dev: 9 moderate + 1 high (js-yaml <= 3.15.1) via
+              Jest/Expo build tooling, not runtime. CI audit gate fails until
+              it is upgraded or explicitly excepted with a written reason.
+  S5 (Medium) Malware scanning covers secure-files uploads only. Registration
+              uploads, ownership documents and OCR uploads are unscanned;
+              previously stored files remain scanned=false. clamd needs a
+              reachable host in production (default mode is on there).
+  S6 (Medium) Per-user step-up lockout lets someone who knows a victim's
+              password lock that victim out of sensitive actions for 15 min
+              (not out of sign-in). Accepted trade-off; document it.
+  S7 (Medium) Risk signals are crude (IP, user agent, age). No geo-velocity or
+              device reputation. Mobile networks change IP often, costing an
+              extra prompt, not a failure.
+  S8 (Medium) Cookie sessions require the Expo web app and API to be the same
+              site (SameSite=Strict). A cross-site deployment needs
+              SameSite=None, which is weaker.
+  S9 (Medium) Share revoke is deliberately unguarded and no public redeem route
+              exists yet; brute-force throttling must be added with that route.
+  S10 (Low)   Plaintext sign-in credentials exist in an untracked working file
+              (users-sign-in-acct.txt). It is not committed and is git-ignored.
+              Delete it or move it to a password manager (owner decision; I did
+              not delete it).
+  S12 (Medium) NEW: six files under apps/api/storage/secure-files/ were TRACKED
+              in git despite the ignore rule (stored upload blobs). Now removed
+              from the index (files kept on disk). They remain in earlier
+              history; if they were real user data, treat as exposed to anyone
+              with repository access.
+  S11 (Open)  Independent security review: being done manually by the owner.
+              Penetration test and threat model were not part of this work.
+
+=================================================================================
+4. DATABASE / DATA   (PostgreSQL, Prisma, migrations)   Rating: 3
+=================================================================================
+- Schema history lives in three places: apps/api/db/migrations (5 SQL files),
+  apps/api/prisma/migrations, and top-level migrations/ plus lazy CREATE TABLE
+  statements in application code. There is no single authoritative order.
+- H2.2 migration (TOTP replay + lockout tables) is additive, idempotent, NOT
+  applied anywhere. Audit-immutability migration sits deliberately OUTSIDE
+  db/migrations (prepared-migrations/) so no suite or deploy applies it.
+- Rollback rehearsed on a scratch database: previous release code against the
+  H2.2-migrated schema, 12/12 checks, trigger rollback and re-apply work.
+- VERIFIED on scratch databases only: ~5,000 users / 50,000 audit rows load.
+- Production schema: UNVERIFIED. The sanitized read-only fingerprint has not been
+  supplied, so drift between repo and production is unknown.
+Findings
+  D1 (High)   Production fingerprint outstanding; certification cannot start.
+  D2 (High)   No single migration runner/ledger. Recommend one tool (the existing
+              Prisma or plain SQL with a schema_migrations table) and retire the
+              lazy-create pattern for anything that must exist in production.
+  D3 (Medium) Backup/restore and RTO/RPO were not rehearsed on a production-sized
+              copy. Rollback test used a tiny database.
+  D4 (Medium) Data retention and deletion jobs are described in product docs, but
+              I did not verify scheduled retention in the database layer.
+  D5 (Low)    Test fixtures required hand-added columns (updatedAt defaults,
+              trust_status, registration_metadata), a sign that models and
+              migrations have drifted. Worth reconciling.
+
+=================================================================================
+5. WEB FRONTEND   (apps/web, Next.js 16)             Rating: 3
+=================================================================================
+- 256 tracked files, ~87k lines. Routes: login, create-account, forgot/reset
+  password, dashboard, devices, files, backup, recovery, sharing, billing,
+  payment, activity, settings, admin, operations-invite, privacy, protection,
+  register-device, contact-sales.
+- BFF pattern: browser talks to Next, Next talks to the API; session cookies are
+  HttpOnly, SameSite=Lax, Secure, unreadable from page JavaScript (VERIFIED in a
+  real Chrome run). Security headers present. Foreign-Origin POSTs refused (403).
+- StepUpGate dialog (VERIFIED in browser): no replay before confirmation, wrong
+  password keeps dialog open, correct password retries once, cancel retries
+  nothing, concurrent refusals share one dialog.
+- Production build passes (compile took ~7.9 min on this machine, which is slow
+  for CI minutes). Web typecheck passes.
+Findings
+  W1 (High)   No MFA challenge on the login page (see S2).
+  W2 (Medium) Chrome only. No Firefox/Safari run, no accessibility audit
+              (keyboard, screen reader, contrast), no visual regression.
+  W3 (Medium) Only the step-up and session paths have automated browser tests.
+              Billing/payment, recovery, sharing and admin screens have none.
+  W4 (Low)    Generated files (tsconfig.tsbuildinfo, build logs, next-env.d.ts)
+              sit in the working tree; next-env.d.ts and tsconfig.json show as
+              modified after every build. Ignore or commit deliberately.
+  W5 (Low)    apps/web contains .err.log/.out.log files; keep out of the repo.
+
+=================================================================================
+6. MOBILE   (apps/mobile/iSaveCloudApp, Expo / React Native)   Rating: 3
+=================================================================================
+- ~142 files / 18k lines. Features: auth, backup, cloud, dashboard, devices,
+  mobileModules, onboarding, profile, sharing, subscriptions, vault. Offline
+  and notification modules; native crypto module (isavecloud-crypto).
+- Step-up UI (useStepUp) wraps destructive actions, including account deletion
+  request. Web build uses in-memory session plus cookie restore.
+- Typecheck passes. Unit tests: root Jest has 32 tests, but only a few concern
+  mobile logic (webSessionMode: 9). I found no component, navigation or
+  end-to-end tests under apps/mobile.
+Findings
+  M1 (High)   Real-device and emulator security tests were NOT run (secure store,
+              biometric, push-MFA, deep links, jailbreak/root behaviour, screen
+              capture protection, certificate handling).
+  M2 (High)   Expo web cookie-session flow tested at API level and by pure unit
+              tests; never in a real Expo web browser session. A reload
+              restore, logout and CSRF path in Expo web remain unproven.
+  M3 (Medium) No app-store readiness evidence (privacy nutrition labels, data
+              safety form, permission rationales, background location review).
+  M4 (Medium) Tokens: on native the OS secure store is used; there is no
+              evidence of certificate pinning or runtime tamper checks.
+  M5 (Low)    android/ and ios/ native folders are tracked at repo root as well
+              as inside the mobile workspace. Confirm which is authoritative.
+
+=================================================================================
+7. BILLING / REVENUE   (RevenueCat, plans, entitlements)   Rating: 3
+=================================================================================
+- Webhook route with HMAC verification (tested), entitlements library, billing
+  reconcile, trial access, plan catalog, geo pricing. v8.1 hardening docs exist.
+- Login plan reconciliation was tightened: only fills NULL columns, cannot
+  change an existing plan or limits, grants no paid entitlement.
+Findings
+  R1 (Critical, owner) Credential rotation (API key, Authorization header, HMAC
+              secret), webhook URL correction to the API host, run
+              scripts/revenuecat-webhook-selftest.cjs, then delete
+              apps/api/.env.revenuecat.local. Until done, billing changes stay
+              unactivated.
+  R2 (High)   No live sandbox purchase -> webhook -> entitlement round trip was
+              executed against RevenueCat (needs the rotated credentials).
+  R3 (Medium) Refund, grace period, billing issue, family sharing and store
+              cross-grade edge cases have unit coverage at best; no end-to-end
+              evidence.
+  R4 (Medium) Regional price and tax display accuracy not reviewed.
+
+=================================================================================
+8. PRIVACY / LEGAL / COMPLIANCE                       Rating: 2
+=================================================================================
+- LEGAL_REVIEW_REQUIRED.md lists what counsel must review: privacy, terms,
+  precise-location disclosure, device-control consent, backup/recovery limits,
+  law-enforcement reports, retention/deletion, age limits, regional privacy,
+  subscriptions, encryption export, store claims. That review has not happened.
+- Engineering controls that support compliance are present: account export and
+  deletion endpoints (now step-up guarded and audited), location-history erase,
+  legal-hold library, audit log, consent-related tables.
+Findings
+  C1 (High)   Counsel review outstanding; this is a launch blocker for a product
+              that tracks device location and can remotely wipe devices.
+  C2 (High)   Police-report/law-enforcement flow needs attestations and a clear
+              abuse-handling policy (stalking misuse is a foreseeable risk for
+              any remote-locate product). Gate exists (police-report-gate);
+              policy and review process do not.
+  C3 (Medium) No data-processing inventory, subprocessor list, DPA templates or
+              retention schedule found in the repo.
+  C4 (Medium) Privacy and Terms pages exist in the web app (privacy route
+              present) but their content has not been legally validated.
+  C5 (Medium) Audit tables beyond device_audit_logs are mutable; evidential value
+              of those logs is weaker.
+
+=================================================================================
+9. DEVOPS / RELEASE / INFRASTRUCTURE                  Rating: 3
+=================================================================================
+- .github/workflows/release-gates.yml: API tests on disposable PostgreSQL,
+  root Jest, session/CSRF node tests, web/mobile/contracts typecheck, web build,
+  production smoke, secret scan, npm audit gate (high+). release.yml exists.
+- Docker: apps/api/Dockerfile (node:22 slim, non-root, npm ci --omit=dev).
+  PM2 ecosystem for API plus MFA cleanup job. nginx example config for upload
+  limits. infrastructure/postgreSQL, prisma and storage folders are empty.
+- Clean `npm ci` from the committed lockfile: exit 0 (VERIFIED), but took about
+  117 minutes on this machine (build ran concurrently), so CI timing is unknown.
+Findings
+  O1 (High)   GitHub Actions has never run on this branch. The branch is now
+              pushed, so the first run should start; expect the audit job to fail
+              (S4). Confirm all jobs and fix any environment difference.
+  O2 (High)   No evidence of staging environment, deployment pipeline,
+              migration step in deploy, blue/green or rollback automation.
+              Application rollback = redeploy previous release (rehearsed 12/12
+              against scratch only).
+  O3 (Medium) Single PM2 instance (instances: 1, fork mode). Capacity limit B1
+              plus no redundancy.
+  O4 (Low)    Docker image copies the whole app dir (COPY . .). CORRECTION: an
+              apps/api/.dockerignore exists and excludes secrets/, storage/,
+              node_modules, logs and .env files. Remaining: also exclude test/
+              if image size matters; build an image and inspect it.
+  O5 (Medium) No monitoring, alerting, uptime checks, error tracking, dashboards
+              or on-call defined. Logs are local files.
+  O6 (Medium) Two lockfiles (package-lock.json and pnpm-lock.yaml) at root;
+              pick one package manager.
+  O7 (Low)    Build is slow (Next compile ~8 min); consider CI caching.
+
+=================================================================================
+10. QA / TESTING                                       Rating: 4 (API) / 2 (clients)
+=================================================================================
+Inventory
+  API:  33 files, ~6.5k lines in apps/api/test; 26 suites, 431 tests, all pass
+        against scratch databases (VERIFIED twice, including a clean install).
+  Root: 4 suites, 32 tests (VERIFIED).
+  Node: web session and CSRF tests (VERIFIED).
+  Browser: 26-check Chrome script (VERIFIED), not part of CI.
+  Redis: 20/20 on a real Redis container (v8.3 branch only).
+  Real services used: ClamAV container (EICAR), Redis container, PostgreSQL.
+Gaps
+  Q1 (High)   No real-device or emulator tests. No Expo web browser test.
+  Q2 (High)   Browser e2e script is manual; not in CI.
+  Q3 (Medium) No contract tests between mobile/web clients and API beyond
+              parity-contracts; no load test in CI; no soak test (hours), no
+              memory growth measurement, no multi-instance test on this branch.
+  Q4 (Medium) Upload tests: multipart, chunked, aborted transfer, partial-file
+              cleanup not covered (size boundaries covered at unit level).
+  Q5 (Medium) Concurrent-login tests for suspended/deleted accounts not written.
+  Q6 (Low)    Test results come from one Windows host; no Linux/CI baseline yet.
+  Q7 (Low)    Failures that appeared earlier were mostly test-isolation issues
+              (shared in-memory rate limiter, reused TOTP code); fixed, but the
+              suite relies on per-test app instances to stay stable.
+
+=================================================================================
+11. DEVICE AGENT / NATIVE DEVICE CONTROL   (apps/device-agent)   Rating: 2
+=================================================================================
+- Android skeleton (command executor, device-admin receiver, FCM listener,
+  manifest). iOS, Linux, macOS and Windows are README placeholders only.
+- Remote commands (wipe, freeze, lock) are authorized server-side with step-up,
+  but the client side was NOT tested on any real device.
+Findings
+  A1 (High)   Wipe/freeze are the highest-impact features in the product and have
+              the least client-side evidence. Needs device tests, signed command
+              verification on the agent, replay protection, and an abuse review.
+  A2 (Medium) Platform parity claims (iOS/desktop) in docs are not backed by code.
+  A3 (Medium) apps/admin directory is empty in git (placeholder).
+
+=================================================================================
+12. OPERATIONS / ADMIN / SUPPORT                      Rating: 3
+=================================================================================
+- Admin routes, staff overview, operations settings and top bar, operations
+  invite flow, admin geography doc, super-admin gate
+  (OPERATIONS_ADMIN_CHANGES_REQUIRE_SUPER_ADMIN=true is required to stay set).
+- Runbooks: revenuecat-webhook-runbook.md, operations-menus.md. No incident,
+  restore, key-rotation, JWT-secret-rotation, or customer-support runbooks.
+Findings
+  P1 (High)   No incident response, backup-restore, or key-rotation runbooks.
+  P2 (Medium) Admin actions need an audit review process, not only logging.
+  P3 (Medium) Support tooling for locked-out MFA users: recovery code path exists;
+              a verified identity-proofing process for support staff does not.
+  P4 (Low)    OCR external provider disabled (OCR_EXTERNAL_ENABLED=false); keep
+              until a data-processing review is done.
+
+=================================================================================
+13. PRODUCT / UX   (cross-client consistency)         Rating: 3
+=================================================================================
+- Three client surfaces (Next web, Expo mobile, Expo web) with overlapping
+  features. Dark industrial design language across packs.
+- MARKET_READY_CHECKLIST.md is a 17-line list; no tracked acceptance criteria.
+Findings
+  U1 (High)   Feature/auth parity gaps: Next web lacks MFA sign-in; Expo web
+              reload behaviour changed (cookie restore) but unverified.
+  U2 (Medium) Step-up prompts add friction (5 min normal, 60 s strict). Needs
+              usability testing so users do not abandon destructive-but-
+              legitimate tasks.
+  U3 (Medium) No accessibility, localisation QA, or low-bandwidth/offline
+              evidence for the mobile app.
+  U4 (Low)    Error messages for lockout and scan failures are accurate but
+              terse; user-facing copy not reviewed.
+
+=================================================================================
+14. REPOSITORY / ENGINEERING GOVERNANCE               Rating: 2
+=================================================================================
+- 3,275 tracked files. apps/ holds 730 (the real product). The other ~2,500 sit
+  in about 25 top-level directories named like iSaveCloud, iSaveCloud-n,
+  iSaveCloud-n1, iSaveCloud_2, iSaveCloud_5, iSaveCloud_enterprise(_4),
+  *_pack, isavecloud-*-pack, each with its own app copy, .env.example and
+  Dockerfiles. About 51 tracked files at repo root are logs, txt packs, PDFs
+  and images. 40 commits total; 0 TODO/FIXME markers in apps/ (it means notes
+  are kept in docs, not that nothing is unfinished).
+Findings
+  G1 (High)   Duplicate/stale code trees multiply review and scanner surface,
+              and a patch to the wrong copy is easy. Archive them to a separate
+              repository or delete after confirming nothing imports them.
+  G2 (Medium) Root clutter: dozens of .txt packs, diagnostic logs, tmp_* images,
+              PDF manuals. Move to docs/ or an archive; add to .gitignore.
+  G3 (Medium) No CODEOWNERS, PR template, branch protection evidence, or release
+              versioning (package version 0.0.1).
+  G4 (Medium) Status docs are split across many files (release-hardening-status,
+              h2-security-evidence, h2-2-security-notes, PRODUCTION_*_STATUS).
+              Consolidate into one living release checklist with owners.
+  G5 (Low)    Commit history is short (40); good commit messages in this branch,
+              but nothing earlier explains design decisions.
+
+=================================================================================
+15. PRIORITISED ACTION PLAN
+=================================================================================
+BLOCKERS (must finish before any GO decision)
+  1. Rotate RevenueCat credentials, fix webhook URL, run self-test, delete the
+     local .env.revenuecat.local.                                (owner)  S1/R1
+  2. Supply sanitized production schema fingerprint; run drift report and
+     certification.                                              (owner)  D1
+  3. Watch/fix the first GitHub Actions run; resolve or formally except js-yaml
+     (S4).                                                       (eng)    O1/S4
+  4. Legal review of privacy, terms, location, device control and law-enforcement
+     flows.                                                      (counsel) C1/C2
+  5. Real-device test pass (Android and iOS) for step-up, secure store, push-MFA,
+     wipe/freeze command handling.                               (eng)    M1/A1
+  6. Decide and build Next web MFA sign-in (or restrict MFA users to other
+     clients).                                                   (product) S2/W1
+  7. Apply audit-immutability migration on a production copy rehearsal, then in a
+     maintenance window with approval.                           (eng/DBA) S3
+
+NEXT (hardening, before scale)
+  8. Hashing off the event loop or multi-instance deployment plan for sign-in
+     capacity; repeat load test on production-like hardware.     B1/O3
+  9. Single migration ledger; retire lazy table creation for production tables;
+     reconcile Prisma schema with SQL.                           D2/B4
+ 10. Staging environment, deploy pipeline with migration step, monitoring and
+     alerts, centralised logs, on-call and incident runbook.     O2/O5/P1
+ 11. Extend malware scanning to registration, ownership-document and OCR uploads.
+                                                                  S5
+ 12. Redis-backed shared rate limiter on this branch with the v8.3 tests ported.
+                                                                  B5
+ 13. Expo web browser test of cookie session, reload restore, logout, CSRF.  M2
+
+CLEANUP (low risk, high clarity)
+ 14. Archive/delete stale pack directories and root clutter; one lockfile; ignore
+     generated logs and build artifacts; remove apps/api/src/index.ts or fence it
+     (B2, G1, G2, O6, W4, W5).
+ 15. Delete users-sign-in-acct.txt from the working tree (S10).
+ 16. Add CODEOWNERS, PR template, branch protection, versioned releases (G3).
+
+STANDING CONSTRAINTS THAT STILL APPLY
+  No merge, deploy, production migration or production service restart without
+  separate approval. Keep OPERATIONS_ADMIN_CHANGES_REQUIRE_SUPER_ADMIN=true and
+  OCR_EXTERNAL_ENABLED=false. Never commit users-sign-in-acct.txt, .env.test or
+  RevenueCat keys. No npm audit fix --force. Production schema verdict remains
+  UNVERIFIED. An idle stray API process (port 4111, PID 6544) from my own earlier
+  port check is still running on this machine and needs stopping by you.
+
+=================================================================================
+15B. REMEDIATION STATUS (updated 2026-11-22, local commits, NOT pushed after 10d85f4)
+=================================================================================
+FIXED (code, tests, evidence)
+  B2   apps/api/src/index.ts (stale open-CORS entry point) removed.
+  S12  stored upload blobs untracked; dev logs and tmp_* files untracked; .gitignore extended.
+  G3   PR template added.  P1: docs/operations-runbooks.md (draft).
+  S2/W1 Next web MFA sign-in: code step on the login page (authenticator or recovery
+       code), new BFF route /api/auth/mfa/verify sets the HttpOnly cookies, password
+       dropped from page state. Real-browser test 37/37 (11 new MFA sign-in checks:
+       no cookie before the code, wrong code refused, correct code signs in, cookies
+       HttpOnly/Lax, nothing in storage, MFA-verified session row, replayed code
+       refused). 6 unit tests. LIMIT: push-approval (PUSH_APPROVAL) is not offered on
+       the web page; only authenticator and recovery codes.
+  S5   Malware scanning now on registration uploads, ownership documents (extract
+       and store) and OCR (before any external provider). Shared guard
+       upload-scan-guard.js: infected 422, scanner failure 503 fail closed, audited.
+       6 new route tests with a fake clamd. All upload routes with user files are
+       now covered; previously stored files remain scanned=false.
+  S4   js-yaml: scoped override ^3.15.2 for @istanbuljs/load-nyc-config; lockfile
+       diff is 26 lines; npm audit --omit=dev --audit-level=high now exits 0 (9
+       moderate remain); npm ci --dry-run accepts the lockfile. A full clean npm ci
+       was NOT repeated for this change (the earlier one took ~2 h).
+  S1/R1 (partly) The rotated RevenueCat key had been pasted into .env.example; it
+       was moved (value never displayed) to the git-ignored apps/api/.env.revenuecat
+       .local and .env.example restored; secret scan clean. Rotation/revocation at
+       RevenueCat itself, the webhook URL fix and the self-test remain owner actions.
+  S3 (prep) scripts/rollback/audit-immutability-rehearsal.cjs: guarded (refuses
+       unless REHEARSAL_CONFIRM=restored-copy and the db name contains copy,
+       rehearsal, scratch or test); verified 10/10 on a scratch database (apply
+       164 ms, tamper refused, FK SET NULL works, rollback 4 ms, re-apply). The
+       migration is NOT applied anywhere.
+  M1 (partly) Real device (Samsung SM-A037U, Android 13) read-only adb checks:
+       installed build is DEBUGGABLE, allowBackup=true, requests SYSTEM_ALERT_WINDOW.
+       Fixed in source: allowBackup=false, overlay permission removed from the main
+       manifest (needs a rebuild; not rebuilt or reinstalled). docs/device-test-plan.md
+       holds the results and the functional checklist.
+  C1 (prep) docs/counsel-review-brief.md (engineering facts for counsel).
+  Monitoring/staging/pipeline: structured JSON request logging implemented and
+       tested (5 tests); staging compose, deploy pipeline and alert rules written as
+       EXAMPLES, validated as YAML, activated nowhere (docs/monitoring-staging-
+       deployment.md).
+  G1 (partly) docs/repo-cleanup-manifest.md: inventory with evidence; archive branch
+       archive/legacy-packs-2026-11-22 created; the one pack whose every file exists
+       elsewhere (iSaveCloud_next_pack_v2-n3) removed. FINDING: isavecloud-downloadable-
+       packs-professional is a live runtime dependency (billing.js serves PDFs from it);
+       the other 27 packs have no runtime references but are NOT byte-duplicates of
+       the live tree, so they were not deleted.
+  B1/O4/S10 report text corrected earlier where the first assessment was wrong.
+
+STILL OPEN (needs you, a person, or a decision)
+  S1/R1/R2  RevenueCat: rotate/revoke at RevenueCat, fix webhook URL, run self-test,
+            delete apps/api/.env.revenuecat.local when finished.
+  D1        production fingerprint (UNVERIFIED).
+  C1-C5     counsel review itself; policies and notices.
+  M1/A1/Q1  functional real-device tests (biometrics, push-MFA, wipe/freeze, lost
+            mode, release build), iOS, Expo web in a browser. The checklist exists.
+  S3        applying the audit migration: rehearse on a real restored copy, approve,
+            maintenance window.
+  O1        GitHub Actions run of the pushed branch (10d85f4) not yet read; later
+            commits are not pushed.
+  G1        remaining 27 packs, root .txt packs, pnpm-lock.yaml, the NestJS-style TS
+            tree: owner review of the manifest, then a dedicated removal commit.
+  D2/B3/B4  migration consolidation (root migrations/ into db/migrations with a
+            ledger) and lazy-table retirement: needs the real deployment runner.
+  S10       users-sign-in-acct.txt: secure and rotate the passwords it lists first.
+  O2/O5     choose log platform, create staging and production environments.
+  Clean-install validation of the final state (npm ci in a fresh worktree) was not
+  repeated after these changes.
+  TEST STATUS OF THE FINAL STATE: root Jest 5 suites / 38 tests pass. API suite
+  (28 suites, 442 tests): two full runs were NOT clean: run 1 had 1 failure, run 2
+  had 2, each a 30 s test timeout (different tests each time: GET /api/devices in
+  password-recovery, police-report PDF in v82) while the host sat at 100% CPU with
+  ~2 GB free memory. Those two files re-run alone: 63/63 pass. I did not find a
+  code cause, but I cannot claim a clean full-suite run on this host; the
+  GitHub Actions run (fresh runner) is the better judge.
+
+=================================================================================
+16. LIMITS OF THIS ASSESSMENT
+=================================================================================
+- I did not read every file; line counts and structure come from the tracked file
+  list. Ratings for Product/UX, Operations and Legal rest on documents present in
+  the repo, not on interviews or live use.
+- All test numbers come from one Windows machine, disposable databases, and
+  synthetic load. They show behaviour under those conditions, not production.
+- No penetration test, threat-model workshop, dependency licence review, or
+  production configuration review was performed.
+- Findings are as of HEAD 10d85f4 plus the uncommitted generated files noted in
+  section 5.

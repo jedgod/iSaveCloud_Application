@@ -1,18 +1,23 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { LockDeviceDto } from './dto/lock-device.dto';
-import { LockStatusDto } from './dto/lock-status.dto';
+import { TenantActionClient } from '../mdm/tenant-action-client';
+import { randomUUID } from 'crypto';
 
 @Injectable()
 export class DeviceLockService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly tenantActions: TenantActionClient) {}
 
-  async lockNow(userId: string, deviceId: string, dto: LockDeviceDto) {
+  async lockNow(userId: string, deviceId: string, dto: LockDeviceDto, authorization?: string, currentDeviceId?: string) {
     const device = await this.prisma.device.findFirst({
       where: { id: deviceId, userId },
     });
 
     if (!device) throw new NotFoundException('Device not found');
+
+    if (dto.autoLockAt) {
+      throw new BadRequestException('Scheduled lock is not available until scheduled actions are supported by the MDM command center');
+    }
 
     const policy = await this.prisma.deviceLockPolicy.upsert({
       where: { deviceId },
@@ -42,44 +47,20 @@ export class DeviceLockService {
       },
     });
 
-    const command = await this.prisma.deviceCommand.create({
-      data: {
-        userId,
-        deviceId,
-        command: dto.autoLockAt ? 'SCHEDULE_LOCK' : 'LOCK_DEVICE',
-        status: 'QUEUED',
-        reason: 'User requested remote device lock',
-        payload: {
-          requirePin: policy.requirePin,
-          disableBiometricBypass: policy.disableBiometricBypass,
-          recoveryMessage: policy.recoveryMessage,
-          callbackNumber: policy.callbackNumber,
-          enableSirenAfterLock: policy.enableSirenAfterLock,
-          evidenceModeEnabled: policy.evidenceModeEnabled,
-          disableUsbDebugging: policy.disableUsbDebugging,
-          preventAgentLogout: policy.preventAgentLogout,
-          triggerLostMode: dto.triggerLostMode ?? false,
-          autoLockAt: policy.autoLockAt,
-        },
-        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
-      },
-    });
-
-    await this.prisma.device.update({
-      where: { id: deviceId },
-      data: {
-        status: dto.autoLockAt ? device.status : 'LOCKED',
-        remoteLockEnabled: true,
-        monitoringEnabled: true,
-      },
+    const command = await this.tenantActions.submit({
+      authorization,
+      deviceId,
+      userId,
+      type: dto.triggerLostMode ? 'EnableLostMode' : 'DeviceLock',
+      params: dto.triggerLostMode ? {message: policy.recoveryMessage ?? 'This device has been reported missing.'} : {},
+      idempotencyKey: randomUUID(),
+      currentDeviceId,
     });
 
     return {
       command,
       policy,
-      message: dto.autoLockAt
-        ? 'Auto-lock command scheduled.'
-        : 'Lock command queued for immediate execution.',
+      message: 'Command submitted to the tenant MDM command center.',
     };
   }
 
@@ -93,31 +74,5 @@ export class DeviceLockService {
     return this.prisma.deviceLockPolicy.findUnique({
       where: { deviceId },
     });
-  }
-
-  async updateLockStatus(dto: LockStatusDto) {
-    const command = await this.prisma.deviceCommand.update({
-      where: { id: dto.commandId },
-      data: {
-        status: dto.status,
-        result: dto.result ?? {},
-        failureReason: dto.failureReason,
-        acknowledgedAt: dto.status === 'ACKNOWLEDGED' ? new Date() : undefined,
-        completedAt: dto.status === 'COMPLETED' ? new Date() : undefined,
-        failedAt: dto.status === 'FAILED' ? new Date() : undefined,
-      },
-    });
-
-    if (dto.status === 'COMPLETED') {
-      await this.prisma.device.update({
-        where: { id: command.deviceId },
-        data: {
-          status: 'LOCKED',
-          lastSeenAt: new Date(),
-        },
-      });
-    }
-
-    return command;
   }
 }

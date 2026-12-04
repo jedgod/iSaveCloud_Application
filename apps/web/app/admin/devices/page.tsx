@@ -69,6 +69,7 @@ type Overview = {
   policy: Policy;
   pending: Pending[];
 };
+type LockReadiness = {available:boolean; reason?:string; summary?:Array<{platform:string;enrollmentState:string;isSupervised:boolean;_count:{_all:number}}>; commands?:Array<{id:string;tenantId:string;deviceId:string;commandType:string;status:string;risk:string;queuedAt:string;completedAt:string|null;errorCode:string|null;correlationId:string|null;device:{platform:string;model:string|null;osVersion:string|null}}>};
 type Dialog =
   | {kind: 'device'; device: Device}
   | {kind: 'revoke'; deviceIds: string[]; title: string; body: string}
@@ -228,6 +229,7 @@ export default function DevicesAndSessionsPage() {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
+  const [lockReadiness, setLockReadiness] = useState<LockReadiness | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const notify = useCallback((message: string) => {
@@ -251,6 +253,12 @@ export default function DevicesAndSessionsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    fetch('/api/mdm/admin/command-center', {credentials:'same-origin', cache:'no-store'})
+      .then(async response => {const value=await response.json().catch(()=>({}));return response.ok?value:{available:false,reason:value.message||value.error||'MDM command center access is unavailable.'};})
+      .then(value => setLockReadiness(value))
+      .catch(() => setLockReadiness(null));
+  }, []);
 
   useEffect(() => {
     const close = (event: Event) => {
@@ -421,6 +429,16 @@ export default function DevicesAndSessionsPage() {
             </button>
           </div>
         ) : null}
+        <section className={`${u.card} ${s.panel}`} aria-label="Remote lock readiness" style={{marginBottom:20,padding:20}}>
+          <div className={s.panelHead}><div><h3>Tenant Action Command Center</h3><p>Unified MDM request and delivery ledger across managed platforms.</p></div></div>
+          {!lockReadiness ? <p className={s.note}>Loading tenant action status…</p> : !lockReadiness.available ? <p className={s.note}>{lockReadiness.reason || 'MDM command center is unavailable.'}</p> : <>
+            <div className={u.kpis} style={{margin:'12px 0'}}>
+              {['ANDROID','IOS','IPADOS'].map(platform=>{const count=(lockReadiness.summary ?? []).filter(row=>row.platform===platform).reduce((sum,row)=>sum+row._count._all,0);return <div key={platform} className={`${u.card} ${u.kpi}`}><div><span>{platform} managed devices</span><strong>{count.toLocaleString()}</strong></div></div>;})}
+            </div>
+            <p className={s.note}>One tenant-scoped ledger tracks requests, platform dispatch and device/provider responses. Android uses Android Management API; Apple uses supervised Apple MDM.</p>
+            <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[660px] text-left text-xs"><thead><tr><th className="p-2">Requested</th><th className="p-2">Tenant</th><th className="p-2">Platform / device</th><th className="p-2">Action</th><th className="p-2">Status</th><th className="p-2">Result</th></tr></thead><tbody>{(lockReadiness.commands ?? []).slice(0,10).map(command=><tr key={command.id} className="border-t border-slate-700"><td className="p-2">{new Date(command.queuedAt).toLocaleString()}</td><td className="p-2 font-mono">{command.tenantId}</td><td className="p-2">{command.device.platform} · {command.device.model || command.deviceId}</td><td className="p-2">{command.commandType}</td><td className="p-2">{command.status}</td><td className="p-2">{command.errorCode || (command.completedAt ? 'Device/provider response received' : 'Awaiting device response')}</td></tr>)}</tbody></table>{!lockReadiness.commands?.length ? <p className={s.note}>No tenant actions recorded yet.</p> : null}</div>
+          </>}
+        </section>
         {data && !data.available ? <div className={u.error}>Device data is not available in this environment.</div> : null}
 
         <div className={u.kpis}>

@@ -1,0 +1,57 @@
+# STAGING example. Not used by any pipeline until you copy it, fill the environment from a secret store, and approve it.
+# Isolation rules: its own PostgreSQL, Redis and ClamAV; its own credentials; RevenueCat in TEST/sandbox mode only; no host port for
+# the database or Redis; a separate network from any other environment. Never point it at production data.
+name: isavecloud-staging
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: isavecloud_staging
+      POSTGRES_USER: isave_staging
+      POSTGRES_PASSWORD: ${STAGING_DB_PASSWORD:?set from the secret store}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [staging]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U isave_staging -d isavecloud_staging"]
+      interval: 10s
+      retries: 6
+  redis:
+    image: redis:7
+    command: ["redis-server", "--requirepass", "${STAGING_REDIS_PASSWORD:?set from the secret store}"]
+    networks: [staging]
+  clamav:
+    image: clamav/clamav:stable
+    networks: [staging]
+  api:
+    image: ${STAGING_API_IMAGE:?the image built and scanned by the pipeline}
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      NODE_ENV: production            # staging must behave like production (secure cookies, malware scan on, error sanitizing)
+      PORT: "4000"
+      DATABASE_URL: postgres://isave_staging:${STAGING_DB_PASSWORD}@postgres:5432/isavecloud_staging
+      REDIS_URL: redis://:${STAGING_REDIS_PASSWORD}@redis:6379
+      JWT_SECRET: ${STAGING_JWT_SECRET:?unique to staging}
+      REFRESH_TOKEN_PEPPER: ${STAGING_REFRESH_PEPPER:?unique to staging}
+      MFA_ENCRYPTION_KEY_V1: ${STAGING_MFA_KEY:?unique to staging}
+      MFA_ACTIVE_KEY_VERSION: "1"
+      DEVICE_IDENTIFIER_ACTIVE_KEY_VERSION: "1"
+      DEVICE_IDENTIFIER_ENCRYPTION_KEY_V1: ${STAGING_DEVICE_ID_KEY:?base64 32-byte key unique to staging; the API refuses to start in production mode without it}
+      DEVICE_IDENTIFIER_HMAC_KEY: ${STAGING_DEVICE_ID_HMAC_KEY:?32+ characters, separate from every other secret}
+      MALWARE_SCAN_MODE: clamd
+      CLAMAV_HOST: clamav
+      OCR_EXTERNAL_ENABLED: "false"
+      OPERATIONS_ADMIN_CHANGES_REQUIRE_SUPER_ADMIN: "true"
+      LOG_FORMAT: json
+      REVENUECAT_SECRET_KEY: ${STAGING_REVENUECAT_SANDBOX_KEY:?sandbox key only}
+      REVENUECAT_WEBHOOK_SECRET: ${STAGING_REVENUECAT_WEBHOOK_SECRET:?staging webhook secret, different from production}
+    networks: [staging]
+    ports: ["127.0.0.1:4100:4000"]    # reachable through the staging reverse proxy only
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      retries: 5
+volumes:
+  pgdata:
+networks:
+  staging: {}

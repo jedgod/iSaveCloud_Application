@@ -1,0 +1,4 @@
+secret-scan cmd=[node scripts/check-no-secrets.cjs] cwd=/c/isc-r86 start=2026-11-26T03:35:41Z finish=2026-11-26T03:35:52Z duration_s=12 exit=0
+mobile-tsc cmd=[npx tsc --noEmit -p .] cwd=/c/isc-r86/apps/mobile/iSaveCloudApp start=2026-11-26T03:35:54Z finish=2026-11-26T03:36:41Z duration_s=48 exit=0
+npm-audit-prod cmd=[npm audit --omit=dev --json] cwd=/c/isc-r86 start=2026-11-26T03:36:42Z finish=2026-11-26T03:37:02Z duration_s=21 exit=1
+npm-audit-all cmd=[npm audit --json] cwd=/c/isc-r86 start=2026-11-26T03:37:03Z finish=2026-11-26T03:37:15Z duration_s=12 exit=1

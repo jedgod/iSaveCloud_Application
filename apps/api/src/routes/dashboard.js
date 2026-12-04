@@ -1,6 +1,7 @@
 const { Router } = require('express');
 const { pool } = require('../db');
 const { requireAuth } = require('../middleware/auth');
+const quota = require('../services/backup-quota');
 
 const router = Router();
 
@@ -80,15 +81,31 @@ router.get('/dashboard', requireAuth, async (req, res) => {
 
     const alerts = activity.filter(item => item.severity !== 'INFO').slice(0, 10);
 
+    // Storage belongs to the SUBSCRIPTION, not to the devices: the plan's allowance and what completed backups use of it. This is the same figure as GET /storage/usage, so the
+    // web dashboard, the phone dashboard and Billing cannot disagree. (It used to add up every device's own disk size, which is not what the account may store.)
+    const GIB = 1024 ** 3;
+    let storage = { usedGb: 0, totalGb: 0, plan: null, entitlementStatus: null, unavailable: true };
+    try {
+      const usage = quota.serializeUsage(await quota.getUsage(userId, req.user));
+      storage = {
+        usedGb: usage.usedBytes / GIB,
+        totalGb: usage.totalBytes / GIB,
+        usedBytes: usage.usedBytes,
+        totalBytes: usage.totalBytes,
+        plan: usage.plan,
+        entitlementStatus: usage.entitlementStatus,
+        overQuota: usage.overQuota,
+      };
+    } catch (_error) {
+      // leave the explicit "unavailable" marker: a zero is never presented as the allowance
+    }
+
     res.json({
       recoveryScore,
       onboardingComplete: Boolean(user.onboarding_complete),
       protectedDevices: Number(device.total || 0),
       trustedDevices: Number(device.trusted || 0),
-      storage: {
-        usedGb: Number(device.used_gb || 0),
-        totalGb: Number(device.total_gb || 0),
-      },
+      storage,
       lastSync: device.last_sync ? device.last_sync.toISOString() : null,
       alerts,
       activity: activity.slice(0, 10),

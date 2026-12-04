@@ -5,6 +5,7 @@ import {
   Param,
   Post,
   Res,
+  Headers,
   UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
@@ -42,8 +43,8 @@ export class RecoveryController {
   }
 
   @Post('report')
-  reportMissing(@CurrentUser() user: AuthUser, @Body() dto: ReportMissingDto) {
-    return this.recoveryService.reportMissingOrStolen(user.id, dto);
+  reportMissing(@CurrentUser() user: AuthUser, @Body() dto: ReportMissingDto, @Headers('authorization') authorization: string, @Headers('x-current-device-id') currentDeviceId: string) {
+    return this.recoveryService.reportMissingOrStolen(user.id, dto, authorization, currentDeviceId);
   }
 
   @Get('cases/:caseId')

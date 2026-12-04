@@ -9,11 +9,21 @@ const riskEngine = require('../src/lib/risk-engine');
 const trustedDeviceStore = require('../src/lib/trusted-device-store');
 const pushMfa = require('../src/lib/push-mfa');
 
+// The login country and client IP are trusted only when they arrive with an HMAC proof from the ingress that is allowed to assert them
+// (security/login-context.js). A bare X-Country-Code header from a client is ignored. These helpers play the part of that ingress.
+const INGRESS_SECRET = 'advanced-auth-test-ingress-secret-0123456789';
+const ingressHeaders = (email, {ip = '203.0.113.5', country, secret = INGRESS_SECRET, ageMs = 0} = {}) => {
+  const timestamp = String(Date.now() - ageMs);
+  const proof = crypto.createHmac('sha256', secret).update(JSON.stringify({ email, ip, country, timestamp })).digest('hex');
+  return { 'X-Auth-Context-Proof': proof, 'X-Auth-Context-Time': timestamp, 'X-Auth-Client-Ip': ip, 'X-Auth-Client-Country': country };
+};
+
 describe('Advanced authentication integration', () => {
   let app;
   let user;
 
   beforeAll(async () => {
+    process.env.AUTH_CONTEXT_PROXY_SECRET = INGRESS_SECRET;
     app = buildApp();
     await authModule.ensureAuthColumns();
     await authModule.ensureSessionSchema();
@@ -107,7 +117,7 @@ describe('Advanced authentication integration', () => {
     test('risk assessment is persisted and the client never receives the raw score', async () => {
       const response = await request(app)
         .post('/api/auth/login')
-        .set('X-Country-Code', 'US')
+        .set(ingressHeaders(user.email, { country: 'US' }))
         .send({ email: user.email, password: 'Correct-Horse-Battery-Staple-1!', deviceFingerprintHash: 'device-x' });
 
       expect(response.status).toBe(200);
@@ -117,6 +127,42 @@ describe('Advanced authentication integration', () => {
       const stored = await testDb.query(`SELECT total_score, decision FROM auth_risk_assessments WHERE user_id = $1`, [user.id]);
       expect(stored.rowCount).toBe(1);
       expect(typeof stored.rows[0].total_score).toBe('number');
+    });
+
+    describe('login country and IP are not taken from the client', () => {
+      const establishUsHistory = () => riskEngine.assessLoginRisk(appPool, {
+        userId: user.id, ipAddress: '203.0.113.5', countryCode: 'US', deviceFingerprintHash: 'device-a',
+      });
+      const login = (headers) => request(app).post('/api/auth/login').set(headers)
+        .send({ email: user.email, password: 'Correct-Horse-Battery-Staple-1!', deviceFingerprintHash: 'device-a' });
+
+      test('a bare X-Country-Code header changes nothing (it cannot be used to raise or to dodge risk)', async () => {
+        await establishUsHistory();
+        const response = await login({ 'X-Country-Code': 'FR' });
+        expect(response.status).toBe(200); // same device, same (unasserted) country: no risk
+      });
+
+      test('a context proof made with the wrong secret is ignored', async () => {
+        await establishUsHistory();
+        const response = await login(ingressHeaders(user.email, { country: 'FR', secret: 'not-the-ingress-secret-0123456789abcd' }));
+        expect(response.status).toBe(200);
+        const stored = await testDb.query(`SELECT decision FROM auth_risk_assessments WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`, [user.id]);
+        expect(stored.rows[0].decision).toBe('ALLOW');
+      });
+
+      test('a proof for a different email, or one older than a minute, is ignored', async () => {
+        await establishUsHistory();
+        expect((await login(ingressHeaders('someone-else@example.com', { country: 'FR' }))).status).toBe(200);
+        expect((await login(ingressHeaders(user.email, { country: 'FR', ageMs: 120000 }))).status).toBe(200);
+      });
+
+      test('a valid proof is honoured: the asserted country is used', async () => {
+        await establishUsHistory();
+        const response = await login(ingressHeaders(user.email, { country: 'FR' }));
+        const stored = await testDb.query(`SELECT country_code FROM auth_risk_assessments WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`, [user.id]);
+        expect(response.status).toBeLessThan(500);
+        expect(stored.rows[0]?.country_code).toBe('FR');
+      });
     });
 
     test('a high-risk login is blocked at the HTTP layer with a generic message', async () => {
@@ -129,21 +175,21 @@ describe('Advanced authentication integration', () => {
 
       const response = await request(app)
         .post('/api/auth/login')
-        .set('X-Country-Code', 'FR')
+        .set(ingressHeaders(user.email, { country: 'FR' }))
         .send({
           email: user.email,
           password: 'Correct-Horse-Battery-Staple-1!',
           deviceFingerprintHash: 'device-blocked',
         });
 
-      // Only two prior signals (new device + new country) are seeded above,
-      // so this exercises STEP_UP without MFA/push configured, which fails
-      // open; confirm it still never leaks tokens tied to a BLOCK decision
-      // by asserting the response is one of the two documented shapes.
-      expect([200, 403]).toContain(response.status);
-      if (response.status === 403) {
-        expect(response.body.code).toBe('RISK_BLOCKED');
-      }
+      // Only two prior signals (new device + new country) are seeded above, so this exercises STEP_UP on an account with no
+      // MFA and no trusted push device. That now FAILS CLOSED: the sign-in is refused (never a 200 with tokens) and the
+      // response is one of the two documented denial shapes, with no token material.
+      expect(response.status).toBe(403);
+      expect(['RISK_BLOCKED', 'STEP_UP_UNAVAILABLE']).toContain(response.body.code);
+      expect(response.body.accessToken).toBeUndefined();
+      expect(response.body.refreshToken).toBeUndefined();
+      expect(response.body.token).toBeUndefined();
     });
   });
 
@@ -278,7 +324,7 @@ describe('Advanced authentication integration', () => {
       const denied = await pushMfa.denyPushChallenge({ challengeId: challenge.id, userId: user.id });
       expect(denied).toBe(true);
 
-      const status = await request(app).get(`/api/auth/push-mfa/challenge/${challenge.id}/status`);
+      const status = await request(app).get(`/api/auth/push-mfa/challenge/${challenge.id}/status`).set('X-Push-Challenge-Token', challenge.challengeToken);
       expect(status.body.status).toBe('DENIED');
       expect(status.body.accessToken).toBeUndefined();
     });
@@ -308,15 +354,72 @@ describe('Advanced authentication integration', () => {
 
       await pushMfa.approvePushChallenge({ challengeId: challenge.id, userId: user.id, pushDeviceId });
 
-      const firstPoll = await request(app).get(`/api/auth/push-mfa/challenge/${challenge.id}/status`);
+      const firstPoll = await request(app).get(`/api/auth/push-mfa/challenge/${challenge.id}/status`).set('X-Push-Challenge-Token', challenge.challengeToken);
       expect(firstPoll.status).toBe(200);
       expect(firstPoll.body.status).toBe('APPROVED');
       expect(firstPoll.body.accessToken).toBeTruthy();
 
-      const secondPoll = await request(app).get(`/api/auth/push-mfa/challenge/${challenge.id}/status`);
+      const secondPoll = await request(app).get(`/api/auth/push-mfa/challenge/${challenge.id}/status`).set('X-Push-Challenge-Token', challenge.challengeToken);
       expect(secondPoll.status).toBe(200);
       expect(secondPoll.body.status).toBe('APPROVED');
       expect(secondPoll.body.accessToken).toBeUndefined();
+    });
+
+    test('status polling needs the requester secret: knowing the challenge id is not enough, and failed guesses consume nothing', async () => {
+      const { pushDeviceId } = await createTrustedDeviceWithPush();
+      const challenge = await pushMfa.createPushChallenge({ userId: user.id });
+      await pushMfa.approvePushChallenge({ challengeId: challenge.id, userId: user.id, pushDeviceId });
+      const url = `/api/auth/push-mfa/challenge/${challenge.id}/status`;
+
+      const noSecret = await request(app).get(url);
+      expect(noSecret.status).toBe(404);
+      expect(noSecret.body).toEqual({ status: 'NOT_FOUND' });
+      const wrongSecret = await request(app).get(url).set('X-Push-Challenge-Token', 'x'.repeat(43));
+      expect(wrongSecret.status).toBe(404);
+      expect(wrongSecret.body.accessToken).toBeUndefined();
+
+      // the legitimate requester still receives the session (nothing was claimed by the failed attempts)
+      const ok = await request(app).get(url).set('X-Push-Challenge-Token', challenge.challengeToken);
+      expect(ok.body.status).toBe('APPROVED');
+      expect(ok.body.accessToken).toBeTruthy();
+    });
+
+    test('only the user\'s own enabled, non-revoked push device can approve', async () => {
+      const own = await createTrustedDeviceWithPush();
+      const revoked = await createTrustedDeviceWithPush();
+      await trustedDeviceStore.revokeTrustedDevice(user.id, revoked.trusted.id);
+      const challenge = await pushMfa.createPushChallenge({ userId: user.id });
+
+      for (const bad of [undefined, null, '', 'not-a-device', crypto.randomUUID(), revoked.pushDeviceId]) {
+        expect(await pushMfa.approvePushChallenge({ challengeId: challenge.id, userId: user.id, pushDeviceId: bad })).toBe(false);
+      }
+      expect((await pushMfa.getChallenge(challenge.id)).status).toBe('PENDING');
+      expect(await pushMfa.approvePushChallenge({ challengeId: challenge.id, userId: user.id, pushDeviceId: own.pushDeviceId })).toBe(true);
+    });
+
+    test('a session cannot approve the challenge it requested itself', async () => {
+      const { pushDeviceId } = await createTrustedDeviceWithPush();
+      const sessionId = crypto.randomUUID();
+      await testDb.query(
+        `INSERT INTO auth_sessions(id,"userId",refresh_token_hash,refresh_token_family_id,expires_at) VALUES($1,$2,'x',$3,$4)`,
+        [sessionId, user.id, crypto.randomUUID(), new Date(Date.now() + 86400000)]
+      );
+      const challenge = await pushMfa.createPushChallenge({ userId: user.id, sessionId });
+
+      expect(await pushMfa.approvePushChallenge({ challengeId: challenge.id, userId: user.id, pushDeviceId, approvingSessionId: sessionId })).toBe(false);
+      expect(await pushMfa.approvePushChallenge({ challengeId: challenge.id, userId: user.id, pushDeviceId, approvingSessionId: crypto.randomUUID() })).toBe(true);
+    });
+
+    test('an approval that is claimed after the challenge expired issues no session', async () => {
+      const { pushDeviceId } = await createTrustedDeviceWithPush();
+      const challenge = await pushMfa.createPushChallenge({ userId: user.id });
+      await pushMfa.approvePushChallenge({ challengeId: challenge.id, userId: user.id, pushDeviceId });
+      await testDb.query(`UPDATE push_mfa_challenges SET expires_at = NOW() - INTERVAL '1 second', created_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, [challenge.id]);
+
+      const poll = await request(app).get(`/api/auth/push-mfa/challenge/${challenge.id}/status`).set('X-Push-Challenge-Token', challenge.challengeToken);
+      expect(poll.body.status).toBe('EXPIRED');
+      expect(poll.body.accessToken).toBeUndefined();
+      expect(await pushMfa.claimApprovedChallengeForSessionIssuance(challenge.id)).toBeNull();
     });
 
     test('a risky login with no TOTP but an active push device offers PUSH_APPROVAL and completes end to end', async () => {
@@ -333,7 +436,7 @@ describe('Advanced authentication integration', () => {
 
       const loginResponse = await request(app)
         .post('/api/auth/login')
-        .set('X-Country-Code', 'FR')
+        .set(ingressHeaders(user.email, { country: 'FR' }))
         .send({ email: user.email, password: 'Correct-Horse-Battery-Staple-1!', deviceFingerprintHash: 'unknown-device' });
 
       expect(loginResponse.status).toBe(200);
@@ -349,7 +452,7 @@ describe('Advanced authentication integration', () => {
       });
       expect(approve).toBe(true);
 
-      const poll = await request(app).get(`/api/auth/push-mfa/challenge/${loginResponse.body.pushChallengeId}/status`);
+      const poll = await request(app).get(`/api/auth/push-mfa/challenge/${loginResponse.body.pushChallengeId}/status`).set('X-Push-Challenge-Token', loginResponse.body.challengeToken);
       expect(poll.status).toBe(200);
       expect(poll.body.status).toBe('APPROVED');
       expect(poll.body.accessToken).toBeTruthy();

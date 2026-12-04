@@ -1,4 +1,5 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import {DeviceImage} from '../../components/DeviceImage';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   Alert,
   Platform,
@@ -11,13 +12,17 @@ import {
 } from 'react-native';
 import * as Location from 'expo-location';
 import {apiRequest} from '../../services/api';
+import {currentBatteryPercent} from '../../services/battery';
+import {thisDeviceId} from '../../security/deviceKey';
 import type {AuthSession} from '../auth/types';
-import {getDashboardSummary, type DashboardSummary} from './dashboard.service';
+import {type DashboardSummary} from './dashboard.service';
+import {useDashboardData} from './useDashboardData';
+import {usePolling} from './usePolling';
 import {RecoveryScoreCard} from './components/RecoveryScoreCard';
 import {SecurityAlertsCard} from './components/SecurityAlertsCard';
 import DeviceListScreen from '../devices/DeviceListScreen';
 import RegisterDeviceScreen from '../devices/RegisterDeviceScreen';
-import ActivityScreen from '../mobileModules/ActivityScreen';
+import ActivityScreen, {ACTIVITY_FILTERS, type ActivityFilter} from '../mobileModules/ActivityScreen';
 import FamilyScreen from '../mobileModules/FamilyScreen';
 import SecuritySettingsScreen from '../mobileModules/SecuritySettingsScreen';
 import MfaSettingsScreen from '../auth/screens/MfaSettingsScreen';
@@ -27,9 +32,11 @@ import PlansScreen from '../subscriptions/PlansScreen';
 import {DashboardScreen as IndustrialDashboardScreen} from '../../screens/DashboardScreen';
 import {MyDevicesScreen as IndustrialDevicesScreen} from '../../screens/MyDevicesScreen';
 import {RecoveryCenterScreen as IndustrialRecoveryScreen} from '../../screens/RecoveryCenterScreen';
+import type {TriggerIntent} from '../../components/recovery/DeviceTriggersPanel';
 import {StorageBackupScreen} from '../../screens/StorageBackupScreen';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useI18n} from '../../i18n/I18nProvider';
+import {AppBottomDock, type AppTab} from '../../components/navigation/AppBottomNavigation';
 
 type Props = {
   session: AuthSession;
@@ -84,13 +91,6 @@ type MobileRecoveryResponse = {
   route: DeviceLocation[];
 };
 
-const BOTTOM_TABS: Array<{id: BottomTab; label: string}> = [
-  {id: 'dashboard', label: 'Dashboard'},
-  {id: 'devices', label: 'Devices'},
-  {id: 'recovery', label: 'Recovery'},
-  {id: 'family', label: 'Family'},
-  {id: 'more', label: 'More'},
-];
 
 let cachedNativeMaps: null | {
   default: React.ComponentType<any>;
@@ -137,42 +137,21 @@ export default function DashboardScreen({
       setActiveScreen('push-approval');
     }
   }, [pendingPushApprovalChallengeId]);
-  const [entitlements, setEntitlements] = useState<any>(null);
-  const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary | null>(null);
   const [activity, setActivity] = useState([
     t('m.dashboardScreen.signedInToIsavecloudMobile'),
     t('m.dashboardScreen.dashboardSessionVerified'),
   ]);
   const [planOverride, setPlanOverride] = useState<string | null>(null);
+  const [recoveryIntent, setRecoveryIntent] = useState<TriggerIntent | null>(null); // a Dashboard shortcut asking Recovery to open Lost Mode or Report
+  const clearRecoveryIntent = useCallback(() => setRecoveryIntent(null), []);
 
-  useEffect(() => {
-    apiRequest('/me/entitlements', {token: session.accessToken})
-      .then(setEntitlements)
-      .catch(() => setEntitlements(null));
-  }, [session.accessToken]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    function load() {
-      getDashboardSummary(session.accessToken)
-        .then(summary => {
-          if (!cancelled) setDashboardSummary(summary);
-        })
-        .catch(() => undefined);
-    }
-
-    load();
-    const interval = setInterval(load, 30000);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [session.accessToken]);
+  const {entitlements, dashboardSummary, stale: dataStale} = useDashboardData(session);
 
   const user = session.user;
   const limits = entitlements?.limits || user.limits || {};
-  const planName = planOverride || user.planName || entitlements?.plan?.tier || user.tier || 'Free';
+  const liveTier = entitlements?.plan?.tier ? String(entitlements.plan.tier) : '';
+  const livePlan = liveTier ? liveTier.charAt(0).toUpperCase() + liveTier.slice(1).toLowerCase() : '';
+  const planName = planOverride || livePlan || user.planName || user.tier || 'Free'; // the live plan from the server wins over the one saved at sign-in
   const trialDaysRemaining = Number(entitlements?.trial?.daysRemaining ?? 24);
   const activeBottomTab = getBottomTab(activeScreen);
 
@@ -203,25 +182,27 @@ export default function DashboardScreen({
   }
 
   const handleIndustrialNavigate = (screen: string) => {
+    // Lost Mode and Report open the real flow in Recovery > Device Triggers, not just the page.
+    if (screen === 'LOST_MODE' || screen === 'REPORT') setRecoveryIntent({id: screen === 'LOST_MODE' ? 'LOST_MODE' : 'CASE', nonce: Date.now()});
     const routes: Record<string, ActiveScreen> = {
       DASHBOARD: 'dashboard',
       DEVICES: 'devices',
       RECOVERY: 'recovery',
-      LOCATE: 'devices',
-      LOST_MODE: 'devices',
+      LOCATE: 'recovery',
+      LOST_MODE: 'recovery',
       BACKUP: 'storage',
       REGISTER_DEVICE: 'register',
-      REPORT: 'support',
+      REPORT: 'recovery',
       SUPPORT: 'support',
       SECURITY: 'settings',
       ACTIVITY: 'activity',
       FAMILY: 'family',
       MORE: 'more',
-      OWNERSHIP: 'devices',
+      OWNERSHIP: 'recovery',
       MAP: 'recovery',
       PROTECTION: 'settings',
-      ENROLLMENT: 'devices',
-      NOTIFY: 'devices',
+      ENROLLMENT: 'recovery',
+      NOTIFY: 'recovery',
       CASE: 'recovery',
       RECOVERY_CASE: 'recovery',
       ALL_CASES: 'recovery',
@@ -245,7 +226,7 @@ export default function DashboardScreen({
   }
 
   if (activeScreen === 'recovery') {
-    return <IndustrialRecoveryScreen accessToken={session.accessToken} onNavigate={handleIndustrialNavigate} />;
+    return <IndustrialRecoveryScreen accessToken={session.accessToken} onNavigate={handleIndustrialNavigate} intent={recoveryIntent} onIntentHandled={clearRecoveryIntent} />;
   }
 
   if (activeScreen === 'storage') {
@@ -262,7 +243,12 @@ export default function DashboardScreen({
   return (
     <View style={styles.shell}>
       <StatusBar barStyle="dark-content" />
-      <ScrollView contentContainerStyle={[styles.content, {paddingTop: insets.top + 20}]} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.content, {paddingTop: insets.top + 8}]} showsVerticalScrollIndicator={false}>
+        {dataStale ? (
+          <Text accessibilityLiveRegion="polite" style={{backgroundColor: '#FEF3C7', color: '#92400E', padding: 8, borderRadius: 8, marginBottom: 8, fontSize: 12}}>
+            Can't reach iSaveCloud right now. Plan and device details below may be out of date; they will refresh when the connection returns.
+          </Text>
+        ) : null}
         <AppContent
           activeScreen={activeScreen}
           activity={activity}
@@ -279,25 +265,7 @@ export default function DashboardScreen({
         />
       </ScrollView>
 
-      <View style={[styles.bottomNav, {paddingBottom: Math.max(insets.bottom, 8)}]}>
-        {BOTTOM_TABS.map(tab => {
-          const isActive = activeBottomTab === tab.id;
-          return (
-            <Pressable
-              accessibilityRole="button"
-              key={tab.id}
-              onPress={() => navigate(tab.id)}
-              style={({pressed}) => [
-                styles.navItem,
-                isActive && styles.navItemActive,
-                pressed && styles.pressed,
-              ]}>
-              <NavGlyph active={isActive} tab={tab.id} />
-              <Text style={[styles.navLabel, isActive && styles.navLabelActive]}>{tx(tab.label)}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <AppBottomDock activeTab={activeBottomTab.toUpperCase() as AppTab} onChange={tab => navigate(tab.toLowerCase() as ActiveScreen)} />
     </View>
   );
 }
@@ -322,59 +290,6 @@ function getBottomTab(screen: ActiveScreen): BottomTab {
     return 'more';
   }
   return 'dashboard';
-}
-
-function NavGlyph({active, tab}: {active: boolean; tab: BottomTab}) {
-  const colorStyle = active ? styles.glyphActive : styles.glyphIdle;
-
-  if (tab === 'dashboard') {
-    return (
-      <View style={styles.glyphBox}>
-        <View style={[styles.homeRoof, colorStyle]} />
-        <View style={[styles.homeBody, colorStyle]} />
-      </View>
-    );
-  }
-
-  if (tab === 'devices') {
-    return (
-      <View style={styles.glyphBox}>
-        <View style={[styles.phoneGlyph, colorStyle]}>
-          <View style={[styles.phoneGlyphDot, colorStyle]} />
-        </View>
-      </View>
-    );
-  }
-
-  if (tab === 'recovery') {
-    return (
-      <View style={styles.glyphBox}>
-        <View style={[styles.pinGlyph, colorStyle]}>
-          <View style={[styles.pinDot, colorStyle]} />
-        </View>
-        <View style={[styles.pinStem, colorStyle]} />
-      </View>
-    );
-  }
-
-  if (tab === 'family') {
-    return (
-      <View style={styles.glyphBox}>
-        <View style={[styles.familyHead, styles.familyHeadLeft, colorStyle]} />
-        <View style={[styles.familyHead, styles.familyHeadCenter, colorStyle]} />
-        <View style={[styles.familyHead, styles.familyHeadRight, colorStyle]} />
-        <View style={[styles.familyBase, colorStyle]} />
-      </View>
-    );
-  }
-
-  return (
-    <View style={styles.glyphBox}>
-      <View style={[styles.moreBar, colorStyle]} />
-      <View style={[styles.moreBar, colorStyle]} />
-      <View style={[styles.moreBar, colorStyle]} />
-    </View>
-  );
 }
 
 function AppContent({
@@ -405,12 +320,13 @@ function AppContent({
   user: AuthSession['user'];
 }) {
   const {t} = useI18n();
+  const [activityFilter, setActivityFilter] = useState<ActivityFilter>('All');
   switch (activeScreen) {
     case 'register':
       return (
         <ScreenFrame
           title={t('nav.registerDevice')}
-          subtitle={t('m.dashboardScreen.addAPhoneTabletLaptop')}
+          subtitle="Register this phone. Register other devices from their own iSaveCloud app."
           onBack={() => navigate('devices')}>
           <RegisterDeviceScreen
             token={session.accessToken}
@@ -456,13 +372,15 @@ function AppContent({
     case 'activity':
       return (
         <ScreenFrame title={t('web.files.activityLog')} subtitle={t('m.dashboardScreen.securityRecoveryBillingFamilyAnd')} onBack={() => navigate('more')}>
-          <FilterPills labels={['All', 'Security', 'Recovery', 'Billing', 'Family']} />
-          <ActivityScreen token={session.accessToken} />
-          <Panel title={t('m.dashboardScreen.localSession')}>
-            {activity.map((item, index) => (
-              <TimelineItem key={`${item}-${index}`} title={item} time={index === 0 ? 'Now' : 'Earlier'} />
-            ))}
-          </Panel>
+          <FilterPills labels={ACTIVITY_FILTERS} active={activityFilter} onSelect={label => setActivityFilter(label as ActivityFilter)} />
+          <ActivityScreen token={session.accessToken} filter={activityFilter} />
+          {activityFilter === 'All' ? (
+            <Panel title={t('m.dashboardScreen.localSession')}>
+              {activity.map((item, index) => (
+                <TimelineItem key={`${item}-${index}`} title={item} time={index === 0 ? 'Now' : 'Earlier'} />
+              ))}
+            </Panel>
+          ) : null}
         </ScreenFrame>
       );
     case 'settings':
@@ -657,50 +575,32 @@ function RecoveryScreen({
     );
   }, [activeCase, isSameDevice, selectedDeviceId]);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadRecoveryData() {
-      try {
-        const query =
-          activeCase?.deviceId && activeCase.deviceId !== currentDeviceId
-            ? `?deviceId=${encodeURIComponent(activeCase.deviceId)}`
-            : '';
-        const data = await apiRequest<MobileRecoveryResponse>(
-          `/mobile/recovery/active${query}`,
-          {token},
-        );
-        if (!cancelled) {
-          setActiveCase(data.case);
-          setTrackedLocation(data.lastLocation);
-          setTrackedRoute(Array.isArray(data.route) ? data.route : []);
-        }
-      } catch {
-        if (!cancelled) {
-          setTrackedLocation(null);
-          setTrackedRoute([]);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoadingRecovery(false);
-        }
-      }
+  // Paused while the app is in the background. A failed refresh keeps the last known case and location and marks them stale instead of blanking the map.
+  const recoveryPoll = usePolling(async () => {
+    const query =
+      activeCase?.deviceId && activeCase.deviceId !== currentDeviceId
+        ? `?deviceId=${encodeURIComponent(activeCase.deviceId)}`
+        : '';
+    try {
+      const data = await apiRequest<MobileRecoveryResponse>(`/mobile/recovery/active${query}`, {token});
+      setActiveCase(data.case);
+      setTrackedLocation(data.lastLocation);
+      setTrackedRoute(Array.isArray(data.route) ? data.route : []);
+    } finally {
+      setLoadingRecovery(false);
     }
-
-    void loadRecoveryData();
-    const timer = setInterval(loadRecoveryData, 10000);
-
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [activeCase?.deviceId, currentDeviceId, token]);
+  }, 10000, [activeCase?.deviceId, currentDeviceId, token]);
+  const recoveryStale = recoveryPoll.stale;
 
   useEffect(() => {
     let cancelled = false;
     let subscription: Location.LocationSubscription | null = null;
+    // The id this phone registered under. `currentDeviceId` ("mobile-<account>") is only a label for the screen: the server has no such device and answers "Device not found",
+    // so reports sent under it were silently dropped.
+    let registeredDeviceId = '';
 
     async function startRealtimeLocation() {
+      registeredDeviceId = await thisDeviceId();
       const permission = await Location.requestForegroundPermissionsAsync();
 
       if (cancelled) return;
@@ -727,16 +627,21 @@ function RecoveryScreen({
           setCurrentLocation(point);
           setCurrentRoute(route => [...route.slice(-20), point]);
 
-          apiRequest('/mobile/location/heartbeat', {
-            body: {
-              accuracy: point.accuracy,
-              deviceId: currentDeviceId,
-              latitude: point.latitude,
-              longitude: point.longitude,
-            },
-            method: 'POST',
-            token,
-          }).catch(() => {});
+          if (registeredDeviceId) {
+            void currentBatteryPercent().then(battery =>
+              apiRequest('/mobile/location/heartbeat', {
+                body: {
+                  accuracy: point.accuracy,
+                  battery,
+                  deviceId: registeredDeviceId,
+                  latitude: point.latitude,
+                  longitude: point.longitude,
+                },
+                method: 'POST',
+                token,
+              }).catch(() => {}),
+            );
+          }
         },
       );
     }
@@ -773,6 +678,7 @@ function RecoveryScreen({
       <View style={styles.statusCard}>
         <View style={styles.rowBetween}>
           <View style={styles.statusTextWrap}>
+            {activeCase?.deviceId ? <DeviceImage deviceId={activeCase.deviceId} size={44} /> : null}
             <Text style={styles.statusSmallLabel}>{t('m.activeCaseSummary.activeCase')}</Text>
             <Text style={styles.statusCaseTitle}>
               {activeCase?.caseNumber || t('m.activeCaseSummary.noActiveCase')}
@@ -794,7 +700,7 @@ function RecoveryScreen({
           <Text style={styles.cardTitle}>{t('m.liveLocationCard.liveLocation')}</Text>
           <Text style={styles.body}>
             {displayLocation
-              ? `Updated ${new Date(displayLocation.updatedAt).toLocaleTimeString()}`
+              ? `Updated ${new Date(displayLocation.updatedAt).toLocaleTimeString()}${recoveryStale ? ' (last known - not live)' : ''}`
               : loadingRecovery
                 ? t('m.dashboardScreen.syncingLocationSignal')
                 : t('m.liveLocationCard.waitingForSignal')}
@@ -877,7 +783,7 @@ function RecoveryScreen({
         </Text>
         <Text style={styles.body}>{t('m.dashboardScreen.plan')} {normalizedPlan}</Text>
         <ActionGrid>
-          <LargeAction label={t('m.dashboardScreen.track')} onPress={() => addActivity('Recovery case tracking opened')} />
+          <LargeAction label="Tracking view unavailable" disabled onPress={() => {}} />
           <LargeAction
             disabled={!canPreviewPoliceReport}
             label={
@@ -888,8 +794,8 @@ function RecoveryScreen({
             onPress={handlePoliceReportPreview}
             variant="outline"
           />
-          <LargeAction label={t('web.billingPageClient.evidence')} onPress={() => addActivity('Evidence package opened')} variant="outline" />
-          <LargeAction label={t('m.dashboardScreen.contacts')} onPress={() => addActivity('Recovery contacts opened')} variant="outline" />
+          <LargeAction label="Evidence package unavailable" disabled onPress={() => {}} variant="outline" />
+          <LargeAction label="Recovery contacts unavailable" disabled onPress={() => {}} variant="outline" />
         </ActionGrid>
         {!canPreviewPoliceReport ? (
           <Text style={styles.lockNote}>
@@ -1246,16 +1152,25 @@ function MenuItem({
   );
 }
 
-function FilterPills({labels}: {labels: string[]}) {
+function FilterPills({active, labels, onSelect}: {active: string; labels: readonly string[]; onSelect: (label: string) => void}) {
   const {tx} = useI18n();
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
-      {labels.map((label, index) => (
-        <View key={label} style={[styles.filterPill, index === 0 && styles.filterPillActive]}>
-          <Text style={[styles.filterText, index === 0 && styles.filterTextActive]}>{tx(label)}</Text>
-        </View>
-      ))}
-    </ScrollView>
+    <View style={styles.filters}>
+      {labels.map(label => {
+        const selected = label === active;
+        return (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{selected}}
+            key={label}
+            hitSlop={{top: 6, bottom: 6, left: 2, right: 2}}
+            onPress={() => onSelect(label)}
+            style={({pressed}) => [styles.filterPill, selected && styles.filterPillActive, pressed && styles.pressed]}>
+            <Text style={[styles.filterText, selected && styles.filterTextActive]}>{tx(label)}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 
@@ -1305,9 +1220,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   content: {
-    gap: 16,
-    padding: 20,
-    paddingBottom: 24,
+    gap: 10,
+    padding: 12,
+    paddingBottom: 16,
   },
   hero: {
     alignItems: 'center',
@@ -1348,15 +1263,15 @@ const styles = StyleSheet.create({
   panel: {
     backgroundColor: '#ffffff',
     borderColor: '#c9d8f0',
-    borderRadius: 20,
+    borderRadius: 14,
     borderWidth: 1,
-    padding: 18,
+    padding: 12,
   },
   panelTitle: {
     color: '#0f3fb6',
-    fontSize: 20,
+    fontSize: 16,
     fontWeight: '900',
-    marginBottom: 12,
+    marginBottom: 8,
   },
   planRow: {
     alignItems: 'center',
@@ -1378,9 +1293,9 @@ const styles = StyleSheet.create({
   },
   body: {
     color: '#42577a',
-    fontSize: 15,
-    lineHeight: 22,
-    marginTop: 5,
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 3,
   },
   smallButton: {
     alignItems: 'center',
@@ -1458,26 +1373,26 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
   },
   screenHeader: {
-    gap: 6,
+    gap: 2,
   },
   screenTitle: {
     color: '#071836',
-    fontSize: 30,
+    fontSize: 22,
     fontWeight: '900',
   },
   screenSubtitle: {
     color: '#42577a',
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 12,
+    lineHeight: 16,
   },
   backButton: {
     alignSelf: 'flex-start',
     borderColor: '#c9d8f0',
-    borderRadius: 12,
+    borderRadius: 10,
     borderWidth: 1,
-    marginBottom: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    marginBottom: 2,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
   },
   backButtonText: {
     color: '#0f56ff',
@@ -1776,15 +1691,15 @@ const styles = StyleSheet.create({
   profileRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 12,
+    gap: 10,
   },
   profileAvatar: {
     alignItems: 'center',
     backgroundColor: '#2563ff',
-    borderRadius: 24,
-    height: 48,
+    borderRadius: 18,
+    height: 36,
     justifyContent: 'center',
-    width: 48,
+    width: 36,
   },
   profileAvatarText: {
     color: '#ffffff',
@@ -1795,7 +1710,7 @@ const styles = StyleSheet.create({
   },
   profileName: {
     color: '#061b46',
-    fontSize: 17,
+    fontSize: 15,
     fontWeight: '900',
   },
   planPill: {
@@ -1805,53 +1720,56 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '900',
     overflow: 'hidden',
-    paddingHorizontal: 9,
-    paddingVertical: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
   menuItem: {
     alignItems: 'center',
     backgroundColor: '#ffffff',
     borderColor: '#d2def1',
-    borderRadius: 18,
+    borderRadius: 12,
     borderWidth: 1,
     flexDirection: 'row',
-    gap: 12,
-    minHeight: 76,
-    padding: 16,
+    gap: 10,
+    minHeight: 52,
+    padding: 10,
   },
   menuText: {
     flex: 1,
   },
   menuLabel: {
     color: '#061b46',
-    fontSize: 17,
+    fontSize: 15,
     fontWeight: '900',
   },
   menuDetail: {
     color: '#64748b',
-    fontSize: 13,
-    lineHeight: 19,
-    marginTop: 3,
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: 1,
   },
   menuChevron: {
     color: '#0f56ff',
-    fontSize: 20,
+    fontSize: 16,
     fontWeight: '900',
   },
   dangerText: {
     color: '#b42318',
   },
   filters: {
-    gap: 8,
-    paddingRight: 12,
+    gap: 4,
+    paddingRight: 0,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
   },
   filterPill: {
     backgroundColor: '#ffffff',
     borderColor: '#c9d8f0',
     borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 5,
+    paddingVertical: 6,
   },
   filterPillActive: {
     backgroundColor: '#2563ff',
@@ -1867,21 +1785,21 @@ const styles = StyleSheet.create({
   },
   timelineItem: {
     borderColor: '#d2def1',
-    borderRadius: 14,
+    borderRadius: 12,
     borderWidth: 1,
-    marginBottom: 8,
-    padding: 12,
+    marginBottom: 6,
+    padding: 9,
   },
   timelineTime: {
     color: '#64748b',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '900',
   },
   timelineTitle: {
     color: '#061b46',
-    fontSize: 15,
+    fontSize: 13,
     fontWeight: '900',
-    marginTop: 4,
+    marginTop: 2,
   },
   planOption: {
     alignItems: 'center',
@@ -1933,16 +1851,16 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     flexDirection: 'row',
     justifyContent: 'space-around',
-    paddingHorizontal: 8,
-    paddingTop: 8,
+    paddingHorizontal: 6,
+    paddingTop: 4,
   },
   navItem: {
     alignItems: 'center',
-    borderRadius: 16,
+    borderRadius: 12,
     flex: 1,
-    gap: 3,
+    gap: 1,
     justifyContent: 'center',
-    minHeight: 58,
+    minHeight: 46,
   },
   navItemActive: {
     backgroundColor: '#eaf1ff',
@@ -2046,7 +1964,7 @@ const styles = StyleSheet.create({
   },
   navLabel: {
     color: '#64748b',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '900',
   },
   navLabelActive: {

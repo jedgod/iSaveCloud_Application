@@ -16,9 +16,26 @@ function getConnectionConfig() {
   };
 }
 
+const connectionConfig = getConnectionConfig();
 const pool = new Pool({
-  ...getConnectionConfig(),
+  ...connectionConfig,
+  connectionTimeoutMillis: 5000,
+  ...(process.env.NODE_ENV === 'test' ? {statement_timeout: 15000, lock_timeout: 5000} : {}),
 });
+// An idle connection that the database closes (restart, failover) emits 'error' on the pool; without a listener that crashes the whole API process.
+pool.on('error', (error) => console.error('[db] idle client error:', error.message));
+const connect = pool.connect.bind(pool);
+pool.connect = function guardedConnect(callback) {
+  if (process.env.NODE_ENV === 'test' || process.env.RUN_DB_TESTS === '1') {
+    const database = connectionConfig.connectionString ? decodeURIComponent(new URL(connectionConfig.connectionString).pathname.slice(1)) : connectionConfig.database;
+    if (!/(?:test|scratch)/i.test(String(database || ''))) {
+      const error = new Error('Refused test connection: an explicitly named test/scratch database is required.');
+      if (typeof callback === 'function') {queueMicrotask(() => callback(error));return;}
+      return Promise.reject(error);
+    }
+  }
+  return connect(callback);
+};
 
 async function initializeDatabase() {
   // Runtime compatibility bootstrap for the Prisma camelCase schema.

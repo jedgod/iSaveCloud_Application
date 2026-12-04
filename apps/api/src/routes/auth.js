@@ -5,6 +5,7 @@ const { requireAuth, signAccessToken } = require('../middleware/auth');
 const { TRIAL_DAYS, addTrialDays, getTrialStatus } = require('../lib/trial-access');
 const mfaStore = require('../lib/mfa-store');
 const {markStepUp} = require('../lib/recent-auth');
+const mfaVerify = require('../lib/mfa-verify');
 const riskEngine = require('../lib/risk-engine');
 const pushMfa = require('../lib/push-mfa');
 
@@ -509,6 +510,7 @@ router.post('/auth/register', async (req, res) => {
   const fullName = String(req.body?.fullName || req.body?.name || [firstName, lastName].filter(Boolean).join(' ')).trim();
   const password = String(req.body?.password || '');
   const dateOfBirth = String(req.body?.dateOfBirth || '').trim();
+  const gender = String(req.body?.gender || '').trim();
   const country = String(req.body?.country || '').trim();
   const stateProvince = String(req.body?.stateProvince || '').trim();
   const city = String(req.body?.city || '').trim();
@@ -538,6 +540,11 @@ router.post('/auth/register', async (req, res) => {
     return;
   }
 
+  if (isExpandedRegistration && gender !== 'Male' && gender !== 'Female') {
+    res.status(400).json({error: 'Select Male or Female'});
+    return;
+  }
+
   const hasDateOfBirth = /^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth);
   if (hasDateOfBirth ? !isAtLeastMinimumAge(dateOfBirth) : req.body?.ageConfirmed !== true) {
     res.status(400).json({error: `You must be ${MINIMUM_ACCOUNT_AGE} or older to create an account`});
@@ -558,7 +565,7 @@ router.post('/auth/register', async (req, res) => {
     return res.status(400).json({error:'Use 12?128 characters with an uppercase letter, lowercase letter, number, and symbol.'});
   }
 
-  if (isExpandedRegistration && (!req.body?.acceptTerms || !req.body?.acceptPrivacy || !req.body?.acceptRecoveryLimitations || !req.body?.consentEncryptedStorage)) {
+  if ([req.body?.acceptTerms, req.body?.acceptPrivacy, req.body?.acceptRecoveryLimitations, req.body?.consentEncryptedStorage].some(value => value !== true)) {
     res.status(400).json({error: 'All required privacy and legal consents must be accepted'});
     return;
   }
@@ -600,7 +607,7 @@ router.post('/auth/register', async (req, res) => {
       lastName,
       displayName: String(req.body?.displayName || '').trim() || null,
       dateOfBirth,
-      gender: String(req.body?.gender || '').trim() || null,
+      gender: gender || null,
       country,
       stateProvince,
       city,
@@ -688,7 +695,7 @@ router.post('/auth/register', async (req, res) => {
       [`evt_${crypto.randomUUID()}`, String(user.id), require('../lib/password-recovery').digest(verificationToken), expiresAt]
     );
 
-    const verificationUrl = `${process.env.PUBLIC_WEB_URL || process.env.WEB_URL || 'http://localhost:3800'}/verify-email?token=${verificationToken}`;
+    const verificationUrl = `${process.env.PUBLIC_WEB_URL || process.env.WEB_URL || 'http://localhost:3810'}/verify-email?token=${verificationToken}`;
 
     if (process.env.NODE_ENV === 'production') await passwordRecovery.queueVerification(email, verificationToken);
 
@@ -789,7 +796,7 @@ router.post('/auth/resend-verification', async (req, res) => {
       [`evt_${crypto.randomUUID()}`, String(user.id), require('../lib/password-recovery').digest(verificationToken), expiresAt]
     );
 
-    const verificationUrl = `${process.env.PUBLIC_WEB_URL || process.env.WEB_URL || 'http://localhost:3800'}/verify-email?token=${verificationToken}`;
+    const verificationUrl = `${process.env.PUBLIC_WEB_URL || process.env.WEB_URL || 'http://localhost:3810'}/verify-email?token=${verificationToken}`;
 
     if (process.env.NODE_ENV === 'production') await passwordRecovery.queueVerification(email, verificationToken);
     res.json({ok:true,message:'If that account needs verification, a new link has been issued.', ...(process.env.NODE_ENV !== 'production' ? {verificationUrl} : {})});
@@ -902,23 +909,15 @@ router.post('/auth/login', async (req, res) => {
 
     const user = result.rows[0];
     if (!user.password_hash) {
-      if (process.env.NODE_ENV !== 'production') {
-        // Dev self-heal for legacy rows that were created before password_hash existed.
-        const repairedPasswordHash = await hashPassword(password);
-        await pool.query(
-          'UPDATE users SET password_hash = $1, email_verified = true WHERE id::text = $2',
-          [repairedPasswordHash, String(user.id)]
-        );
-        user.password_hash = repairedPasswordHash;
-        user.email_verified = true;
-      } else {
-        res.status(401).json({error: 'Account password is not set. Please reset your password.'});
-        return;
-      }
+      // Never set a password during login: whoever signs in first would own the account. Legacy rows without a
+      // password must go through the password-reset flow.
+      res.status(401).json({error: 'Account password is not set. Please reset your password.'});
+      return;
     }
 
     const validPassword = await verifyPassword(password, user.password_hash);
     if (!validPassword) {
+      await require('../security/login-context').recordFailure(pool, email);
       if (isDemoLogin(email, password)) {
         res.status(200).json({requiresMfa: false, ...await issueAuthResponse(buildDemoUser(user), req)});
         return;
@@ -932,19 +931,14 @@ router.post('/auth/login', async (req, res) => {
       return res.status(403).json({error: 'Account access is suspended. Contact support for an access review.'});
     }
     if (!user.email_verified) {
-      if (process.env.NODE_ENV !== 'production') {
-        await pool.query(
-          'UPDATE users SET email_verified = true WHERE id::text = $1',
-          [String(user.id)]
-        );
-        user.email_verified = true;
-      } else {
-        res.status(403).json({error: 'Email verification required'});
-        return;
-      }
+      // Email verification is never granted implicitly at login, in any environment.
+      res.status(403).json({error: 'Email verification required'});
+      return;
     }
 
-    if (!user.plan_id || !user.plan) {
+    // Safe reconciliation: only a row with NO plan information at all gets the free-trial defaults, and only NULL columns are
+    // filled. An existing plan, subscription state, limit, suspension or MFA setting is never changed, and nothing paid is granted.
+    if (!user.plan_id && !user.plan) {
       const now = new Date();
       const trialExpiresAt = addTrialDays(now);
 
@@ -953,17 +947,17 @@ router.post('/auth/login', async (req, res) => {
       let index = 1;
 
       if (usersColumns.has('plan_id')) {
-        updates.push(`plan_id = $${index++}`);
+        updates.push(`plan_id = COALESCE(plan_id, $${index++})`);
         values.push('free');
       }
 
       if (usersColumns.has('plan')) {
-        updates.push(`plan = $${index++}`);
+        updates.push(`plan = COALESCE(plan, $${index++})`);
         values.push('free');
       }
 
       if (usersColumns.has('subscription_status')) {
-        updates.push(`subscription_status = $${index++}`);
+        updates.push(`subscription_status = COALESCE(subscription_status, $${index++})`);
         values.push('trialing');
       }
 
@@ -988,12 +982,12 @@ router.post('/auth/login', async (req, res) => {
       }
 
       if (usersColumns.has('storage_limit_gb')) {
-        updates.push(`storage_limit_gb = $${index++}`);
+        updates.push(`storage_limit_gb = COALESCE(storage_limit_gb, $${index++})`);
         values.push(3);
       }
 
       if (usersColumns.has('max_devices')) {
-        updates.push(`max_devices = $${index++}`);
+        updates.push(`max_devices = COALESCE(max_devices, $${index++})`);
         values.push(1);
       }
 
@@ -1028,11 +1022,8 @@ router.post('/auth/login', async (req, res) => {
 
     const risk = await riskEngine.assessLoginRisk(pool, {
       userId: user.id,
-      ipAddress: req.ip,
-      countryCode: req.get('x-country-code') || null,
+      ...await require('../security/login-context').loginContext(pool, req, email),
       deviceFingerprintHash,
-      failedAttempts: 0,
-      impossibleTravel: false,
     });
 
     if (risk.decision === 'BLOCK') {
@@ -1067,6 +1058,7 @@ router.post('/auth/login', async (req, res) => {
           requestingIp: req.ip,
           requestingCountry: req.get('x-country-code') || null,
           ttlSeconds,
+          challengeToken, // same secret the requesting device already holds; required to poll the approval status
         });
         await pushMfa.dispatchPushApprovalNotifications(user.id, pushChallenge.id);
         pushChallengeId = pushChallenge.id;
@@ -1090,12 +1082,15 @@ router.post('/auth/login', async (req, res) => {
       return;
     }
 
-    if (risk.decision === 'STEP_UP') {
-      // Risk flagged this login, but the account has no TOTP and no active
-      // trusted push device to step up with. We cannot demand a factor that
-      // doesn't exist, so this fails open and relies on audit visibility
-      // plus the user's ability to recover their account manually.
-      await mfaStore.writeAuditEvent(pool, user.id, 'RISK_STEP_UP_UNAVAILABLE', 'WARNING', {reasons: risk.reasons});
+    if (risk.decision !== 'ALLOW') {
+      // Fail closed. A risky sign-in needs a second factor; if none is available, or the risk engine returned anything other
+      // than an explicit ALLOW, no session is issued. (Previously this only wrote an audit event and signed the user in.)
+      await mfaStore.writeAuditEvent(pool, user.id, 'RISK_STEP_UP_UNAVAILABLE', 'WARNING', {reasons: risk.reasons, decision: String(risk.decision)});
+      res.status(403).json({
+        code: 'STEP_UP_UNAVAILABLE',
+        error: 'Additional verification is required for this sign-in, but no verification method is set up. Use account recovery or contact support.',
+      });
+      return;
     }
 
     const session = await issueAuthResponse(user, req);
@@ -1109,7 +1104,18 @@ router.post('/auth/login', async (req, res) => {
 router.post('/auth/refresh', async (req, res) => {
   const sessionId=String(req.body?.sessionId||''),refreshToken=String(req.body?.refreshToken||'');
   if(!sessionId||refreshToken.length<20)return res.status(400).json({error:'Session and refresh token are required'});
-  try{await ensureSessionSchema();const result=await pool.query(`SELECT s.*,u.* FROM auth_sessions s JOIN users u ON u.id::text=s."userId" WHERE s.id=$1`,[sessionId]);const session=result.rows[0];if(!session||session.revoked_at||new Date(session.expires_at)<=new Date())return res.status(401).json({error:'Refresh session is invalid'});const actual=Buffer.from(hashRefreshToken(refreshToken),'hex'),expected=Buffer.from(session.refresh_token_hash,'hex');if(actual.length!==expected.length||!crypto.timingSafeEqual(actual,expected)){await pool.query(`UPDATE auth_sessions SET revoked_at=NOW(),reuse_detected_at=NOW() WHERE refresh_token_family_id=$1`,[session.refresh_token_family_id]);return res.status(401).json({error:'Refresh token reuse detected; session family revoked'});}const next=createToken();await pool.query(`UPDATE auth_sessions SET refresh_token_hash=$1,refresh_token_version=refresh_token_version+1,last_used_at=NOW() WHERE id=$2`,[hashRefreshToken(next),sessionId]);const base=toAuthResponse(session),accessToken=signAccessToken({sub:session.id,email:session.email,planId:resolvePlan(session),tier:normalizeTier(session),sid:sessionId});res.json({...base,token:accessToken,accessToken,accessTokenExpiresAt:new Date(Date.now()+15*60*1000).toISOString(),refreshToken:next,refreshTokenExpiresAt:new Date(session.expires_at).toISOString(),sessionId});}catch(error){res.status(500).json({error:'Unable to refresh session'});}
+  try {
+    await ensureSessionSchema();
+    const rotated = await require('../services/refresh-session').rotateRefreshSession(pool, {sessionId, refreshToken, hashToken: hashRefreshToken, createToken});
+    if (rotated.status !== 200) return res.status(rotated.status).json({error: rotated.error});
+    const user = rotated.user;
+    const accessToken = signAccessToken({sub: String(user.id), email: user.email, planId: resolvePlan(user), tier: normalizeTier(user), sid: sessionId});
+    res.json({...toAuthResponse(user), token: accessToken, accessToken, accessTokenExpiresAt: new Date(Date.now()+15*60*1000).toISOString(), refreshToken: rotated.nextToken, refreshTokenExpiresAt: new Date(rotated.expiresAt).toISOString(), sessionId});
+  } catch (error) {
+    // Message only (never the token). This used to swallow the error, so a failing query looked like an anonymous 503.
+    console.error(`[auth] refresh failed: ${String(error?.message || error).slice(0, 200)}`);
+    res.status(503).json({error: 'Unable to refresh session'});
+  }
 });
 
 // Refreshes the current session's step-up recency (last_step_up_at) without
@@ -1146,6 +1152,30 @@ router.post('/auth/reauthenticate', requireAuth, async (req, res) => {
     }
 
     await ensureSessionSchema();
+    const mfaRequired = await mfaVerify.mfaEnabledFor(req.auth.userId);
+    if (mfaRequired) {
+      // Password alone must never satisfy step-up on an MFA account.
+      const mfaCode = String(req.body?.mfaCode || '');
+      if (!mfaCode) {
+        res.status(403).json({code: 'MFA_REQUIRED', error: 'Enter your authenticator code to continue.'});
+        return;
+      }
+      const totpResult = await mfaVerify.verifyUserTotpDetailed(req.auth.userId, mfaCode);
+      if (!totpResult.ok) {
+        if (totpResult.reason === 'locked') {
+          res.set('Retry-After', String(totpResult.retryAfterSeconds));
+          res.status(429).json({code: 'STEP_UP_LOCKED', error: 'Too many incorrect codes. Try again later.', retryAfterSeconds: totpResult.retryAfterSeconds});
+          return;
+        }
+        await mfaStore.writeAuditEvent(pool, req.auth.userId, 'SESSION_STEP_UP_FAILED', 'WARNING', {reason: totpResult.reason === 'replay' ? 'mfa_code_reused' : 'mfa_code'});
+        res.status(401).json({error: totpResult.reason === 'replay' ? 'That code was already used. Wait for the next code.' : 'Incorrect authenticator code'});
+        return;
+      }
+      await markStepUp(pool, {sessionId: req.auth.sessionId, method: 'MFA'});
+      await mfaStore.writeAuditEvent(pool, req.auth.userId, 'SESSION_STEP_UP_CONFIRMED', 'INFO', {method: 'PASSWORD_AND_TOTP'});
+      res.json({ok: true, method: 'MFA'});
+      return;
+    }
     await markStepUp(pool, {sessionId: req.auth.sessionId, method: 'PASSWORD'});
     await mfaStore.writeAuditEvent(pool, req.auth.userId, 'SESSION_STEP_UP_CONFIRMED');
 

@@ -68,7 +68,7 @@ export const recoveryApi = {
 
   activateLostMode: async (
     caseId: string,
-    payload?: Record<string, unknown>,
+    payload?: {ownerMessage?: string; callbackNumber?: string},
   ) => {
     const result = await liveRequest<any>(
       `/recovery/cases/${caseId}/lost-mode`,

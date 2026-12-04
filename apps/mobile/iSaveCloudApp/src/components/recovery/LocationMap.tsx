@@ -8,6 +8,8 @@ type Props = {
   route: LatLng[];
   // Bump to re-centre the map on the device (after the user has panned away).
   recenterToken: number;
+  // Draw a red-headed map pin whose tip is the exact position, instead of the blue "you are here" dot.
+  pin?: boolean;
 };
 
 // OpenStreetMap + Leaflet inside a WebView: a real, pannable and zoomable map that
@@ -33,12 +35,18 @@ function getWebView() {
 export const TILE_LAYER_JS = "(" + JSON.stringify(MAPBOX_TOKEN) + " ? L.tileLayer('https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/512/{z}/{x}/{y}@2x?access_token=" + MAPBOX_TOKEN + "', {tileSize: 512, zoomOffset: -1, maxZoom: 22}) : L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {maxZoom: 19}))";
 export const MAPBOX_PUBLIC_TOKEN = MAPBOX_TOKEN;
 
-function buildHtml(initial: Props["point"]) {
+// A teardrop pin with a red head. The icon's anchor is its tip, so the tip sits on the coordinate.
+const PIN_SVG = "<svg xmlns='http://www.w3.org/2000/svg' width='30' height='42' viewBox='0 0 30 42'><ellipse cx='15' cy='40' rx='6' ry='2' fill='rgba(0,0,0,.35)'/><path d='M15 1C7.3 1 1 7.1 1 14.7 1 25 15 40 15 40s14-15 14-25.3C29 7.1 22.7 1 15 1z' fill='#E53935' stroke='#7F1D1D' stroke-width='1.5'/><circle cx='15' cy='14.5' r='5.5' fill='#ffffff'/></svg>";
+
+function buildHtml(initial: Props["point"], pin: boolean) {
   const start = JSON.stringify([initial.latitude, initial.longitude]);
+  const markerJs = pin
+    ? `L.marker(${start}, {icon: L.divIcon({className: 'pinicon', html: ${JSON.stringify(PIN_SVG)}, iconSize: [30, 42], iconAnchor: [15, 40]}), keyboard: false})`
+    : `L.circleMarker(${start}, {radius: 9, color: '#ffffff', weight: 3, fillColor: '#3B7CFF', fillOpacity: 1})`;
   return `<!doctype html><html><head>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@${LEAFLET_VERSION}/dist/leaflet.css">
-<style>.leaflet-bottom.leaflet-right .leaflet-control{margin:0}html,body,#map{height:100%;margin:0;background:#0b1a2d}.brand{background:rgba(11,26,45,.85);color:#e6eefb;font:600 11px sans-serif;padding:3px 8px;border-radius:6px 0 0 0;margin:0 !important;letter-spacing:.2px}</style>
+<style>.leaflet-bottom.leaflet-right .leaflet-control{margin:0}html,body,#map{height:100%;margin:0;background:#0b1a2d}.pinicon{background:none;border:none}.brand{background:rgba(11,26,45,.85);color:#e6eefb;font:600 11px sans-serif;padding:3px 8px;border-radius:6px 0 0 0;margin:0 !important;letter-spacing:.2px}</style>
 </head><body><div id="map"></div>
 <script src="https://unpkg.com/leaflet@${LEAFLET_VERSION}/dist/leaflet.js"></script>
 <script>
@@ -54,7 +62,7 @@ brand.addTo(map);
 ${TILE_LAYER_JS}.addTo(map);
 var accuracy = L.circle(${start}, {radius: 0, color: '#3B7CFF', weight: 1, fillColor: '#3B7CFF', fillOpacity: 0.15}).addTo(map);
 var trail = L.polyline([], {color: '#3B7CFF', weight: 4, opacity: 0.8}).addTo(map);
-var marker = L.circleMarker(${start}, {radius: 9, color: '#ffffff', weight: 3, fillColor: '#3B7CFF', fillOpacity: 1}).addTo(map);
+var marker = ${markerJs}.addTo(map);
 var follow = true;
 map.on('dragstart', function () { follow = false; });
 window.updateLocation = function (p) {
@@ -71,11 +79,11 @@ window.recenter = function (p) {
 </script></body></html>`;
 }
 
-export function LocationMap({point, route, recenterToken}: Props) {
+export function LocationMap({point, route, recenterToken, pin}: Props) {
   const WebView = getWebView();
   const ref = useRef<any>(null);
   // The page is built once; later fixes are pushed in without reloading it.
-  const html = useMemo(() => buildHtml(point), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const html = useMemo(() => buildHtml(point, pin === true), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const payload = JSON.stringify({

@@ -1,0 +1,331 @@
+iSaveCloud Application Evaluation
+================================
+Date: 2026-11-21
+Scope: Active root npm workspace only (API, Next.js web, Expo mobile, shared packages, and server scripts).
+Excluded: Archived/source-pack directories such as iSaveCloud*, isavecloud-* packs, node_modules, generated output, logs, and user-data files.
+
+Executive Summary
+-----------------
+Overall status: NOT PRODUCTION-READY.
+
+Strong areas:
+- Web and mobile TypeScript checks pass.
+- Shared-contract type checking passes.
+- The authentication design includes hashed passwords, short-lived access tokens, refresh-token rotation/reuse revocation, MFA, risk-based checks, passkeys, trusted devices, and step-up authentication.
+- The Next.js proxy has a deliberate CSRF boundary for cookie-authenticated requests.
+- RevenueCat webhooks require a configured shared credential and re-fetch entitlement state.
+- Registration uploads validate MIME signatures and cap individual file size and per-user upload count.
+
+Primary blockers:
+1. The test runner and lint runner are currently non-functional because required React Native configurations are missing.
+2. npm production-dependency audit reports 46 vulnerabilities, including 22 high and 3 critical.
+3. Current local ports 3800, 3801, and 4101 are occupied by unrelated nginx/Express services. The expected iSaveCloud API/web routes are not reachable, so end-to-end validation could not be completed against this checkout.
+4. Secure-file handling records plaintext uploads as encrypted and scanned without actually encrypting or scanning them.
+5. Secure Office-preview handling trusts the stored filename when constructing a temporary path, allowing path traversal outside the intended temporary directory.
+6. Many API error handlers return raw internal error messages, which can disclose schema, filesystem, provider, and database details.
+
+Risk rating:
+- Critical: 2
+- High: 3
+- Medium: 5
+- Low/Informational: 4
+
+Automated Validation
+--------------------
+
+Environment
+- Node: v22.18.0 (pass)
+- npm: 10.9.3 (pass)
+- On this PowerShell host, npm.cmd was used because the unsigned npm.ps1 wrapper is blocked. npm commands themselves were unchanged.
+
+Command: npm test -- --runInBand
+- Exit: 1
+- Duration: 16.94 seconds
+- Result: FAIL - Tests did not run.
+- Error: The React Native Jest preset has moved to a separate package; Jest requests @react-native/jest-preset.
+- Impact: No root automated test coverage executed.
+
+Command: npm --workspace @isavecloud/mobile run typecheck
+- Exit: 0
+- Duration: 106.02 seconds
+- Result: PASS
+
+Command: npm --workspace @isavecloud/web run typecheck
+- Exit: 0
+- Duration: 80.00 seconds
+- Result: PASS
+
+Command: npm run typecheck:contracts
+- Exit: 0
+- Duration: 7.64 seconds
+- Result: PASS
+
+Command: npm run lint
+- Exit: 2
+- Duration: 15.07 seconds
+- Result: FAIL
+- Error: ESLint could not find config "@react-native" to extend from.
+
+Command: npm audit --omit=dev --audit-level=high
+- Exit: 1
+- Duration: 64.68 seconds
+- Result: FAIL - 46 production-dependency vulnerabilities.
+- Severity totals: 5 low, 16 moderate, 22 high, 3 critical.
+- Reported examples include high-severity axios advisories and critical shell-quote advisories.
+- Note: This was a vulnerability result, not an audit-network failure.
+
+Command: npx expo-doctor from apps/mobile/iSaveCloudApp
+- Result: NOT RUN
+- Reason: Expo Doctor was not installed locally and the check was not allowed to trigger a network download.
+
+Command: npm run build:contracts
+- Result: NOT RUN
+- Reason: This build writes generated files to packages/shared-contracts/dist. It was skipped to avoid altering generated artifacts during evaluation.
+
+Command: npm run web:build
+- Result: NOT RUN
+- Reason: This Next.js build writes generated/cache output. It was skipped to avoid altering generated artifacts during evaluation.
+
+Command: npm run smoke:runtime
+- Exit: 1
+- Duration: 7.41 seconds
+- Result: FAIL due to unrelated occupied ports/services.
+- The web root returned 200 and the invalid web login returned 401.
+- Expected iSaveCloud API routes were unavailable at the configured ports; API health returned 404.
+- Login did not produce an access token because it reached the wrong running service.
+
+VS Code Problems
+- No workspace diagnostics were reported.
+
+Live Runtime Probe
+------------------
+Ports observed listening:
+- 3800
+- 3801
+- 4101
+
+Observed service behavior:
+- http://localhost:4101/health -> 404 with an nginx/helmet-style HTML response.
+- http://localhost:3800/login -> 404 from nginx.
+- http://localhost:3800/ -> 200, title "Qorlla", indicating a different application.
+- http://localhost:3800/api/health -> 200 with a different health schema/version.
+- This checkout expects:
+  - Web: http://localhost:3800/login
+  - API: http://localhost:4101/health (documented) or PM2 port 4000, depending on startup path
+- Conclusion: Another application is bound to the expected ports. Runtime checks were not performed against the iSaveCloud code in this workspace.
+
+Detailed Findings
+-----------------
+
+CRITICAL-01: Secure files are labeled as encrypted and scanned when neither occurs
+Evidence:
+- apps/api/src/routes/secure-files.js
+- apps/api/src/files/files.service.ts
+The upload paths decode base64 and write plaintext bytes directly to disk. Database records are then created with encrypted=true and scanned=true, and audit records claim AES-256-GCM encryption and successful malware scanning.
+Impact:
+- Users and compliance tooling are shown false security guarantees.
+- Sensitive identity, recovery, and evidence files may be stored unencrypted.
+- A real malware object may be marked clean.
+Required action:
+- Implement encryption at rest before persistence and store only ciphertext.
+- Integrate a real malware-scanning workflow or do not mark files scanned.
+- Track pending/failed security states separately.
+- Add integration tests that inspect stored bytes and scan state.
+- Stop using success-shaped audit records for operations that did not run.
+
+CRITICAL-02: Office-preview path traversal through stored filename
+Evidence:
+- apps/api/src/routes/secure-files.js, secure preview conversion
+- apps/api/src/files/files.service.ts, equivalent preview conversion
+The conversion code constructs the temporary input path with path.join(workDir, file.name). A stored filename containing path separators or ".." can escape the temporary directory. execFile receives a path controlled by that stored metadata.
+Impact:
+- Files can be written outside the preview directory.
+- This can overwrite files writable by the API process and increase the impact of an exposed upload/metadata path.
+Required action:
+- Normalize to path.basename(file.name), reject unsafe names, and independently verify the resolved path remains under workDir.
+- Apply the same fix to every active preview implementation.
+- Add tests for "../", absolute paths, mixed separators, Unicode separators, and overwrite attempts.
+
+HIGH-01: Raw internal exceptions are frequently returned to clients
+Evidence:
+- Numerous route handlers under apps/api/src/routes.
+- Examples include auth, backups, devices, MFA, ownership documents, registration uploads, secure files, and recovery.
+Many 500 responses use error.message directly. Database query failures, filesystem paths, provider messages, and unsupported schema details can therefore leave the process.
+Impact:
+- Internal topology and implementation disclosure.
+- Potential leakage of filesystem paths, SQL errors, or third-party response details.
+Required action:
+- Return stable, user-safe error codes/messages from external APIs.
+- Log complete server-side errors with request correlation.
+- Preserve raw messages only for explicitly safe validation/provider errors.
+- Add tests asserting that 500 responses do not contain SQL, paths, or stack details.
+
+HIGH-02: Test and lint quality gates are broken
+Evidence:
+- root Jest configuration
+- root ESLint configuration
+Jest requires the obsolete/missing React Native preset setup and lint cannot resolve @react-native ESLint configuration.
+Impact:
+- Regressions can merge untested.
+- The existing release workflow cannot provide reliable confidence.
+Required action:
+- Add/configure @react-native/jest-preset and @react-native/eslint-config consistently, or migrate the Jest/ESLint configuration to currently supported React Native tooling.
+- Verify from a clean npm ci, not only the existing node_modules state.
+- Run root Jest plus focused API suites in CI.
+
+HIGH-03: Production dependency vulnerabilities are substantial
+Evidence:
+- npm audit --omit=dev
+Result: 46 vulnerabilities, including 22 high and 3 critical.
+Impact:
+- Depending on reachability, vulnerable dependency paths may enable remote or local compromise, denial of service, or command/property injection.
+Required action:
+- Run npm audit --json and map direct versus transitive dependencies.
+- Upgrade or replace vulnerable direct dependencies, then update the lockfile.
+- Add CI dependency auditing with an approved policy and controlled exceptions.
+- Re-run application integration tests after upgrades.
+
+MEDIUM-01: Runtime port expectations are unsafe and currently ambiguous
+Evidence:
+- README documents API port 4101.
+- ecosystem.config.cjs defaults PM2 API to 4000.
+- Active listeners on 3800/3801/4101 belong to another application.
+The web backend helper falls through multiple local ports, which can silently connect to an unrelated service.
+Impact:
+- Development data can be sent to the wrong backend.
+- Smoke checks can produce false negatives or misleading security results.
+- Port predev guard can terminate an unrelated process on port 3800.
+Required action:
+- Establish one development API port for every launcher and document it.
+- Add an app identity/version check before trusting a fallback base.
+- Avoid automatically terminating unrelated port owners without identity verification and explicit consent.
+- Use unique local ports where practical.
+
+MEDIUM-02: Upload byte-size controls do not agree with application body limits
+Evidence:
+- apps/api/src/index.js uses a 10 MB Express JSON limit.
+- apps/api/src/routes/registration-uploads.js accepts up to 15 MB before base64 overhead.
+A 15 MB file requires about 20 MB of JSON, so the route's advertised 15 MB maximum is unreachable under the default 10 MB body parser.
+Impact:
+- Valid uploads fail at the global parser before route validation.
+- The API may show misleading 413 behavior.
+Required action:
+- Use multipart uploads with explicit size/file-count limits or define route-specific base64 limits consistently.
+- Prefer streaming uploads for large files.
+- Add boundary tests at 10 MB and 15 MB.
+
+MEDIUM-03: Development authentication mutates or self-heals real account state
+Evidence:
+- apps/api/src/routes/auth.js
+In non-production mode, login can set a password for a legacy user row without prior verification, and can automatically mark email as verified.
+Impact:
+- A shared/staging database exposed to development can have account credentials or verification state altered unexpectedly.
+Required action:
+- Gate all legacy self-healing behind a dedicated, explicit development-only flag and safe local database identity.
+- Never mutate authentication state during normal login as a compatibility mechanism.
+- Provide a separate migration/repair command.
+
+MEDIUM-04: Risk-based step-up fails open when no second factor is available
+Evidence:
+- apps/api/src/routes/auth.js
+When risk requires step-up but TOTP is disabled and no trusted push device is registered, login proceeds and only emits an audit event.
+Impact:
+- Risk detection can be bypassed by accounts lacking MFA.
+Required action:
+- Decide on an explicit policy: block, require passkey/email verification, or enforce reduced access.
+- Test high-risk logins with every possible factor configuration.
+
+MEDIUM-05: Local web token persistence differs from native token persistence
+Evidence:
+- apps/web session cookies are httpOnly, which is good.
+- Native token storage uses platform secure storage.
+- Mobile web mode uses localStorage for the complete session object.
+Impact:
+- Mobile web/XSS exposure can recover tokens and user data from localStorage.
+Required action:
+- Use httpOnly BFF cookies for Expo web or an equally strong web-only session design.
+- Keep SecureStore behavior for native platforms.
+- Do not persist full tokens to localStorage on web.
+
+LOW/INFORMATIONAL-01: Refresh and session queries use broad s.*, u.* joins
+Evidence:
+- apps/api/src/routes/auth.js
+Duplicate column names depend on PostgreSQL driver row-object behavior and can be fragile during schema evolution.
+Required action:
+- Select explicit aliases and only required session/user columns.
+
+LOW/INFORMATIONAL-02: Health readiness does not verify database/dependency readiness
+Evidence:
+- apps/api/src/routes/health.js
+The endpoint reports health unconditionally.
+Required action:
+- Add separate liveness and readiness endpoints; readiness should verify required database and critical external configuration without exposing secrets.
+
+LOW/INFORMATIONAL-03: Release workflow lacks API integration coverage and mobile app execution tests
+Evidence:
+- .github/workflows/release.yml
+Release checks run selected syntax/type/build commands but no root Jest, API integration suites, dependency audit, or mobile unit tests.
+Required action:
+- Add root/API/mobile test jobs, npm audit policy, and security/configuration validation.
+
+LOW/INFORMATIONAL-04: Error fallback and migration catches silently suppress failures
+Evidence:
+- Auth schema compatibility updates and several background/cleanup operations.
+Some failures are ignored with empty catches.
+Required action:
+- Log suppressed failures with safe context and only tolerate expected, enumerated database error codes.
+
+Positive Controls Observed
+-------------------------
+- Password hashing uses scrypt with random salts and constant-time comparison.
+- Access tokens are signed with HMAC-SHA256 and include expiry.
+- Refresh tokens are random, hashed in storage, rotated, and reuse can revoke the session family.
+- Session-aware authentication is enforced on most user routes.
+- Remote commands validate verified ownership, step-up requirements, same-device constraints, idempotency, signatures, timestamps, and replay protection.
+- RevenueCat webhook authorization uses constant-time digest comparison and provider verification.
+- Registration uploads perform file-signature checks rather than trusting data-URL MIME claims.
+- Web session tokens use httpOnly, sameSite cookies and production secure cookies.
+- Next.js sets CSP, frame, content-type, referrer, and permissions headers.
+- Admin and staff overview routes check role allowlists.
+
+Recommended Remediation Order
+----------------------------
+1. Remove false encrypted/scanned claims and implement actual secure-file protection.
+2. Fix preview path traversal in all active implementations.
+3. Restore Jest and ESLint quality gates.
+4. Remediate critical/high production dependency findings.
+5. Stop returning raw internal error messages.
+6. Resolve port identity/fallback behavior and rerun smoke tests against an isolated checkout.
+7. Resolve upload-size architecture and add boundary tests.
+8. Remove login-time account self-healing and define risk step-up failure policy.
+9. Add distinct health/readiness checks and expand release CI.
+
+Suggested Verification Matrix
+-----------------------------
+After remediation, execute:
+- Clean npm ci.
+- Root Jest suite.
+- All API integration/unit suites.
+- Mobile unit tests and typecheck.
+- Web typecheck and production build.
+- Contracts build and typecheck.
+- ESLint.
+- Expo Doctor.
+- npm audit with approved severity policy.
+- Runtime smoke test on dedicated non-conflicting ports.
+- CSRF and auth-session node tests.
+- Upload, preview traversal, encryption-at-rest, and malware-state integration tests.
+- Dependency and API health/readiness checks in CI.
+
+Validation Limitations
+----------------------
+- Build and generated-output checks were intentionally not run when they would modify repository artifacts.
+- End-to-end tests could not run against this checkout because expected local ports are occupied by another service.
+- Native Android/iOS builds, physical-device checks, and external provider behavior were not exercised.
+- Expo Doctor was unavailable locally.
+- No destructive database migration, credential rotation, file upload, account creation, or secret modification was performed.
+- No account credentials from user data files were used or copied into this report.
+
+Conclusion
+----------
+The codebase contains substantial security and product functionality, but current quality gates are broken, dependency risk is high, secure-file security claims are not backed by implementation, and one preview path has a serious traversal issue. Production release should be blocked until at least the critical and high findings are remediated and the full suite passes on isolated ports.

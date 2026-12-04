@@ -1,7 +1,13 @@
+import {clearDeviceImageCache} from '../../services/deviceImage.service';
+import {clearOwnershipProofFiles} from '../../services/ownershipProofFiles.service';
+import {clearTriggerHistory} from '../recovery/triggerHistory.service';
 import {z} from 'zod';
 import {buildRegistrationPayload} from '@isavecloud/shared';
 import {tokenVault} from '../../security/tokenVault';
 import {apiRequest} from '../../services/api';
+import {cookieLogoutRequest, csrf, isCookieSessionMode} from '../../security/webSessionMode';
+import {Platform} from 'react-native';
+import {clearOfflineQueue} from '../../offline/syncQueue';
 import type {AuthSession} from './types';
 import type {CreateAccountFormValues} from './validation/auth.schemas';
 
@@ -177,9 +183,10 @@ export type PushMfaPollResult =
  * approval on another trusted device. The server issues a session on the
  * first poll that observes APPROVED; later polls just confirm the status.
  */
-export async function checkPushMfaApproval(challengeId: string): Promise<PushMfaPollResult> {
+export async function checkPushMfaApproval(challengeId: string, challengeToken: string): Promise<PushMfaPollResult> {
   const result = await apiRequest<Record<string, unknown>>(`/auth/push-mfa/challenge/${challengeId}/status`, {
     retryAfterRefresh: false,
+    extraHeaders: {'X-Push-Challenge-Token': challengeToken},
   });
 
   if (result.status !== 'APPROVED') {
@@ -199,14 +206,26 @@ export async function checkPushMfaApproval(challengeId: string): Promise<PushMfa
  * rejects a sensitive action (disabling MFA, regenerating recovery codes)
  * with 403 STEP_UP_REQUIRED, then retry the original action.
  */
-export async function reauthenticate(token: string, password: string): Promise<void> {
-  await apiRequest('/auth/reauthenticate', {body: {password}, method: 'POST', token});
+export async function reauthenticate(token: string, password: string, mfaCode?: string): Promise<void> {
+  await apiRequest('/auth/reauthenticate', {body: mfaCode ? {password, mfaCode} : {password}, method: 'POST', token});
 }
 
 export async function logout(): Promise<void> {
   const session = await tokenVault.load();
+  const cookieRequest = isCookieSessionMode(Platform.OS, typeof window !== 'undefined') ? cookieLogoutRequest() : null;
+  // Clear local credentials before network revocation so a delayed logout cannot erase a newer sign-in.
+  csrf.clear();
+  clearDeviceImageCache(); // R8.4: catalog images are held in memory only; they do not outlive the session
+  clearOwnershipProofFiles(); // R8.5: locally cached ownership-proof copies never outlive the session (server evidence is untouched)
+  clearTriggerHistory(); // the Device Triggers table kept on this phone belongs to the account that signed out
+	await clearOfflineQueue().catch(() => undefined); // offline location/audit data must not replay under a later account
+  await tokenVault.clear();
   try {
-    if (session)
+    if (cookieRequest) {
+      // Browser: the refresh token is an HttpOnly cookie. The server revokes the session and clears the cookie; CSRF token required.
+      const request = cookieRequest;
+      await apiRequest(request.path, {method: 'POST', body: {}, extraHeaders: request.headers, retryAfterRefresh: false});
+    } else if (session)
       await apiRequest('/auth/logout', {
         method: 'POST',
         token: session.accessToken,
@@ -215,7 +234,5 @@ export async function logout(): Promise<void> {
       });
   } catch {
     // Best-effort server revocation; local session is cleared regardless.
-  } finally {
-    await tokenVault.clear();
   }
 }

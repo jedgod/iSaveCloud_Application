@@ -26,6 +26,7 @@ import {
   getCurrentUserId,
 } from '../services/device-api-client';
 import {useI18n} from '@/components/i18n-provider';
+import {escapeHtml, OSM_ATTRIBUTION, OSM_TILE_URL} from '@/lib/map-utils';
 
 export function LocateDeviceMenu({
   deviceId,
@@ -341,8 +342,8 @@ function LiveMap({
         attributionControl: true,
       }).setView([centerLat, centerLng], 12);
 
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap contributors',
+      L.tileLayer(OSM_TILE_URL, {
+        attribution: OSM_ATTRIBUTION,
         maxZoom: 19,
       }).addTo(map);
 
@@ -395,8 +396,8 @@ function LiveMap({
 
     marker.bindPopup(
       `<div style="font-size:12px;line-height:1.4;min-width:180px;">
-        <strong>Device ${deviceId}</strong><br/>
-        ${location.address ? `${location.address}<br/>` : ''}
+        <strong>Device ${escapeHtml(deviceId)}</strong><br/>
+        ${location.address ? `${escapeHtml(location.address)}<br/>` : ''}
         Lat: ${location.lat.toFixed(6)}<br/>
         Lng: ${location.lng.toFixed(6)}
       </div>`,

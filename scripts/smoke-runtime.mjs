@@ -1,8 +1,15 @@
 #!/usr/bin/env node
 
-const API_BASE = process.env.API_BASE || 'http://127.0.0.1:4101';
-const WEB_BASE = process.env.WEB_BASE || 'http://127.0.0.1:3800';
-const password = 'SmokeTest!123456';
+import {randomBytes} from 'node:crypto';
+
+// This suite creates accounts and makes authenticated requests. Never default to a developer's running services.
+if (process.env.ISAVECLOUD_DISPOSABLE_TARGET_CONFIRMED !== 'YES' || !process.env.API_BASE || !process.env.WEB_BASE || (process.env.ISAVECLOUD_TEST_INSTANCE_ID || '').length < 32) {
+  console.error('Refused: supply explicit API_BASE and WEB_BASE for isolated test services and ISAVECLOUD_DISPOSABLE_TARGET_CONFIRMED=YES.');
+  process.exit(2);
+}
+const API_BASE = process.env.API_BASE;
+const WEB_BASE = process.env.WEB_BASE;
+const password = `Smoke!${randomBytes(24).toString('base64url')}Aa1`;
 const email = `smoke${Math.floor(Math.random() * 1e9)}@example.com`;
 
 function clip(value, max = 140) {
@@ -10,6 +17,9 @@ function clip(value, max = 140) {
 }
 
 async function run() {
+  const response = await fetch(`${API_BASE}/health/test-target`, {headers:{'X-ISave-Test-Instance':process.env.ISAVECLOUD_TEST_INSTANCE_ID},signal:AbortSignal.timeout(5000)});
+  const target = await response.json().catch(() => ({}));
+  if (!response.ok || target.disposable !== true || target.instanceId !== process.env.ISAVECLOUD_TEST_INSTANCE_ID) throw new Error('Refused: API is not the explicitly identified disposable test instance. No mutating requests were sent.');
   const rows = [];
   const add = (name, status, expect, detail = '') => {
     const pass = Array.isArray(expect) ? expect.includes(status) : status === expect;
@@ -21,7 +31,7 @@ async function run() {
     try {
       const res = await fetch(url, options);
       const text = await res.text().catch(() => '');
-      add(name, res.status, expect, text);
+      add(name, res.status, expect, 'Response body omitted to protect credentials and tokens.');
       return {ok: true, status: res.status, text};
     } catch (error) {
       add(name, 0, expect, String(error));

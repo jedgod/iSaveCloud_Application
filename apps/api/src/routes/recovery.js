@@ -6,6 +6,23 @@ const { PassThrough } = require('stream');
 const { pool } = require('../db');
 const { resolveUserId } = require('../lib/request-user');
 const { requireAuth } = require('../middleware/auth');
+const { ensureOnce } = require('../lib/schema-once');
+const { requireRecentAuthentication } = require('../lib/recent-auth');
+const { requestMdmLostMode } = require('./mdm-bridge');
+const { policeReportGate } = require('../lib/police-report-gate');
+const { checkRecoveryCaseCreationAllowed } = require('../lib/entitlements');
+const { getCurrentDeviceId, isBlockedSameDeviceCommand } = require('../lib/same-device');
+const { recordSecurityEvent } = require('../lib/security-audit');
+const { mapCommand } = require('../lib/device-command');
+const locationService = require('../services/location-records');
+
+// Forward-only command status machine for device-reported Lost Mode progress. Terminal states are immutable.
+const LOST_MODE_STATUS_TRANSITIONS = {
+  QUEUED: new Set(['SENT', 'ACKNOWLEDGED', 'RUNNING', 'COMPLETED', 'FAILED']),
+  SENT: new Set(['ACKNOWLEDGED', 'RUNNING', 'COMPLETED', 'FAILED']),
+  ACKNOWLEDGED: new Set(['RUNNING', 'COMPLETED', 'FAILED']),
+  RUNNING: new Set(['COMPLETED', 'FAILED']),
+};
 
 const router = Router();
 router.use(requireAuth);
@@ -110,6 +127,16 @@ function normalizeResultRows(result) {
 async function getClient() {
   const client = await pool.connect();
   const rawQuery = client.query.bind(client);
+  const rawRelease = client.release.bind(client);
+
+  // pg-pool hands the SAME physical client to the next caller after release(). The snake_case->camelCase SQL rewrite
+  // below must therefore be undone on release, otherwise it silently rewrites every unrelated query that later
+  // reuses this connection (e.g. expires_at -> "expiresAt" on tables that have no such column).
+  client.release = (...args) => {
+    delete client.query; // restores the prototype query method
+    client.release = rawRelease;
+    return rawRelease(...args);
+  };
 
   client.query = (text, values, callback) => {
     if (callback) {
@@ -147,24 +174,6 @@ function normalizePlanId(planId) {
   if (normalized === 'basic' || normalized === 'personal') return 'basic';
   if (normalized === 'trial' || normalized === 'basic_trial') return 'free';
   return 'free';
-}
-
-async function loadUserLimits(client, userId) {
-  const userResult = await client.query(
-    'SELECT plan_id, recovery_case_limit, subscription_status FROM users WHERE id::text = $1 LIMIT 1',
-    [String(userId)]
-  );
-  const user = userResult.rows[0] || {};
-  const planId = normalizePlanId(user.plan_id);
-
-  return {
-    planId,
-    subscriptionStatus: String(user.subscription_status || 'active'),
-    recoveryCaseLimit:
-      user.recovery_case_limit == null
-        ? (planId === 'enterprise' ? null : planId === 'pro' ? 25 : planId === 'basic' ? 5 : 1)
-        : Number(user.recovery_case_limit),
-  };
 }
 
 function createId() {
@@ -612,19 +621,45 @@ async function loadLostModeSession(client, recoveryCaseId) {
   return result.rows[0] || null;
 }
 
-async function ensureRecoveryMobileMetadataColumns(client) {
-  await client.query(`
-    ALTER TABLE recovery_cases
-    ADD COLUMN IF NOT EXISTS lost_mode_triggered_from TEXT
-  `);
-  await client.query(`
-    ALTER TABLE recovery_cases
-    ADD COLUMN IF NOT EXISTS lost_mode_target_device_id TEXT
-  `);
-  await client.query(`
-    ALTER TABLE recovery_cases
-    ADD COLUMN IF NOT EXISTS police_report_ready BOOLEAN DEFAULT false
-  `);
+async function reconcileLostModeExpiry(client, recoveryCaseId) {
+  await client.query(
+    `UPDATE device_commands
+        SET status = 'EXPIRED', failed_at = COALESCE(failed_at, NOW()),
+            failure_reason = COALESCE(failure_reason, 'Command expired before device confirmation')
+      WHERE command IN ('LOST_MODE_ACTIVATE','LOST_MODE_STOP')
+        AND status IN ('QUEUED','SENT') AND expires_at <= NOW()
+        AND payload->>'recoveryCaseId' = $1`,
+    [recoveryCaseId],
+  );
+  await client.query(
+    `UPDATE lost_mode_sessions s
+        SET status = CASE WHEN c.command = 'LOST_MODE_ACTIVATE' THEN 'FAILED'::"LostModeStatus" ELSE 'ACTIVE'::"LostModeStatus" END,
+            stopped_at = NULL,
+            activated_at = CASE WHEN c.command = 'LOST_MODE_STOP' THEN s.activated_at ELSE NULL END
+       FROM device_commands c
+      WHERE c.payload->>'sessionId' = s.id
+        AND c.payload->>'recoveryCaseId' = $1
+        AND c.status = 'EXPIRED'
+        AND ((c.command = 'LOST_MODE_ACTIVATE' AND s.status = 'PENDING')
+          OR (c.command = 'LOST_MODE_STOP' AND s.status = 'STOPPING'))`,
+    [recoveryCaseId],
+  );
+  await client.query(
+    `UPDATE recovery_cases SET status = 'OPEN'
+      WHERE id = $1 AND status = 'LOST_MODE_ACTIVE'
+        AND EXISTS (SELECT 1 FROM lost_mode_sessions WHERE recovery_case_id = $1 AND status = 'FAILED')`,
+    [recoveryCaseId],
+  );
+}
+
+// Once per process on its own connection: an ALTER inside the request transaction takes an ACCESS EXCLUSIVE lock
+// on recovery_cases on every lost-mode activation (see lib/schema-once.js).
+async function ensureRecoveryMobileMetadataColumns(_client) {
+  return ensureOnce('recovery-mobile-metadata', async client => {
+    await client.query(`ALTER TABLE recovery_cases ADD COLUMN IF NOT EXISTS lost_mode_triggered_from TEXT`);
+    await client.query(`ALTER TABLE recovery_cases ADD COLUMN IF NOT EXISTS lost_mode_target_device_id TEXT`);
+    await client.query(`ALTER TABLE recovery_cases ADD COLUMN IF NOT EXISTS police_report_ready BOOLEAN DEFAULT false`);
+  });
 }
 
 function mapLostModeSession(row) {
@@ -665,7 +700,7 @@ function getPublicApiBaseUrl(req) {
     return explicit.replace(/\/$/, '');
   }
 
-  const host = req.get('host') || 'localhost:3801';
+  const host = req.get('host') || 'localhost:4111';
   return `${req.protocol}://${host}`;
 }
 
@@ -797,6 +832,14 @@ function mapCustodyForReport(row) {
 }
 
 async function buildPoliceReport(client, recoveryCase, userId, dto = {}) {
+  const sink = {bytes: []};
+  const report = await buildPoliceReportCore(client, recoveryCase, userId, dto, sink);
+  // The owner photos' bytes are only for drawing the PDF: not enumerable, so they never appear in the JSON report.
+  Object.defineProperty(report, '_ownerPhotoBytes', {value: sink.bytes, enumerable: false});
+  return report;
+}
+
+async function buildPoliceReportCore(client, recoveryCase, userId, dto = {}, photoSink = null) {
   const [
     ownerRows,
     deviceRows,
@@ -827,6 +870,37 @@ async function buildPoliceReport(client, recoveryCase, userId, dto = {}) {
 
   const owner = ownerRows[0] || null;
   const device = deviceRows[0] || null;
+  // R8.4 IDRIMS: which representative illustration this report used (asset hash only, no bytes, never an owner's private photos).
+  let deviceImage = null;
+  try {
+    // The plain pool, not `client`: this file's client rewrites snake_case column names for the older tables, which the idrims tables do not use.
+    const rawPool = require('../db').pool;
+    if (device && (await rawPool.query("SELECT to_regclass('idrims.images') AS t")).rows[0]?.t) {
+      deviceImage = await require('../idrims/evidence').imageEvidence(rawPool, require('../idrims/integration').deviceIdentity(device));
+    }
+  } catch (error) { console.warn(`[recovery] device illustration was not added to the report: ${String(error?.message || error).slice(0, 160)}`); deviceImage = null; }
+  // R8.4: the owner's own submitted photos (sanitized derivatives, NOT original forensic evidence), only when the owner asks for them in this export.
+  // Their hashes are frozen into the report; the bytes are kept off the JSON (non-enumerable) and used only to draw the PDF.
+  let ownerPhotos = [];
+  let ownerPhotoBytes = [];
+  const wantsPhotos = dto.includeOwnerPhotos === true || String(dto.includeOwnerPhotos) === 'true';
+  if (wantsPhotos && device) {
+    try {
+      // The plain pool, not `client`: this file's client rewrites snake_case column names for the older tables, which idrims.media does not use.
+      const rawPool = require('../db').pool;
+      if ((await rawPool.query("SELECT to_regclass('idrims.media') AS t")).rows[0]?.t) {
+        const rows = (await rawPool.query(
+          `SELECT id, sha256, bytes, created_at FROM idrims.media WHERE kind = 'ownership' AND device_id = $1 AND owner_id = $2 ORDER BY created_at ASC LIMIT 5`,
+          [String(device.id), String(recoveryCase.user_id || userId)])).rows;
+        ownerPhotos = rows.map(row => ({id: row.id, sha256: row.sha256, submittedAt: new Date(row.created_at).toISOString(), label: 'Owner-submitted photo (sanitized copy) \u2014 not original forensic evidence'}));
+        ownerPhotoBytes = rows.map(row => row.bytes);
+        if (photoSink) photoSink.bytes = ownerPhotoBytes;
+        if (rows.length) {
+          await require('../lib/security-audit').recordSecurityEvent(client, {userId: String(userId), deviceId: String(device.id), action: 'DEVICE_PHOTOS_EXPORTED', severity: 'INFO', metadata: {count: rows.length, hashes: ownerPhotos.map(photo => photo.sha256)}});
+        }
+      }
+    } catch (error) { console.warn(`[recovery] owner photos were not included in the export: ${String(error?.message || error).slice(0, 160)}`); ownerPhotos = []; ownerPhotoBytes = []; }
+  }
   const lostMode = lostModeRows[0] || null;
   const latestHeartbeat = heartbeatRows[0] || null;
   const evidence = evidenceRows.map(mapEvidenceForTimeline);
@@ -1101,6 +1175,8 @@ async function buildPoliceReport(client, recoveryCase, userId, dto = {}) {
       activationLock: Boolean(device?.activation_lock ?? device?.activationLock ?? device?.factory_reset_protection_enabled ?? device?.wipe_protection_enabled ?? false),
       findMyEnabled: Boolean(device?.find_my_enabled ?? device?.findMyEnabled ?? device?.monitoring_enabled ?? device?.remote_lock_enabled ?? false),
     },
+    deviceImage,
+    ownerPhotos,
     evidence,
     locations,
     commands,
@@ -1115,6 +1191,13 @@ async function buildPoliceReportPdf(report) {
   const QRCode = require('qrcode');
   const fs = require('fs');
   const path = require('path');
+
+  // R8.4: an optional third page with the owner's own photos, only when they were requested for this export.
+  const photoImages = [];
+  for (const bytes of report._ownerPhotoBytes || []) {
+    try { photoImages.push(await require('sharp')(bytes).png().toBuffer()); } catch { /* an unreadable copy is left out, never replaced */ }
+  }
+  const totalPages = photoImages.length ? 3 : 2;
 
   const verificationUrl = `https://isavecloud.com/verify/${report.verificationId}`;
   let qrBuffer = null;
@@ -2212,7 +2295,7 @@ async function buildPoliceReportPdf(report) {
     doc.fillColor(TEXT).font('Helvetica').fontSize(5.5)
       .text('This report contains digital evidence collected and verified by iSaveCloud.', 180, 804, { width: 240, align: 'center' })
       .text('This report is admissible as digital evidence in court.', 180, 813, { width: 240, align: 'center' });
-    doc.fillColor(BLUE).font('Helvetica-Bold').fontSize(8).text(`Page ${page} of 2`, 520, 808);
+    doc.fillColor(BLUE).font('Helvetica-Bold').fontSize(8).text(`Page ${page} of ${totalPages}`, 520, 808);
   }
 
   function drawImageAutoFit(buffer, box, options = {}) {
@@ -2287,6 +2370,7 @@ async function buildPoliceReportPdf(report) {
       ['OS Version', report.device.osVersion],
       ['Color', report.device.color],
       ['Storage Capacity', report.device.storage],
+      ...(report.deviceImage ? [['Illustration', 'Representative catalog image, not proof of ownership']] : []),
       ['SIM / Carrier', report.device.carrier],
       ['Find My', report.device.findMyEnabled ? 'ENABLED' : 'DISABLED', { badge: true, enabled: report.device.findMyEnabled }],
       ['Activation Lock', report.device.activationLock ? 'ENABLED' : 'DISABLED', { badge: true, enabled: report.device.activationLock }],
@@ -2459,9 +2543,29 @@ async function buildPoliceReportPdf(report) {
     drawFooter(2);
   }
 
+  function drawPhotosPage() {
+    drawHeader();
+    doc.fillColor(BLUE).font('Helvetica-Bold').fontSize(12).text('Owner-submitted device photos', 24, 150, {width: 547});
+    doc.fillColor(TEXT).font('Helvetica').fontSize(7.2).text(
+      'These are sanitized copies (re-encoded, metadata removed) that the owner chose to include in this export. They are not original forensic evidence and are not proof of ownership. '
+      + 'Each photo\'s SHA-256 below is the hash of the sanitized copy as exported.', 24, 168, {width: 547});
+    const boxW = 256; const boxH = 190;
+    photoImages.forEach((image, index) => {
+      const x = 24 + (index % 2) * (boxW + 35);
+      const y = 205 + Math.floor(index / 2) * (boxH + 52);
+      doc.roundedRect(x, y, boxW, boxH, 6).stroke('#9ca3af');
+      drawImageAutoFit(image, {x: x + 4, y: y + 4, w: boxW - 8, h: boxH - 8}, {hAlign: 'center', vAlign: 'center'});
+      const meta = (report.ownerPhotos || [])[index];
+      doc.fillColor(TEXT).font('Helvetica').fontSize(5.6).text(`Photo ${index + 1}${meta ? ` \u00b7 submitted ${meta.submittedAt}` : ''}`, x, y + boxH + 4, {width: boxW});
+      if (meta) doc.fillColor(TEXT).font('Helvetica').fontSize(5).text(`SHA-256 ${meta.sha256}`, x, y + boxH + 14, {width: boxW});
+    });
+    drawFooter(3);
+  }
+
   drawPageOne();
   doc.addPage();
   drawPageTwo();
+  if (photoImages.length) { doc.addPage(); drawPhotosPage(); }
   doc.end();
 
   return await new Promise((resolve, reject) => {
@@ -2636,36 +2740,6 @@ async function insertEvidenceRows(client, rows) {
   }
 }
 
-async function issueLostModeCommand(client, userId, device, payload) {
-  const commandId = createId();
-  const issued = await client.query(
-    `
-      INSERT INTO device_commands (id, user_id, device_id, command, status, reason, payload, sent_at)
-      VALUES ($1, $2, $3, 'LOST_MODE', 'SENT', $4, $5::jsonb, NOW())
-      RETURNING *
-    `,
-    [commandId, userId, device.id, payload.reason, JSON.stringify(payload)]
-  );
-
-  await client.query(
-    `
-      INSERT INTO device_audit_logs (id, user_id, device_id, command_id, action, severity, metadata)
-      VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
-    `,
-    [
-      createId(),
-      userId,
-      device.id,
-      commandId,
-      'DEVICE_COMMAND_ISSUED:LOST_MODE',
-      'CRITICAL',
-      JSON.stringify({ userId, payload }),
-    ]
-  );
-
-  return issued.rows[0];
-}
-
 router.get('/recovery/cases', async (req, res) => {
   const userId = getUserId(req);
   const client = await getClient();
@@ -2709,19 +2783,30 @@ router.get('/recovery/cases/:caseId', async (req, res) => {
   }
 });
 
-router.post('/recovery/cases/:id/lost-mode', async (req, res) => {
+router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async (req, res) => {
   const userId = getUserId(req);
   const recoveryCaseId = String(req.params.id || '').trim();
   const client = await getClient();
 
   try {
-    await client.query('BEGIN');
     await ensureRecoveryMobileMetadataColumns(client);
+    await client.query('BEGIN');
+    // Serialise activations per case so a double-tap / retry cannot issue two commands.
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`lost-mode:${recoveryCaseId}`]);
 
     const recoveryCase = await loadRecoveryCase(client, recoveryCaseId, userId);
     if (!recoveryCase) {
       await client.query('ROLLBACK');
+      await recordSecurityEvent(pool, { userId, action: 'LOST_MODE_DENIED:CASE_NOT_FOUND', severity: 'WARNING', metadata: { recoveryCaseId: recoveryCaseId.slice(0, 64) } });
       res.status(404).json({ error: 'Recovery case not found' });
+      return;
+    }
+
+    // A device cannot activate Lost Mode against itself.
+    if (isBlockedSameDeviceCommand({ commandType: 'LOST_MODE_ACTIVATE', currentDeviceId: getCurrentDeviceId(req), targetDeviceId: recoveryCase.device_id })) {
+      await client.query('ROLLBACK');
+      await recordSecurityEvent(pool, { userId, deviceId: recoveryCase.device_id, action: 'LOST_MODE_DENIED:SAME_DEVICE', severity: 'WARNING', metadata: { recoveryCaseId } });
+      res.status(403).json({ error: 'COMMAND_BLOCKED_SAME_DEVICE', message: 'Remote security commands cannot be executed against the same mobile device.' });
       return;
     }
 
@@ -2731,29 +2816,43 @@ router.post('/recovery/cases/:id/lost-mode', async (req, res) => {
       return;
     }
 
+    await reconcileLostModeExpiry(client, recoveryCaseId);
     const existingSession = await loadLostModeSession(client, recoveryCaseId);
-    if (existingSession && String(existingSession.status).toUpperCase() === 'ACTIVE') {
+    if (existingSession && ['ACTIVE', 'PENDING', 'STOPPING'].includes(String(existingSession.status).toUpperCase())) {
+      // Idempotent replay: report the existing activation instead of creating a second command.
+      const lastCommand = await client.query(
+        "SELECT * FROM device_commands WHERE user_id = $1 AND device_id = $2 AND command = 'LOST_MODE_ACTIVATE' ORDER BY issued_at DESC LIMIT 1",
+        [userId, recoveryCase.device_id],
+      );
       await client.query('ROLLBACK');
-      res.status(400).json({ error: 'Lost Mode is already active for this case' });
+      res.status(200).json({
+        alreadyActive: String(existingSession.status).toUpperCase() === 'ACTIVE',
+        pending: String(existingSession.status).toUpperCase() !== 'ACTIVE',
+        session: mapLostModeSession(existingSession),
+        command: lastCommand.rows[0] ? mapCommand(lastCommand.rows[0]) : null,
+        message: String(existingSession.status).toUpperCase() === 'ACTIVE'
+          ? 'Lost Mode is active for this case.'
+          : `Lost Mode is ${String(existingSession.status).toLowerCase()} for this case.`,
+      });
       return;
     }
 
     const settings = {
-      aggressiveHeartbeat: toBooleanOrDefault(req.body?.aggressiveHeartbeat, true),
-      continuousLocation: toBooleanOrDefault(req.body?.continuousLocation, true),
-      captureNetworkChanges: toBooleanOrDefault(req.body?.captureNetworkChanges, true),
-      simChangeDetection: toBooleanOrDefault(req.body?.simChangeDetection, true),
-      tamperDetection: toBooleanOrDefault(req.body?.tamperDetection, true),
-      disableFactoryReset: toBooleanOrDefault(req.body?.disableFactoryReset, true),
+      aggressiveHeartbeat: false,
+      continuousLocation: false,
+      captureNetworkChanges: false,
+      simChangeDetection: false,
+      tamperDetection: false,
+      disableFactoryReset: false,
       lockDevice: toBooleanOrDefault(req.body?.lockDevice, true),
-      preserveBackup: toBooleanOrDefault(req.body?.preserveBackup, true),
+      preserveBackup: false,
       evidenceTimelineEnabled: toBooleanOrDefault(req.body?.evidenceTimelineEnabled, true),
-      notifyTrustedContacts: toBooleanOrDefault(req.body?.notifyTrustedContacts, true),
-      generatePoliceCase: toBooleanOrDefault(req.body?.generatePoliceCase, true),
-      ownerMessage: typeof req.body?.ownerMessage === 'string' ? req.body.ownerMessage : null,
-      callbackNumber: typeof req.body?.callbackNumber === 'string' ? req.body.callbackNumber : null,
-      heartbeatIntervalSeconds: toBoundedIntOrDefault(req.body?.heartbeatIntervalSeconds, 30, 15, 3600),
-      locationIntervalSeconds: toBoundedIntOrDefault(req.body?.locationIntervalSeconds, 30, 15, 3600),
+      notifyTrustedContacts: false,
+      generatePoliceCase: false,
+      ownerMessage: typeof req.body?.ownerMessage === 'string' ? req.body.ownerMessage.slice(0, 200) : null,
+      callbackNumber: typeof req.body?.callbackNumber === 'string' ? req.body.callbackNumber.slice(0, 32) : null,
+      heartbeatIntervalSeconds: 30,
+      locationIntervalSeconds: 30,
     };
 
     const sessionId = existingSession?.id || createId();
@@ -2769,17 +2868,17 @@ router.post('/recovery/cases/:id/lost-mode', async (req, res) => {
           activated_at, stopped_at, stop_reason
         )
         VALUES (
-          $1, $2, $3, $4, 'ACTIVE',
+          $1, $2, $3, $4, 'PENDING',
           $5, $6, $7,
           $8, $9, $10, $11,
           $12, $13, $14,
           $15, $16, $17,
           $18, $19,
-          NOW(), NULL, NULL
+          NULL, NULL, NULL
         )
         ON CONFLICT (recovery_case_id)
         DO UPDATE SET
-          status = 'ACTIVE',
+          status = 'PENDING',
           aggressive_heartbeat = EXCLUDED.aggressive_heartbeat,
           continuous_location = EXCLUDED.continuous_location,
           capture_network_changes = EXCLUDED.capture_network_changes,
@@ -2795,7 +2894,7 @@ router.post('/recovery/cases/:id/lost-mode', async (req, res) => {
           callback_number = EXCLUDED.callback_number,
           heartbeat_interval_seconds = EXCLUDED.heartbeat_interval_seconds,
           location_interval_seconds = EXCLUDED.location_interval_seconds,
-          activated_at = NOW(),
+          activated_at = NULL,
           stopped_at = NULL,
           stop_reason = NULL
       `,
@@ -2825,7 +2924,13 @@ router.post('/recovery/cases/:id/lost-mode', async (req, res) => {
     const sessionResult = await client.query('SELECT * FROM lost_mode_sessions WHERE recovery_case_id = $1', [recoveryCaseId]);
     const session = sessionResult.rows[0];
 
-    const commandId = createId();
+    const mdm = await requestMdmLostMode({ pool, req, userId, legacyDeviceId: recoveryCase.device_id, recoveryCaseId, enable: true, message: session.owner_message, phoneNumber: session.callback_number });
+    if (!mdm.managed || !mdm.queued) {
+      await client.query('ROLLBACK');
+      return res.status(mdm.managed ? 503 : 409).json({code: mdm.managed ? 'MDM_COMMAND_UNAVAILABLE' : 'MDM_ENROLLMENT_REQUIRED', error: mdm.managed ? 'Tenant MDM could not accept the Lost Mode request.' : 'This device must be enrolled in Tenant MDM before Lost Mode can be activated.'});
+    }
+
+    const commandId = mdm.commandId;
     const commandPayload = {
       sessionId: session.id,
       recoveryCaseId,
@@ -2846,52 +2951,16 @@ router.post('/recovery/cases/:id/lost-mode', async (req, res) => {
       locationIntervalSeconds: session.location_interval_seconds,
     };
 
-    const commandResult = await client.query(
-      `
-        INSERT INTO device_commands (
-          id, user_id, device_id, command, status, reason, payload, expires_at
-        )
-        VALUES ($1, $2, $3, 'LOST_MODE_ACTIVATE', 'QUEUED', $4, $5::jsonb, NOW() + INTERVAL '15 minutes')
-        RETURNING *
-      `,
-      [
-        commandId,
-        userId,
-        recoveryCase.device_id,
-        'User activated Lost Mode from Recovery Center',
-        JSON.stringify(commandPayload),
-      ],
-    );
-
     await client.query(
       `
-        UPDATE recovery_cases
-        SET status = 'LOST_MODE_ACTIVE',
-            type = 'STOLEN',
+      UPDATE recovery_cases
+        SET type = 'STOLEN',
             lost_mode_triggered_from = $2,
             lost_mode_target_device_id = $3,
             police_report_ready = $4
         WHERE id = $1
       `,
-      [
-        recoveryCaseId,
-        'desktop_web',
-        recoveryCase.device_id,
-        Boolean(settings.generatePoliceCase),
-      ],
-    );
-
-    await client.query(
-      `
-        UPDATE devices
-        SET status = 'LOCKED',
-            monitoring_enabled = TRUE,
-            remote_lock_enabled = TRUE,
-            wipe_protection_enabled = TRUE,
-            factory_reset_protection_enabled = TRUE
-        WHERE id = $1
-      `,
-      [recoveryCase.device_id],
+      [recoveryCaseId, 'desktop_web', recoveryCase.device_id, false],
     );
 
     await client.query(
@@ -2903,9 +2972,9 @@ router.post('/recovery/cases/:id/lost-mode', async (req, res) => {
         createId(),
         recoveryCaseId,
         recoveryCase.device_id,
-        'LOST_MODE_ACTIVATED',
-        'Lost Mode activated',
-        'Device entered high-security recovery mode with location, heartbeat, tamper, SIM, and evidence tracking enabled according to selected options.',
+        'LOST_MODE_QUEUED',
+        'Lost Mode queued',
+        'Lost Mode was requested and queued for the device. It is not active until the device acknowledges the command; the selected options apply from then on.',
         JSON.stringify({
           sessionId: session.id,
           commandId,
@@ -2950,12 +3019,18 @@ router.post('/recovery/cases/:id/lost-mode', async (req, res) => {
       );
     }
 
+    await recordSecurityEvent(
+      client,
+      { userId, deviceId: recoveryCase.device_id, commandId, action: 'LOST_MODE_QUEUED', severity: 'CRITICAL', metadata: { recoveryCaseId, sessionId: session.id } },
+      { strict: true },
+    );
     await client.query('COMMIT');
 
     res.json({
       session: mapLostModeSession(session),
-      command: mapCommand(commandResult.rows[0]),
-      message: 'Lost Mode activated and command queued for the enrolled device agent.',
+      command: {id: commandId, type: 'EnableLostMode', status: mdm.status},
+      mdm,
+      message: 'Lost Mode request accepted by Tenant MDM; device execution has not yet been confirmed.',
     });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -2965,10 +3040,10 @@ router.post('/recovery/cases/:id/lost-mode', async (req, res) => {
   }
 });
 
-router.post('/recovery/cases/:id/lost-mode/stop', async (req, res) => {
+router.post('/recovery/cases/:id/lost-mode/stop', requireRecentAuthentication, async (req, res) => {
   const userId = getUserId(req);
   const recoveryCaseId = String(req.params.id || '').trim();
-  const reason = typeof req.body?.reason === 'string' ? req.body.reason : 'User stopped Lost Mode';
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : 'User stopped Lost Mode';
   const client = await getClient();
 
   try {
@@ -2982,17 +3057,37 @@ router.post('/recovery/cases/:id/lost-mode/stop', async (req, res) => {
     }
 
     const session = await loadLostModeSession(client, recoveryCaseId);
-    if (!session || String(session.status).toUpperCase() !== 'ACTIVE') {
+    if (session && String(session.status).toUpperCase() === 'STOPPING') {
+      const pendingStop = await client.query(
+        "SELECT * FROM device_commands WHERE user_id = $1 AND device_id = $2 AND command = 'LOST_MODE_STOP' AND status IN ('QUEUED','SENT','ACKNOWLEDGED','RUNNING') ORDER BY issued_at DESC LIMIT 1",
+        [userId, recoveryCase.device_id],
+      );
+      await client.query('ROLLBACK');
+      res.status(200).json({
+        alreadyStopping: true,
+        session: mapLostModeSession(session),
+        command: pendingStop.rows[0] ? mapCommand(pendingStop.rows[0]) : null,
+        message: 'Lost Mode stop is already waiting for device confirmation.',
+      });
+      return;
+    }
+    if (!session || !['ACTIVE', 'PENDING'].includes(String(session.status).toUpperCase())) {
       await client.query('ROLLBACK');
       res.status(400).json({ error: 'Lost Mode is not active for this case' });
       return;
     }
 
+    const mdm = await requestMdmLostMode({ pool, req, userId, legacyDeviceId: recoveryCase.device_id, recoveryCaseId, enable: false });
+    if (!mdm.managed || !mdm.queued) {
+      await client.query('ROLLBACK');
+      return res.status(mdm.managed ? 503 : 409).json({code: mdm.managed ? 'MDM_COMMAND_UNAVAILABLE' : 'MDM_ENROLLMENT_REQUIRED', error: mdm.managed ? 'Tenant MDM could not accept the Lost Mode stop request.' : 'This device is not enrolled in Tenant MDM.'});
+    }
+
     const sessionResult = await client.query(
       `
         UPDATE lost_mode_sessions
-        SET status = 'STOPPED',
-            stopped_at = NOW(),
+        SET status = 'STOPPING',
+            stopped_at = NULL,
             stop_reason = $1
         WHERE recovery_case_id = $2
         RETURNING *
@@ -3002,29 +3097,7 @@ router.post('/recovery/cases/:id/lost-mode/stop', async (req, res) => {
 
     const stoppedSession = sessionResult.rows[0];
 
-    const commandId = createId();
-    const commandResult = await client.query(
-      `
-        INSERT INTO device_commands (
-          id, user_id, device_id, command, status, reason, payload, expires_at
-        )
-        VALUES ($1, $2, $3, 'LOST_MODE_STOP', 'QUEUED', $4, $5::jsonb, NOW() + INTERVAL '15 minutes')
-        RETURNING *
-      `,
-      [
-        commandId,
-        userId,
-        recoveryCase.device_id,
-        reason,
-        JSON.stringify({
-          sessionId: stoppedSession.id,
-          recoveryCaseId,
-          stoppedAt: stoppedSession.stopped_at,
-        }),
-      ],
-    );
-
-    await client.query('UPDATE recovery_cases SET status = $1 WHERE id = $2', ['OPEN', recoveryCaseId]);
+    const commandId = mdm.commandId;
 
     await client.query(
       `
@@ -3035,9 +3108,9 @@ router.post('/recovery/cases/:id/lost-mode/stop', async (req, res) => {
         createId(),
         recoveryCaseId,
         recoveryCase.device_id,
-        'LOST_MODE_STOPPED',
-        'Lost Mode stopped',
-        reason,
+        'LOST_MODE_STOP_REQUESTED',
+        'Lost Mode stop requested',
+        'Tenant MDM accepted the stop request; the device has not confirmed it yet.',
         JSON.stringify({
           sessionId: stoppedSession.id,
           commandId,
@@ -3045,12 +3118,18 @@ router.post('/recovery/cases/:id/lost-mode/stop', async (req, res) => {
       ],
     );
 
+    await recordSecurityEvent(
+      client,
+      { userId, deviceId: recoveryCase.device_id, commandId, action: 'LOST_MODE_STOP_REQUESTED', severity: 'CRITICAL', metadata: { recoveryCaseId } },
+      { strict: true },
+    );
     await client.query('COMMIT');
 
     res.json({
       session: mapLostModeSession(stoppedSession),
-      command: mapCommand(commandResult.rows[0]),
-      message: 'Lost Mode stop command queued.',
+      command: {id: commandId, type: 'DisableLostMode', status: mdm.status},
+      mdm,
+      message: 'Lost Mode stop request accepted by Tenant MDM; the device has not confirmed it yet.',
     });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -3071,6 +3150,8 @@ router.get('/recovery/cases/:id/lost-mode', async (req, res) => {
       res.status(404).json({ error: 'Recovery case not found' });
       return;
     }
+
+    await reconcileLostModeExpiry(client, recoveryCaseId);
 
     const [session, commandsResult] = await Promise.all([
       loadLostModeSession(client, recoveryCaseId),
@@ -3102,6 +3183,8 @@ router.get('/recovery/cases/:id/lost-mode', async (req, res) => {
 });
 
 router.post('/device-agent/lost-mode-status', async (req, res) => {
+  return res.status(410).json({code:'MDM_COMMAND_REQUIRED', error:'Lost Mode execution status is recorded only from the Tenant MDM command ledger.'});
+  /* istanbul ignore next -- legacy status workflow retired for single-authority cutover */
   const commandId = String(req.body?.commandId || '').trim();
   const status = String(req.body?.status || '').trim().toUpperCase();
   const failureReason = typeof req.body?.failureReason === 'string' ? req.body.failureReason : null;
@@ -3121,10 +3204,30 @@ router.post('/device-agent/lost-mode-status', async (req, res) => {
   try {
     await client.query('BEGIN');
 
-    const existingResult = await client.query('SELECT * FROM device_commands WHERE id = $1', [commandId]);
+    const ownerId = getUserId(req);
+    // Only the command's owner may report on it, and only Lost Mode commands. Anyone else gets the same 404 as an unknown id.
+    const existingResult = await client.query(
+      'SELECT * FROM device_commands WHERE id = $1 AND user_id = $2 AND command = ANY($3::text[]) FOR UPDATE',
+      [commandId, ownerId, ['LOST_MODE', 'LOST_MODE_ACTIVATE', 'LOST_MODE_STOP']],
+    );
     if (existingResult.rowCount === 0) {
       await client.query('ROLLBACK');
+      await recordSecurityEvent(pool, { userId: ownerId, action: 'LOST_MODE_STATUS_DENIED', severity: 'WARNING', metadata: { commandId: commandId.slice(0, 64), status } });
       res.status(404).json({ error: 'Command not found' });
+      return;
+    }
+
+    const currentStatus = String(existingResult.rows[0].status || '').toUpperCase();
+    if (currentStatus === status) {
+      // Idempotent replay: same status again changes nothing and adds no duplicate evidence.
+      await client.query('ROLLBACK');
+      res.json(mapCommand(existingResult.rows[0]));
+      return;
+    }
+    if (!LOST_MODE_STATUS_TRANSITIONS[currentStatus] || !LOST_MODE_STATUS_TRANSITIONS[currentStatus].has(status)) {
+      await client.query('ROLLBACK');
+      await recordSecurityEvent(pool, { userId: ownerId, deviceId: existingResult.rows[0].device_id, commandId, action: 'LOST_MODE_STATUS_DENIED:INVALID_TRANSITION', severity: 'WARNING', metadata: { from: currentStatus, to: status } });
+      res.status(409).json({ error: 'Invalid command status transition', code: 'INVALID_COMMAND_TRANSITION', from: currentStatus, to: status });
       return;
     }
 
@@ -3149,7 +3252,40 @@ router.post('/device-agent/lost-mode-status', async (req, res) => {
       recoveryCaseId = String(command.payload.recoveryCaseId);
     }
 
-    if (recoveryCaseId) {
+    const caseOwned = recoveryCaseId
+      ? await client.query('SELECT 1 FROM recovery_cases WHERE id = $1 AND user_id = $2', [recoveryCaseId, ownerId])
+      : { rowCount: 0 };
+    if (recoveryCaseId && caseOwned.rowCount > 0) {
+      const action = String(command.command || '').toUpperCase();
+      const sessionId = String(command.payload?.sessionId || '');
+      if (action === 'LOST_MODE_ACTIVATE' && ['COMPLETED', 'FAILED'].includes(status)) {
+        const applied = status === 'COMPLETED';
+        const sessionUpdate = await client.query(
+          `UPDATE lost_mode_sessions
+              SET status = $1, activated_at = CASE WHEN $1 = 'ACTIVE' THEN NOW() ELSE NULL END
+            WHERE recovery_case_id = $2 AND id = $3 AND status IN ('PENDING','FAILED')`,
+          [applied ? 'ACTIVE' : 'FAILED', recoveryCaseId, sessionId],
+        );
+        if (applied && sessionUpdate.rowCount > 0) {
+          await client.query("UPDATE recovery_cases SET status = 'LOST_MODE_ACTIVE' WHERE id = $1 AND status NOT IN ('RECOVERED','CLOSED')", [recoveryCaseId]);
+        } else if (!applied && sessionUpdate.rowCount > 0) {
+          await client.query("UPDATE recovery_cases SET status = 'OPEN' WHERE id = $1 AND status = 'LOST_MODE_ACTIVE'", [recoveryCaseId]);
+        }
+      } else if (action === 'LOST_MODE_STOP' && ['COMPLETED', 'FAILED'].includes(status)) {
+        const stopped = status === 'COMPLETED';
+        await client.query(
+          `UPDATE lost_mode_sessions
+              SET status = CASE WHEN $1 THEN 'STOPPED'::"LostModeStatus"
+                                WHEN status = 'STOPPING' THEN 'ACTIVE'::"LostModeStatus"
+                                ELSE status END,
+                  stopped_at = CASE WHEN $1 THEN NOW() ELSE NULL END
+            WHERE recovery_case_id = $2 AND id = $3 AND status IN ('STOPPING','FAILED')`,
+          [stopped, recoveryCaseId, sessionId],
+        );
+        if (stopped) {
+          await client.query("UPDATE recovery_cases SET status = 'OPEN' WHERE id = $1 AND status = 'LOST_MODE_ACTIVE'", [recoveryCaseId]);
+        }
+      }
       await client.query(
         `
           INSERT INTO recovery_evidence (id, recovery_case_id, device_id, type, title, description, metadata)
@@ -3180,7 +3316,7 @@ router.post('/device-agent/lost-mode-status', async (req, res) => {
   }
 });
 
-router.post('/recovery/report', async (req, res) => {
+router.post('/recovery/report', requireRecentAuthentication, async (req, res) => {
   const userId = getUserId(req);
   const deviceId = String(req.body?.deviceId || '').trim();
   const type = String(req.body?.type || '').trim().toUpperCase();
@@ -3209,9 +3345,21 @@ router.post('/recovery/report', async (req, res) => {
     const device = await loadDevice(client, deviceId, userId);
     if (!device) {
       await client.query('ROLLBACK');
+      await recordSecurityEvent(pool, { userId, action: 'RECOVERY_REPORT_DENIED:DEVICE_NOT_OWNED', severity: 'WARNING', metadata: { deviceId: deviceId.slice(0, 64) } });
       res.status(404).json({ error: 'Device not found' });
       return;
     }
+
+    // Reporting a device lost/stolen locks it, so the same-device rule applies here too.
+    if (isBlockedSameDeviceCommand({ commandType: 'LOST_MODE', currentDeviceId: getCurrentDeviceId(req), targetDeviceId: device.id })) {
+      await client.query('ROLLBACK');
+      await recordSecurityEvent(pool, { userId, deviceId: device.id, action: 'RECOVERY_REPORT_DENIED:SAME_DEVICE', severity: 'WARNING', metadata: { type } });
+      res.status(403).json({ error: 'COMMAND_BLOCKED_SAME_DEVICE', message: 'Remote security commands cannot be executed against the same mobile device.' });
+      return;
+    }
+
+    // One report at a time per user: makes "find existing case, else create" atomic with the plan-limit check.
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`recovery-case-creation:${userId}`]);
 
     const backup = await ensureBackupSnapshot(client, userId, device);
     const commandsResult = await client.query(
@@ -3234,24 +3382,13 @@ router.post('/recovery/report', async (req, res) => {
 
     let recoveryCase = activeCaseResult.rows[0];
     if (!recoveryCase) {
-      const userLimits = await loadUserLimits(client, userId);
-      if (userLimits.recoveryCaseLimit != null) {
-        const countResult = await client.query(
-          'SELECT COUNT(*)::int AS count FROM recovery_cases WHERE user_id = $1 AND status <> $2',
-          [userId, 'CLOSED']
-        );
-        const activeCaseCount = Number(countResult.rows[0]?.count || 0);
-        if (activeCaseCount >= userLimits.recoveryCaseLimit) {
-          await client.query('ROLLBACK');
-          res.status(402).json({
-            error: 'Recovery case limit reached',
-            upgradeRequired: true,
-            currentPlan: userLimits.planId,
-            requiredPlan: 'basic',
-            limits: { recoveryCases: userLimits.recoveryCaseLimit },
-          });
-          return;
-        }
+      // DB-authoritative plan/limit, counted under the per-user lock taken above.
+      const gate = await checkRecoveryCaseCreationAllowed(client, userId);
+      if (!gate.allowed) {
+        await client.query('ROLLBACK');
+        await recordSecurityEvent(pool, { userId, deviceId: device.id, action: `RECOVERY_CASE_DENIED:${gate.body.code}`, severity: 'WARNING', metadata: { type } });
+        res.status(gate.status).json(gate.body);
+        return;
       }
 
       const created = await client.query(
@@ -3292,16 +3429,17 @@ router.post('/recovery/report', async (req, res) => {
     });
     await insertEvidenceRows(client, evidenceRows);
 
-    await issueLostModeCommand(client, userId, device, {
-      reason: `Device reported ${type.toLowerCase()}`,
-      lockDevice: true,
-      enableLocationTracking: true,
-      showOwnerMessage: true,
-      ownerMessage: 'This device has been reported missing. Please contact the owner or local authorities.',
-      disableLocalDataExport: true,
-      requireStrongAuth: true,
-    });
+    const mdm = await requestMdmLostMode({pool, req, userId, legacyDeviceId: device.id, recoveryCaseId: recoveryCase.id, enable: true, message: 'This device has been reported missing. Please contact the owner or local authorities.'});
+    if (!mdm.managed || !mdm.queued) {
+      await client.query('ROLLBACK');
+      return res.status(mdm.managed ? 503 : 409).json({code: mdm.managed ? 'MDM_COMMAND_UNAVAILABLE' : 'MDM_ENROLLMENT_REQUIRED', error: mdm.managed ? 'Tenant MDM could not accept the Lost Mode request.' : 'This device must be enrolled in Tenant MDM before it can be reported for remote Lost Mode.'});
+    }
 
+    await recordSecurityEvent(
+      client,
+      { userId, deviceId: device.id, commandId: mdm.commandId, action: 'RECOVERY_CASE_REPORTED', severity: 'CRITICAL', metadata: { recoveryCaseId: recoveryCase.id, type, mdmCommandId: mdm.commandId } },
+      { strict: true },
+    );
     await client.query('COMMIT');
 
     const hydrated = await buildCaseWithRelations(client, recoveryCase);
@@ -3331,9 +3469,31 @@ router.patch('/recovery/cases/:caseId/recovered', async (req, res) => {
     }
 
     const recoveryCase = result.rows[0];
+    if (['RECOVERED', 'CLOSED'].includes(String(recoveryCase.status).toUpperCase())) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: `This case is already ${String(recoveryCase.status).toLowerCase()}.` });
+      return;
+    }
+
+    // A recovered device must not stay locked: end an active Lost Mode session and queue the unlock for the device agent.
+    let stopCommandId = null;
+    const lostSession = await client.query(
+      `UPDATE lost_mode_sessions SET status = 'STOPPING', stopped_at = NULL, stop_reason = $2
+       WHERE recovery_case_id = $1 AND status IN ('ACTIVE','PENDING') RETURNING *`,
+      [recoveryCase.id, 'Device marked as recovered'],
+    );
+    if (lostSession.rowCount > 0) {
+      const mdm = await requestMdmLostMode({pool, req, userId, legacyDeviceId: recoveryCase.device_id, recoveryCaseId: recoveryCase.id, enable: false});
+      if (!mdm.managed || !mdm.queued) {
+        await client.query('ROLLBACK');
+        return res.status(mdm.managed ? 503 : 409).json({code: mdm.managed ? 'MDM_COMMAND_UNAVAILABLE' : 'MDM_ENROLLMENT_REQUIRED', error: 'Tenant MDM must accept the Lost Mode stop request before this recovery case can be closed.'});
+      }
+      stopCommandId = mdm.commandId;
+    }
+
     await client.query(
       'INSERT INTO recovery_evidence (id, recovery_case_id, device_id, type, title, description, metadata) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)',
-      [createId(), recoveryCase.id, recoveryCase.device_id, 'DEVICE_RECOVERED', 'Device marked as recovered', 'User marked the device as recovered.', '{}']
+      [createId(), recoveryCase.id, recoveryCase.device_id, 'DEVICE_RECOVERED', 'Device marked as recovered', 'User marked the device as recovered.', JSON.stringify({ lostModeStopCommandId: stopCommandId })]
     );
 
     const updatedCase = await client.query(
@@ -3341,8 +3501,13 @@ router.patch('/recovery/cases/:caseId/recovered', async (req, res) => {
       ['RECOVERED', recoveryCase.id]
     );
 
-    const updatedDevice = await client.query('UPDATE devices SET status = $1 WHERE id = $2 RETURNING *', ['ONLINE', recoveryCase.device_id]);
+    const updatedDevice = await client.query('SELECT * FROM devices WHERE id = $1', [recoveryCase.device_id]);
 
+    await recordSecurityEvent(
+      client,
+      { userId, deviceId: recoveryCase.device_id, action: 'RECOVERY_CASE_RECOVERED', severity: 'INFO', commandId: stopCommandId, metadata: { recoveryCaseId: recoveryCase.id, lostModeStopped: Boolean(stopCommandId) } },
+      { strict: true },
+    );
     await client.query('COMMIT');
     res.json({
       ...mapCase(updatedCase.rows[0]),
@@ -3366,6 +3531,7 @@ router.patch('/recovery/cases/:caseId/close', async (req, res) => {
       return;
     }
 
+    await recordSecurityEvent(client, { userId, deviceId: result.rows[0].device_id, action: 'RECOVERY_CASE_CLOSED', severity: 'INFO', metadata: { recoveryCaseId: result.rows[0].id } });
     const hydrated = await buildCaseWithRelations(client, result.rows[0]);
     res.json(hydrated);
   } catch (error) {
@@ -3397,7 +3563,7 @@ router.get('/recovery/devices/:deviceId/backups', async (req, res) => {
   }
 });
 
-router.post('/recovery/transfer-backup', async (req, res) => {
+router.post('/recovery/transfer-backup', requireRecentAuthentication, async (req, res) => {
   const userId = getUserId(req);
   const backupId = String(req.body?.backupId || '').trim();
   const sourceDeviceId = String(req.body?.sourceDeviceId || '').trim();
@@ -3440,6 +3606,11 @@ router.post('/recovery/transfer-backup', async (req, res) => {
       [createId(), userId, sourceDeviceId, targetDeviceId, backupId]
     );
 
+    await recordSecurityEvent(
+      client,
+      { userId, deviceId: targetDeviceId, action: 'BACKUP_TRANSFER_QUEUED', severity: 'WARNING', metadata: { backupId, sourceDeviceId, targetDeviceId, transferId: created.rows[0].id } },
+      { strict: true },
+    );
     await client.query('COMMIT');
     res.status(201).json(mapTransfer(created.rows[0]));
   } catch (error) {
@@ -3450,7 +3621,7 @@ router.post('/recovery/transfer-backup', async (req, res) => {
   }
 });
 
-router.post('/recovery/cases/:caseId/police-report', async (req, res) => {
+router.post('/recovery/cases/:caseId/police-report', ...policeReportGate, async (req, res) => {
   const userId = getUserId(req);
   const client = await getClient();
   try {
@@ -3469,7 +3640,7 @@ router.post('/recovery/cases/:caseId/police-report', async (req, res) => {
   }
 });
 
-router.get('/recovery/cases/:caseId/police-report.pdf', async (req, res) => {
+router.get('/recovery/cases/:caseId/police-report.pdf', ...policeReportGate, async (req, res) => {
   const userId = getUserId(req);
   const client = await getClient();
   try {
@@ -3502,7 +3673,7 @@ router.get('/recovery/cases/:caseId/police-report.pdf', async (req, res) => {
   }
 });
 
-router.get('/recovery-cases/:caseId/police-report', async (req, res) => {
+router.get('/recovery-cases/:caseId/police-report', ...policeReportGate, async (req, res) => {
   const userId = getUserId(req);
   const client = await getClient();
   try {
@@ -3586,7 +3757,7 @@ router.get('/recovery/cases/:caseId/evidence.zip', async (req, res) => {
   }
 });
 
-router.post('/recovery/backups/:backupId/signed-download-url', async (req, res) => {
+router.post('/recovery/backups/:backupId/signed-download-url', requireRecentAuthentication, async (req, res) => {
   const userId = getUserId(req);
   const backupId = String(req.params.backupId || '').trim();
   const expiresInSeconds = Math.min(Math.max(Number(req.body?.expiresInSeconds || 900), 60), 3600);
@@ -3610,11 +3781,24 @@ router.post('/recovery/backups/:backupId/signed-download-url', async (req, res) 
       return;
     }
 
-    const key = String(req.body?.objectKey || backup.file_url || backup.file_key || '').replace(/^\/+/, '');
+    // The object key comes ONLY from the owned backup row. A client-supplied objectKey would let any user obtain a
+    // signed URL for any object in the bucket (other users' backups).
+    const key = String(backup.file_url || backup.file_key || '').replace(/^\/+/, '');
+    const requestedKey = String(req.body?.objectKey || '').replace(/^\/+/, '');
+    if (!key || key.includes('..')) {
+      res.status(409).json({ error: 'This backup has no downloadable object', code: 'BACKUP_OBJECT_UNAVAILABLE' });
+      return;
+    }
+    if (requestedKey && requestedKey !== key) {
+      await recordSecurityEvent(client, { userId, deviceId: backup.device_id, action: 'BACKUP_DOWNLOAD_DENIED:KEY_MISMATCH', severity: 'WARNING', metadata: { backupId } });
+      res.status(403).json({ error: 'objectKey does not belong to this backup', code: 'OBJECT_KEY_MISMATCH' });
+      return;
+    }
     const s3 = new S3Client({ region });
     const command = new GetObjectCommand({ Bucket: bucket, Key: key });
     const signedUrl = await getSignedUrl(s3, command, { expiresIn: expiresInSeconds });
 
+    await recordSecurityEvent(client, { userId, deviceId: backup.device_id, action: 'BACKUP_DOWNLOAD_URL_ISSUED', severity: 'WARNING', metadata: { backupId: backup.id, expiresInSeconds } });
     res.json({
       backupId: backup.id,
       signedUrl,
@@ -3628,7 +3812,7 @@ router.post('/recovery/backups/:backupId/signed-download-url', async (req, res) 
   }
 });
 
-router.post('/recovery/restore/start', async (req, res) => {
+router.post('/recovery/restore/start', requireRecentAuthentication, async (req, res) => {
   const userId = getUserId(req);
   const backupId = String(req.body?.backupId || '').trim();
   const sourceDeviceId = String(req.body?.sourceDeviceId || '').trim();
@@ -3727,13 +3911,15 @@ router.post('/recovery/locations', async (req, res) => {
   const userId = getUserId(req);
   const recoveryCaseId = String(req.body?.recoveryCaseId || '').trim();
   const deviceId = String(req.body?.deviceId || '').trim();
-  const lat = Number(req.body?.lat);
-  const lng = Number(req.body?.lng);
-  const accuracy = req.body?.accuracy != null ? Number(req.body?.accuracy) : null;
-  const source = String(req.body?.source || 'DEVICE_AGENT').trim() || 'DEVICE_AGENT';
+  // Same validator and same table as every other location report (device_locations); the case timeline reads them back by device and time.
+  const checked = locationService.validateLocationReport(req.body);
 
-  if (!recoveryCaseId || !deviceId || Number.isNaN(lat) || Number.isNaN(lng)) {
+  if (!recoveryCaseId || !deviceId) {
     res.status(400).json({ error: 'recoveryCaseId, deviceId, lat, and lng are required' });
+    return;
+  }
+  if (!checked.ok) {
+    res.status(400).json({ error: checked.error, code: checked.code });
     return;
   }
 
@@ -3750,17 +3936,15 @@ router.post('/recovery/locations', async (req, res) => {
       return;
     }
 
-    const inserted = await client.query(
-      `
-        INSERT INTO recovery_location_points (id, recovery_case_id, device_id, lat, lng, accuracy, source)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        RETURNING *
-      `,
-      [createId(), recoveryCaseId, deviceId, lat, lng, accuracy, source]
-    );
+    await client.query('BEGIN');
+    const stored = await locationService.recordLocation(client, { userId, deviceId, report: checked.report, source: 'RECOVERY_REPORT', createId });
+    if (stored.suspicious) await locationService.auditLocation(client, { userId, deviceId, report: checked.report, stored, source: 'RECOVERY_REPORT', createId });
+    await client.query('COMMIT');
+    locationService.publishLocation({ userId, deviceId, report: checked.report, stored });
 
-    res.status(201).json(mapLocationPoint(inserted.rows[0]));
+    res.status(201).json({ ...mapLocationPoint({ ...stored.row, recovery_case_id: recoveryCaseId, device_id: deviceId, created_at: stored.row.recordedAt }), suspicious: stored.suspicious || undefined });
   } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ error: error.message || 'Unable to record location point' });
   } finally {
     client.release();
@@ -3781,8 +3965,32 @@ router.get('/recovery/cases/:id/locations', async (req, res) => {
       'SELECT * FROM recovery_location_points WHERE recovery_case_id = $1 ORDER BY created_at DESC',
       [recoveryCase.id]
     );
+    const points = result.rows.map(mapLocationPoint);
 
-    res.json(result.rows.map(mapLocationPoint));
+    // Positions the phone reported through the normal location channel (device_locations) since this case opened belong on the same
+    // timeline; without them the map forgot the device after a page reload (live points existed only in the browser).
+    try {
+      await locationService.ensureLocationSchema(client);
+      const reported = await client.query(
+        `SELECT id, "deviceId" AS device_id, lat, lng, accuracy, source, suspicious, "recordedAt" AS created_at
+           FROM device_locations
+          WHERE "userId" = $1 AND "deviceId" = $2 AND "recordedAt" >= $3
+          ORDER BY "recordedAt" DESC LIMIT 500`,
+        [userId, recoveryCase.device_id, recoveryCase.opened_at || new Date(0)]
+      );
+      const seen = new Set(points.map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)},${p.createdAt.slice(0, 19)}`));
+      for (const row of reported.rows) {
+        const point = { ...mapLocationPoint({ ...row, id: `dl-${row.id}`, recovery_case_id: recoveryCase.id, source: row.source || 'DEVICE_LOCATION' }), suspicious: row.suspicious === true ? true : undefined };
+        const key = `${point.lat.toFixed(6)},${point.lng.toFixed(6)},${point.createdAt.slice(0, 19)}`;
+        if (!seen.has(key) && Number.isFinite(point.lat) && Number.isFinite(point.lng)) { seen.add(key); points.push(point); }
+      }
+      points.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    } catch (error) {
+      // device_locations may not exist on a fresh install; the case's own points are still returned.
+      if (error?.code !== '42P01') console.warn(`[recovery] device location merge skipped: ${error.message}`);
+    }
+
+    res.json(points.slice(0, 500));
   } catch (error) {
     res.status(500).json({ error: error.message || 'Unable to load location timeline' });
   } finally {

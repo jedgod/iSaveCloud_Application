@@ -26,6 +26,7 @@
     },
     "android": {
       "package": "com.isavecloud.mobile",
+      "googleServicesFile": "./android/app/google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icons/adaptive-foreground.png",
         "backgroundColor": "#061122"
@@ -44,10 +45,30 @@
     },
     "plugins": [
       [
+        "react-native-nfc-manager",
+        {
+          "nfcPermission": "iSaveCloud reads and writes a short-lived pairing tag so you can register another device. Nothing about you or the device is stored on the tag."
+        }
+      ],
+      [
         "expo-location",
         {
           "locationWhenInUsePermission": "iSaveCloud uses your location to show this device on the Recovery Center map and sync recovery heartbeats.",
           "locationAlwaysAndWhenInUsePermission": "If you opt in, iSaveCloud can record recovery location signals while the app is in the background."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "iSaveCloud backs up your photos and videos, encrypted on this phone, when you turn on Photos & videos in Storage & Backup.",
+          "savePhotosPermission": false,
+          "isAccessMediaLocationEnabled": false
+        }
+      ],
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "iSaveCloud backs up your contacts, encrypted on this phone, when you turn on Contacts in Storage & Backup."
         }
       ],
       [

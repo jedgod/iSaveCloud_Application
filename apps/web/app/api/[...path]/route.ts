@@ -1,5 +1,10 @@
 import {NextRequest, NextResponse} from 'next/server';
-import {getAccessTokenFromCookies} from '@/lib/auth-cookies';
+import {
+  ACCESS_TOKEN_COOKIE,
+  REFRESH_TOKEN_COOKIE,
+  getAccessTokenFromCookies,
+} from '@/lib/auth-cookies';
+import {guardMutation} from '@/lib/csrf';
 import {getBackendBases} from '@/lib/backend-bases';
 
 async function proxy(request: NextRequest, path: string[], method: string) {
@@ -8,13 +13,15 @@ async function proxy(request: NextRequest, path: string[], method: string) {
   let lastError: string | null = null;
 
   const hasBody = !['GET', 'HEAD'].includes(method);
-  const origin = request.headers.get('origin');
-  if (hasBody && origin && origin !== request.nextUrl.origin) {
-    return NextResponse.json({error: 'Cross-origin changes are not allowed.'}, {status: 403});
+  const guard = guardMutation(request, request.nextUrl.origin, [ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE]);
+  if (!guard.ok) {
+    return NextResponse.json({error: 'Cross-origin changes are not allowed.', code: 'CSRF_REJECTED'}, {status: 403});
   }
   const requestContentType =
     request.headers.get('content-type') || 'application/json';
-  const body = hasBody ? await request.text() : undefined;
+  // The exact bytes, never decoded as text: a PDF or image (multipart upload) would be corrupted by a text round-trip. JSON passes through unchanged.
+  const body = hasBody ? await request.arrayBuffer() : undefined;
+  const isUpload = (request.headers.get('content-type') || '').toLowerCase().startsWith('multipart/form-data');
   const cookieAccessToken = getAccessTokenFromCookies(request.cookies);
   const authorizationHeader =
     request.headers.get('authorization') ||
@@ -24,7 +31,7 @@ async function proxy(request: NextRequest, path: string[], method: string) {
   for (const base of bases) {
     const target = `${base.replace(/\/$/, '')}/${pathPart}${request.nextUrl.search}`;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20_000);
+    const timeout = setTimeout(() => controller.abort(), isUpload ? 120_000 : 20_000);
 
     try {
       const outboundHeaders: Record<string, string> = {

@@ -107,3 +107,4 @@ function createStaffRouter(database = pool, authenticate = requireAuth) {
 module.exports = createStaffRouter();
 module.exports.createStaffRouter = createStaffRouter;
 module.exports.maskEmail = maskEmail;
+module.exports.requireStaff = requireStaff;

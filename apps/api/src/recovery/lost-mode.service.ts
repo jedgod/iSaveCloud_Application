@@ -7,12 +7,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ActivateLostModeDto } from './dto/activate-lost-mode.dto';
 import { StopLostModeDto } from './dto/stop-lost-mode.dto';
 import { LostModeAgentStatusDto } from './dto/lost-mode-agent-status.dto';
+import { TenantActionClient } from '../mdm/tenant-action-client';
+import { randomUUID } from 'crypto';
 
 @Injectable()
 export class LostModeService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly tenantActions: TenantActionClient) {}
 
-  async activate(userId: string, recoveryCaseId: string, dto: ActivateLostModeDto) {
+  async activate(userId: string, recoveryCaseId: string, dto: ActivateLostModeDto, authorization?: string, currentDeviceId?: string) {
     const recoveryCase = await this.prisma.recoveryCase.findFirst({
       where: {
         id: recoveryCaseId,
@@ -41,7 +43,7 @@ export class LostModeService {
         recoveryCaseId,
       },
       update: {
-        status: 'ACTIVE',
+        status: 'PENDING',
         aggressiveHeartbeat: dto.aggressiveHeartbeat ?? true,
         continuousLocation: dto.continuousLocation ?? true,
         captureNetworkChanges: dto.captureNetworkChanges ?? true,
@@ -57,7 +59,7 @@ export class LostModeService {
         callbackNumber: dto.callbackNumber,
         heartbeatIntervalSeconds: dto.heartbeatIntervalSeconds ?? 30,
         locationIntervalSeconds: dto.locationIntervalSeconds ?? 30,
-        activatedAt: new Date(),
+        activatedAt: null,
         stoppedAt: null,
         stopReason: null,
       },
@@ -65,7 +67,7 @@ export class LostModeService {
         userId,
         deviceId: recoveryCase.deviceId,
         recoveryCaseId,
-        status: 'ACTIVE',
+        status: 'PENDING',
         aggressiveHeartbeat: dto.aggressiveHeartbeat ?? true,
         continuousLocation: dto.continuousLocation ?? true,
         captureNetworkChanges: dto.captureNetworkChanges ?? true,
@@ -84,52 +86,21 @@ export class LostModeService {
       },
     });
 
-    const command = await this.prisma.deviceCommand.create({
-      data: {
-        userId,
-        deviceId: recoveryCase.deviceId,
-        command: 'LOST_MODE_ACTIVATE',
-        status: 'QUEUED',
-        reason: 'User activated Lost Mode from Recovery Center',
-        payload: {
-          sessionId: session.id,
-          recoveryCaseId,
-          aggressiveHeartbeat: session.aggressiveHeartbeat,
-          continuousLocation: session.continuousLocation,
-          captureNetworkChanges: session.captureNetworkChanges,
-          simChangeDetection: session.simChangeDetection,
-          tamperDetection: session.tamperDetection,
-          disableFactoryReset: session.disableFactoryReset,
-          lockDevice: session.lockDevice,
-          preserveBackup: session.preserveBackup,
-          evidenceTimelineEnabled: session.evidenceTimelineEnabled,
-          notifyTrustedContacts: session.notifyTrustedContacts,
-          generatePoliceCase: session.generatePoliceCase,
-          ownerMessage: session.ownerMessage,
-          callbackNumber: session.callbackNumber,
-          heartbeatIntervalSeconds: session.heartbeatIntervalSeconds,
-          locationIntervalSeconds: session.locationIntervalSeconds,
-        },
-        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
-      },
+    const command = await this.tenantActions.submit({
+      authorization,
+      deviceId: recoveryCase.deviceId,
+      userId,
+      type: 'EnableLostMode',
+      params: {message: session.ownerMessage ?? 'This device has been reported missing.'},
+      idempotencyKey: randomUUID(),
+      recoveryCaseId,
+      currentDeviceId,
     });
 
     await this.prisma.recoveryCase.update({
       where: { id: recoveryCaseId },
       data: {
-        status: 'LOST_MODE_ACTIVE',
         type: 'STOLEN',
-      },
-    });
-
-    await this.prisma.device.update({
-      where: { id: recoveryCase.deviceId },
-      data: {
-        status: 'LOCKED',
-        monitoringEnabled: true,
-        remoteLockEnabled: true,
-        wipeProtectionEnabled: true,
-        factoryResetProtectionEnabled: true,
       },
     });
 
@@ -137,10 +108,10 @@ export class LostModeService {
       data: {
         recoveryCaseId,
         deviceId: recoveryCase.deviceId,
-        type: 'LOST_MODE_ACTIVATED',
-        title: 'Lost Mode activated',
+        type: 'LOST_MODE_REQUESTED',
+        title: 'Lost Mode requested',
         description:
-          'Device entered high-security recovery mode with location, heartbeat, tamper, SIM, and evidence tracking enabled according to selected options.',
+          'Tenant MDM accepted a Lost Mode command. Device execution remains pending confirmation.',
         metadata: {
           sessionId: session.id,
           commandId: command.id,
@@ -184,11 +155,11 @@ export class LostModeService {
     return {
       session,
       command,
-      message: 'Lost Mode activated and command queued for the enrolled device agent.',
+      message: 'Lost Mode request accepted by Tenant MDM; device execution has not been confirmed.',
     };
   }
 
-  async stop(userId: string, recoveryCaseId: string, dto: StopLostModeDto) {
+  async stop(userId: string, recoveryCaseId: string, dto: StopLostModeDto, authorization?: string, currentDeviceId?: string) {
     const recoveryCase = await this.prisma.recoveryCase.findFirst({
       where: {
         id: recoveryCaseId,
@@ -207,49 +178,29 @@ export class LostModeService {
       throw new BadRequestException('Lost Mode is not active for this case');
     }
 
+    const command = await this.tenantActions.submit({
+      authorization,
+      deviceId: recoveryCase.deviceId,
+      userId,
+      type: 'DisableLostMode',
+      params: {},
+      idempotencyKey: randomUUID(),
+      recoveryCaseId,
+      currentDeviceId,
+    });
+
     const session = await this.prisma.lostModeSession.update({
-      where: {
-        recoveryCaseId,
-      },
-      data: {
-        status: 'STOPPED',
-        stoppedAt: new Date(),
-        stopReason: dto.reason ?? 'User stopped Lost Mode',
-      },
-    });
-
-    const command = await this.prisma.deviceCommand.create({
-      data: {
-        userId,
-        deviceId: recoveryCase.deviceId,
-        command: 'LOST_MODE_STOP',
-        status: 'QUEUED',
-        reason: dto.reason ?? 'User stopped Lost Mode',
-        payload: {
-          sessionId: session.id,
-          recoveryCaseId,
-          stoppedAt: session.stoppedAt,
-        },
-        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
-      },
-    });
-
-    await this.prisma.recoveryCase.update({
-      where: {
-        id: recoveryCaseId,
-      },
-      data: {
-        status: 'OPEN',
-      },
+      where: {recoveryCaseId},
+      data: {status: 'STOPPING', stoppedAt: null, stopReason: dto.reason ?? 'User stopped Lost Mode'},
     });
 
     await this.prisma.recoveryEvidence.create({
       data: {
         recoveryCaseId,
         deviceId: recoveryCase.deviceId,
-        type: 'LOST_MODE_STOPPED',
-        title: 'Lost Mode stopped',
-        description: dto.reason ?? 'User stopped Lost Mode from Recovery Center.',
+        type: 'LOST_MODE_STOP_REQUESTED',
+        title: 'Lost Mode stop requested',
+        description: dto.reason ?? 'User requested Lost Mode stop through Tenant MDM Command Center.',
         metadata: {
           sessionId: session.id,
           commandId: command.id,
@@ -260,7 +211,7 @@ export class LostModeService {
     return {
       session,
       command,
-      message: 'Lost Mode stop command queued.',
+      message: 'Lost Mode stop command submitted to Tenant MDM Command Center.',
     };
   }
 

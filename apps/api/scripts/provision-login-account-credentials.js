@@ -5,7 +5,7 @@ const path = require('path');
 require('dotenv').config({path: path.join(__dirname, '../.env')});
 
 const ACCOUNT_FILE = path.resolve(__dirname, '../../../users-sign-in-acct.txt');
-const API_BASE_URL = String(process.env.ACCOUNT_PROVISION_API_URL || 'http://127.0.0.1:4101/api').replace(/\/$/, '');
+const API_BASE_URL = String(process.env.ACCOUNT_PROVISION_API_URL || 'http://127.0.0.1:4111/api').replace(/\/$/, '');
 const SECTION_ROLES = new Map([
   ['admin', {key: 'admin', heading: 'ADMIN', label: 'Administrator'}],
   ['staff', {key: 'staff', heading: 'STAFF', label: 'Staff'}],
@@ -120,7 +120,7 @@ function formatAccountFile(accounts) {
     `Last provisioned: ${new Date().toISOString()}`,
     '',
     'Sign-in URLs',
-    'Web: http://localhost:3800/login',
+    'Web: http://localhost:3810/login',
     'Mobile: iSaveCloud native application',
     '',
     'Credential notes',

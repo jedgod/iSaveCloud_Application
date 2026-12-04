@@ -42,6 +42,7 @@ import {toast} from 'sonner';
 import {deviceMoreApi} from '../services/device-more.api';
 import {backupApi} from '@/features/backups/services/backup.api';
 import {useI18n} from '@/components/i18n-provider';
+import {OwnershipTransferPanel} from './OwnershipTransferPanel';
 
 type ActivePanel =
   | 'details'
@@ -55,6 +56,7 @@ type ActivePanel =
   | 'network'
   | 'contacts'
   | 'transfer'
+  | 'ownership-transfer'
   | 'ownership'
   | 'wipe'
   | 'freeze'
@@ -206,6 +208,13 @@ export function DeviceMoreMenu({
             onClick={() => openPanel('transfer')}>
             <RefreshCw className="mr-2 h-4 w-4 text-blue-300" />
             {t('web.backup.transferBackup')}
+          </DropdownMenuItem>
+
+          <DropdownMenuItem
+            className="bg-white! text-slate-900! hover:bg-slate-100!"
+            onClick={() => openPanel('ownership-transfer')}>
+            <Users className="mr-2 h-4 w-4 text-purple-400" />
+            Transfer ownership
           </DropdownMenuItem>
 
           <DropdownMenuItem
@@ -434,6 +443,10 @@ function MorePanel({
     );
   }
 
+  if (panel === 'ownership-transfer') {
+    return <OwnershipTransferPanel deviceId={device.id} deviceName={device.name || 'this device'} />;
+  }
+
   if (panel === 'transfer') {
     return (
       <ActionPanel
@@ -530,6 +543,7 @@ function getPanelTitle(panel: ActivePanel) {
     network: 'Network Information',
     contacts: 'Trusted Contacts',
     transfer: 'Transfer Backup',
+    'ownership-transfer': 'Transfer ownership',
     ownership: 'Ownership Proof',
     wipe: 'Factory Wipe',
     freeze: 'Secure Freeze',

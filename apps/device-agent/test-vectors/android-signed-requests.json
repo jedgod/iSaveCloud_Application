@@ -1,0 +1,45 @@
+{
+  "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE71KiyFRZNUJLmgMCSCxJf6igDW0l\nOQ01lDvhNFJllSPBXQx7X4OxoTbo380ymoCCQl37fzz4XxEqieghePIVtg==\n-----END PUBLIC KEY-----\n",
+  "cases": [
+    {
+      "method": "POST",
+      "signature": "MEUCIQCFboK-T8MVnciBMy7ZHNbU6sIZF4iv_1izZaqmJ-cMWAIgaocLlPo0yAAbH9ncbpIxzBtIz0jyfgXeONKOxBkshIw",
+      "keyId": "00000000-0000-4000-8000-0000000000aa",
+      "body": "{}",
+      "deviceId": "dev-android-1",
+      "nonce": "000000000000000000000001",
+      "target": "/api/v1/r7/agent/commands/pull",
+      "timestamp": "1790000000000"
+    },
+    {
+      "method": "POST",
+      "signature": "MEUCIQDjJ2Incpe7epE_4b4GTpwb9MIBWmaTDgAiYPz28OGmdgIgam8DR43bbKrFsKMisyS2tFPp0ewXinwf6axR0-T7lvs",
+      "keyId": "00000000-0000-4000-8000-0000000000aa",
+      "body": "{\"receiptHash\":\"abababababababababababababababababababababababababababababababab\",\"outcome\":\"executed\"}",
+      "deviceId": "dev-android-1",
+      "nonce": "000000000000000000000002",
+      "target": "/api/v1/r7/agent/commands/11111111-1111-4111-8111-111111111111/ack",
+      "timestamp": "1790000000000"
+    },
+    {
+      "method": "POST",
+      "signature": "MEQCIHSdZ_dVpHywcA2Ec3k_Cs6Xq_Fk-IyyxoQ_GT-nzLl6AiBkxEJqtu-zJpsfKvDF0sck5TwWaqh_CgWRa8KhCVSVBQ",
+      "keyId": "00000000-0000-4000-8000-0000000000aa",
+      "body": "{\"evidence\":{\"method\":\"DevicePolicyManager.lockNow\",\"observedAt\":\"2026-12-03T10:00:00.000Z\"}}",
+      "deviceId": "dev-android-1",
+      "nonce": "000000000000000000000003",
+      "target": "/api/v1/r7/agent/commands/11111111-1111-4111-8111-111111111111/result",
+      "timestamp": "1790000000000"
+    },
+    {
+      "method": "POST",
+      "signature": "MEQCIF_ajgOey-no2eGSZ9G_4QzsITUil4xnu37m7_4pggIWAiBrCK8tHf0m1cLv8mMtVLMcnAIHqXjMGWrFdm-ta1-iyw",
+      "keyId": "00000000-0000-4000-8000-0000000000aa",
+      "body": "{}",
+      "deviceId": "dev-android-1",
+      "nonce": "000000000000000000000004",
+      "target": "/api/v1/r7/agent/commands/pull?since=1",
+      "timestamp": "1790000000000"
+    }
+  ]
+}

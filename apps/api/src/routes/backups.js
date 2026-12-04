@@ -3,7 +3,12 @@ const crypto = require('crypto');
 const { pool } = require('../db');
 const { resolveUserId } = require('../lib/request-user');
 
+const {requireAuth} = require('../middleware/auth');
+const {requireRecentAuthentication} = require('../lib/recent-auth');
+const {NOT_ON_HOLD_SQL, isOnLegalHold, legalHoldResponse} = require('../lib/legal-hold');
+const {createEngine} = require('../automation/user-automation-engine');
 const router = Router();
+const automationEngine = createEngine({database: pool});
 
 function createId() {
   return crypto.randomUUID();
@@ -329,7 +334,7 @@ router.post('/backups', async (req, res) => {
   }
 });
 
-router.post('/backups/restore', async (req, res) => {
+router.post('/backups/restore', requireAuth, requireRecentAuthentication,  async (req, res) => {
   const client = await pool.connect();
   try {
     const userId = getUserId(req);
@@ -486,7 +491,7 @@ router.post('/backups/agent-status', async (req, res) => {
             "fileUrl" = COALESCE($3, "fileUrl"),
             checksum = COALESCE($4, checksum),
             "sizeBytes" = COALESCE($5, "sizeBytes"),
-            metadata = COALESCE($6::jsonb, metadata),
+            metadata = CASE WHEN $6::jsonb IS NULL THEN metadata ELSE $6::jsonb || jsonb_strip_nulls(jsonb_build_object('legalHold', metadata->'legalHold', 'securityHold', metadata->'securityHold')) END,
             "startedAt" = CASE WHEN $1 = 'RUNNING'::"BackupStatus" THEN COALESCE("startedAt", NOW()) ELSE "startedAt" END,
             "completedAt" = CASE WHEN $1 = 'COMPLETED'::"BackupStatus" THEN NOW() ELSE "completedAt" END,
             "failedAt" = CASE WHEN $1 = 'FAILED'::"BackupStatus" THEN NOW() ELSE "failedAt" END,
@@ -519,6 +524,17 @@ router.post('/backups/agent-status', async (req, res) => {
       },
     });
 
+    // Tell the automation engine, in the same transaction. A failure to publish never affects the backup update (savepoint).
+    if (status === 'COMPLETED' || status === 'FAILED') {
+      await automationEngine.publishFromTransaction(client, {
+        userId: job.userId || userId,
+        type: status === 'COMPLETED' ? 'BACKUP_COMPLETED' : 'BACKUP_FAILED',
+        payload: {...(job.deviceId ? { deviceId: String(job.deviceId) } : {}), jobId: String(job.id)},
+        source: 'backup-service',
+        idempotencyKey: `backup:${job.id}:${status}`,
+      });
+    }
+
     await client.query('COMMIT');
     res.json({ ok: true });
   } catch (error) {
@@ -529,20 +545,32 @@ router.post('/backups/agent-status', async (req, res) => {
   }
 });
 
-router.delete('/backups/:id', async (req, res) => {
+router.delete('/backups/:id', requireAuth, requireRecentAuthentication,  async (req, res) => {
   const client = await pool.connect();
   try {
     const userId = getUserId(req);
 
-    const result = await client.query(
-      'DELETE FROM device_backups WHERE id = $1 AND "userId" = $2 RETURNING *',
-      [req.params.id, userId]
-    );
-
-    if (!result.rows[0]) {
+    await client.query('BEGIN');
+    const existing = await client.query('SELECT id, "deviceId", metadata FROM device_backups WHERE id = $1 AND "userId" = $2 FOR UPDATE', [req.params.id, userId]);
+    if (!existing.rows[0]) {
+      await client.query('ROLLBACK');
       res.status(404).json({ error: 'Backup not found' });
       return;
     }
+    if (isOnLegalHold(existing.rows[0].metadata)) {
+      await client.query('ROLLBACK');
+      await insertAuditLog(client, {userId, deviceId: existing.rows[0].deviceId, action: 'BACKUP_DELETE_REFUSED_LEGAL_HOLD', severity: 'WARNING', metadata: {backupId: req.params.id}});
+      return legalHoldResponse(res);
+    }
+    const result = await client.query(
+      `DELETE FROM device_backups WHERE id = $1 AND "userId" = $2 AND ${NOT_ON_HOLD_SQL} RETURNING *`,
+      [req.params.id, userId]
+    );
+    if (!result.rows[0]) {
+      await client.query('ROLLBACK');
+      return legalHoldResponse(res);
+    }
+    await client.query('COMMIT');
 
     await insertAuditLog(client, {
       userId,
@@ -556,7 +584,8 @@ router.delete('/backups/:id', async (req, res) => {
 
     res.json(mapBackup(result.rows[0]));
   } catch (error) {
-    res.status(500).json({ error: error.message || 'Unable to delete backup' });
+    await client.query('ROLLBACK').catch(() => undefined);
+    res.status(500).json({ error: 'Unable to delete backup' });
   } finally {
     client.release();
   }

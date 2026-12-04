@@ -1,4 +1,5 @@
 const {Router} = require('express');
+const crypto = require('crypto');
 const fs = require('fs/promises');
 const multer = require('multer');
 const {pool} = require('../db');
@@ -17,6 +18,10 @@ const {
   validateConfirmedMetadata,
 } = require('../services/ownership-documents');
 
+const {requireRecentAuthentication} = require('../lib/recent-auth');
+const {hasPermission} = require('../security/operations-permissions');
+const {decodeLegacyBase64, decryptIdentifier, normalizeIdentifier} = require('../lib/device-identifiers');
+const {allowUpload} = require('../lib/upload-scan-guard');
 const router = Router();
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -29,6 +34,7 @@ router.use(requireAuth);
 router.post('/ownership-documents/extract', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({error: 'Document file is required.'});
+    if (!(await allowUpload({buffer: req.file.buffer, userId: req.auth.userId, req, res, pool, route: 'ownership-documents/extract', mime: req.file.mimetype}))) return;
     const inspected = await inspectOwnershipFile(req.file.buffer, req.file.mimetype);
     const extracted = await extractOwnershipMetadata(req.file.buffer, inspected.mimeType);
     res.json({
@@ -45,14 +51,25 @@ router.post('/devices/:deviceId/ownership-documents', upload.single('file'), asy
   const client = await pool.connect();
   try {
     if (!req.file) return res.status(400).json({error: 'Document file is required.'});
+    if (!(await allowUpload({buffer: req.file.buffer, userId: req.auth.userId, req, res, pool, route: 'ownership-documents', mime: req.file.mimetype}))) return;
     const document = parseDocument(req.body);
     const userId = String(req.auth.userId);
     await ensureOwnershipDocumentSchema(client);
     const deviceResult = await client.query(
-      'SELECT id, serial_number_encrypted, imei_encrypted FROM devices WHERE id = $1 AND "userId" = $2',
+      'SELECT id, "serialNumber", imei, serial_number_encrypted, imei_encrypted, registration_metadata FROM devices WHERE id = $1 AND "userId" = $2',
       [req.params.deviceId, userId],
     );
     if (!deviceResult.rowCount) return res.status(404).json({error: 'Device not found.'});
+    // The identifiers on record for this device, so a document that shows the same serial number / IMEI scores higher (and one that shows a different one does not).
+    // Values are only compared here; they are never returned.
+    const row = deviceResult.rows[0];
+    const meta = row.registration_metadata || {};
+    const deviceIdentifiers = [
+      row.serialNumber, row.imei,
+      decryptIdentifier(row.serial_number_encrypted) || decodeLegacyBase64(row.serial_number_encrypted),
+      decryptIdentifier(row.imei_encrypted) || decodeLegacyBase64(row.imei_encrypted),
+      decryptIdentifier(meta.serialNumberEncrypted), decryptIdentifier(meta.imei1Encrypted), decryptIdentifier(meta.imei2Encrypted),
+    ].filter(Boolean);
 
     await client.query('BEGIN');
     const saved = await persistOwnershipDocument(client, {
@@ -60,13 +77,16 @@ router.post('/devices/:deviceId/ownership-documents', upload.single('file'), asy
       document,
       file: req.file,
       userId,
+      deviceIdentifiers,
     });
     await client.query('COMMIT');
+    const shown = normalizeIdentifier(document.metadata?.deviceIdentifier);
+    const identifierMatch = !shown ? 'NOT_PROVIDED' : !deviceIdentifiers.length ? 'NOTHING_ON_RECORD' : deviceIdentifiers.some(value => normalizeIdentifier(value) === shown) ? 'MATCH' : 'NO_MATCH';
     publishUserEvent(userId, 'ownership.document.created', {
       deviceId: req.params.deviceId,
       documentId: saved.id,
     });
-    res.status(201).json(toPublicDocument(saved));
+    res.status(201).json({...toPublicDocument(saved), identifierMatch});
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     res.status(error.statusCode || 500).json({error: error.message || 'Unable to store ownership document.'});
@@ -78,6 +98,8 @@ router.post('/devices/:deviceId/ownership-documents', upload.single('file'), asy
 router.get('/devices/:deviceId/ownership-documents', async (req, res) => {
   try {
     await ensureOwnershipDocumentSchema(pool);
+    const owned = await pool.query('SELECT 1 FROM devices WHERE id = $1 AND "userId" = $2', [req.params.deviceId, String(req.auth.userId)]);
+    if (!owned.rowCount) return res.status(404).json({error: 'Device not found.'});
     const result = await pool.query(
       `SELECT od.*, odm.extracted_metadata AS metadata_extracted,
         odm.confirmed_metadata AS metadata_confirmed, odm.user_confirmed,
@@ -186,6 +208,8 @@ router.patch('/ownership-documents/:documentId/confirm', async (req, res) => {
 router.get('/ownership-documents/:documentId/audit', async (req, res) => {
   try {
     await ensureOwnershipDocumentSchema(pool);
+    const owned = await pool.query('SELECT 1 FROM ownership_documents WHERE id = $1 AND "userId" = $2', [req.params.documentId, String(req.auth.userId)]);
+    if (!owned.rowCount) return res.status(404).json({error: 'Ownership document not found.'});
     const result = await pool.query(
       `SELECT e.id, e.event_type AS action, e.metadata_json AS details, e.created_at AS "createdAt"
        FROM ownership_verification_events e
@@ -241,7 +265,7 @@ router.get('/ownership-documents/:documentId/download-url', async (req, res) => 
   }
 });
 
-router.delete('/ownership-documents/:documentId', async (req, res) => {
+router.delete('/ownership-documents/:documentId', requireRecentAuthentication,  async (req, res) => {
   const client = await pool.connect();
   try {
     await ensureOwnershipDocumentSchema(client);
@@ -288,6 +312,10 @@ router.patch('/ownership-documents/:documentId/review', requireOwnershipReviewer
       return res.status(404).json({error: 'Ownership document not found.'});
     }
     const document = existing.rows[0];
+    if (String(document.userId) === String(req.auth.userId)) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({error: 'You cannot review your own ownership document.'});
+    }
     await insertVerificationEvent(client, {
       documentId: document.id,
       deviceId: document.deviceId,
@@ -419,11 +447,16 @@ function toPublicDocument(row) {
   };
 }
 
-function requireOwnershipReviewer(req, res, next) {
-  if (!['admin', 'staff'].includes(String(req.user?.role || '').toLowerCase())) {
-    return res.status(403).json({error: 'Staff ownership review permission is required.'});
+// Administrators, and staff who hold the "security" department permission. (A plain staff role is not enough.)
+async function requireOwnershipReviewer(req, res, next) {
+  try {
+    if (!['admin', 'staff'].includes(String(req.user?.role || '').toLowerCase()) || !(await hasPermission(pool, req, 'security'))) {
+      return res.status(403).json({error: 'Staff ownership review permission is required.'});
+    }
+    next();
+  } catch {
+    res.status(503).json({error: 'Review authorization is unavailable.'});
   }
-  next();
 }
 
 async function updateDeviceVerification(client, deviceId, userId) {
@@ -452,8 +485,24 @@ async function updateDeviceVerification(client, deviceId, userId) {
     ) WHERE id = $2 AND "userId" = $3`,
     [registrationStatus, deviceId, userId],
   );
+  // The features that need "verified ownership" (backups, transfer, wipe, police report) read devices.trust_status, so it follows the reviewed ownership: reviewer-approved evidence
+  // makes it 'verified'; if that approval is later withdrawn it goes back to pending. A suspended or untrusted device is never promoted by this.
   if (registrationStatus === 'VERIFIED') {
+    const promoted = await client.query(
+      `UPDATE devices SET trust_status = 'verified', "updatedAt" = NOW()
+        WHERE id = $1 AND "userId" = $2 AND lower(COALESCE(trust_status, '')) NOT IN ('verified', 'suspended', 'untrusted') RETURNING id`, [deviceId, userId]);
+    if (promoted.rowCount) {
+      await client.query(`INSERT INTO device_audit_logs (id, "userId", "deviceId", action, severity, metadata) VALUES ($1,$2,$3,'DEVICE_TRUST_VERIFIED','INFO',$4::jsonb)`,
+        [crypto.randomUUID(), userId, deviceId, JSON.stringify({basis: 'REVIEWED_OWNERSHIP_EVIDENCE'})]);
+    }
     await insertVerificationEvent(client, {deviceId, eventType: 'REGISTRATION_COMPLETED', userId});
+  } else {
+    const withdrawn = await client.query(
+      `UPDATE devices SET trust_status = 'pending_verification', "updatedAt" = NOW() WHERE id = $1 AND "userId" = $2 AND lower(COALESCE(trust_status, '')) = 'verified' RETURNING id`, [deviceId, userId]);
+    if (withdrawn.rowCount) {
+      await client.query(`INSERT INTO device_audit_logs (id, "userId", "deviceId", action, severity, metadata) VALUES ($1,$2,$3,'DEVICE_TRUST_WITHDRAWN','WARNING',$4::jsonb)`,
+        [crypto.randomUUID(), userId, deviceId, JSON.stringify({reason: 'OWNERSHIP_EVIDENCE_NO_LONGER_VERIFIED'})]);
+    }
   }
 }
 

@@ -1,0 +1,407 @@
+// iSaveCloud MDM data model. Lives in the `mdm` PostgreSQL schema of the platform database, next to (never inside) the platform's `public` tables.
+// The SQL under prisma/migrations is the source of truth that is applied (scripts/apply-migrations.js); this file is the typed client's view of it
+// and is checked against the migrated database by `npm run db:drift`.
+//
+// Identity, plan and billing are NOT duplicated here: the platform's public.users / public.devices rows are canonical (see src/platform).
+generator client {
+  provider        = "prisma-client-js"
+  // Generated into the service so it never overwrites the platform API's own Prisma client in the shared node_modules.
+  output          = "../src/generated/client"
+  previewFeatures = ["multiSchema"]
+  binaryTargets   = ["native"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  schemas  = ["mdm"]
+}
+
+enum Platform {
+  IOS
+  IPADOS
+  ANDROID
+
+  @@schema("mdm")
+}
+
+enum OwnershipType {
+  PERSONAL
+  COMPANY
+
+  @@schema("mdm")
+}
+
+enum EnrollmentType {
+  APPLE_ADE
+  APPLE_DEVICE_ENROLLMENT
+  APPLE_USER_ENROLLMENT
+  ANDROID_WORK_PROFILE
+  ANDROID_FULLY_MANAGED
+  ANDROID_DEDICATED
+
+  @@schema("mdm")
+}
+
+/// Enrollment lifecycle (Android Enterprise review, 2026-11-30): never infer "managed" from a registration or a claim.
+enum EnrollmentState {
+  NOT_ENROLLED
+  PROVISIONING_PENDING
+  OWNER_VERIFIED
+  POLICY_PENDING
+  POLICY_VERIFIED
+  DEGRADED
+  REVOKED
+
+  @@schema("mdm")
+}
+
+enum ManagedDeviceStatus {
+  PENDING
+  ENROLLING
+  ACTIVE
+  NONCOMPLIANT
+  LOST
+  RETIRING
+  RETIRED
+  BLOCKED
+
+  @@schema("mdm")
+}
+
+enum CommandStatus {
+  QUEUED
+  AWAITING_APPROVAL
+  DISPATCHING
+  SENT
+  ACKNOWLEDGED
+  ERROR
+  EXPIRED
+  CANCELLED
+
+  @@schema("mdm")
+}
+
+enum CommandRisk {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+
+  @@schema("mdm")
+}
+
+enum AuditOutcome {
+  ACCEPTED
+  DENIED
+  SUCCEEDED
+  FAILED
+
+  @@schema("mdm")
+}
+
+enum MemberRole {
+  OWNER
+  APPROVER
+
+  @@schema("mdm")
+}
+
+enum OutboxStatus {
+  PENDING
+  DELIVERED
+  DEAD
+
+  @@schema("mdm")
+}
+
+/// One tenant per account (organization_id = public.users.id of the account owner). Enterprise organizations map onto the same shape later.
+model MdmTenant {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @unique @map("organization_id")
+  name           String
+  createdAt      DateTime @db.Timestamptz(3) @default(now()) @map("created_at")
+  updatedAt      DateTime @db.Timestamptz(3) @updatedAt @map("updated_at")
+
+  devices       ManagedDevice[]
+  appleServers  AppleMdmServer[]
+  androidConfig AndroidEnterpriseConfig?
+  policies      MdmPolicy[]
+
+  @@map("tenant")
+  @@schema("mdm")
+}
+
+model AppleMdmServer {
+  id                 String    @id @default(uuid()) @db.Uuid
+  tenantId           String    @map("tenant_id") @db.Uuid
+  name               String
+  topic              String?
+  /// Secret-manager references only. Certificates, keys and tokens are never stored in this database.
+  apnsCertificateRef String    @map("apns_certificate_ref")
+  apnsKeyRef         String    @map("apns_key_ref")
+  adeTokenRef        String?   @map("ade_token_ref")
+  identityCaRef      String?   @map("identity_ca_ref")
+  certificateExpires DateTime? @db.Timestamptz(3) @map("certificate_expires")
+  tokenExpires       DateTime? @db.Timestamptz(3) @map("token_expires")
+  enabled            Boolean   @default(true)
+  createdAt          DateTime @db.Timestamptz(3) @default(now()) @map("created_at")
+  updatedAt          DateTime @db.Timestamptz(3) @updatedAt @map("updated_at")
+
+  tenant  MdmTenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  devices ManagedDevice[]
+
+  @@index([tenantId])
+  @@map("apple_server")
+  @@schema("mdm")
+}
+
+model AndroidEnterpriseConfig {
+  id                String   @id @default(uuid()) @db.Uuid
+  tenantId          String   @unique @map("tenant_id") @db.Uuid
+  /// A Google enterprise belongs to exactly one tenant: provider notifications are routed to a tenant by this name.
+  enterpriseName    String   @unique @map("enterprise_name")
+  serviceAccountRef String   @map("service_account_ref")
+  pubSubTopic       String?  @map("pubsub_topic")
+  enabled           Boolean  @default(true)
+  createdAt         DateTime @db.Timestamptz(3) @default(now()) @map("created_at")
+  updatedAt         DateTime @db.Timestamptz(3) @updatedAt @map("updated_at")
+
+  tenant MdmTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("android_enterprise")
+  @@schema("mdm")
+}
+
+model ManagedDevice {
+  id                  String              @id @default(uuid()) @db.Uuid
+  tenantId            String              @map("tenant_id") @db.Uuid
+  /// public.users.id of the account that owns this device record (FK enforced in SQL).
+  userId              String              @map("user_id")
+  /// public.devices.id when the device is also registered in the main product (links Protective/Recovery to MDM).
+  legacyDeviceId      String?             @map("legacy_device_id")
+  platform            Platform
+  ownership           OwnershipType
+  enrollmentType      EnrollmentType      @map("enrollment_type")
+  enrollmentState     EnrollmentState     @default(NOT_ENROLLED) @map("enrollment_state")
+  status              ManagedDeviceStatus @default(PENDING)
+  externalId          String              @map("external_id")
+  serialNumber        String?             @map("serial_number")
+  model               String?
+  osVersion           String?             @map("os_version")
+  manufacturer        String?
+  isSupervised        Boolean             @default(false) @map("is_supervised")
+  isEncrypted         Boolean?            @map("is_encrypted")
+  /// Verified, provider-reported capabilities (never inferred from platform alone). See src/mdm/capabilities.
+  capabilities        Json?
+  capabilitiesAt      DateTime? @db.Timestamptz(3) @map("capabilities_at")
+  /// SHA-256 of the device identity certificate pinned at enrollment (Apple Mdm-Signature binding).
+  identityFingerprint String?             @map("identity_fingerprint")
+  /// Envelope-encrypted push credentials; plaintext never reaches this table or the logs.
+  pushTokenEnc        String?             @map("push_token_enc")
+  pushMagicEnc        String?             @map("push_magic_enc")
+  unlockTokenEnc      String?             @map("unlock_token_enc")
+  topic               String?
+  lastCheckinAt       DateTime? @db.Timestamptz(3) @map("last_checkin_at")
+  lastInventoryAt     DateTime? @db.Timestamptz(3) @map("last_inventory_at")
+  lostModeAt          DateTime? @db.Timestamptz(3) @map("lost_mode_at")
+  retiredAt           DateTime? @db.Timestamptz(3) @map("retired_at")
+  appleServerId       String?             @map("apple_server_id") @db.Uuid
+  androidResourceName String?             @map("android_resource_name")
+  /// Provider-state readback used for policy verification (applied policy name and version, management mode).
+  providerState       Json?               @map("provider_state")
+  createdAt           DateTime @db.Timestamptz(3) @default(now()) @map("created_at")
+  updatedAt           DateTime @db.Timestamptz(3) @updatedAt @map("updated_at")
+
+  tenant      MdmTenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appleServer AppleMdmServer? @relation(fields: [appleServerId], references: [id])
+  commands    MdmCommand[]
+  auditEvents MdmAuditEvent[]
+
+  @@unique([platform, externalId])
+  @@index([tenantId, userId])
+  @@index([tenantId, status])
+  @@index([legacyDeviceId])
+  @@map("device")
+  @@schema("mdm")
+}
+
+model MdmCommand {
+  id               String        @id @default(uuid()) @db.Uuid
+  tenantId         String        @map("tenant_id") @db.Uuid
+  deviceId         String        @map("device_id") @db.Uuid
+  commandUuid      String        @unique @map("command_uuid") @db.Uuid
+  commandType      String        @map("command_type")
+  status           CommandStatus @default(QUEUED)
+  risk             CommandRisk   @default(LOW)
+  payload          Json
+  /// Provider/device result. Only a validated device or provider response may move a command to ACKNOWLEDGED.
+  response         Json?
+  requestedBy      String        @map("requested_by")
+  approvalRequired Boolean       @default(false) @map("approval_required")
+  /// Per-tenant, per-requester idempotency: a retried POST returns the original command instead of queuing a second one.
+  idempotencyKey   String?       @map("idempotency_key")
+  nonce            String
+  attempts         Int           @default(0)
+  nextAttemptAt    DateTime? @db.Timestamptz(3) @map("next_attempt_at")
+  lastWakeAt       DateTime? @db.Timestamptz(3) @map("last_wake_at")
+  errorCode        String?       @map("error_code")
+  errorMessage     String?       @map("error_message")
+  correlationId    String?       @map("correlation_id")
+  /// Recovery case this command serves (links Protective/Recovery workflows to the MDM command lifecycle).
+  recoveryCaseId   String?       @map("recovery_case_id")
+  /// Android Management API long-running operation name, when the provider issued one.
+  providerOperation String?      @map("provider_operation")
+  queuedAt         DateTime @db.Timestamptz(3) @default(now()) @map("queued_at")
+  sentAt           DateTime? @db.Timestamptz(3) @map("sent_at")
+  completedAt      DateTime? @db.Timestamptz(3) @map("completed_at")
+  expiresAt        DateTime @db.Timestamptz(3) @map("expires_at")
+
+  device    ManagedDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  approvals MdmApproval[]
+
+  @@unique([tenantId, requestedBy, idempotencyKey])
+  @@index([deviceId, status])
+  @@index([status, nextAttemptAt])
+  @@index([tenantId, queuedAt])
+  @@map("command")
+  @@schema("mdm")
+}
+
+/// Dual control: a critical command needs an approval from a different, authenticated account.
+model MdmApproval {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  commandId  String   @map("command_id") @db.Uuid
+  approverId String   @map("approver_id")
+  approved   Boolean
+  reason     String?
+  decidedAt  DateTime @db.Timestamptz(3) @default(now()) @map("decided_at")
+
+  command MdmCommand @relation(fields: [commandId], references: [id], onDelete: Cascade)
+
+  @@unique([commandId, approverId])
+  @@map("approval")
+  @@schema("mdm")
+}
+
+model MdmPolicy {
+  id        String         @id @default(uuid()) @db.Uuid
+  tenantId  String         @map("tenant_id") @db.Uuid
+  name      String
+  platform  Platform
+  ownership OwnershipType?
+  enabled   Boolean        @default(true)
+  version   Int            @default(1)
+  policy    Json
+  createdAt DateTime @db.Timestamptz(3) @default(now()) @map("created_at")
+  updatedAt DateTime @db.Timestamptz(3) @updatedAt @map("updated_at")
+
+  tenant MdmTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, platform, enabled])
+  @@map("policy")
+  @@schema("mdm")
+}
+
+/// Append-only (a trigger rejects UPDATE and DELETE) and hash-chained per tenant, so tampering or deletion is detectable.
+model MdmAuditEvent {
+  id            String       @id @default(uuid()) @db.Uuid
+  tenantId      String       @map("tenant_id") @db.Uuid
+  deviceId      String?      @map("device_id") @db.Uuid
+  actorId       String       @map("actor_id")
+  action        String
+  outcome       AuditOutcome
+  reason        String?
+  correlationId String?      @map("correlation_id")
+  metadata      Json?
+  prevHash      String?      @map("prev_hash")
+  hash          String
+  createdAt     DateTime @db.Timestamptz(3) @default(now()) @map("created_at")
+
+  device ManagedDevice? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@index([deviceId, createdAt])
+  @@map("audit_event")
+  @@schema("mdm")
+}
+
+model MdmEnrollmentSession {
+  id             String         @id @default(uuid()) @db.Uuid
+  tenantId       String         @map("tenant_id") @db.Uuid
+  userId         String         @map("user_id")
+  platform       Platform
+  ownership      OwnershipType
+  enrollmentType EnrollmentType @map("enrollment_type")
+  /// SHA-256 of the one-time token. The token itself is shown once and never stored.
+  tokenHash      String         @unique @map("token_hash")
+  /// BYOD transparency: the consent text version the person accepted before the session was issued.
+  consentVersion String?        @map("consent_version")
+  consentedAt    DateTime? @db.Timestamptz(3) @map("consented_at")
+  deviceId       String?        @map("device_id") @db.Uuid
+  expiresAt      DateTime @db.Timestamptz(3) @map("expires_at")
+  consumedAt     DateTime? @db.Timestamptz(3) @map("consumed_at")
+  createdAt      DateTime @db.Timestamptz(3) @default(now()) @map("created_at")
+
+  @@index([tenantId, expiresAt])
+  @@map("enrollment_session")
+  @@schema("mdm")
+}
+
+/// Transactional outbox: platform-bound events (Recovery, Evidence, device trust) are committed with the change that caused them.
+model MdmOutbox {
+  id            String       @id @default(uuid()) @db.Uuid
+  tenantId      String       @map("tenant_id") @db.Uuid
+  topic         String
+  dedupeKey     String       @unique @map("dedupe_key")
+  payload       Json
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  nextAttemptAt DateTime @db.Timestamptz(3) @default(now()) @map("next_attempt_at")
+  lastError     String?      @map("last_error")
+  createdAt     DateTime @db.Timestamptz(3) @default(now()) @map("created_at")
+  deliveredAt   DateTime? @db.Timestamptz(3) @map("delivered_at")
+
+  @@index([status, nextAttemptAt])
+  @@map("outbox")
+  @@schema("mdm")
+}
+
+/// Tenant members. Dual approval of critical commands needs an APPROVER/OWNER other than the requester.
+model MdmTenantMember {
+  id        String     @id @default(uuid()) @db.Uuid
+  tenantId  String     @map("tenant_id") @db.Uuid
+  userId    String     @map("user_id")
+  role      MemberRole
+  addedBy   String     @map("added_by")
+  createdAt DateTime @db.Timestamptz(3) @default(now()) @map("created_at")
+
+  @@unique([tenantId, userId])
+  @@map("tenant_member")
+  @@schema("mdm")
+}
+
+/// De-duplication of provider notifications (Pub/Sub delivers at least once).
+model MdmProviderEvent {
+  id                  String    @id
+  source              String
+  eventType           String    @default("UNKNOWN") @map("event_type")
+  status              String    @default("PENDING")
+  attemptCount        Int       @default(0) @map("attempt_count")
+  maxAttempts         Int       @default(8) @map("max_attempts")
+  leaseOwner          String?   @map("lease_owner")
+  leaseToken          String?   @db.Uuid @map("lease_token")
+  leaseExpiresAt      DateTime? @db.Timestamptz(3) @map("lease_expires_at")
+  nextAttemptAt       DateTime  @db.Timestamptz(3) @default(now()) @map("next_attempt_at")
+  lastErrorCode       String?   @map("last_error_code")
+  processingStartedAt DateTime? @db.Timestamptz(3) @map("processing_started_at")
+  receivedAt          DateTime  @db.Timestamptz(3) @default(now()) @map("received_at")
+  processedAt         DateTime? @db.Timestamptz(3) @map("processed_at")
+  updatedAt           DateTime  @db.Timestamptz(3) @default(now()) @map("updated_at")
+
+  @@index([status, nextAttemptAt])
+  @@index([status, leaseExpiresAt])
+  @@map("provider_event")
+  @@schema("mdm")
+}

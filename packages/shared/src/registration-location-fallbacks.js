@@ -1,0 +1,53 @@
+// Offline suggestions keep useful dropdowns available across web and mobile. for common locations
+// if the optional city directory provider cannot be reached.
+const REGISTRATION_CITY_FALLBACKS = {
+  'United States': ['Atlanta','Austin','Baltimore','Boston','Charlotte','Chicago','Columbus','Dallas','Denver','Detroit','Houston','Indianapolis','Jacksonville','Las Vegas','Los Angeles','Memphis','Miami','Milwaukee','Minneapolis','Nashville','New Orleans','New York','Oklahoma City','Orlando','Philadelphia','Phoenix','Pittsburgh','Portland','Raleigh','Sacramento','San Antonio','San Diego','San Francisco','San Jose','Seattle','Tampa','Washington'],
+  Canada: ['Calgary','Edmonton','Halifax','Hamilton','London','Montreal','Ottawa','Quebec City','Regina','Saskatoon','Toronto','Vancouver','Victoria','Winnipeg'],
+  'United Kingdom': ['Belfast','Birmingham','Bristol','Cardiff','Edinburgh','Glasgow','Leeds','Liverpool','London','Manchester','Newcastle','Nottingham','Sheffield'],
+  Czechia: ['Brno','Ceske Budejovice','Decin','Frydek-Mistek','Havirov','Hradec Kralove','Jablonec nad Nisou','Jihlava','Karvina','Karlovy Vary','Kladno','Liberec','Mlada Boleslav','Most','Olomouc','Opava','Ostrava','Pardubice','Plzen','Prague','Prerov','Teplice','Usti nad Labem','Zlin'],
+  Nigeria: ['Abuja','Benin City','Calabar','Enugu','Ibadan','Ilorin','Jos','Kaduna','Kano','Lagos','Maiduguri','Onitsha','Port Harcourt','Uyo'],
+  Ghana: ['Accra','Bolgatanga','Cape Coast','Ho','Koforidua','Kumasi','Sunyani','Tamale','Tema','Wa'],
+  India: ['Ahmedabad','Bengaluru','Bhopal','Chandigarh','Chennai','Coimbatore','Delhi','Hyderabad','Indore','Jaipur','Kochi','Kolkata','Lucknow','Mumbai','Mysuru','Nagpur','Patna','Pune','Surat','Thiruvananthapuram','Varanasi'],
+  Australia: ['Adelaide','Brisbane','Canberra','Darwin','Gold Coast','Hobart','Melbourne','Perth','Sydney'],
+  'South Africa': ['Bloemfontein','Cape Town','Durban','Johannesburg','Pretoria','Soweto'],
+  Pakistan: ['Faisalabad','Gujranwala','Hyderabad','Islamabad','Karachi','Lahore','Multan','Peshawar','Quetta','Rawalpindi'],
+  Bangladesh: ['Barishal','Chattogram','Dhaka','Khulna','Mymensingh','Rajshahi','Rangpur','Sylhet'],
+  Kenya: ['Eldoret','Kisumu','Mombasa','Nairobi','Nakuru'],
+  Philippines: ['Baguio','Cebu City','Davao City','Manila','Quezon City','Zamboanga City'],
+  China: ['Beijing','Chengdu','Chongqing','Guangzhou','Hangzhou','Nanjing','Shanghai','Shenzhen','Tianjin','Wuhan','Xi’an'],
+  Japan: ['Fukuoka','Hiroshima','Kobe','Kyoto','Nagoya','Osaka','Sapporo','Sendai','Tokyo','Yokohama'],
+  Brazil: ['Belo Horizonte','Brasilia','Curitiba','Fortaleza','Manaus','Porto Alegre','Recife','Rio de Janeiro','Salvador','Sao Paulo'],
+  Mexico: ['Cancun','Chihuahua','Guadalajara','Leon','Merida','Mexico City','Monterrey','Puebla','Tijuana'],
+  Germany: ['Berlin','Bremen','Cologne','Dresden','Dusseldorf','Frankfurt','Hamburg','Leipzig','Munich','Stuttgart'],
+  France: ['Bordeaux','Lille','Lyon','Marseille','Montpellier','Nantes','Nice','Paris','Strasbourg','Toulouse'],
+  'United Arab Emirates': ['Abu Dhabi','Ajman','Dubai','Fujairah','Ras Al Khaimah','Sharjah'],
+  'Saudi Arabia': ['Abha','Dammam','Jeddah','Mecca','Medina','Riyadh','Taif'],
+  Egypt: ['Alexandria','Aswan','Cairo','Giza','Hurghada','Luxor','Port Said'],
+  Indonesia: ['Bandung','Denpasar','Jakarta','Makassar','Medan','Semarang','Surabaya','Yogyakarta'],
+  Turkey: ['Ankara','Antalya','Bursa','Istanbul','Izmir','Konya'],
+  Spain: ['Barcelona','Bilbao','Madrid','Malaga','Seville','Valencia'],
+  Italy: ['Bologna','Florence','Milan','Naples','Palermo','Rome','Turin','Venice'],
+  Netherlands: ['Amsterdam','Eindhoven','Rotterdam','The Hague','Utrecht'],
+};
+
+const REGISTRATION_STATE_FALLBACKS = {
+  'United States': ['Alabama','Alaska','Arizona','Arkansas','California','Colorado','Connecticut','Delaware','District of Columbia','Florida','Georgia','Hawaii','Idaho','Illinois','Indiana','Iowa','Kansas','Kentucky','Louisiana','Maine','Maryland','Massachusetts','Michigan','Minnesota','Mississippi','Missouri','Montana','Nebraska','Nevada','New Hampshire','New Jersey','New Mexico','New York','North Carolina','North Dakota','Ohio','Oklahoma','Oregon','Pennsylvania','Rhode Island','South Carolina','South Dakota','Tennessee','Texas','Utah','Vermont','Virginia','Washington','West Virginia','Wisconsin','Wyoming'],
+  Canada: ['Alberta','British Columbia','Manitoba','New Brunswick','Newfoundland and Labrador','Northwest Territories','Nova Scotia','Nunavut','Ontario','Prince Edward Island','Quebec','Saskatchewan','Yukon'],
+  Australia: ['Australian Capital Territory','New South Wales','Northern Territory','Queensland','South Australia','Tasmania','Victoria','Western Australia'],
+  India: ['Andhra Pradesh','Arunachal Pradesh','Assam','Bihar','Chhattisgarh','Goa','Gujarat','Haryana','Himachal Pradesh','Jharkhand','Karnataka','Kerala','Madhya Pradesh','Maharashtra','Manipur','Meghalaya','Mizoram','Nagaland','Odisha','Punjab','Rajasthan','Sikkim','Tamil Nadu','Telangana','Tripura','Uttar Pradesh','Uttarakhand','West Bengal'],
+  Nigeria: ['Abia','Adamawa','Akwa Ibom','Anambra','Bauchi','Bayelsa','Benue','Borno','Cross River','Delta','Ebonyi','Edo','Ekiti','Enugu','FCT Abuja','Gombe','Imo','Jigawa','Kaduna','Kano','Katsina','Kebbi','Kogi','Kwara','Lagos','Nasarawa','Niger','Ogun','Ondo','Osun','Oyo','Plateau','Rivers','Sokoto','Taraba','Yobe','Zamfara'],
+  Ghana: ['Ahafo','Ashanti','Bono','Bono East','Central','Eastern','Greater Accra','North East','Northern','Oti','Savannah','Upper East','Upper West','Volta','Western','Western North'],
+  Pakistan: ['Azad Kashmir','Balochistan','Gilgit-Baltistan','Islamabad Capital Territory','Khyber Pakhtunkhwa','Punjab','Sindh'],
+  Bangladesh: ['Barishal','Chattogram','Dhaka','Khulna','Mymensingh','Rajshahi','Rangpur','Sylhet'],
+  'South Africa': ['Eastern Cape','Free State','Gauteng','KwaZulu-Natal','Limpopo','Mpumalanga','North West','Northern Cape','Western Cape'],
+  'United Kingdom': ['East Midlands','East of England','London','North East England','North West England','Northern Ireland','Scotland','South East England','South West England','Wales','West Midlands','Yorkshire and the Humber'],
+  'United Arab Emirates': ['Abu Dhabi','Ajman','Dubai','Fujairah','Ras Al Khaimah','Sharjah','Umm Al Quwain'],
+  Brazil: ['Acre','Alagoas','Amapa','Amazonas','Bahia','Ceara','Distrito Federal','Espirito Santo','Goias','Maranhao','Mato Grosso','Mato Grosso do Sul','Minas Gerais','Para','Paraiba','Parana','Pernambuco','Piaui','Rio de Janeiro','Rio Grande do Norte','Rio Grande do Sul','Rondonia','Roraima','Santa Catarina','Sao Paulo','Sergipe','Tocantins'],
+  Mexico: ['Aguascalientes','Baja California','Baja California Sur','Campeche','Chiapas','Chihuahua','Ciudad de Mexico','Coahuila','Colima','Durango','Guanajuato','Guerrero','Hidalgo','Jalisco','Mexico','Michoacan','Morelos','Nayarit','Nuevo Leon','Oaxaca','Puebla','Queretaro','Quintana Roo','San Luis Potosi','Sinaloa','Sonora','Tabasco','Tamaulipas','Tlaxcala','Veracruz','Yucatan','Zacatecas'],
+  Germany: ['Baden-Wurttemberg','Bavaria','Berlin','Brandenburg','Bremen','Hamburg','Hesse','Lower Saxony','Mecklenburg-Vorpommern','North Rhine-Westphalia','Rhineland-Palatinate','Saarland','Saxony','Saxony-Anhalt','Schleswig-Holstein','Thuringia'],
+  France: ['Auvergne-Rhone-Alpes','Bourgogne-Franche-Comte','Brittany','Centre-Val de Loire','Corsica','Grand Est','Hauts-de-France','Ile-de-France','Normandy','Nouvelle-Aquitaine','Occitanie','Pays de la Loire','Provence-Alpes-Cote d’Azur'],
+  Japan: ['Aichi','Akita','Aomori','Chiba','Ehime','Fukui','Fukuoka','Fukushima','Gifu','Gunma','Hiroshima','Hokkaido','Hyogo','Ibaraki','Ishikawa','Iwate','Kagawa','Kagoshima','Kanagawa','Kochi','Kumamoto','Kyoto','Mie','Miyagi','Miyazaki','Nagano','Nagasaki','Nara','Niigata','Oita','Okayama','Okinawa','Osaka','Saga','Saitama','Shiga','Shimane','Shizuoka','Tochigi','Tokushima','Tokyo','Tottori','Toyama','Wakayama','Yamagata','Yamaguchi','Yamanashi'],
+  Czechia: ['Central Bohemian Region','South Bohemian Region','Plzen Region','Carlsbad Region','Usti nad Labem Region','Liberec Region','Hradec Kralove Region','Pardubice Region','Vysocina Region','South Moravian Region','Olomouc Region','Zlin Region','Moravian-Silesian Region','Prague'],
+};
+
+module.exports = {REGISTRATION_CITY_FALLBACKS, REGISTRATION_STATE_FALLBACKS};

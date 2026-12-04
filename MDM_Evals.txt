@@ -1,0 +1,40 @@
+iSaveCloud MDM Evaluation — 2026-12-03
+
+Question
+Can the application lock the Android or Apple iOS operating system through an application registered under R6/R7?
+
+Recommendation
+Android: Conditional YES for a remotely triggered whole-device screen lock, only on a fully managed Android device where the agent is provisioned as Device Owner (or, with narrower/device-dependent authority, an active device administrator with force-lock). R7 has a LOCK_DEVICE command and the Android native path calls DevicePolicyManager.lockNow(). A secure screen-lock credential is required for Android to report the device locked. Work-profile management can lock only the work profile. The Android path is present in source but release/device evidence is incomplete, so do not claim production readiness yet.
+
+iOS: NO through the ordinary application/R6/R7 agent. App Attest authenticates the app/device and signs requests; it does not provide authority to lock the iPhone OS. The separate iSaveCloud MDM service and Managed Devices UI contain an Apple DeviceLock command path for supervised company devices, with APNs/check-in/command-response handling and policy checks. This requires MDM service configuration (APNs MDM push certificate, identity CA, and Apple enrollment); User Enrollment/personal devices cannot be treated as whole-device managed. Physical-device validation and production configuration remain release gates.
+
+Meaning of “per application created”
+R6 migration 20261208_r6_agent_applications.sql registers approved Android agent applications by package name and signing-certificate SHA-256 digest. Enrollment binds an R6 key to that application; revoking the app revokes its device keys. This is app identity and command authentication, not OS management authority. It does not provision Device Owner or Apple supervision, and it is not a cross-platform MDM application registry. R7 then applies owner authorization, fresh device trust, MFA step-up for sensitive commands, policy checks, leases and audit to commands; those server controls likewise do not create platform privileges.
+
+Evidence and caveats
+- docs/zero-trust-r7.md: R7 gateway and Android agent are integrated, but not validated on real devices; production remains NO-GO. Android lock requires device-admin authority; Lost Mode requires Device Owner.
+- apps/mobile/iSaveCloudApp/src/services/r7CommandAgent.ts: LOCK_DEVICE is rejected for non-Android platforms; Android checks canForceLock before invoking native lock.
+- apps/device-agent/android/README.md: whole-device lock requires Device Owner or active device admin with force-lock; work-profile owner affects only that profile; no secure credential means screen-off only.
+- docs/r6-release-evidence.md and docs/r6-release-gates.md: Android full APK and physical managed-device lock evidence are open; iOS build/physical-device validation is open; no production certification.
+- isavecloud-mdm/src/mdm/apple/apple-mdm.service.ts and apps/web/app/devices/managed/page.tsx: the Apple MDM DeviceLock flow and managed-device UI exist; Apple MDM credentials/configuration and supervised physical-device verification are operational prerequisites. APNs wake-up alone is not proof of execution.
+
+Next steps
+1. Android pilot: use a test device factory-provisioned/enrolled as Device Owner; register the exact release package and signing digest in R6; complete a clean signed Android build; verify secure credential, remote lock, signed result evidence, failure behavior, and revocation on a physical device. Keep this separate from BYOD/work-profile claims.
+2. iOS: choose/integrate a real Apple-compatible MDM service and supervised enrollment flow; route lock requests through the MDM command channel with authenticated check-in and recorded command response; confirm supported behavior for target iOS versions; validate on supervised physical iPhones/iPads. Extend per-application registration only if it represents the MDM/agent identity and enforce platform-specific enrollment/authorization.
+3. Keep release status NO-GO for production remote lock until platform builds, managed hardware evidence, production R6/R7 schema/configuration, and independent review gates are approved.
+
+Conclusion
+The tenant MDM command center can route Android lock requests through Android Enterprise and Apple lock requests through supervised Apple MDM. R6/R7 attestation and risk checks complement that command path; they do not grant OS management authority. Per-application R6 registration proves which Android app enrolled a key; it is not itself MDM enrollment or OS-level lock capability.
+
+Implementation update — 2026-12-03
+- Protection Center and native mobile device-action flows now resolve the tenant-managed device and submit the platform-neutral MDM DeviceLock action. The MDM dispatcher routes Android to Android Management API and iOS/iPadOS to Apple MDM.
+- Android and Apple lock completion is recorded from their MDM provider/device response in the shared command lifecycle. R7 signed-agent lock dispatch and result submission have now been disabled as execution paths; R7 device attestation and trust remain.
+- The MDM service owns command catalog validation, tenant/device authorization, step-up, plan checks, platform capability checks, lifecycle, provider/device response, and audit. R7 remains the device-attestation and risk layer; the user interface no longer uses it as the remote-lock command queue.
+- Admin Devices & Sessions and the security-authorized Staff Tenant Action Center read the MDM command ledger. They cannot issue actions across tenant ownership boundaries. Apple App Attest alone remains insufficient; MDM requests require the service's enrollment, entitlement, step-up, and command-response checks.
+- Remaining production gates: compile/sign Android and iOS builds; run the Device Owner lock evidence flow on a physical Android device and supervised Apple lock through the configured MDM/APNs service; deploy reviewed R6/R7/MDM database migrations and production trust/configuration; complete independent release/security review. Until then, production remote lock remains NO-GO.
+
+Single-authority cutover update — 2026-12-03
+- Protection Center, native mobile, legacy interactive lock, and Recovery Center lock/Lost Mode ingress now submit through the Tenant MDM command center.
+- R7 lock/Lost Mode enqueue, device delivery, and result handling are blocked. R7 attestation, trust evaluation, and risk signals remain available. Older secure-command and unsigned status routes cannot dispatch or report lock success.
+- Automation lock was removed from the worker registry and is presented as temporarily unavailable until it can submit a signed, single-use delegated authorization to MDM. This is fail-closed; it does not count as a fully migrated automation ingress.
+- PCR-1 Gate 2 remains pending until automation delegation or formal retirement, source-level ingress review, and current-revision authorization/integration tests are evidenced. Production remains NO-GO; no physical-device certification was performed.

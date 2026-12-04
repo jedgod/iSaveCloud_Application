@@ -1,7 +1,10 @@
 /* Layered on top of the shared admin shell. */
 @media (min-width: 961px) {
   div.shell {
-    grid-template-columns: 230px minmax(0, 1fr);
+    --sidebar-w: 230px;
+  }
+  div.shell.collapsedRail {
+    --sidebar-w: 64px;
   }
 }
 .logo {
@@ -44,7 +47,7 @@
 /* Narrower desktops: icon-only navigation. */
 @media (min-width: 961px) and (max-width: 1180px) {
   div.shell {
-    grid-template-columns: 64px minmax(0, 1fr);
+    --sidebar-w: 64px;
   }
   .logo {
     padding: 0;
@@ -67,6 +70,9 @@
 .profileText b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .profileText small{color:#a9b8d0;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .profileText small i,.avail i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px}
+@keyframes statusBlink{0%,100%{opacity:1}50%{opacity:.2}}
+.profileText small i{animation:statusBlink 1.4s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.profileText small i{animation:none}}
 .avatarDot{position:relative;flex:none}
 .avatarDot>i{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;border:2px solid #102039}
 .profileMenu{position:absolute;left:10px;right:10px;bottom:calc(100% + 4px);background:#fff;color:#132341;border-radius:10px;box-shadow:0 14px 40px #0b162755;padding:6px;z-index:60;min-width:240px}
@@ -84,3 +90,19 @@
 .signOut{color:#c63a3f !important;border-top:1px solid #eef2f8 !important;border-radius:0 0 6px 6px !important;margin-top:4px}
 .menuNote{padding:6px 10px;font-size:11.5px;color:#71819b}
 @media (min-width:961px) and (max-width:1180px){.profileText,.profileBtn>svg{display:none}.profileBtn{justify-content:center}.profileMenu{left:64px;bottom:10px;right:auto;width:260px}}
+
+/* Unpinned sidebar opened by hover/focus on a narrow desktop: show the labels the icon-only rule above hides. */
+@media (min-width: 961px) and (max-width: 1180px) {
+  .collapsedRail aside:is(:hover, :focus-within) .navItem {
+    justify-content: flex-start;
+    padding: 8px 14px;
+  }
+  .collapsedRail aside:is(:hover, :focus-within) .navItem span,
+  .collapsedRail aside:is(:hover, :focus-within) .logo span {
+    display: block;
+  }
+  .collapsedRail aside:is(:hover, :focus-within) .logo {
+    padding: 0 22px;
+    justify-content: flex-start;
+  }
+}

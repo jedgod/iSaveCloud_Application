@@ -1,24 +1,47 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.isavecloud.agent">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
-    <application android:label="iSaveCloud Device Agent">
-        <receiver android:name=".DeviceAdminReceiverImpl" android:permission="android.permission.BIND_DEVICE_ADMIN" android:exported="true">
+    <application
+        android:allowBackup="false"
+        android:label="iSaveCloud Device Agent">
+
+        <activity
+            android:name=".enroll.EnrollmentActivity"
+            android:exported="true"
+            android:label="iSaveCloud Device Agent">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".DeviceAdminReceiverImpl"
+            android:exported="true"
+            android:label="iSaveCloud Device Administrator"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
             <intent-filter>
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
             </intent-filter>
-            <meta-data android:name="android.app.device_admin" android:resource="@xml/device_admin" />
         </receiver>
 
-        <service android:name=".FcmCommandListenerService" android:exported="false">
+        <service
+            android:name=".FcmCommandListenerService"
+            android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
 
-        <service android:name=".CommandExecutorService" android:exported="false" />
+        <service
+            android:name=".CommandExecutorService"
+            android:exported="false" />
     </application>
 
 </manifest>

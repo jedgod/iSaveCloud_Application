@@ -1,15 +1,31 @@
 import {NextResponse} from 'next/server';
 import {
+  ACCESS_TOKEN_COOKIE,
+  REFRESH_TOKEN_COOKIE,
   getAccessTokenFromCookies,
   setSessionCookies,
 } from '@/lib/auth-cookies';
+import {guardMutation} from '@/lib/csrf';
 
 const BACKEND_BASE =
   process.env.INTERNAL_API_BASE_URL ||
   process.env.NEXT_PRIVATE_API_BASE_URL ||
-  'http://localhost:4000/api';
+  'http://localhost:4111/api';
 
 export async function POST(req: Request) {
+  const cookieHeader = req.headers.get('cookie') || '';
+  const guard = guardMutation(
+    {
+      method: req.method,
+      headers: req.headers,
+      cookies: {get: (name: string) => cookieHeader.split(';').some(part => part.trim().startsWith(`${name}=`))},
+    },
+    new URL(req.url).origin,
+    [ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE],
+  );
+  if (!guard.ok) {
+    return NextResponse.json({error: 'Cross-origin changes are not allowed.', code: 'CSRF_REJECTED'}, {status: 403});
+  }
   const body = await req.json().catch(() => null);
   const incomingAuth = req.headers.get('authorization') || '';
   const cookieToken = getAccessTokenFromCookies({

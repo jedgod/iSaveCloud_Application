@@ -1,3 +1,5 @@
+import DevicePhotosModal from './DevicePhotosModal';
+import {DeviceImage} from '../../components/DeviceImage';
 import React, {useCallback, useEffect, useState} from 'react';
 import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
 import {
@@ -25,6 +27,7 @@ import {
   getOwnershipDocuments,
   type OwnershipDocumentRecord,
 } from './ownershipDocument.service';
+import {resolveCurrentDeviceId} from '../../services/currentDeviceIdentity';
 import {useI18n} from '../../i18n/I18nProvider';
 
 type Props = {
@@ -75,9 +78,8 @@ export default function DeviceListScreen({
     loadDevices();
   }, [loadDevices]);
 
-  const currentMobileDeviceId =
-    devices.find(device => String(device.registrationSource || '').toLowerCase() === 'mobile_auto')
-      ?.id || '';
+  const [currentMobileDeviceId, setCurrentMobileDeviceId] = useState('');
+  useEffect(() => { let active = true; void resolveCurrentDeviceId().then(id => { if (active) setCurrentMobileDeviceId(id || ''); }).catch(() => undefined); return () => { active = false; }; }, [token]);
   const plan = normalizeMobilePlan(planName);
 
   async function runDeviceAction(action: string, device: RegisteredDevice) {
@@ -147,11 +149,7 @@ export default function DeviceListScreen({
       }
 
       if (action === 'SIM Alerts') {
-        await reportDeviceSecurityEvent(token || '', device.id, 'NETWORK_CHANGED', {
-          source: 'mobile_action_card',
-          note: 'User opened SIM/network alert status from mobile.',
-        });
-        onDeviceAction?.(`SIM and network alert status synced for ${name}`);
+        onDeviceAction?.('SIM alerts require an observed device event; opening this view does not create one.');
         return;
       }
 
@@ -241,6 +239,7 @@ function DeviceCard({
   const [ownershipError, setOwnershipError] = useState('');
   const [ownershipOpen, setOwnershipOpen] = useState(false);
   const [ownershipLoading, setOwnershipLoading] = useState(false);
+  const [photosOpen, setPhotosOpen] = useState(false); // R8.4 owner photos
   const isComputer = /computer|desktop|laptop/i.test(
     [device.type, device.deviceType, device.osFamily].filter(Boolean).join(' '),
   );
@@ -272,9 +271,10 @@ function DeviceCard({
 
   return (
     <View style={styles.deviceCard}>
+      <DevicePhotosModal visible={photosOpen} deviceId={String(device.id)} deviceName={device.name || device.deviceName || 'Device'} token={token} onClose={() => setPhotosOpen(false)} />
       <View style={styles.deviceMain}>
         <View style={styles.deviceIcon}>
-          <View style={[styles.deviceIconScreen, isComputer && styles.computerIcon]} />
+          <DeviceImage deviceId={String(device.id)} size={52} computer={isComputer} />
         </View>
         <View style={styles.deviceText}>
           <View style={styles.deviceTitleRow}>
@@ -302,6 +302,7 @@ function DeviceCard({
           label={t('m.deviceCard.ownership')}
           onPress={() => void toggleOwnership()}
         />
+        <MiniButton label="Photos" onPress={() => setPhotosOpen(true)} />
         <MiniButton
           disabled={!actions.canViewMap}
           isBusy={busyAction === `${device.id}:Map`}

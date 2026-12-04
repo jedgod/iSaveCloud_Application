@@ -1,11 +1,14 @@
 const {geographyDatabase} = require('../lib/geo-database');
-const {REGIONS, resolveCountry} = require('../lib/geo');
+const {REGIONS, byCode, resolveCountry} = require('../lib/geo');
 const {Router} = require('express');
 const crypto = require('crypto');
 const {pool} = require('../db');
 const {requireAuth} = require('../middleware/auth');
 const {maskEmail} = require('./staff');
 const {schemaSql, defaults} = require('../lib/operations-schema');
+const {recordWorkspaceEvent} = require('../services/admin-workspace-events');
+const {registerStaffCenter, createStaffSettings} = require('./staff-center');
+const {registerStaffExtras} = require('./staff-extras');
 const ADMIN = ['ADMIN', 'SUPER_ADMIN'];
 const STAFF = [...ADMIN, 'STAFF'];
 const STATUSES = [
@@ -197,11 +200,18 @@ const text = (value, max, label) => {
 const isAdmin = req =>
   ADMIN.includes(String(req.user?.role || '').toUpperCase());
 const actor = req => String(req.user?.id || req.auth?.userId || '');
+// v8.2: granting Administrator access or changing an Administrator account is a Super Admin action.
+// Set OPERATIONS_ADMIN_CHANGES_REQUIRE_SUPER_ADMIN=false to restore the previous "any admin" behaviour.
+const adminChangesNeedSuperAdmin = () => String(process.env.OPERATIONS_ADMIN_CHANGES_REQUIRE_SUPER_ADMIN || 'true').toLowerCase() !== 'false';
+const isSuperAdmin = req => String(req.user?.role || '').toUpperCase() === 'SUPER_ADMIN';
+const LOOKUP_GRANTS_PER_HOUR = Math.max(1, Number(process.env.OPERATIONS_LOOKUP_GRANTS_PER_HOUR || 30));
 
 function createOperationsRouter(database = pool, authenticate = requireAuth, deps = {}) {
   const router = Router();
   // Injectable so tests never open real network connections.
   const deliverEvent = deps.deliver || require('../lib/webhook-delivery').deliver;
+  // Staff policy (Staff Management Center > Settings): invitation expiry, "require MFA for staff", performance targets, ID-card validity.
+  const staffSettings = createStaffSettings(database);
   let schema;
   const ensure = () =>
     schema ||
@@ -211,6 +221,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
         await connection.query('BEGIN');
         await connection.query('SELECT pg_advisory_xact_lock(60421021)');
         await connection.query(schemaSql);
+        await connection.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS operations_permissions JSONB NOT NULL DEFAULT '[]'::jsonb");
         await connection.query('COMMIT');
       } catch (error) {
         await connection.query('ROLLBACK');
@@ -227,17 +238,38 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
     async (req, res) => {
       res.set('Cache-Control', 'private, no-store');
       const role = String(req.user?.role || '').toUpperCase();
-      if (!(admin ? ADMIN : STAFF).includes(role))
+      if (!(admin ? ADMIN : STAFF).includes(role)) {
+        // Denied attempts leave a trace (best effort: never block or alter the 403).
+        ensure()
+          .then(() => audit(database, req, 'Operations access denied', String(req.path || '').slice(0, 200), {method: req.method, role: role || 'NONE', required: admin ? 'ADMIN' : 'STAFF'}))
+          .catch(() => {});
         return res.status(403).json({
           error: admin
             ? 'Administrator access is required.'
             : 'Staff access is required.',
         });
+      }
       try {
         await ensure();
+        const permissions = require('../security/operations-permissions');
+        const permission = permissions.permissionForPath(req.path);
+        if (!await permissions.hasPermission(database, req, permission)) {
+          await audit(database, req, 'Department access denied', String(req.path).slice(0,200), {permission});
+          return res.status(403).json({code: 'DEPARTMENT_PERMISSION_REQUIRED', error: `The ${permission} department permission is required.`});
+        }
+        // Staff Management Center > Settings > "Require MFA for staff": a STAFF account without MFA turned on is refused
+        // operations tools until it turns MFA on (administrators are governed by the system-wide MFA setting instead).
+        if (role === 'STAFF' && (await staffSettings.load()).requireStaffMfa) {
+          const enabled = (await database.query('SELECT 1 FROM user_mfa_settings WHERE user_id::text=$1 AND enabled=true LIMIT 1', [actor(req)]).catch(() => ({rows: []}))).rows.length > 0;
+          if (!enabled) {
+            await audit(database, req, 'Operations access denied', String(req.path || '').slice(0, 200), {reason: 'staff MFA required'}).catch(() => {});
+            return res.status(403).json({code: 'STAFF_MFA_REQUIRED', error: 'Your organization requires staff to turn on two-step verification (MFA) before using operations tools. Turn it on in your security settings, then try again.'});
+          }
+        }
         await fn(req, res);
       } catch (error) {
         res.status(error.status || (error.code === '23505' ? 409 : 503)).json({
+          ...(error.status && typeof error.responseCode === 'string' ? {code: error.responseCode} : {}),
           error: error.status
             ? error.message
             : error.code === '23505'
@@ -310,8 +342,16 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
             )
           : Promise.resolve({rows: []}),
       ]);
+      // Which department permissions this caller holds, so screens can skip views the API would refuse.
+      const ownPermissions = require('../security/operations-permissions');
+      const departments = isAdmin(req)
+        ? [...ownPermissions.PERMISSIONS]
+        : (
+            await database.query(`SELECT to_jsonb(u)->'operations_permissions' AS permissions FROM users u WHERE id::text=$1`, [String(req.auth?.userId || req.user?.id)])
+          ).rows[0]?.permissions;
       // Webhook configuration belongs only to administrators.
       res.json({
+        departments: Array.isArray(departments) ? ['support', ...departments.filter(item => item !== 'support')] : ['support'],
         records: records.rows.filter(
           row => isAdmin(req) || row.kind !== 'webhook',
         ),
@@ -357,7 +397,15 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       if (!['role', 'plan', 'quota', 'access', 'team'].includes(body.action))
         throw fail('Select an account action.');
       await transaction(async db => {
-        await account(db, req.params.id, req);
+        const target = await account(db, req.params.id, req);
+        if (adminChangesNeedSuperAdmin() && !isSuperAdmin(req)) {
+          const targetRole = String(target.role || 'USER').toUpperCase();
+          if (targetRole === 'ADMIN' || (body.action === 'role' && body.value === 'ADMIN')) {
+            // Persist the denial outside the transaction that is about to roll back.
+            await audit(database, req, 'Administrator change denied', req.params.id, {action: body.action, targetRole}).catch(() => {});
+            throw fail('Only a Super Admin can grant Administrator access or change an Administrator account.', 403);
+          }
+        }
         if (body.action === 'role') {
           if (!['USER', 'STAFF', 'ADMIN'].includes(body.value))
             throw fail('Select User, Staff, or Admin.');
@@ -365,6 +413,14 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
             body.value,
             req.params.id,
           ]);
+          if (body.value === 'USER') {
+            // Leaving staff ends their staff ID card at once (verification also checks the live role, this makes the record say so).
+            const revoked = await db.query(
+              `UPDATE operations_records SET status='REVOKED' WHERE kind='staff_id_card' AND status='ACTIVE' AND payload->>'userId'=$1 RETURNING payload->>'serial' AS serial`,
+              [String(req.params.id)],
+            );
+            for (const card of revoked.rows) await audit(db, req, 'Staff ID card revoked', req.params.id, {serial: card.serial, reason: 'staff role removed'});
+          }
           await db.query(
             'UPDATE auth_sessions SET revoked_at=NOW() WHERE "userId"::text=$1 AND revoked_at IS NULL',
             [req.params.id],
@@ -422,6 +478,25 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
         await audit(db, req, `Account ${body.action} changed`, req.params.id, {
           value: body.value,
         });
+        const targetRole = String(target.role || 'USER').toUpperCase();
+        const eventType = body.action === 'role'
+          ? 'USER_ROLE_CHANGED'
+          : body.action === 'access'
+          ? (body.value ? 'USER_ACCESS_RESTORED' : 'USER_SUSPENDED')
+          : body.action === 'team'
+          ? (targetRole === 'STAFF' ? 'STAFF_ASSIGNED' : 'USER_TEAM_CHANGED')
+          : null;
+        if (eventType) await recordWorkspaceEvent(db, {
+          eventType,
+          sourceModule: 'USER_MANAGEMENT',
+          actorId: actor(req),
+          targetId: req.params.id,
+          payload: body.action === 'role'
+            ? {previousRole: targetRole, role: String(body.value)}
+            : body.action === 'access'
+            ? {suspended: !body.value}
+            : {teamChanged: true},
+        });
       });
       res.json({ok: true});
     }, true),
@@ -455,7 +530,8 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       u.operations_suspended AS suspended,
       COALESCE((to_jsonb(u)->>'email_verified')::boolean,false) AS verified,
       t.id AS "teamId",t.name AS team,
-      (SELECT max(s.last_used_at) FROM auth_sessions s WHERE s."userId"::text=u.id::text) AS "lastActive"
+      (SELECT max(s.last_used_at) FROM auth_sessions s WHERE s."userId"::text=u.id::text) AS "lastActive",
+      CASE WHEN UPPER(COALESCE(u.role,''))='STAFF' THEN COALESCE(to_jsonb(u)->'operations_permissions','[]'::jsonb) ELSE '[]'::jsonb END AS permissions
       FROM users u
       LEFT JOIN operations_user_teams ut ON ut.user_id=u.id::text
       LEFT JOIN operations_teams t ON t.id=ut.team_id
@@ -2024,8 +2100,13 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       if (body.confirmed !== true) throw fail('Confirm that you verified the customer’s identity.');
       const reference = body.reference ? text(body.reference, 80, 'reference') : null;
       const grant = await transaction(async db => {
-        const customer = (await db.query(`SELECT id::text AS id FROM users WHERE id::text=$1 AND account_deleted_at IS NULL`, [String(body.userId || '')])).rows[0];
+        await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`lookup-grants:${actor(req)}`]);
+        const customer = (await db.query(`SELECT id::text AS id, COALESCE(role,'USER') AS role FROM users WHERE id::text=$1 AND account_deleted_at IS NULL`, [String(body.userId || '')])).rows[0];
         if (!customer) throw fail('Account not found.', 404);
+        // Customer-data grants are for ordinary customer accounts, never for staff/administrator accounts.
+        if (String(customer.role).toUpperCase() !== 'USER') throw fail('Identity verification is only available for customer accounts.', 403);
+        const recent = (await db.query(`SELECT COUNT(*)::int AS count FROM operations_lookup_grants WHERE staff_id=$1 AND created_at > NOW() - INTERVAL '1 hour'`, [actor(req)])).rows[0];
+        if (Number(recent.count) >= LOOKUP_GRANTS_PER_HOUR) throw fail('Too many identity verifications this hour. Try again later.', 429);
         const id = crypto.randomUUID();
         const row = (
           await db.query(
@@ -3224,6 +3305,191 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       res.json({status});
     }),
   );
+  // ---- Complaints map: support cases aggregated by customer country, with case routing and escalation ----
+  // Only counts per country are returned for the map; the case list is masked (no names or emails) and every
+  // assign/escalate action goes through PATCH /operations/tickets/:id, which writes the audit trail used for the route trace.
+  const COMPLAINT_DAYS = [30, 90, 365];
+  const complaintRows = async (req, {days, category}) =>
+    (
+      await database.query(
+        `SELECT t.id,t.ticket_no AS no,t.subject,COALESCE(NULLIF(t.category,''),'General') AS category,UPPER(COALESCE(t.status,'OPEN')) AS status,
+          UPPER(COALESCE(t.priority,'MEDIUM')) AS priority,t.assignee_id AS "assigneeId",COALESCE(a.full_name,a.name) AS "assigneeName",
+          t.escalated_at AS "escalatedAt",t.created_at AS "createdAt",t.user_id AS "userId",to_jsonb(u)->'registration_profile'->>'country' AS country
+         FROM support_tickets t
+         LEFT JOIN users u ON u.id::text=t.user_id
+         LEFT JOIN users a ON a.id::text=t.assignee_id
+         WHERE (t.created_at > NOW() - make_interval(days => $1::int) OR UPPER(COALESCE(t.status,'OPEN')) NOT IN ('RESOLVED','CLOSED'))
+           AND ($2::text = '' OR COALESCE(NULLIF(t.category,''),'General') = $2)
+         ORDER BY t.created_at DESC LIMIT 5000`,
+        [days, category],
+      )
+    ).rows;
+  const complaintFilters = req => ({
+    days: COMPLAINT_DAYS.includes(Number(req.query.days)) ? Number(req.query.days) : 90,
+    category: String(req.query.category || '').slice(0, 60),
+  });
+  const complaintShape = row => {
+    const resolved = ['RESOLVED', 'CLOSED'].includes(row.status);
+    const country = resolveCountry(row.country);
+    return {
+      id: row.id,
+      reference: `ISC-${Number(row.no) + 1000}`,
+      subject: row.subject,
+      category: row.category,
+      status: resolved ? 'Resolved' : row.escalatedAt ? 'Escalated' : row.status === 'IN_PROGRESS' ? 'In Progress' : row.status === 'WAITING' ? 'Waiting' : 'Open',
+      priority: ['HIGH', 'URGENT', 'PRIORITY', 'CRITICAL'].includes(row.priority) ? 'High' : row.priority === 'LOW' ? 'Low' : 'Medium',
+      resolved,
+      escalated: Boolean(row.escalatedAt) && !resolved,
+      assigneeId: row.assigneeId || null,
+      assigneeName: row.assigneeName || null,
+      createdAt: row.createdAt,
+      ageHours: Math.max(0, Math.round((Date.now() - new Date(row.createdAt).getTime()) / 3600000)),
+      customer: row.userId ? maskId(row.userId) : '—',
+      countryCode: country?.code || 'UNLOCATED',
+    };
+  };
+  router.get(
+    '/operations/complaints-map',
+    ...route(async (req, res) => {
+      const filters = complaintFilters(req);
+      const cases = (await complaintRows(req, filters)).map(complaintShape);
+      const byCountry = new Map();
+      for (const item of cases) {
+        const entry = byCountry.get(item.countryCode) || {code: item.countryCode, total: 0, open: 0, escalated: 0, unassigned: 0, resolved: 0, ageSum: 0, categories: new Map()};
+        entry.total += 1;
+        if (item.resolved) entry.resolved += 1;
+        else {
+          entry.open += 1;
+          entry.ageSum += item.ageHours;
+          if (item.escalated) entry.escalated += 1;
+          if (!item.assigneeId) entry.unassigned += 1;
+        }
+        entry.categories.set(item.category, (entry.categories.get(item.category) || 0) + 1);
+        byCountry.set(item.countryCode, entry);
+      }
+      const countries = [];
+      let unlocated = 0;
+      let noCountry = null;
+      for (const entry of byCountry.values()) {
+        if (entry.code === 'UNLOCATED') {
+          unlocated = entry.open;
+          noCountry = {code: 'UNLOCATED', name: 'No country on file', region: 'OTHER', regionName: 'Unknown', lat: 0, lng: 0, total: entry.total, open: entry.open, escalated: entry.escalated, unassigned: entry.unassigned, resolved: entry.resolved, avgAgeHours: entry.open ? Math.round(entry.ageSum / entry.open) : 0, topCategories: [...entry.categories.entries()].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([name, count]) => ({name, count}))};
+          continue;
+        }
+        const info = byCode.get(entry.code);
+        countries.push({
+          code: entry.code,
+          name: info.name,
+          region: info.region,
+          regionName: REGIONS[info.region] || info.region,
+          lat: info.lat,
+          lng: info.lng,
+          total: entry.total,
+          open: entry.open,
+          escalated: entry.escalated,
+          unassigned: entry.unassigned,
+          resolved: entry.resolved,
+          avgAgeHours: entry.open ? Math.round(entry.ageSum / entry.open) : 0,
+          topCategories: [...entry.categories.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, count]) => ({name, count})),
+        });
+      }
+      countries.sort((a, b) => b.open - a.open || b.total - a.total);
+      const openCases = cases.filter(item => !item.resolved);
+      res.json({
+        days: filters.days,
+        category: filters.category,
+        categories: [...new Set(cases.map(item => item.category))].sort(),
+        totals: {
+          total: cases.length,
+          open: openCases.length,
+          escalated: openCases.filter(item => item.escalated).length,
+          unassigned: openCases.filter(item => !item.assigneeId).length,
+          unlocated,
+          countries: countries.length,
+        },
+        countries,
+        noCountry,
+        scope: isAdmin(req) ? 'admin' : 'staff',
+      });
+    }),
+  );
+  router.get(
+    '/operations/complaints-map/cases',
+    ...route(async (req, res) => {
+      const filters = complaintFilters(req);
+      const code = String(req.query.countryCode || '').toUpperCase();
+      if (!/^([A-Z]{2}|UNLOCATED)$/.test(code)) throw fail('Choose a country.');
+      const view = ['open', 'escalated', 'unassigned', 'all'].includes(req.query.view) ? req.query.view : 'open';
+      let list = (await complaintRows(req, filters)).map(complaintShape).filter(item => item.countryCode === code);
+      if (view === 'open') list = list.filter(item => !item.resolved);
+      if (view === 'escalated') list = list.filter(item => item.escalated);
+      if (view === 'unassigned') list = list.filter(item => !item.resolved && !item.assigneeId);
+      list.sort((a, b) => Number(b.escalated) - Number(a.escalated) || b.ageHours - a.ageHours);
+      // Administrators can route a case to anyone on the team; staff can only take a case themselves.
+      const me = actor(req);
+      const agents = isAdmin(req)
+        ? (
+            await database.query(
+              `SELECT id::text AS id,COALESCE(full_name,name,email) AS name FROM users
+               WHERE account_deleted_at IS NULL AND UPPER(COALESCE(role,'USER')) IN ('STAFF','ADMIN','SUPER_ADMIN') AND COALESCE(operations_suspended,false)=false ORDER BY 2 LIMIT 200`,
+            )
+          ).rows
+        : [{id: me, name: req.user.full_name || req.user.name || 'Me'}];
+      res.json({countryCode: code, total: list.length, cases: list.slice(0, 60), agents, me, admin: isAdmin(req)});
+    }),
+  );
+  // Route trace: where a case came from and every hand-off since (creation, assignment, escalation, status), from the audit trail.
+  router.get(
+    '/operations/tickets/:id/route',
+    ...route(async (req, res) => {
+      const ticket = (
+        await database.query(
+          `SELECT t.id,t.ticket_no AS no,t.subject,UPPER(COALESCE(t.status,'OPEN')) AS status,t.created_at AS "createdAt",t.escalated_at AS "escalatedAt",
+            t.escalated_by AS "escalatedBy",t.escalation_reason AS "escalationReason",COALESCE(a.full_name,a.name) AS "assigneeName"
+           FROM support_tickets t LEFT JOIN users a ON a.id::text=t.assignee_id WHERE t.id=$1`,
+          [req.params.id],
+        )
+      ).rows[0];
+      if (!ticket) throw fail('Case not found.', 404);
+      const events = (
+        await database.query(
+          `SELECT action,actor_name AS "by",detail,created_at AS "at" FROM operations_audit
+           WHERE target=$1 AND action IN ('Ticket created','Ticket assigned','Ticket unassigned','Ticket escalated','Ticket status changed','Case status updated') ORDER BY created_at LIMIT 100`,
+          [ticket.id],
+        )
+      ).rows;
+      const names = new Map(
+        (
+          await database.query(`SELECT id::text AS id,COALESCE(full_name,name) AS name FROM users WHERE id::text = ANY($1::text[])`, [
+            events.map(event => event.detail?.assigneeId).filter(Boolean),
+          ])
+        ).rows.map(row => [row.id, row.name]),
+      );
+      const steps = [{at: ticket.createdAt, action: 'Case received', by: 'Customer', note: null}];
+      for (const event of events) {
+        if (event.action === 'Ticket created') continue;
+        const detail = event.detail || {};
+        steps.push({
+          at: event.at,
+          action: event.action === 'Ticket assigned' ? 'Assigned' : event.action === 'Ticket unassigned' ? 'Unassigned' : event.action === 'Ticket escalated' ? 'Escalated' : 'Status changed',
+          by: event.by,
+          note:
+            event.action === 'Ticket assigned' ? `To ${names.get(detail.assigneeId) || 'a staff member'}`
+            : event.action === 'Ticket escalated' ? detail.reason || null
+            : detail.status ? String(detail.status).replace('_', ' ').toLowerCase() : null,
+        });
+      }
+      res.json({
+        id: ticket.id,
+        reference: `ISC-${Number(ticket.no) + 1000}`,
+        subject: ticket.subject,
+        status: ticket.status,
+        currentOwner: ticket.assigneeName || null,
+        escalated: Boolean(ticket.escalatedAt),
+        steps,
+      });
+    }),
+  );
   // ---- Global user map (aggregated by country and region; never individual users) ----
   const GEO_METRICS = ['users', 'newRegistrations', 'verified', 'plans'];
   const GEO_STATUSES = ['active', 'suspended'];
@@ -3872,7 +4138,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       key: 'billing',
       name: 'RevenueCat Billing',
       purpose: 'Subscription and payment events from the app stores',
-      required: ['REVENUECAT_SECRET_KEY', 'REVENUECAT_WEBHOOK_SECRET'],
+      required: ['REVENUECAT_SECRET_KEY', 'REVENUECAT_WEBHOOK_AUTH_TOKEN', 'REVENUECAT_WEBHOOK_HMAC_SECRET'],
     },
     {
       key: 'email',
@@ -4325,7 +4591,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
     '/operations/cases',
     ...route(async (req, res) => {
       const result = await database.query(
-        `SELECT t.id,t.subject,t.status,t.message,COALESCE(to_jsonb(t)->>'priority','UNASSIGNED') AS priority,t.updated_at AS time,u.email FROM support_tickets t LEFT JOIN users u ON u.id::text=COALESCE(to_jsonb(t)->>'user_id',to_jsonb(t)->>'userId') WHERE ($1='' OR t.id=$1) ORDER BY t.updated_at DESC LIMIT 100`,
+        `SELECT t.id,t.ticket_no AS no,t.subject,t.status,t.message,COALESCE(to_jsonb(t)->>'priority','UNASSIGNED') AS priority,t.updated_at AS time,u.email FROM support_tickets t LEFT JOIN users u ON u.id::text=COALESCE(to_jsonb(t)->>'user_id',to_jsonb(t)->>'userId') WHERE ($1='' OR t.id=$1) ORDER BY t.updated_at DESC LIMIT 100`,
         [String(req.query.id || '').slice(0, 150)],
       );
       res.json({
@@ -4396,6 +4662,11 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
             throw fail(
               'Complete identity verification before requesting restored access.',
             );
+          const grant = await database.query(
+            `SELECT 1 FROM operations_lookup_grants WHERE staff_id=$1 AND user_id=$2 AND expires_at>NOW() LIMIT 1`,
+            [actor(req), payload.userId],
+          );
+          if (!grant.rowCount) throw fail('Verify the customer identity first, then request restored access.', 403);
           payload.identityVerified = true;
         }
       } else if (kind === 'policy_change') {
@@ -4634,18 +4905,87 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
         !['ADMIN', 'STAFF'].includes(role)
       )
         throw fail('Enter an email and choose Admin or Staff.');
+      if (role === 'ADMIN' && adminChangesNeedSuperAdmin() && !isSuperAdmin(req)) {
+        await audit(database, req, 'Administrator invitation denied', email.slice(0, 120), {role}).catch(() => {});
+        throw fail('Only a Super Admin can invite an Administrator.', 403);
+      }
       const token = crypto.randomBytes(32).toString('hex');
       const id = crypto.randomUUID();
+      const {inviteExpiryHours} = await staffSettings.load();
       await transaction(async db => {
         await db.query(
-          `INSERT INTO operations_invitations(id,email,role,token_hash,invited_by,expires_at) VALUES($1,$2,$3,$4,$5,NOW()+INTERVAL '24 hours')`,
-          [id, email, role, hash(token), actor(req)],
+          `INSERT INTO operations_invitations(id,email,role,token_hash,invited_by,expires_at) VALUES($1,$2,$3,$4,$5,NOW()+make_interval(hours => $6::int))`,
+          [id, email, role, hash(token), actor(req), inviteExpiryHours],
         );
         await audit(db, req, 'Invitation created', id, {role});
+        await recordWorkspaceEvent(db, {
+          eventType: 'USER_INVITED',
+          sourceModule: 'USER_MANAGEMENT',
+          actorId: actor(req),
+          targetId: id,
+          payload: {role},
+        });
       });
-      res.status(201).json({id, token, expiresInHours: 24});
+      res.status(201).json({id, token, expiresInHours: inviteExpiryHours});
     }, true),
   );
+  registerStaffCenter(router, {database, route, transaction, audit, fail, actor, isSuperAdmin, adminChangesNeedSuperAdmin, staffSettings});
+  registerStaffExtras(router, {database, route, transaction, audit, fail, actor, isSuperAdmin, staffSettings, authenticate, ensure, text});
+  router.patch('/operations/permissions/:userId', ...route(async (req, res) => {
+    if (!isSuperAdmin(req)) throw fail('Only a Super Admin can change department access.', 403);
+    const grants = req.body?.permissions;
+    const {PERMISSIONS} = require('../security/operations-permissions');
+    if (!Array.isArray(grants) || grants.length > PERMISSIONS.length || grants.some(value => !PERMISSIONS.includes(value)) || new Set(grants).size !== grants.length) throw fail('Choose valid department permissions.');
+    const session = (await database.query(`SELECT mfa_verified_at FROM auth_sessions WHERE id=$1 AND "userId"=$2 AND revoked_at IS NULL AND expires_at>NOW()`, [req.auth.sessionId, actor(req)])).rows[0];
+    const verifiedAt = new Date(session?.mfa_verified_at || 0).getTime();
+    if (!Number.isFinite(verifiedAt) || Date.now()-verifiedAt > 300000 || verifiedAt > Date.now()) throw Object.assign(fail('Verify MFA before changing department permissions.', 403), {responseCode: 'MFA_STEP_UP_REQUIRED'});
+    await transaction(async db => {
+      const target = (await db.query(`UPDATE users SET operations_permissions=$1::jsonb WHERE id::text=$2 AND UPPER(role)='STAFF' AND account_deleted_at IS NULL RETURNING id`, [JSON.stringify(grants), req.params.userId])).rows[0];
+      if (!target) throw fail('Staff account not found.', 404);
+      await audit(db, req, 'Department permissions changed', req.params.userId, {permissions: grants});
+    });
+    res.json({permissions: grants});
+  }, true));
+
+  // R8.3: legal hold on a device's registration location. While held it cannot be deleted by the owner, by removing the device, or by an erase request.
+  // Only a Super Admin can place or release a hold, with MFA verified in the last five minutes, a written reason, and an audit entry.
+  router.put('/operations/devices/:deviceId/registration-location/hold', ...route(async (req, res) => {
+    if (!isSuperAdmin(req)) throw fail('Only a Super Admin can place or release a legal hold.', 403);
+    if (typeof req.body?.hold !== 'boolean') throw fail('Say whether to place or release the hold.');
+    const reason = String(req.body?.reason || '').trim().slice(0, 500);
+    if (req.body.hold && reason.length < 5) throw fail('A written reason is required to place a legal hold.');
+    const session = (await database.query(`SELECT mfa_verified_at FROM auth_sessions WHERE id=$1 AND "userId"=$2 AND revoked_at IS NULL AND expires_at>NOW()`, [req.auth.sessionId, actor(req)])).rows[0];
+    const verifiedAt = new Date(session?.mfa_verified_at || 0).getTime();
+    if (!Number.isFinite(verifiedAt) || Date.now() - verifiedAt > 300000 || verifiedAt > Date.now()) throw Object.assign(fail('Verify MFA before changing a legal hold.', 403), {responseCode: 'MFA_STEP_UP_REQUIRED'});
+    const holds = require('../services/registration-location');
+    const changed = await transaction(async db => {
+      const found = await holds.setLegalHold(db, {deviceId: req.params.deviceId, hold: req.body.hold, reason});
+      if (found) await audit(db, req, req.body.hold ? 'Registration location legal hold placed' : 'Registration location legal hold released', req.params.deviceId, {reason: req.body.hold ? reason : undefined});
+      return found;
+    });
+    if (!changed) throw fail('That device has no registration location.', 404);
+    res.json({deviceId: req.params.deviceId, legalHold: req.body.hold});
+  }, true));
+
+  // Legal-hold administration (read side). Super Admin only; lists the holds currently in force, or looks one device up by id so a hold can be placed.
+  // Coordinates are never returned: staff manage the hold, they do not read the location here.
+  router.get('/operations/registration-location-holds', ...route(async (req, res) => {
+    if (!isSuperAdmin(req)) throw fail('Only a Super Admin can manage legal holds.', 403);
+    const rows = (await database.query(`SELECT l."deviceId" AS device_id, d.name AS device_name, u.email AS owner_email, l.legal_hold_reason AS reason, l.legal_hold_at AS since
+        FROM device_registration_locations l LEFT JOIN devices d ON d.id::text = l."deviceId"::text LEFT JOIN users u ON u.id::text = l."userId"::text
+        WHERE l.legal_hold = TRUE ORDER BY l.legal_hold_at DESC NULLS LAST LIMIT 200`)).rows;
+    res.json({holds: rows.map(row => ({deviceId: row.device_id, deviceName: row.device_name || null, ownerEmail: row.owner_email || null, reason: row.reason || '', since: row.since}))});
+  }, true));
+
+  router.get('/operations/devices/:deviceId/registration-location/hold', ...route(async (req, res) => {
+    if (!isSuperAdmin(req)) throw fail('Only a Super Admin can manage legal holds.', 403);
+    const row = (await database.query(`SELECT l.legal_hold, l.legal_hold_reason, l.legal_hold_at, d.name AS device_name, u.email AS owner_email
+        FROM device_registration_locations l LEFT JOIN devices d ON d.id::text = l."deviceId"::text LEFT JOIN users u ON u.id::text = l."userId"::text
+        WHERE l."deviceId"::text = $1 LIMIT 1`, [String(req.params.deviceId).slice(0, 64)])).rows[0];
+    if (!row) throw fail('That device has no registration location.', 404);
+    res.json({deviceId: req.params.deviceId, deviceName: row.device_name || null, ownerEmail: row.owner_email || null, legalHold: row.legal_hold === true, reason: row.legal_hold ? row.legal_hold_reason || '' : '', since: row.legal_hold ? row.legal_hold_at : null});
+  }, true));
+
   // Invitation acceptance intentionally permits an ordinary authenticated account.
   router.post(
     '/operations/invitations/accept',
@@ -4703,6 +5043,13 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
           await audit(db, req, 'Invitation accepted', invite.id, {
             role: invite.role,
           });
+          await recordWorkspaceEvent(db, {
+            eventType: 'USER_ROLE_CHANGED',
+            sourceModule: 'INVITATIONS',
+            actorId: actor(req),
+            targetId: actor(req),
+            payload: {role: invite.role},
+          });
           return invite.role;
         });
         res.json({ok: true, role});
@@ -4734,7 +5081,7 @@ function operationalPolicy(database = pool) {
       if (
         !value.uploadsEnabled &&
         req.method === 'POST' &&
-        /^\/(secure-files\/upload|backups|registration-uploads|uploads)\/?$/.test(
+        /^\/(secure-files\/upload|backups|registration-uploads|uploads|devices\/register-mobile)\/?$/.test(
           req.path,
         )
       )
@@ -4753,7 +5100,7 @@ function operationalPolicy(database = pool) {
           .json({error: 'New sharing is disabled by organization policy.'});
       next();
     } catch (error) {
-      if (error.code === '42P01') return next();
+      if (error.code === '42P01' && process.env.NODE_ENV !== 'production') return next();
       res.status(503).json({
         error: 'Organization policy validation is unavailable. Please retry.',
       });

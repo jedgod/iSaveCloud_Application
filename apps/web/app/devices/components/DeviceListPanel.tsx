@@ -1,5 +1,6 @@
 'use client';
 
+import {DeviceImage, deviceCategory} from '@/components/device-image';
 import React from 'react';
 import {
   ChevronLeft,
@@ -159,7 +160,7 @@ function DeviceRow({
     setRecoveryCaseId(device.activeRecoveryCaseId);
   }, [device.activeRecoveryCaseId]);
 
-  const imageType: Parameters<typeof DeviceArt>[0]['type'] =
+  const imageType: Parameters<typeof DeviceArt>[0]["type"] =
     device.type === 'laptop'
       ? 'laptop-blue'
       : device.type === 'watch'
@@ -187,7 +188,7 @@ function DeviceRow({
   return (
     <article className="grid min-h-30 grid-cols-[88px_330px_250px_1px_360px] items-center gap-4 rounded-xl border border-slate-800 bg-[#0b1a2d]/90 px-5 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
       <div className="flex w-22 items-center">
-        <DeviceArt type={imageType} />
+        <DeviceImage deviceId={device.id} category={deviceCategory(device.type, device.os)} className="h-20 w-20 object-contain" />
       </div>
 
       <div className="w-82.5 pr-4">

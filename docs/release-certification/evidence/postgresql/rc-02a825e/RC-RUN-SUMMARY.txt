@@ -1,0 +1,62 @@
+RC 02a825ec1e4f05a69b7cddb58c1a414ec95aff8c (tag rc/r85-r86-20261125), clean worktree C:/isc-r86, git status empty before each phase.
+Per-suite results (RUN_DB_TESTS=1, scratch PostgreSQL, --runInBand, one jest process per file; exit codes in suites.tsv were captured, not inferred):
+admin-overview.test.js :: passed 10/10 failed 0 skipped 0
+advanced-auth.integration.test.js :: passed 24/24 failed 0 skipped 0
+audit-immutability.integration.test.js :: passed 7/7 failed 0 skipped 0
+billing-reconcile.unit.test.js :: passed 15/15 failed 0 skipped 0
+check-no-secrets.test.js :: passed 3/3 failed 0 skipped 0
+cookie-session.integration.test.js :: passed 14/14 failed 0 skipped 0
+device-identifier-quality.unit.test.js :: passed 11/11 failed 0 skipped 0
+device-registration.integration.test.js :: passed 34/34 failed 0 skipped 0
+file-type-check.test.js :: passed 10/10 failed 0 skipped 0
+idrims.unit.test.js :: passed 16/16 failed 0 skipped 0
+legal-hold.test.js :: passed 13/13 failed 0 skipped 0
+malware-scan.test.js :: passed 11/11 failed 0 skipped 0
+mfa.integration.test.js :: passed 27/27 failed 0 skipped 0
+operations-topbar.test.js :: passed 7/7 failed 0 skipped 0
+operations.integration.test.js :: passed 95/95 failed 0 skipped 0
+ownership-documents.test.js :: passed 4/4 failed 0 skipped 0
+parity-contracts.test.js :: passed 2/2 failed 0 skipped 0
+password-recovery.integration.test.js :: passed 12/12 failed 0 skipped 0
+r6-attestation.unit.test.js :: passed 38/38 failed 0 skipped 0
+r6-completion.unit.test.js :: passed 24/24 failed 0 skipped 0
+r7-kms-checkpoint.unit.test.js :: passed 11/11 failed 0 skipped 0
+r7-policy.unit.test.js :: passed 24/24 failed 0 skipped 0
+release-hardening.test.js :: passed 15/15 failed 0 skipped 0
+revenuecat-webhook-hmac.test.js :: passed 14/14 failed 0 skipped 0
+route-step-up.test.js :: passed 19/19 failed 0 skipped 0
+secure-file-storage.test.js :: passed 4/4 failed 0 skipped 0
+session-risk.integration.test.js :: passed 12/12 failed 0 skipped 0
+share-credentials.test.js :: passed 3/3 failed 0 skipped 0
+staff-overview.test.js :: passed 11/11 failed 0 skipped 0
+structured-log.test.js :: passed 5/5 failed 0 skipped 0
+upload-scan-routes.integration.test.js :: passed 6/6 failed 0 skipped 0
+v81-billing-hardening.integration.test.js :: passed 17/17 failed 0 skipped 0
+v81-entitlements.integration.test.js :: passed 18/18 failed 0 skipped 0
+v82-recovery-authorization.integration.test.js :: passed 51/52 failed 1 skipped 0
+v83-device-agent-queue.integration.test.js :: passed 7/7 failed 0 skipped 0
+v84-device-attestation.integration.test.js :: passed 10/10 failed 0 skipped 0
+v85-zero-trust.integration.test.js :: passed 12/12 failed 0 skipped 0
+v86-r6-completion.integration.test.js :: passed 19/19 failed 0 skipped 0
+v87-map-locations.integration.test.js :: passed 5/5 failed 0 skipped 0
+v88-location-security.integration.test.js :: passed 17/17 failed 0 skipped 0
+v89-location-consolidation.integration.test.js :: passed 12/12 failed 0 skipped 0
+v90-device-registration-duplicates.integration.test.js :: passed 25/25 failed 0 skipped 0
+v91-registration-location.integration.test.js :: passed 27/27 failed 0 skipped 0
+v92-idrims.integration.test.js :: passed 27/27 failed 0 skipped 0
+v93-r83-r84-followups.integration.test.js :: passed 11/11 failed 0 skipped 0
+v94-corrections.integration.test.js :: passed 27/27 failed 0 skipped 0
+v95-device-transfer.integration.test.js :: passed 19/19 failed 0 skipped 0
+v96-nfc-pairing.integration.test.js :: passed 6/6 failed 0 skipped 0
+webhook-delivery.test.js :: passed 23/23 failed 0 skipped 0
+TOTAL: 49 suites, 834 passed, 1 failed, 0 skipped (835 tests), 2207 s of suite time, wall clock 02:47:31Z-03:24:35Z 2026-11-26.
+FAILED: v8.2 recovery and authorization (real PostgreSQL) authentication and fresh-authorization failures sensitive actions require a fresh step-up; the same session passes once stepped up
+Cause: committed test expects MFA_STEP_UP_REQUIRED for PLAY_ALARM; committed source answers 501 COMMAND_DELIVERY_UNAVAILABLE (alarm disabled). A corrected test line exists only as an uncommitted edit in the shared working tree and is NOT part of this RC. Verdict for this RC: NOT CERTIFIED until the test is committed and the suite re-run on a new RC.
+Setup notes: run 1 (all 49 exit=1) was a runner path-quoting fault, run 2 aborted because the clean checkout lacked "npx prisma generate" (now a recorded prerequisite, exit 0, 39 s). Neither is counted. Web: tsc exit 0 and next build exit 0 (358 s); next build rewrites apps/web/next-env.d.ts and tsconfig.json, which were restored before the suite run.
+Raw jest logs were kept outside the repository (they can contain environment detail) and are available on request after review.
+
+Static checks on the same RC (clean worktree; details in static-checks.meta, npm-audit-summary.json):
+- Secret scan (node scripts/check-no-secrets.cjs): exit 0, no credential-like values in tracked files.
+- Mobile typecheck (npx tsc --noEmit -p apps/mobile/iSaveCloudApp): exit 0, 48 s.
+- npm audit --omit=dev: exit 1, 9 moderate, 0 high, 0 critical (express/qs have a non-major fix; expo, archiver, exceljs chains need major changes). npm audit (all): 28 moderate, 0 high, 0 critical. Nothing was fixed.
+- Note: the suite run left an untracked data_upload_c-tainer/ folder in the clean worktree (test output), so the tree was not byte-clean after the run.

@@ -1,12 +1,12 @@
 import React from 'react';
-import { View, Text } from 'react-native';
-import { APP_NAME } from '@isavecloud/shared';
-import { createCardTitle } from '@isavecloud/ui';
+import {Text, View} from 'react-native';
 
+/** Not available yet: there is no vault storage behind this screen, so it says so instead of implying anything is saved or protected. */
 export default function SecureVaultScreen(): React.JSX.Element {
   return (
-    <View>
-      <Text>{createCardTitle(APP_NAME, 'Secure Vault')}</Text>
+    <View accessibilityRole="summary" style={{padding: 16, gap: 6}}>
+      <Text style={{fontSize: 16, fontWeight: '700'}}>Secure Vault</Text>
+      <Text>Coming soon. Nothing can be stored in a vault yet.</Text>
     </View>
   );
 }

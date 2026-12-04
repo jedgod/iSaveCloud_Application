@@ -1,0 +1,358 @@
+{
+  "baseline_regression": {
+    "commit": "03ec198e56fe18a948eed8f8a7bd6d686d9c17fd",
+    "note": "Working tree also held Codex uncommitted files (see COMMIT-MANIFEST.txt). R8.5 changes were stashed during this run.",
+    "workdir": "apps/api",
+    "command": "per file: npx jest -c jest.scratch.config.js --runInBand --forceExit test/<file>  (RUN_DB_TESTS=1, disposable PostgreSQL scratch DB per suite)",
+    "date": "2026-11-25",
+    "suites": 47,
+    "passed": 809,
+    "failed": 0,
+    "skipped": 0,
+    "total": 809,
+    "exit_codes": "all suites exited 0 (any non-pass would appear in the log)",
+    "per_suite": [
+      {
+        "file": "admin-overview.test.js",
+        "passed": 10,
+        "failed": 0,
+        "skipped": 0,
+        "total": 10
+      },
+      {
+        "file": "advanced-auth.integration.test.js",
+        "passed": 24,
+        "failed": 0,
+        "skipped": 0,
+        "total": 24
+      },
+      {
+        "file": "audit-immutability.integration.test.js",
+        "passed": 7,
+        "failed": 0,
+        "skipped": 0,
+        "total": 7
+      },
+      {
+        "file": "billing-reconcile.unit.test.js",
+        "passed": 15,
+        "failed": 0,
+        "skipped": 0,
+        "total": 15
+      },
+      {
+        "file": "check-no-secrets.test.js",
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0,
+        "total": 3
+      },
+      {
+        "file": "cookie-session.integration.test.js",
+        "passed": 14,
+        "failed": 0,
+        "skipped": 0,
+        "total": 14
+      },
+      {
+        "file": "device-identifier-quality.unit.test.js",
+        "passed": 11,
+        "failed": 0,
+        "skipped": 0,
+        "total": 11
+      },
+      {
+        "file": "device-registration.integration.test.js",
+        "passed": 34,
+        "failed": 0,
+        "skipped": 0,
+        "total": 34
+      },
+      {
+        "file": "file-type-check.test.js",
+        "passed": 10,
+        "failed": 0,
+        "skipped": 0,
+        "total": 10
+      },
+      {
+        "file": "idrims.unit.test.js",
+        "passed": 16,
+        "failed": 0,
+        "skipped": 0,
+        "total": 16
+      },
+      {
+        "file": "legal-hold.test.js",
+        "passed": 13,
+        "failed": 0,
+        "skipped": 0,
+        "total": 13
+      },
+      {
+        "file": "malware-scan.test.js",
+        "passed": 11,
+        "failed": 0,
+        "skipped": 0,
+        "total": 11
+      },
+      {
+        "file": "mfa.integration.test.js",
+        "passed": 27,
+        "failed": 0,
+        "skipped": 0,
+        "total": 27
+      },
+      {
+        "file": "operations.integration.test.js",
+        "passed": 95,
+        "failed": 0,
+        "skipped": 0,
+        "total": 95
+      },
+      {
+        "file": "operations-topbar.test.js",
+        "passed": 7,
+        "failed": 0,
+        "skipped": 0,
+        "total": 7
+      },
+      {
+        "file": "ownership-documents.test.js",
+        "passed": 4,
+        "failed": 0,
+        "skipped": 0,
+        "total": 4
+      },
+      {
+        "file": "parity-contracts.test.js",
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "total": 2
+      },
+      {
+        "file": "password-recovery.integration.test.js",
+        "passed": 12,
+        "failed": 0,
+        "skipped": 0,
+        "total": 12
+      },
+      {
+        "file": "r6-attestation.unit.test.js",
+        "passed": 38,
+        "failed": 0,
+        "skipped": 0,
+        "total": 38
+      },
+      {
+        "file": "r6-completion.unit.test.js",
+        "passed": 24,
+        "failed": 0,
+        "skipped": 0,
+        "total": 24
+      },
+      {
+        "file": "r7-kms-checkpoint.unit.test.js",
+        "passed": 11,
+        "failed": 0,
+        "skipped": 0,
+        "total": 11
+      },
+      {
+        "file": "r7-policy.unit.test.js",
+        "passed": 24,
+        "failed": 0,
+        "skipped": 0,
+        "total": 24
+      },
+      {
+        "file": "release-hardening.test.js",
+        "passed": 15,
+        "failed": 0,
+        "skipped": 0,
+        "total": 15
+      },
+      {
+        "file": "revenuecat-webhook-hmac.test.js",
+        "passed": 14,
+        "failed": 0,
+        "skipped": 0,
+        "total": 14
+      },
+      {
+        "file": "route-step-up.test.js",
+        "passed": 19,
+        "failed": 0,
+        "skipped": 0,
+        "total": 19
+      },
+      {
+        "file": "secure-file-storage.test.js",
+        "passed": 4,
+        "failed": 0,
+        "skipped": 0,
+        "total": 4
+      },
+      {
+        "file": "session-risk.integration.test.js",
+        "passed": 12,
+        "failed": 0,
+        "skipped": 0,
+        "total": 12
+      },
+      {
+        "file": "share-credentials.test.js",
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0,
+        "total": 3
+      },
+      {
+        "file": "staff-overview.test.js",
+        "passed": 11,
+        "failed": 0,
+        "skipped": 0,
+        "total": 11
+      },
+      {
+        "file": "structured-log.test.js",
+        "passed": 5,
+        "failed": 0,
+        "skipped": 0,
+        "total": 5
+      },
+      {
+        "file": "upload-scan-routes.integration.test.js",
+        "passed": 6,
+        "failed": 0,
+        "skipped": 0,
+        "total": 6
+      },
+      {
+        "file": "v81-billing-hardening.integration.test.js",
+        "passed": 17,
+        "failed": 0,
+        "skipped": 0,
+        "total": 17
+      },
+      {
+        "file": "v81-entitlements.integration.test.js",
+        "passed": 18,
+        "failed": 0,
+        "skipped": 0,
+        "total": 18
+      },
+      {
+        "file": "v82-recovery-authorization.integration.test.js",
+        "passed": 52,
+        "failed": 0,
+        "skipped": 0,
+        "total": 52
+      },
+      {
+        "file": "v83-device-agent-queue.integration.test.js",
+        "passed": 7,
+        "failed": 0,
+        "skipped": 0,
+        "total": 7
+      },
+      {
+        "file": "v84-device-attestation.integration.test.js",
+        "passed": 10,
+        "failed": 0,
+        "skipped": 0,
+        "total": 10
+      },
+      {
+        "file": "v85-zero-trust.integration.test.js",
+        "passed": 12,
+        "failed": 0,
+        "skipped": 0,
+        "total": 12
+      },
+      {
+        "file": "v86-r6-completion.integration.test.js",
+        "passed": 19,
+        "failed": 0,
+        "skipped": 0,
+        "total": 19
+      },
+      {
+        "file": "v87-map-locations.integration.test.js",
+        "passed": 5,
+        "failed": 0,
+        "skipped": 0,
+        "total": 5
+      },
+      {
+        "file": "v88-location-security.integration.test.js",
+        "passed": 17,
+        "failed": 0,
+        "skipped": 0,
+        "total": 17
+      },
+      {
+        "file": "v89-location-consolidation.integration.test.js",
+        "passed": 12,
+        "failed": 0,
+        "skipped": 0,
+        "total": 12
+      },
+      {
+        "file": "v90-device-registration-duplicates.integration.test.js",
+        "passed": 25,
+        "failed": 0,
+        "skipped": 0,
+        "total": 25
+      },
+      {
+        "file": "v91-registration-location.integration.test.js",
+        "passed": 27,
+        "failed": 0,
+        "skipped": 0,
+        "total": 27
+      },
+      {
+        "file": "v92-idrims.integration.test.js",
+        "passed": 27,
+        "failed": 0,
+        "skipped": 0,
+        "total": 27
+      },
+      {
+        "file": "v93-r83-r84-followups.integration.test.js",
+        "passed": 10,
+        "failed": 0,
+        "skipped": 0,
+        "total": 10
+      },
+      {
+        "file": "v94-corrections.integration.test.js",
+        "passed": 27,
+        "failed": 0,
+        "skipped": 0,
+        "total": 27
+      },
+      {
+        "file": "webhook-delivery.test.js",
+        "passed": 23,
+        "failed": 0,
+        "skipped": 0,
+        "total": 23
+      }
+    ]
+  },
+  "r85_targeted": {
+    "commit": "f4a2be8fcd3480d34274657e6ec4b3326da74b56",
+    "command": "RUN_DB_TESTS=1 npx jest -c jest.scratch.config.js --runInBand --forceExit test/v95-device-transfer.integration.test.js test/v84-device-attestation.integration.test.js test/v86-r6-completion.integration.test.js",
+    "suites": 3,
+    "passed": 43,
+    "failed": 0,
+    "skipped": 0,
+    "note": "targeted only; NOT a full regression of the release candidate"
+  },
+  "final_release_candidate_regression": {
+    "status": "NOT RUN"
+  }
+}

@@ -11,7 +11,6 @@ import {
   Text,
   View,
 } from 'react-native';
-import {setOfflineDeviceId} from '../../offline/syncQueue';
 import {apiRequest} from '../../services/api';
 import {runBackup} from './backup.service';
 import {useI18n} from '../../i18n/I18nProvider';
@@ -134,13 +133,6 @@ export default function AutoBackupScreen({
   useEffect(() => {
     void refresh();
   }, [refresh]);
-
-  useEffect(() => {
-    if (!selectedDevice?.id) {
-      return;
-    }
-    void setOfflineDeviceId(selectedDevice.id);
-  }, [selectedDevice?.id]);
 
   async function queueBackup(): Promise<void> {
     if (!selectedDevice) {

@@ -1,0 +1,43 @@
+# EXAMPLE alert rules for log-derived and probe metrics. Adapt metric names to your stack (Prometheus, Loki, Datadog...).
+# Source of truth for the log fields: apps/api/src/middleware/structured-log.js (one JSON line per request).
+groups:
+  - name: isavecloud-api
+    rules:
+      - alert: ApiNotReady
+        expr: probe_success{target="https://api.example.invalid/health/ready"} == 0
+        for: 2m
+        labels: {severity: page}
+      - alert: ErrorRateHigh
+        expr: sum(rate(http_requests{status=~"5.."}[5m])) / sum(rate(http_requests[5m])) > 0.02
+        for: 5m
+        labels: {severity: page}
+      - alert: LatencyP95High
+        expr: histogram_quantile(0.95, sum(rate(http_request_duration_ms_bucket[5m])) by (le)) > 2000
+        for: 10m
+        labels: {severity: ticket}
+      - alert: SignInSaturation   # sign-in is CPU bound (about 4-5 per second per process); alert before it queues
+        expr: histogram_quantile(0.95, sum(rate(http_request_duration_ms_bucket{route="/api/v1/auth/login"}[5m])) by (le)) > 5000
+        for: 5m
+        labels: {severity: page}
+  - name: isavecloud-security
+    rules:
+      - alert: AuthFailureSpike   # log events with securityEvent=unauthenticated or forbidden
+        expr: sum(rate(security_events{type=~"unauthenticated|forbidden"}[5m])) > 50
+        for: 5m
+        labels: {severity: ticket}
+      - alert: RateLimitingSpike
+        expr: sum(rate(security_events{type="rate_limited"}[5m])) > 20
+        for: 5m
+        labels: {severity: ticket}
+      - alert: StepUpLockouts     # 429 STEP_UP_LOCKED: possible targeted lockout abuse
+        expr: sum(increase(step_up_locked_total[15m])) > 5
+        labels: {severity: ticket}
+      - alert: MalwareBlocked     # audit action UPLOAD_BLOCKED_MALWARE
+        expr: sum(increase(audit_events{action="UPLOAD_BLOCKED_MALWARE"}[1h])) > 0
+        labels: {severity: ticket}
+      - alert: ScannerUnavailable # audit action UPLOAD_REFUSED_SCAN_UNAVAILABLE: uploads fail closed
+        expr: sum(increase(audit_events{action="UPLOAD_REFUSED_SCAN_UNAVAILABLE"}[10m])) > 3
+        labels: {severity: page}
+      - alert: AuditLogTamperAttempt   # trigger exception on device_audit_logs (after the immutability migration)
+        expr: sum(increase(db_errors{table="device_audit_logs"}[10m])) > 0
+        labels: {severity: page}

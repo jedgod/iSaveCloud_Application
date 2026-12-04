@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "668961106462",
+    "project_id": "isavecloud-652b4",
+    "storage_bucket": "isavecloud-652b4.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:668961106462:android:ed06c80018c130c0c01c0f",
+        "android_client_info": {
+          "package_name": "com.isavecloud.mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDXc7IJo8dZZD1UTSqBT00hcH1GlljBD7s"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

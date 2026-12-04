@@ -154,71 +154,7 @@ router.post('/onboarding/recovery-secret/viewed', requireAuth, async (req, res) 
   }
 });
 
-router.post('/onboarding/register-first-device', requireAuth, async (req, res) => {
-  const displayName = String(req.body?.displayName || '').trim();
-  const device = req.body?.device || {};
-
-  if (!displayName) {
-    res.status(400).json({ error: 'Device display name is required' });
-    return;
-  }
-
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const userId = getUserId(req);
-    const trustStatus = req.body?.trustedDevice ? 'trusted' : 'pending';
-    const platform = String(device.platform || '').toUpperCase();
-    const type = platform === 'IOS' || platform === 'ANDROID' ? 'PHONE' : 'OTHER';
-
-    const created = await client.query(
-      `
-        INSERT INTO devices (
-          id, "userId", name, type, brand, os_family, os_version,
-          registration_source, trust_status, "updatedAt"
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
-        RETURNING *
-      `,
-      [
-        crypto.randomUUID(),
-        userId,
-        displayName,
-        type,
-        device.brand || device.manufacturer || null,
-        device.osName || device.platform || null,
-        device.osVersion || null,
-        'mobile_onboarding',
-        trustStatus,
-      ]
-    );
-
-    const row = created.rows[0];
-
-    await client.query(
-      `
-        INSERT INTO device_audit_logs (id, "userId", "deviceId", action, severity, metadata)
-        VALUES ($1, $2, $3, 'DEVICE_REGISTERED', 'INFO', $4::jsonb)
-      `,
-      [crypto.randomUUID(), userId, row.id, JSON.stringify({ source: 'onboarding', trustedDevice: Boolean(req.body?.trustedDevice) })]
-    );
-
-    await client.query('COMMIT');
-
-    res.status(201).json({
-      id: row.id,
-      uniqueDeviceId: `ISC-${String(row.id).replace(/-/g, '').slice(-8).toUpperCase()}`,
-      displayName: row.name,
-      trusted: row.trust_status === 'trusted',
-      status: row.status || 'ACTIVE',
-    });
-  } catch (error) {
-    await client.query('ROLLBACK');
-    res.status(500).json({ error: error.message || 'Unable to register device' });
-  } finally {
-    client.release();
-  }
-});
+router.post('/onboarding/register-first-device', requireAuth, (_req, res) => res.status(410).json({code: 'REGISTRATION_ROUTE_RETIRED', error: 'Use /devices/register-mobile or /devices to register with ownership and plan checks.'}));
 
 router.post('/onboarding/complete', requireAuth, async (req, res) => {
   try {

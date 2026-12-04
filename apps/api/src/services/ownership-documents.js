@@ -3,6 +3,8 @@ const fs = require('fs/promises');
 const path = require('path');
 const sharp = require('sharp');
 const {PDFParse} = require('pdf-parse');
+const {ensureOnce} = require('../lib/schema-once');
+const {keyedIdentifierHash, legacyIdentifierHashes} = require('../lib/device-identifiers');
 
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
 const STORAGE_ROOT = process.env.OWNERSHIP_DOCUMENT_ROOT || path.resolve(process.cwd(), 'storage', 'ownership-documents');
@@ -15,7 +17,7 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/webp',
 ]);
 
-async function ensureOwnershipDocumentSchema(client) {
+async function ensureOwnershipDocumentSchemaDdl(client) {
   await client.query(`
     CREATE TABLE IF NOT EXISTS ownership_documents (
       id TEXT PRIMARY KEY,
@@ -70,6 +72,7 @@ async function ensureOwnershipDocumentSchema(client) {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_ownership_documents_user_hash
       ON ownership_documents("userId", sha256)
   `);
+  await client.query('CREATE INDEX IF NOT EXISTS idx_ownership_documents_sha256 ON ownership_documents(sha256)');
   await client.query(`
     CREATE INDEX IF NOT EXISTS idx_ownership_documents_device_time
       ON ownership_documents("deviceId", "createdAt" DESC)
@@ -123,6 +126,12 @@ async function ensureOwnershipDocumentSchema(client) {
       UNIQUE("deviceId", identifier_type)
     )
   `);
+  await client.query('CREATE INDEX IF NOT EXISTS idx_ownership_identifier_evidence_hash ON ownership_identifier_evidence(value_hash)');
+}
+
+// Once per process, on its own connection: never DDL inside a request transaction (see lib/schema-once.js).
+function ensureOwnershipDocumentSchema(_client) {
+  return ensureOnce('ownership-documents', ensureOwnershipDocumentSchemaDdl);
 }
 
 async function inspectOwnershipFile(buffer, declaredMimeType) {
@@ -144,6 +153,12 @@ async function inspectOwnershipFile(buffer, declaredMimeType) {
   return {mimeType, sha256: crypto.createHash('sha256').update(buffer).digest('hex')};
 }
 
+/** Text that is really in the document. A scanned or image-only PDF has no text layer, only page markers such as "-- 1 of 1 --": that is NOT a successful read. */
+function meaningfulText(raw) {
+  const text = String(raw || '').replace(/^\s*--\s*\d+\s+of\s+\d+\s*--\s*$/gm, '').trim();
+  return text.length >= 20 ? text : '';
+}
+
 async function extractOwnershipMetadata(buffer, mimeType) {
   if (mimeType !== 'application/pdf') {
     return {extractionStatus: 'FAILED', metadata: {}, text: ''};
@@ -152,10 +167,10 @@ async function extractOwnershipMetadata(buffer, mimeType) {
   const parser = new PDFParse({data: buffer});
   try {
     const result = await parser.getText();
-    const text = String(result?.text || '').slice(0, 50000);
+    const text = meaningfulText(String(result?.text || '').slice(0, 50000));
     return {
-      extractionStatus: text.trim() ? 'EXTRACTED' : 'FAILED',
-      metadata: suggestMetadata(text),
+      extractionStatus: text ? 'EXTRACTED' : 'FAILED',
+      metadata: text ? suggestMetadata(text) : {},
       text,
     };
   } catch {
@@ -231,7 +246,7 @@ function registrationStatusForEvidence({
   return hasEvidence ? 'UNDER_REVIEW' : 'PENDING_OWNERSHIP_VERIFICATION';
 }
 
-async function persistOwnershipDocument(client, {deviceId, document, file, userId, deviceIdentifiers = []}) {
+async function persistOwnershipDocument(client, {deviceId, document, file, userId, deviceIdentifiers = [], writtenFiles = null}) {
   await ensureOwnershipDocumentSchema(client);
   const buffer = file.buffer || await fs.readFile(file.path);
   const inspected = await inspectOwnershipFile(buffer, file.mimetype);
@@ -257,6 +272,8 @@ async function persistOwnershipDocument(client, {deviceId, document, file, userI
   const storagePath = path.join(STORAGE_ROOT, storageKey);
   await fs.mkdir(path.dirname(storagePath), {recursive: true});
   await fs.writeFile(storagePath, buffer, {flag: 'wx'});
+  // The caller deletes these if its surrounding transaction fails (the file exists before the database row is committed).
+  if (Array.isArray(writtenFiles)) writtenFiles.push(storagePath);
 
   const result = await client.query(
     `INSERT INTO ownership_documents (
@@ -295,12 +312,15 @@ async function persistIdentifierEvidence(client, {deviceId, identifiers, userId}
   await ensureOwnershipDocumentSchema(client);
   for (const [identifierType, rawValue] of Object.entries(identifiers)) {
     const value = normalizeIdentifier(rawValue);
-    const valueHash = value ? crypto.createHash('sha256').update(value).digest('hex') : null;
+    // Keyed hash (HMAC), not a bare SHA-256 of a low-entropy identifier. Both IMEI slots share one hash type so a phone's second IMEI
+    // matches when another account presents it as the first.
+    const valueHash = value ? keyedIdentifierHash(identifierType.startsWith('IMEI') ? 'IMEI' : identifierType, value) : null;
     let evidenceStatus = value ? (identifierType.startsWith('IMEI') && /^\d{15}$/.test(value) ? 'FORMAT_VALID' : 'USER_PROVIDED') : 'NOT_PROVIDED';
     if (valueHash) {
+      // Also match rows written before keyed hashing existed (plain SHA-256) until the re-protection migration has rewritten them.
       const duplicate = await client.query(
-        'SELECT id FROM ownership_identifier_evidence WHERE "userId" <> $1 AND value_hash = $2 LIMIT 1',
-        [userId, valueHash],
+        'SELECT id FROM ownership_identifier_evidence WHERE "userId" <> $1 AND value_hash = ANY($2::text[]) LIMIT 1',
+        [userId, [valueHash, ...legacyIdentifierHashes(value)]],
       );
       if (duplicate.rowCount) evidenceStatus = 'DUPLICATE_FLAGGED';
     }
@@ -357,6 +377,7 @@ function httpError(statusCode, message) {
 
 module.exports = {
   MAX_FILE_BYTES,
+  meaningfulText,
   ensureOwnershipDocumentSchema,
   extractOwnershipMetadata,
   inspectOwnershipFile,

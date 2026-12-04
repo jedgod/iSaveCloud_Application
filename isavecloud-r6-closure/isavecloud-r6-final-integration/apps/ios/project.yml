@@ -1,0 +1,18 @@
+name: iSaveCloudR6
+options:
+  bundleIdPrefix: com.example
+settings:
+  base:
+    SWIFT_VERSION: 5.9
+    IPHONEOS_DEPLOYMENT_TARGET: '16.0'
+targets:
+  iSaveCloudR6:
+    type: application
+    platform: iOS
+    sources: [ISaveCloud]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.isavecloud.r6
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        CODE_SIGN_ENTITLEMENTS: ISaveCloud/iSaveCloud.entitlements

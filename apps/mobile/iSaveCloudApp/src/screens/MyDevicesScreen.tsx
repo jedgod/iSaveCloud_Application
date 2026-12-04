@@ -6,6 +6,7 @@ import React, {
 import {
   ActivityIndicator,
   Alert,
+  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -22,18 +23,11 @@ import {
 } from "@expo/vector-icons";
 
 import type {
-  DeviceAction,
   DevicesResponse,
-  MobileDevice,
 } from "../types/devices.types";
 import {
-  activateLostMode,
   devicesFallback,
   listDevices,
-  playDeviceAlarm,
-  requestDeviceBackup,
-  requestDeviceLocation,
-  requestRemoteLock,
 } from "../services/devices.service";
 import {
   devicesTheme,
@@ -52,6 +46,8 @@ import {
   type DevicesTab,
 } from "../components/devices/DevicesBottomNavigation";
 import {useI18n} from '../i18n/I18nProvider';
+import DeviceTransferModal from "../features/devices/DeviceTransferModal";
+import {secretFromInvitation} from "../services/deviceTransfer.service";
 
 type ScreenName =
   | "DASHBOARD"
@@ -142,152 +138,17 @@ export function MyDevicesScreen({
     void load();
   }, [load]);
 
-  const handleAction =
-    async (
-      action: DeviceAction,
-      device: MobileDevice,
-    ) => {
-      const currentDeviceBlocked =
-        device.isCurrentInstallation &&
-        [
-          "LOCK",
-          "LOST_MODE",
-          "PLAY_ALARM",
-        ].includes(action);
-
-      if (currentDeviceBlocked) {
-        Alert.alert(
-          t('m.myDevicesScreen.actionUnavailable'),
-          t('m.myDevicesScreen.remoteLockLostModeAnd'),
-        );
-        return;
-      }
-
-      if (!accessToken) {
-        routeLocalAction(
-          action,
-          device,
-        );
-        return;
-      }
-
-      try {
-        switch (action) {
-          case "LOCATE":
-            await requestDeviceLocation(
-              accessToken,
-              device.id,
-            );
-
-            Alert.alert(
-              t('m.myDevicesScreen.locationRequested'),
-              t('m.myDevicesScreen.isavecloudSentASecureLocation'),
-            );
-            return;
-
-          case "LOCK":
-            await requestRemoteLock(
-              accessToken,
-              device.id,
-            );
-
-            Alert.alert(
-              t('m.myDevicesScreen.lockRequested'),
-              t('m.myDevicesScreen.theCommandWasAcceptedAnd'),
-            );
-            return;
-
-          case "LOST_MODE":
-            await activateLostMode(
-              accessToken,
-              device.id,
-            );
-
-            Alert.alert(
-              t('m.myDevicesScreen.lostModeActivated'),
-              t('m.myDevicesScreen.recoveryTrackingAndProtectionWorkflows'),
-            );
-            return;
-
-          case "PLAY_ALARM":
-            await playDeviceAlarm(
-              accessToken,
-              device.id,
-            );
-
-            Alert.alert(
-              t('m.myDevicesScreen.alarmRequested'),
-              t('m.myDevicesScreen.theDeviceAlarmCommandWas'),
-            );
-            return;
-
-          case "BACKUP":
-            await requestDeviceBackup(
-              accessToken,
-              device.id,
-            );
-
-            Alert.alert(
-              t('m.myDevicesScreen.backupRequested'),
-              t('m.myDevicesScreen.theEncryptedBackupRequestWas'),
-            );
-            return;
-
-          default:
-            routeLocalAction(
-              action,
-              device,
-            );
-        }
-      } catch (error) {
-        Alert.alert(
-          t('m.myDevicesScreen.commandFailed'),
-          error instanceof Error
-            ? error.message
-            : t('m.createAccountScreen.pleaseTryAgain'),
-        );
-      }
+  // R8.5: receiving a device. The invitation arrives as isavecloud://accept-transfer?secret=... (or is pasted into the modal); it is only kept in state.
+  const [receiveOpen, setReceiveOpen] = useState(false);
+  const [invitation, setInvitation] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    const open = (url: string | null) => {
+      if (url && /^isavecloud:\/\/accept-transfer\?/.test(url) && secretFromInvitation(url)) { setInvitation(url); setReceiveOpen(true); }
     };
-
-  const routeLocalAction =
-    (
-      action: DeviceAction,
-      device: MobileDevice,
-    ) => {
-      const map: Partial<
-        Record<
-          DeviceAction,
-          ScreenName
-        >
-      > = {
-        OWNERSHIP:
-          "OWNERSHIP",
-        MAP:
-          "MAP",
-        LOCATE:
-          "LOCATE",
-        PROTECTION:
-          "PROTECTION",
-        ENROLLMENT:
-          "ENROLLMENT",
-        BACKUP:
-          "BACKUP",
-        NOTIFY:
-          "NOTIFY",
-        CASE:
-          "CASE",
-      };
-
-      const screen =
-        map[action];
-
-      if (screen) {
-        onNavigate?.(
-          screen,
-          device.id,
-        );
-      }
-    };
+    void Linking.getInitialURL().then(open).catch(() => undefined);
+    const subscription = Linking.addEventListener('url', event => open(event.url));
+    return () => subscription.remove();
+  }, []);
 
   const changeTab =
     (tab: DevicesTab) => {
@@ -364,11 +225,6 @@ export function MyDevicesScreen({
                 }
               />
 
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>
-                  3
-                </Text>
-              </View>
             </Pressable>
           </View>
 
@@ -377,7 +233,7 @@ export function MyDevicesScreen({
           </Text>
 
           <Text style={styles.subtitle}>
-            {t('m.dashboardScreen.locateLockRecoverAndProtect')}
+            Register your devices and see their status. Locate, lock, backup and the rest are in Recovery.
           </Text>
 
           <View style={styles.summaryRow}>
@@ -450,9 +306,6 @@ export function MyDevicesScreen({
                   <DeviceCard
                     key={device.id}
                     device={device}
-                    onAction={
-                      handleAction
-                    }
                   />
                 ),
               )}
@@ -492,7 +345,16 @@ export function MyDevicesScreen({
               </Text>
             </View>
           </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => { setInvitation(undefined); setReceiveOpen(true); }}
+            style={{alignSelf: 'center', paddingVertical: 4}}
+          >
+            <Text style={{color: devicesTheme.colors.primaryBright, fontWeight: '700'}}>Have a transfer invitation?</Text>
+          </Pressable>
         </ScrollView>
+        <DeviceTransferModal visible={receiveOpen} mode="receive" invitation={invitation} onClose={() => { setReceiveOpen(false); setInvitation(undefined); }} />
 
         <Pressable
           onPress={() =>
@@ -507,7 +369,7 @@ export function MyDevicesScreen({
                 Math.max(
                   insets.bottom,
                   8,
-                ) + 92,
+                ) + 72,
             },
             pressed &&
               styles.pressed,
@@ -515,7 +377,7 @@ export function MyDevicesScreen({
         >
           <Ionicons
             name="add"
-            size={38}
+            size={28}
             color="#FFFFFF"
           />
         </Pressable>
@@ -568,9 +430,9 @@ const styles = StyleSheet.create({
   },
 
   content: {
-    paddingHorizontal: 18,
-    paddingTop: 8,
-    gap: 18,
+    paddingHorizontal: 12,
+    paddingTop: 2,
+    gap: 8,
   },
 
   headerRow: {
@@ -581,9 +443,9 @@ const styles = StyleSheet.create({
   },
 
   bell: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
@@ -595,11 +457,11 @@ const styles = StyleSheet.create({
 
   badge: {
     position: "absolute",
-    right: -2,
-    top: -3,
-    minWidth: 22,
-    height: 22,
-    borderRadius: 11,
+    right: -3,
+    top: -4,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor:
@@ -609,86 +471,84 @@ const styles = StyleSheet.create({
   badgeText: {
     color:
       devicesTheme.colors.textPrimary,
-    fontSize: 11,
+    fontSize: 9,
     fontWeight: "900",
   },
 
   heading: {
-    marginTop: 14,
+    marginTop: 0,
     color:
       devicesTheme.colors.textPrimary,
-    fontSize: 38,
+    fontSize: 20,
     fontWeight: "900",
-    letterSpacing: -1,
+    letterSpacing: -0.3,
   },
 
   subtitle: {
-    marginTop: -8,
+    marginTop: -4,
     color:
       devicesTheme.colors.textSecondary,
-    fontSize: 17,
-    lineHeight: 25,
+    fontSize: 12,
+    lineHeight: 16,
   },
 
   summaryRow: {
     flexDirection: "row",
-    gap: 10,
+    gap: 6,
   },
 
   list: {
-    gap: 16,
+    gap: 8,
   },
 
   emptyState: {
-    minHeight: 270,
+    minHeight: 110,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius:
-      devicesTheme.radius.large,
     borderWidth: 1,
     borderColor:
       devicesTheme.colors.border,
     backgroundColor:
       devicesTheme.colors.surface,
+    borderRadius: 14,
   },
 
   emptyTitle: {
-    marginTop: 16,
+    marginTop: 8,
     color:
       devicesTheme.colors.textPrimary,
-    fontSize: 20,
+    fontSize: 16,
     fontWeight: "900",
   },
 
   emptyText: {
     maxWidth: 280,
-    marginTop: 8,
+    marginTop: 4,
     color:
       devicesTheme.colors.textSecondary,
-    fontSize: 14,
-    lineHeight: 21,
+    fontSize: 12,
+    lineHeight: 17,
     textAlign: "center",
   },
 
   addPanel: {
-    minHeight: 112,
-    paddingHorizontal: 20,
+    minHeight: 52,
+    paddingHorizontal: 10,
     flexDirection: "row",
     alignItems: "center",
-    borderRadius:
-      devicesTheme.radius.large,
     borderWidth: 1,
     borderStyle: "dashed",
     borderColor:
       devicesTheme.colors.primary,
     backgroundColor:
       devicesTheme.colors.surface,
+    borderRadius: 14,
   },
 
   addIcon: {
-    width: 62,
-    height: 62,
-    borderRadius: 20,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor:
@@ -698,29 +558,29 @@ const styles = StyleSheet.create({
 
   addCopy: {
     flex: 1,
-    marginLeft: 16,
+    marginLeft: 10,
   },
 
   addTitle: {
     color:
       devicesTheme.colors.primaryBright,
-    fontSize: 18,
+    fontSize: 14,
     fontWeight: "900",
   },
 
   addSubtitle: {
-    marginTop: 6,
+    marginTop: 2,
     color:
       devicesTheme.colors.textSecondary,
-    fontSize: 13,
+    fontSize: 11,
   },
 
   floatingButton: {
     position: "absolute",
-    right: 26,
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+    right: 16,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor:
@@ -728,12 +588,12 @@ const styles = StyleSheet.create({
     shadowColor:
       devicesTheme.colors.primary,
     shadowOpacity: 0.5,
-    shadowRadius: 18,
+    shadowRadius: 8,
     shadowOffset: {
       width: 0,
       height: 9,
     },
-    elevation: 12,
+    elevation: 5,
   },
 
   pressed: {
@@ -752,7 +612,7 @@ const styles = StyleSheet.create({
     borderTopColor: devicesTheme.colors.border,
     borderTopWidth: 1,
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 4,
   },
 
   loading: {

@@ -1,0 +1,16 @@
+{
+  "status": "DEBUG BUILD ONLY - not a release candidate",
+  "commit": "f4618a1",
+  "worktree": "C:/isc-r86 (clean checkout)",
+  "install": {"command": "npm ci --no-audit --no-fund (second attempt, --fetch-retries=5 --prefer-offline)", "exit": 0, "note": "first attempt exit 1: ECONNRESET from registry.npmjs.org after 33m"},
+  "android": {
+    "command": "gradlew.bat clean assembleDebug --no-daemon --stacktrace",
+    "jdk": "21.0.10", "gradle": "9.3.1", "result": "BUILD SUCCESSFUL in 29m10s, 385 tasks, exit 0",
+    "apk": "apps/mobile/iSaveCloudApp/android/app/build/outputs/apk/debug/app-debug.apk",
+    "bytes": 162866967,
+    "sha256": "b6400eb2dbcd626d3f27c95b94176c69b89ec9c94aa10e01de34548e28ebfe4d",
+    "package": "com.isavecloud.mobile", "versionName": "1.1.0", "versionCode": 1, "targetSdk": 36,
+    "signing": "repository debug keystore (not a release signature); fingerprint not yet recorded"
+  },
+  "ios": "NOT RUN"
+}

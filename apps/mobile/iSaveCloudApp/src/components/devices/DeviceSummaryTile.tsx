@@ -131,15 +131,14 @@ const styles = StyleSheet.create({
 
   tile: {
     flex: 1,
-    minHeight: 102,
-    padding: 16,
-    borderRadius:
-      devicesTheme.radius.medium,
+    minHeight: 54,
+    padding: 8,
     borderWidth: 1,
     borderColor:
       devicesTheme.colors.border,
     backgroundColor:
       devicesTheme.colors.surface,
+    borderRadius: 12,
   },
 
   valueRow: {
@@ -150,9 +149,9 @@ const styles = StyleSheet.create({
   },
 
   dot: {
-    width: 9,
-    height: 9,
-    marginRight: 8,
+    width: 7,
+    height: 7,
+    marginRight: 6,
     borderRadius: 5,
   },
 
@@ -160,31 +159,30 @@ const styles = StyleSheet.create({
     flex: 1,
     color:
       devicesTheme.colors.textPrimary,
-    fontSize: 27,
+    fontSize: 18,
     fontWeight: "900",
   },
 
   label: {
-    marginTop: 7,
+    marginTop: 3,
     color:
       devicesTheme.colors.textSecondary,
-    fontSize: 13,
+    fontSize: 11,
   },
 
   actionTile: {
     flex: 1,
-    minHeight: 102,
+    minHeight: 54,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 2,
-    paddingVertical: 16,
-    borderRadius:
-      devicesTheme.radius.medium,
+    paddingVertical: 6,
     borderWidth: 1,
     borderColor:
       devicesTheme.colors.border,
     backgroundColor:
       devicesTheme.colors.surface,
+    borderRadius: 12,
   },
 
   actionLabel: {

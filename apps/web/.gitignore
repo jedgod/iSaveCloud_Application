@@ -1,0 +1,4 @@
+
+# Browser OCR engine copied from node_modules by scripts/copy-ocr-assets.cjs (language data in lang/ is committed)
+/public/tesseract/*
+!/public/tesseract/lang/
