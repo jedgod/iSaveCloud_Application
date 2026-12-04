@@ -2,6 +2,20 @@
 
 Branch `feature/r7-android-lock-delivery`. Last updated 2026-12-04.
 
+## Release status
+
+| Item | Status |
+| --- | --- |
+| Code implementation | Completed |
+| API and push tests | Passed (reported below) |
+| Android unit tests and APK build | Passed (reported below) |
+| Local physical-device native lock (no server) | Passed, 2026-12-03 (Gate 4b, `DEVICE-TEST-REPORT.md`) |
+| Remote emulator workflow (web → R7 → FCM → agent → lock → verified evidence) | Pending |
+| Remote physical-device workflow | Pending |
+| Production release | Not approved |
+
+Next step: the remote emulator test, then the remote physical-device test.
+
 This page keeps three things apart that are easy to blur: what the **code** does and how it is tested, what has run on an **emulator**, and what has run on a **physical device**. A passing code milestone is not device certification, and a local `lockNow()` test is not a test of the remote path.
 
 ## Terminology
@@ -20,7 +34,7 @@ Commits: `8efda53` (server), `46391c2` (Android agent), `713477c` (web status), 
 
 | # | Rule | How the code enforces it |
 | --- | --- | --- |
-| 1 | The acknowledgment and the result reference the exact command, device, key and application | Every request is signed by the device's R6 key from an approved application. The receipt hash names the command and the outcome. At pull the server records the key the lock was delivered to (`delivered_key_id`), and hands an agent lock only to the device's current trusted key. Acknowledgment and result must be signed by that same key, which must still be the device's current, active key. |
+| 1 | The acknowledgment and the result reference the exact command, device, key and application | Every request is signed by the device's R6 key from an approved application. The receipt hash names the command and the outcome. At pull the server records the key the lock was delivered to (`delivered_key_id`), and hands an agent lock only to the device's current trusted key. Acknowledgment and result must be signed by that same key, which must still be the device's current, active key. After a key rotation, a lock that was already delivered can be acknowledged by neither the old key nor the new one. |
 | 2 | The command was collected before its expiry | `pull` delivers only commands with `expires_at > now()`. An uncollected command expires and shows "did not collect". |
 | 3 | The evidence was observed after the command was issued, after it was collected, and around execution | The evidence is refused as not verified if it was observed before `created_at`, before `leased_at` (collection), more than 30 s before the acknowledgment, more than 2 minutes after it, or with a time in the future. |
 | 4 | The evidence is bound to the command's unique challenge | Each agent lock carries a random 256-bit `nonce`, given only to the device (never to the browser). The agent writes the command id and the nonce into the evidence before journaling it, so every resend carries the same bound evidence. The server refuses (`EVIDENCE_NOT_BOUND`, nothing recorded) evidence that does not name the command or echo the nonce. |
@@ -34,10 +48,13 @@ Command expiry (rule 2), report acceptance (rule 7) and evidence freshness (rule
 
 | Suite | Result |
 | --- | --- |
-| `apps/api/test/r7-android-lock-delivery.integration.test.js` (real R7 routes, throwaway PostgreSQL; R6 signing and Firebase faked) | 30 passed |
-| `apps/api/test/r7-push-wake.unit.test.js` | 14 passed |
+| `apps/api/test/r7-android-lock-delivery.integration.test.js` (real R7 routes, throwaway PostgreSQL; R6 signing and Firebase faked) | 31 passed |
+| All eight `apps/api/test/r7-*` suites | 108 passed, 0 failed |
 | Android JVM unit tests (`:app:testDebugUnitTest`) | 58 passed. `:app:assembleDebug` built with Firebase. |
-| `r7-command-results`, `r7-command-results-migration`, `r7-theft-lock-progression` | 9 failures that already happen on the base commit: these suites still queue `LOCK_DEVICE` through R7, which now belongs to Tenant MDM. They were not changed here. |
+
+The three R7 suites that still queued `LOCK_DEVICE` through R7 (`r7-command-results`, `r7-command-results-migration`, `r7-theft-lock-progression`) now cover each provider. `ANDROID_DEVICE_OWNER_LOCK` carries the evidence, duplicate, conflict, append-only and audit checks. `LOCK_DEVICE` is asserted to be refused by R7 at every route, including rows written before Tenant MDM took over locks. A theft automation is asserted to fail with `MDM_DELEGATION_REQUIRED` and queue nothing, because automated locks are paused.
+
+Still failing for the same reason, and already failing at the branch base: `user-automation-device-lock` (8), `v85-zero-trust` (4) and `r6-agent-applications` (2). The last two run only with `RUN_DB_TESTS=1`. All three still expect R7 to queue or deliver `LOCK_DEVICE` or Lost Mode. They have not been changed yet.
 
 ### Database
 

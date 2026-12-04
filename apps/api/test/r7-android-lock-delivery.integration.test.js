@@ -439,6 +439,19 @@ suite('R7 Android Device Owner lock delivery', () => {
     for (const id of [id1, id2, id3]) expect(await resultCount(id)).toBe(0);
   });
 
+  test('rule 1/6: after a key rotation, an already-delivered lock cannot be acknowledged by the old key or by the new one', async () => {
+    const user = await owner(); const dev = await device(user);
+    const id = (await queue(user, dev).expect(202)).body.id;
+    await pull(dev).expect(200); // delivered to the original key
+    const rotated = await rotateKey(user, dev);
+    expect((await ack(dev, id).expect(409)).body.code).toBe('DEVICE_KEY_MISMATCH'); // the delivered key is no longer current
+    expect((await ack(dev, id, 'executed', null, rotated.agent).expect(409)).body.code).toBe('DEVICE_KEY_MISMATCH'); // the new key never received it
+    expect(await one('SELECT state, acknowledged_at FROM r7.commands WHERE id=$1', [id])).toEqual({state: 'leased', acknowledged_at: null});
+    expect((await pool.query('SELECT 1 FROM r7.command_receipts WHERE command_id=$1', [id])).rowCount).toBe(0);
+    expect((await pull(rotated).expect(200)).body.commands).toEqual([]); // and it is not handed out again while its lease runs
+    expect((await status(user, id)).state).not.toMatch(/acknowledged|execution_confirmed/);
+  });
+
   test('rule 6/7: a cancelled command stays cancelled whatever arrives later', async () => {
     const user = await owner(); const buyer = await owner(); const dev = await device(user);
     const id = (await queue(user, dev).expect(202)).body.id;
