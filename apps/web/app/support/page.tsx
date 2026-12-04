@@ -33,6 +33,8 @@ import {
   Send,
   Shield,
   ShieldCheck,
+  ThumbsDown,
+  ThumbsUp,
   Upload,
   X,
 } from 'lucide-react';
@@ -807,6 +809,9 @@ export default function SupportPage() {
               <div className="rounded-lg bg-[#06111f] p-4 text-sm leading-6 text-slate-300">
                 {tx(selected.message)}
               </div>
+              {['resolved', 'closed', 'done'].includes(String(selected.status).toLowerCase()) ? (
+                <RateRequest ticketId={selected.id} />
+              ) : null}
               {selected.attachments?.length ? (
                 <div>
                   <h3 className="mb-2 text-xs font-bold">{t('web.support.attachments')}</h3>
@@ -1248,5 +1253,62 @@ function RequestInsights({tickets}: {tickets: Ticket[]}) {
         </p>
       </div>
     </section>
+  );
+}
+
+/**
+ * Thumbs up / down on a solved request (GET /support/ticket-ratings, POST /support/tickets/:id/rating). The rating goes to the
+ * staff member who handled the request and shows in their Staff User Mgt coaching figures; it can be changed later.
+ */
+function RateRequest({ticketId}: {ticketId: string}): React.JSX.Element {
+  const [rating, setRating] = useState<1 | -1 | null>(null);
+  const [comment, setComment] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    liveRequest<{ratings: Array<{ticketId: string; rating: 1 | -1; comment: string | null}>}>('/support/ticket-ratings')
+      .then(result => {
+        const mine = result.ratings.find(item => item.ticketId === ticketId);
+        if (live && mine) { setRating(mine.rating); setComment(mine.comment ?? ''); setSaved(true); }
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [ticketId]);
+  const save = async (value: 1 | -1) => {
+    setBusy(true);
+    try {
+      await liveRequest(`/support/tickets/${encodeURIComponent(ticketId)}/rating`, {method: 'POST', body: JSON.stringify({rating: value, comment: comment.trim() || undefined})});
+      setRating(value);
+      setSaved(true);
+      toast.success('Thanks for your feedback.');
+    } catch {
+      toast.error('Your rating could not be saved. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="rounded-lg border border-[#294260] p-3">
+      <p className="text-sm font-semibold">How did we do?</p>
+      <p className="mb-2 text-xs text-slate-400">{saved ? 'You rated this request. You can change your rating.' : 'Rate the help you received with this request.'}</p>
+      <textarea
+        value={comment}
+        onChange={event => setComment(event.target.value)}
+        maxLength={500}
+        rows={2}
+        placeholder="Comment (optional)"
+        aria-label="Comment"
+        className="mb-2 w-full rounded-lg border border-[#294260] bg-[#06111f] px-3 py-2 text-sm"
+      />
+      <div className="flex gap-2">
+        <button type="button" disabled={busy} aria-pressed={rating === 1} onClick={() => void save(1)} className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm ${rating === 1 ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200' : 'border-[#294260] hover:bg-white/5'}`}>
+          <ThumbsUp size={15} /> Helpful
+        </button>
+        <button type="button" disabled={busy} aria-pressed={rating === -1} onClick={() => void save(-1)} className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm ${rating === -1 ? 'border-rose-400 bg-rose-500/20 text-rose-200' : 'border-[#294260] hover:bg-white/5'}`}>
+          <ThumbsDown size={15} /> Not helpful
+        </button>
+      </div>
+    </div>
   );
 }

@@ -226,7 +226,9 @@ export function donutArcs(items: ReadonlyArray<{key: string; color: string; coun
   });
 }
 
-export type TabKey = 'directory' | 'idcards' | 'roles' | 'departments' | 'access' | 'assignments' | 'approvals' | 'activity' | 'settings';
+export type TabKey =
+  | 'directory' | 'idcards' | 'roles' | 'departments' | 'access' | 'assignments' | 'approvals' | 'activity'
+  | 'customers' | 'availability' | 'coaching' | 'reviews' | 'lifecycle' | 'announcements' | 'alerts' | 'settings';
 export type StaffTab = {key: TabKey; label: string; description: string};
 
 /** The sections of Staff User Management, in the order of the navigation cards (Settings is opened from the header). */
@@ -239,6 +241,13 @@ export const STAFF_TABS: ReadonlyArray<StaffTab> = [
   {key: 'assignments', label: 'Assignments', description: 'Cases assigned and resolved'},
   {key: 'approvals', label: 'Approvals', description: 'Pending staff requests'},
   {key: 'activity', label: 'Activity & Audit', description: 'Staff changes and access logs'},
+  {key: 'customers', label: 'Customer Actions', description: 'Requests, notes and lookups'},
+  {key: 'availability', label: 'Availability', description: 'Who is online; auto-assign'},
+  {key: 'coaching', label: 'Coaching', description: 'Goals, feedback and ratings'},
+  {key: 'reviews', label: 'Access Reviews', description: 'Re-confirm permissions'},
+  {key: 'lifecycle', label: 'On/Offboarding', description: 'Checklists and offboarding'},
+  {key: 'announcements', label: 'Announcements', description: 'Notices with read receipts'},
+  {key: 'alerts', label: 'Activity Alerts', description: 'Unusual staff activity'},
   {key: 'settings', label: 'Settings', description: 'Onboarding, MFA and card policy'},
 ];
 

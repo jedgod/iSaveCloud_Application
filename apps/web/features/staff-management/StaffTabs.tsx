@@ -192,6 +192,13 @@ export type Settings = {
   firstResponseTargetHours: number;
   resolutionTargetHours: number;
   idCardValidityDays: number;
+  autoAssign: 'off' | 'round_robin' | 'least_busy';
+  accessReviewDays: number;
+  accessReviewAutoRemove: boolean;
+  lookupAlertPerHour: number;
+  workHoursStart: number;
+  workHoursEnd: number;
+  workTimezone: string;
 };
 export type SettingsResponse = {
   settings: Settings;
@@ -1280,7 +1287,14 @@ export function SettingsTab({ctx}: {ctx: TabContext}): React.JSX.Element {
   const dirty = Object.keys(changes).length > 0;
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setDraft(current => (current ? {...current, [key]: value} : current));
   const disabled = ctx.readOnly || busy !== null;
-  const invalid = draft ? (!Number.isInteger(draft.firstResponseTargetHours) || draft.firstResponseTargetHours < 1 || draft.firstResponseTargetHours > 72 || !Number.isInteger(draft.resolutionTargetHours) || draft.resolutionTargetHours < 1 || draft.resolutionTargetHours > 720) : true;
+  const badHours = (value: number, min: number, max: number) => !Number.isInteger(value) || value < min || value > max;
+  const invalid = draft ? (badHours(draft.firstResponseTargetHours, 1, 72) || badHours(draft.resolutionTargetHours, 1, 720)
+    || badHours(draft.lookupAlertPerHour ?? 10, 2, 200) || badHours(draft.workHoursStart ?? 7, 0, 24) || badHours(draft.workHoursEnd ?? 20, 0, 24)
+    || (draft.workHoursStart ?? 7) >= (draft.workHoursEnd ?? 20)) : true;
+  const zones = useMemo(() => {
+    const supported = (Intl as unknown as {supportedValuesOf?: (key: string) => string[]}).supportedValuesOf?.('timeZone') ?? [];
+    return ['UTC', ...supported.filter(zone => zone !== 'UTC')];
+  }, []);
 
   const save = (event: FormEvent) => {
     event.preventDefault();
@@ -1345,7 +1359,40 @@ export function SettingsTab({ctx}: {ctx: TabContext}): React.JSX.Element {
             {data.options.idCardValidityDays.map(value => <option key={value} value={value}>{value % 365 === 0 ? `${value / 365} year${value === 365 ? '' : 's'}` : `${value} days`}</option>)}
           </select>
         </Row>
-        {invalid ? <p role="alert" className="px-3 pb-2 text-xs text-rose-200">Enter whole hours within the allowed range.</p> : null}
+        <h3 className="px-3 pt-2 text-[11px] font-bold uppercase tracking-wide text-violet-300">Work distribution</h3>
+        <Row title="Automatic ticket assignment" detail="Every minute, unassigned open tickets go to Support Staff who are Available and signed in. Off leaves assignment to people.">
+          <select value={draft.autoAssign ?? 'off'} disabled={disabled} onChange={event => set('autoAssign', event.target.value as Settings['autoAssign'])} className={field} aria-label="Automatic ticket assignment">
+            <option value="off">Off</option>
+            <option value="round_robin">Round robin</option>
+            <option value="least_busy">Least busy</option>
+          </select>
+        </Row>
+        <h3 className="px-3 pt-2 text-[11px] font-bold uppercase tracking-wide text-violet-300">Access reviews</h3>
+        <Row title="Review period" detail="How often a Super Admin must re-confirm each staff member's department permissions.">
+          <select value={draft.accessReviewDays ?? 90} disabled={disabled} onChange={event => set('accessReviewDays', Number(event.target.value))} className={field} aria-label="Access review period">
+            {[30, 60, 90, 180].map(value => <option key={value} value={value}>Every {value} days</option>)}
+          </select>
+        </Row>
+        <Row title="Remove unconfirmed permissions" detail="When on, permissions not re-confirmed within 14 days after the review is due are removed automatically.">
+          <button type="button" role="switch" aria-checked={draft.accessReviewAutoRemove ?? true} aria-label="Remove unconfirmed permissions" disabled={disabled} onClick={() => set('accessReviewAutoRemove', !(draft.accessReviewAutoRemove ?? true))} className={`relative h-6 w-11 rounded-full transition-colors disabled:opacity-60 ${draft.accessReviewAutoRemove ?? true ? 'bg-violet-600' : 'bg-slate-600'}`}>
+            <span aria-hidden="true" className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-[left] ${draft.accessReviewAutoRemove ?? true ? 'left-[22px]' : 'left-0.5'}`} />
+          </button>
+        </Row>
+        <h3 className="px-3 pt-2 text-[11px] font-bold uppercase tracking-wide text-violet-300">Activity alerts</h3>
+        <Row title="Customer lookups per hour" detail="One person verifying this many customers within an hour raises an alert (2–200).">
+          <input type="number" min={2} max={200} step={1} value={draft.lookupAlertPerHour ?? 10} disabled={disabled} onChange={event => set('lookupAlertPerHour', Number(event.target.value))} className={`${field} w-20 text-right`} aria-label="Customer lookups per hour before an alert" />
+        </Row>
+        <Row title="Working hours" detail="Staff activity outside these hours raises an alert.">
+          <span className="flex flex-wrap items-center gap-1.5 text-sm">
+            <input type="number" min={0} max={23} step={1} value={draft.workHoursStart ?? 7} disabled={disabled} onChange={event => set('workHoursStart', Number(event.target.value))} className={`${field} w-16 text-right`} aria-label="Working hours start" />
+            to
+            <input type="number" min={1} max={24} step={1} value={draft.workHoursEnd ?? 20} disabled={disabled} onChange={event => set('workHoursEnd', Number(event.target.value))} className={`${field} w-16 text-right`} aria-label="Working hours end" />
+            <select value={draft.workTimezone ?? 'UTC'} disabled={disabled} onChange={event => set('workTimezone', event.target.value)} className={`${field} max-w-44`} aria-label="Working hours time zone">
+              {(zones.includes(draft.workTimezone ?? 'UTC') ? zones : [draft.workTimezone, ...zones]).map(zone => <option key={zone} value={zone}>{zone}</option>)}
+            </select>
+          </span>
+        </Row>
+        {invalid ? <p role="alert" className="px-3 pb-2 text-xs text-rose-200">Enter whole numbers within the allowed ranges; working hours must start before they end.</p> : null}
       </section>
       <section className={`${panel} min-w-0 p-3 xl:col-span-4`}>
         <h2 className="text-sm font-bold">Fixed policy</h2>

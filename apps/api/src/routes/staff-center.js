@@ -30,7 +30,17 @@ const DEFAULT_STAFF_SETTINGS = Object.freeze({
   firstResponseTargetHours: 4,
   resolutionTargetHours: 48,
   idCardValidityDays: 365,
+  // Staff User Mgt extras (staff-extras.js)
+  autoAssign: 'off', // off | round_robin | least_busy: new unassigned tickets go to available, signed-in staff
+  accessReviewDays: 90, // a Super Admin re-confirms each staff member's permissions this often
+  accessReviewAutoRemove: true, // department permissions nobody confirmed within 14 days of the due date are removed
+  lookupAlertPerHour: 10, // customer identity verifications by one person in an hour that raise an alert
+  workHoursStart: 7, // staff activity outside these hours (in workTimezone) raises an alert
+  workHoursEnd: 20,
+  workTimezone: 'UTC',
 });
+const AUTO_ASSIGN_MODES = ['off', 'round_robin', 'least_busy'];
+const ACCESS_REVIEW_DAYS = [30, 60, 90, 180];
 const INVITE_EXPIRY_HOURS = [24, 48, 72, 168];
 const ID_CARD_VALIDITY_DAYS = [90, 180, 365, 730];
 const CACHE_MS = 30_000;
@@ -143,10 +153,37 @@ function registerStaffCenter(router, ctx) {
       if (!ID_CARD_VALIDITY_DAYS.includes(input.idCardValidityDays)) throw fail('Choose an ID-card validity from the list.');
       next.idCardValidityDays = input.idCardValidityDays;
     }
+    if (has('autoAssign')) {
+      if (!AUTO_ASSIGN_MODES.includes(input.autoAssign)) throw fail('Choose Off, Round robin or Least busy for automatic assignment.');
+      next.autoAssign = input.autoAssign;
+    }
+    if (has('accessReviewDays')) {
+      if (!ACCESS_REVIEW_DAYS.includes(input.accessReviewDays)) throw fail('Choose an access-review period from the list.');
+      next.accessReviewDays = input.accessReviewDays;
+    }
+    if (has('accessReviewAutoRemove')) {
+      if (typeof input.accessReviewAutoRemove !== 'boolean') throw fail('Set automatic removal to on or off.');
+      next.accessReviewAutoRemove = input.accessReviewAutoRemove;
+    }
+    if (has('lookupAlertPerHour')) {
+      if (!Number.isInteger(input.lookupAlertPerHour) || input.lookupAlertPerHour < 2 || input.lookupAlertPerHour > 200) throw fail('Enter a lookup alert threshold between 2 and 200 an hour.');
+      next.lookupAlertPerHour = input.lookupAlertPerHour;
+    }
+    for (const key of ['workHoursStart', 'workHoursEnd']) {
+      if (has(key)) {
+        if (!Number.isInteger(input[key]) || input[key] < 0 || input[key] > 24) throw fail('Enter working hours between 0 and 24.');
+        next[key] = input[key];
+      }
+    }
+    if (has('workTimezone')) {
+      try { new Intl.DateTimeFormat('en-US', {timeZone: String(input.workTimezone)}); } catch { throw fail('Choose a valid time zone.'); }
+      next.workTimezone = String(input.workTimezone).slice(0, 64);
+    }
     if (!Object.keys(next).length) throw fail('Choose at least one setting to change.');
     const saved = await transaction(async db => {
       const before = await staffSettings.load(db);
       const merged = {...before, ...next};
+      if (merged.workHoursStart >= merged.workHoursEnd) throw fail('Working hours must start before they end.');
       await db.query(
         `INSERT INTO operations_settings(key,value,updated_by) VALUES('staff_settings',$1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_by=EXCLUDED.updated_by,updated_at=NOW()`,
         [JSON.stringify(merged), actor(req)],
@@ -548,4 +585,4 @@ function registerStaffCenter(router, ctx) {
   }, true));
 }
 
-module.exports = {registerStaffCenter, createStaffSettings, DEFAULT_STAFF_SETTINGS, STAFF_ROLES};
+module.exports = {registerStaffCenter, createStaffSettings, DEFAULT_STAFF_SETTINGS, STAFF_ROLES, AUTO_ASSIGN_MODES, ACCESS_REVIEW_DAYS};

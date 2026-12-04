@@ -214,6 +214,48 @@ INSERT INTO operations_kb_articles(id,title,category,summary,body,read_minutes,u
 2. Never ask for a verification code or backup code.
 3. If a customer is locked out, verify identity and escalate through the security channel; staff cannot disable it directly.',4,'iSaveCloud Support')
 ON CONFLICT (id) DO NOTHING;
+-- Staff User Mgt: customer notes, satisfaction, supervised customer actions, coaching, access reviews, onboarding, announcements, alerts
+CREATE TABLE IF NOT EXISTS operations_customer_notes (
+  id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, author_id TEXT NOT NULL, author_name TEXT, body TEXT NOT NULL,
+  pinned BOOLEAN NOT NULL DEFAULT false, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), deleted_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS operations_customer_notes_customer ON operations_customer_notes(customer_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS operations_ticket_ratings (
+  ticket_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, staff_id TEXT, rating SMALLINT NOT NULL CHECK (rating IN (-1, 1)), comment TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS operations_ticket_ratings_staff ON operations_ticket_ratings(staff_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS operations_customer_requests (
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL, customer_id TEXT NOT NULL, ticket_ref TEXT, reason TEXT NOT NULL,
+  requested_by TEXT NOT NULL, requested_by_name TEXT, status TEXT NOT NULL DEFAULT 'PENDING',
+  decided_by TEXT, decided_by_name TEXT, decided_at TIMESTAMPTZ, decision_note TEXT, result TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS operations_customer_requests_status ON operations_customer_requests(status, created_at DESC);
+CREATE TABLE IF NOT EXISTS operations_staff_feedback (
+  id TEXT PRIMARY KEY, staff_id TEXT NOT NULL, author_id TEXT NOT NULL, author_name TEXT, kind TEXT NOT NULL, body TEXT NOT NULL,
+  due_on DATE, done_at TIMESTAMPTZ, acknowledged_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), deleted_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS operations_staff_feedback_staff ON operations_staff_feedback(staff_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS operations_access_reviews (
+  id TEXT PRIMARY KEY, staff_id TEXT NOT NULL, reviewer_id TEXT NOT NULL, reviewer_name TEXT, decision TEXT NOT NULL,
+  role TEXT, permissions JSONB NOT NULL DEFAULT '[]', note TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS operations_access_reviews_staff ON operations_access_reviews(staff_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS operations_staff_checklist (
+  user_id TEXT NOT NULL, item TEXT NOT NULL, done_by TEXT, done_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (user_id, item)
+);
+CREATE TABLE IF NOT EXISTS operations_announcements (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, tone TEXT NOT NULL DEFAULT 'info', author_id TEXT NOT NULL, author_name TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), expires_at TIMESTAMPTZ, archived_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS operations_announcement_reads (
+  announcement_id TEXT NOT NULL REFERENCES operations_announcements(id) ON DELETE CASCADE, user_id TEXT NOT NULL,
+  read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (announcement_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS operations_staff_alert_acks (
+  key TEXT PRIMARY KEY, acked_by TEXT NOT NULL, acked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 `;
 const defaults = {
   maintenance: false,

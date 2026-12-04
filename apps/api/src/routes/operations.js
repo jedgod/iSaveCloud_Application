@@ -8,6 +8,7 @@ const {maskEmail} = require('./staff');
 const {schemaSql, defaults} = require('../lib/operations-schema');
 const {recordWorkspaceEvent} = require('../services/admin-workspace-events');
 const {registerStaffCenter, createStaffSettings} = require('./staff-center');
+const {registerStaffExtras} = require('./staff-extras');
 const ADMIN = ['ADMIN', 'SUPER_ADMIN'];
 const STAFF = [...ADMIN, 'STAFF'];
 const STATUSES = [
@@ -4929,6 +4930,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
     }, true),
   );
   registerStaffCenter(router, {database, route, transaction, audit, fail, actor, isSuperAdmin, adminChangesNeedSuperAdmin, staffSettings});
+  registerStaffExtras(router, {database, route, transaction, audit, fail, actor, isSuperAdmin, staffSettings, authenticate, ensure, text});
   router.patch('/operations/permissions/:userId', ...route(async (req, res) => {
     if (!isSuperAdmin(req)) throw fail('Only a Super Admin can change department access.', 403);
     const grants = req.body?.permissions;

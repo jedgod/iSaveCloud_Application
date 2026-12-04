@@ -21,6 +21,8 @@ import {AccessTab, AssignmentsTab, IdCardsTab, PerformanceTab, RolesTab, Setting
 import type {SettingsResponse, TabContext} from './StaffTabs';
 import {ActivityTab, ApprovalsTab, StaffDirectoryPanel} from './StaffUserMgt';
 import {MyAssignments} from './MyAssignments';
+import {AlertsTab, AnnouncementBanner, AnnouncementsTab, AvailabilityTab, CoachingTab, CustomersTab, EXTRA_TAB_ICONS, LifecycleTab, ReviewsTab} from './StaffExtras';
+import {useResource} from './StaffTabs';
 import type {IdCardData} from './IdCard';
 import {useWorkspace} from '@/components/workspace-context';
 import {getCurrentUser} from '@/lib/current-user';
@@ -50,14 +52,22 @@ const STAT_ICON: Record<StatKey, ElementType> = {total: UsersRound, active: Shie
 const STAT_TAB: Partial<Record<StatKey, TabKey>> = {total: 'directory', active: 'directory', suspended: 'approvals', roles: 'roles', departments: 'departments', mfa: 'access'};
 const TAB_ICON: Record<TabKey, ElementType> = {
   directory: UsersRound, idcards: IdCard, roles: ShieldCheck, departments: Building2, access: KeyRound, assignments: Layers, approvals: ClipboardCheck, activity: BarChart3, settings: Settings,
+  ...EXTRA_TAB_ICONS,
 };
-const NAV_TABS = STAFF_TABS.filter(item => item.key !== 'settings');
+const ALL_NAV_TABS = STAFF_TABS.filter(item => item.key !== 'settings');
+/** Section-card badges: GET /operations/staff-badges. */
+type Badges = {announcements: number; customers: number; reviews: number; alerts: number; coaching: number};
 /** In the staff workspace these sections show the signed-in person's own record only. */
 const STAFF_VIEW_LABEL: Partial<Record<TabKey, [string, string]>> = {
   idcards: ['My ID Card', 'View and print your card'],
   roles: ['My Role & Permissions', 'Your role and department access'],
   access: ['My Account Access', 'Your MFA, sessions and devices'],
   assignments: ['My Assignments', 'Your tickets, solved and overdue'],
+  customers: ['My Customers', 'Notes, requests and lookups'],
+  availability: ['My Availability', 'Your status; who is online'],
+  coaching: ['My Coaching', 'Goals, feedback and ratings'],
+  reviews: ['My Access Review', 'When your access is re-checked'],
+  lifecycle: ['My Onboarding', 'Your onboarding checklist'],
 };
 
 type Load =
@@ -104,6 +114,7 @@ export default function StaffManagementCenter(): React.JSX.Element {
   const upperRole = String(role ?? '').toUpperCase();
   const isAdmin = upperRole === 'ADMIN' || upperRole === 'SUPER_ADMIN';
   const rosterOnly = !['ADMIN', 'SUPER_ADMIN', 'DATABASE_ADMIN'].includes(upperRole);
+  const badges = useResource<Badges>(allowed ? 'staff-badges' : null, reloadKey).data;
 
   useEffect(() => {
     if (!allowed) return undefined; // a non-staff account never triggers a request
@@ -163,6 +174,18 @@ export default function StaffManagementCenter(): React.JSX.Element {
   const charts = useMemo(() => (ready ? statCharts(ready.directory.users, ready.directory.invites, ready.directory.teams, now) : null), [ready, now]);
   const waiting = useMemo(() => (ready ? ready.directory.invites.filter(invite => isPendingInvite(invite, now)).length + staff.filter(user => user.suspended).length : 0), [ready, staff, now]);
   const adminGate = ready?.settings?.policy.adminChangesNeedSuperAdmin ?? true;
+  // Activity alerts are for administrators; the staff view never shows that card to Support Staff.
+  const NAV_TABS = useMemo(() => ALL_NAV_TABS.filter(item => item.key !== 'alerts' || isAdmin), [isAdmin]);
+  const badgeFor = (key: TabKey): number => {
+    if (key === 'approvals') return waiting;
+    if (!badges) return 0;
+    if (key === 'announcements') return badges.announcements;
+    if (key === 'customers') return badges.customers;
+    if (key === 'coaching') return badges.coaching;
+    if (key === 'reviews') return staffView ? 0 : badges.reviews;
+    if (key === 'alerts') return badges.alerts;
+    return 0;
+  };
   const tabContext: TabContext = useMemo(() => ({
     directory: ready?.directory ?? null, loading, role: upperRole, selfEmail, readOnly: staffView, now, onChanged: refresh,
   }), [ready, loading, upperRole, selfEmail, staffView, now, refresh]);
@@ -187,7 +210,7 @@ export default function StaffManagementCenter(): React.JSX.Element {
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const last = NAV_TABS.length - 1;
-    const columns = window.matchMedia('(min-width: 768px)').matches ? 4 : 2;
+    const columns = window.matchMedia('(min-width: 1280px)').matches ? 8 : window.matchMedia('(min-width: 768px)').matches ? 4 : 2;
     let next = index;
     if (event.key === 'ArrowRight') next = index === last ? 0 : index + 1;
     else if (event.key === 'ArrowLeft') next = index === 0 ? last : index - 1;
@@ -266,6 +289,8 @@ export default function StaffManagementCenter(): React.JSX.Element {
         </div>
       ) : null}
 
+      {allowed ? <AnnouncementBanner reloadKey={reloadKey} onOpen={open} /> : null}
+
       {load.state === 'error' ? (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-100">
           <span className="flex items-center gap-2"><TriangleAlert aria-hidden="true" className="h-4 w-4 shrink-0" /> {load.message}</span>
@@ -298,7 +323,7 @@ export default function StaffManagementCenter(): React.JSX.Element {
         })}
       </section>
 
-      <div role="tablist" aria-label="Staff User Management sections" className="grid grid-cols-2 gap-2 md:grid-cols-4">
+      <div role="tablist" aria-label="Staff User Management sections" className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-8 xl:gap-1.5">
         {NAV_TABS.map((item, index) => {
           const Icon = TAB_ICON[item.key] ?? UsersRound;
           const selected = item.key === tab;
@@ -314,14 +339,14 @@ export default function StaffManagementCenter(): React.JSX.Element {
               tabIndex={selected || (tab === 'settings' && index === 0) ? 0 : -1}
               onClick={() => open(item.key)}
               onKeyDown={event => onTabKeyDown(event, index)}
-              className={`flex items-center gap-3 rounded-xl border px-3 py-2 text-left transition-colors ${
+              className={`flex min-w-0 items-center gap-3 rounded-xl border px-3 py-2 text-left transition-colors xl:gap-2 xl:px-2 xl:py-1.5 ${
                 selected ? 'border-violet-500 bg-violet-600/25 shadow-[0_0_0_1px_rgba(139,92,246,.5),0_8px_24px_rgba(124,58,237,.25)]' : 'border-[#1b3b59] bg-[#07192d] hover:border-violet-400/50 hover:bg-white/[.04]'
               }`}>
-              <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${selected ? 'bg-violet-500/30 text-violet-100' : 'bg-[#0d2a4a] text-sky-200'}`}><Icon aria-hidden="true" className="h-5 w-5" /></span>
+              <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full xl:h-8 xl:w-8 ${selected ? 'bg-violet-500/30 text-violet-100' : 'bg-[#0d2a4a] text-sky-200'}`}><Icon aria-hidden="true" className="h-5 w-5" /></span>
               <span className="min-w-0">
-                <span className="flex items-center gap-1.5 text-sm font-bold text-white">
-                  {staffView ? STAFF_VIEW_LABEL[item.key]?.[0] ?? item.label : item.label}
-                  {item.key === 'approvals' && waiting > 0 ? <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-[#1f1300]">{waiting}</span> : null}
+                <span className="flex items-center gap-1.5 text-sm font-bold text-white xl:text-[13px]">
+                  <span className="truncate">{staffView ? STAFF_VIEW_LABEL[item.key]?.[0] ?? item.label : item.label}</span>
+                  {badgeFor(item.key) > 0 ? <span className={`shrink-0 rounded-full px-1.5 text-[10px] font-bold ${item.key === 'alerts' ? 'bg-rose-500 text-white' : 'bg-amber-500 text-[#1f1300]'}`}>{badgeFor(item.key)}</span> : null}
                 </span>
                 <span className="block truncate text-xs text-slate-400">{staffView ? STAFF_VIEW_LABEL[item.key]?.[1] ?? item.description : item.description}</span>
               </span>
@@ -347,6 +372,20 @@ export default function StaffManagementCenter(): React.JSX.Element {
           <ApprovalsTab ctx={tabContext} settings={ready?.settings ?? null} onOpen={open} />
         ) : tab === 'activity' ? (
           <ActivityTab ctx={tabContext} events={ready?.events ?? []} available={ready?.activityAvailable ?? true} />
+        ) : tab === 'customers' ? (
+          <CustomersTab ctx={tabContext} />
+        ) : tab === 'availability' ? (
+          <AvailabilityTab ctx={tabContext} onOpen={open} />
+        ) : tab === 'coaching' ? (
+          <CoachingTab ctx={tabContext} />
+        ) : tab === 'reviews' ? (
+          <ReviewsTab ctx={tabContext} />
+        ) : tab === 'lifecycle' ? (
+          <LifecycleTab ctx={tabContext} onOpen={open} />
+        ) : tab === 'announcements' ? (
+          <AnnouncementsTab ctx={tabContext} />
+        ) : tab === 'alerts' ? (
+          <AlertsTab ctx={tabContext} onOpen={open} />
         ) : (
           <SettingsTab ctx={tabContext} />
         )}
