@@ -29,8 +29,21 @@ interface RestrictionAdmin {
 class HardeningSync(private val api: SignedAgentApi, private val admin: RestrictionAdmin, private val clock: Clock = Clock.systemUTC()) {
     data class Outcome(val version: Int, val restrictions: Map<String, Pair<Boolean, Boolean>>, val frpState: String, val verdict: JSONObject)
 
-    fun syncOnce(): Outcome {
-        val policy = api.post("/api/v1/r7/agent/hardening/pull", JSONObject())
+    fun syncOnce(): Outcome = apply(pull())
+
+    /**
+     * For the background sync: pulls the policy, and applies and reports it only when its version is not [lastReported]. Returns null when there was
+     * nothing new (or no policy at all), so an unchanged policy does not add a report to the audit trail on every run. Pass null to re-check anyway.
+     */
+    fun syncIfChanged(lastReported: Int?): Outcome? {
+        val policy = pull()
+        val version = policy.getInt("version")
+        return if (version == 0 || version == lastReported) null else apply(policy)
+    }
+
+    private fun pull(): JSONObject = api.post("/api/v1/r7/agent/hardening/pull", JSONObject())
+
+    private fun apply(policy: JSONObject): Outcome {
         val version = policy.getInt("version")
         val apply = strings(policy.optJSONArray("apply"))
         val remove = strings(policy.optJSONArray("remove"))

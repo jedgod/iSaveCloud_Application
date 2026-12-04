@@ -39,6 +39,16 @@
             </intent-filter>
         </service>
 
+        <!-- After a restart or an app update: schedule the background check-in and check in once (sync/AgentSyncAndroid.kt). -->
+        <receiver
+            android:name=".sync.AgentBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".CommandExecutorService"
             android:exported="false" />

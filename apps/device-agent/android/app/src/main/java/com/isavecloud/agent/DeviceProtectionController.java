@@ -56,6 +56,24 @@ public class DeviceProtectionController implements LockExecutor {
         return "DEVICE_ADMIN";
     }
 
+    /**
+     * What Android reports about this agent's authority right now, for the signed management-state report (POST /agent/management-state). The server
+     * queues an ANDROID_DEVICE_OWNER_LOCK only after a fresh report saying DEVICE_OWNER with the admin active. Nothing here changes any setting.
+     */
+    public JSONObject managementReport() {
+        try {
+            boolean adminActive = dpm != null && dpm.isAdminActive(admin);
+            return new JSONObject()
+                .put("managementMode", dpm == null ? "NONE" : adminActive || dpm.isDeviceOwnerApp(context.getPackageName()) ? managementMode() : "NONE")
+                .put("adminActive", adminActive)
+                .put("deviceSecure", keyguard.isDeviceSecure())
+                .put("apiLevel", android.os.Build.VERSION.SDK_INT)
+                .put("observedAt", Instant.now().toString());
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
     @Override
     public LockResult lockDevice() {
         boolean adminActive = dpm != null && dpm.isAdminActive(admin);

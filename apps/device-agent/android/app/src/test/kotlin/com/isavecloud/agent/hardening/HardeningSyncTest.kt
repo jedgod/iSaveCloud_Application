@@ -89,4 +89,25 @@ class HardeningSyncTest {
         HardeningSync(none, FakeAdmin(), clock).syncOnce()
         assertEquals("not_configured", reportOf(none).getJSONObject("frp").getString("state"))
     }
+
+    @Test fun syncIfChangedSkipsAnUnchangedPolicyWithoutReportingOrTouchingAndroid() {
+        val admin = FakeAdmin(); val api = FakeApi(policy(4, listOf("DISALLOW_FACTORY_RESET")))
+        assertEquals(null, HardeningSync(api, admin, clock).syncIfChanged(4))
+        assertEquals(listOf("/api/v1/r7/agent/hardening/pull"), api.sent.map { it.first })
+        assertTrue(admin.calls.isEmpty())
+    }
+
+    @Test fun syncIfChangedAppliesAndReportsANewVersion() {
+        val admin = FakeAdmin(); val api = FakeApi(policy(5, listOf("DISALLOW_FACTORY_RESET")))
+        assertEquals(5, HardeningSync(api, admin, clock).syncIfChanged(4)?.version)
+        assertEquals(5, reportOf(api).getInt("version"))
+        assertTrue("DISALLOW_FACTORY_RESET" in admin.set)
+    }
+
+    @Test fun syncIfChangedReChecksWhenNothingWasReportedYetButIgnoresAnEmptyPolicy() {
+        assertEquals(2, HardeningSync(FakeApi(policy(2, listOf("DISALLOW_SAFE_BOOT"))), FakeAdmin(), clock).syncIfChanged(null)?.version)
+        val api = FakeApi(policy(0, emptyList()))
+        assertEquals(null, HardeningSync(api, FakeAdmin(), clock).syncIfChanged(null))
+        assertFalse(api.sent.any { it.first.endsWith("/report") })
+    }
 }

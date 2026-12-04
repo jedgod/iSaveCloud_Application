@@ -6,7 +6,7 @@ import android.app.admin.DevicePolicyManager
 import android.content.Context
 import com.isavecloud.agent.DeviceCommandDispatcher
 import com.isavecloud.agent.DeviceProtectionController
-import com.isavecloud.agent.SharedPreferencesHandledCommands
+import com.isavecloud.agent.SharedPreferencesCommandJournal
 import com.isavecloud.agent.hardening.DevicePolicyHardeningAdmin
 import com.isavecloud.agent.hardening.HardeningSync
 import com.isavecloud.agent.r6.R6RequestSigner
@@ -25,6 +25,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.isavecloud.agent.r6.KeystoreDeviceKey
 import com.isavecloud.agent.r6.UrlConnectionTransport
+import com.isavecloud.agent.sync.AgentSyncScheduler
 import java.util.concurrent.Executors
 
 /**
@@ -84,7 +85,10 @@ class EnrollmentActivity : Activity() {
 
     private fun showCurrentState() {
         val state = store.load() ?: return
-        status.text = "Enrolled as device ${state.deviceId}\nKey ${state.keyId}\nKey protection: ${state.securityLevel}${if (state.strongBoxBacked) " (StrongBox)" else ""}"
+        // An enrolled device checks in by itself from now on (about every 15 minutes, on a push wake-up and after a restart). The buttons stay for testing.
+        AgentSyncScheduler.ensurePeriodic(this)
+        status.text = "Enrolled as device ${state.deviceId}\nKey ${state.keyId}\nKey protection: ${state.securityLevel}${if (state.strongBoxBacked) " (StrongBox)" else ""}" +
+            "\nBackground check-in: on (about every 15 minutes, and when the server sends a wake-up)"
     }
 
     private fun checkLink() {
@@ -105,7 +109,7 @@ class EnrollmentActivity : Activity() {
         }
     }
 
-    /** Pulls and handles waiting commands once. A LOCK_DEVICE command really locks this device; use a test device record. */
+    /** Pulls and handles waiting commands once. An ANDROID_DEVICE_OWNER_LOCK command really locks this device; use a test device record. */
     private fun checkCommands() {
         val state = store.load() ?: run { status.text = "This device is not enrolled yet."; return }
         commands.isEnabled = false; progress.visibility = View.VISIBLE; status.text = "Checking for lock commands…"
@@ -113,7 +117,7 @@ class EnrollmentActivity : Activity() {
             val message = try {
                 val signer = R6RequestSigner(state.keyId, state.deviceId, KeystoreDeviceKey(this).signingKey(state.keyAlias))
                 val api = R6SignedAgentApi(state.baseUrl, signer, UrlConnectionTransport())
-                val handled = DeviceCommandDispatcher(SharedPreferencesHandledCommands(this), api, DeviceProtectionController(this)).pollOnce()
+                val handled = DeviceCommandDispatcher(SharedPreferencesCommandJournal(this), api, DeviceProtectionController(this)).pollOnce()
                 "Handled $handled command(s)."
             } catch (e: Exception) { "Could not complete the check (${e.javaClass.simpleName}: ${e.message?.take(120)})." }
             runOnUiThread { commands.isEnabled = true; progress.visibility = View.GONE; status.text = message }
@@ -148,7 +152,7 @@ class EnrollmentActivity : Activity() {
             runOnUiThread {
                 go.isEnabled = true; progress.visibility = View.GONE
                 when (result) {
-                    is EnrollmentResult.Enrolled -> showCurrentState()
+                    is EnrollmentResult.Enrolled -> { showCurrentState(); AgentSyncScheduler.syncSoon(this, "ENROLLED") }
                     is EnrollmentResult.Failed -> status.text = result.message
                 }
             }

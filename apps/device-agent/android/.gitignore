@@ -8,3 +8,5 @@ captures/
 *.keystore
 *.jks
 .kotlin/
+# Firebase project config: per environment, never committed
+app/google-services.json

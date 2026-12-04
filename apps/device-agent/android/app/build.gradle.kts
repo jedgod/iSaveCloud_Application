@@ -3,6 +3,14 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Push wake-ups need the Firebase project's config for com.isavecloud.agent (and the matching signing certificate registered in Firebase).
+// Put it at app/google-services.json; it is kept out of git. Without it the build still works: the agent checks in every ~15 minutes, with no push.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+} else {
+    logger.lifecycle("app/google-services.json not found: building without Firebase push wake-ups (periodic check-ins still run).")
+}
+
 android {
     namespace = "com.isavecloud.agent"
     compileSdk = 35
@@ -63,6 +71,8 @@ tasks.matching { it.name.startsWith("connected") && it.name.endsWith("AndroidTes
 dependencies {
     // Only used to wake the agent. Commands are never read from a push message: they are pulled over the signed R7 API.
     implementation("com.google.firebase:firebase-messaging:24.1.0")
+    // Background check-ins: every ~15 minutes, after a push wake-up and after a restart (sync/AgentSyncAndroid.kt).
+    implementation("androidx.work:work-runtime:2.9.1")
 
     testImplementation("junit:junit:4.13.2")
     // Android's org.json is a stub in local unit tests; use the real implementation there.
