@@ -8,7 +8,7 @@ function permissionForPath(path) {
   if (/^(billing-overview|invoices|plans)$/.test(name)) return 'billing';
   if (/^(incident-overview|incidents|integrations-overview|webhooks|deliveries|webhook-secret|settings-overview|system-settings|policies)$/.test(name)) return 'platform';
   if (/^(comms-overview|messages|kb|kb-suggestions)$/.test(name)) return 'communications';
-  if (/^(users|directory|teams|invitations|geo-map|global-user-map|geo-coverage)$/.test(name)) return 'directory';
+  if (/^(users|directory|teams|invitations|geo-map|global-user-map|geo-coverage|staff-center)$/.test(name)) return 'directory';
   if (/^(audit-logs|audit-saved|reports)$/.test(name)) return 'audit';
   return 'support';
 }

@@ -88,7 +88,7 @@ const navigation = [
     icon: ClipboardList,
     href: '/staff/handoff',
   },
-  {key: 'staff-management', label: 'Staff Management', icon: UsersRound, href: '/staff/staff-management'},
+  {key: 'staff-management', label: 'Staff User Mgt', icon: UsersRound, href: '/staff/staff-management'},
 ] as const;
 
 export type StaffNavKey = (typeof navigation)[number]['key'];

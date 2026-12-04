@@ -7,6 +7,7 @@ const {requireAuth} = require('../middleware/auth');
 const {maskEmail} = require('./staff');
 const {schemaSql, defaults} = require('../lib/operations-schema');
 const {recordWorkspaceEvent} = require('../services/admin-workspace-events');
+const {registerStaffCenter, createStaffSettings} = require('./staff-center');
 const ADMIN = ['ADMIN', 'SUPER_ADMIN'];
 const STAFF = [...ADMIN, 'STAFF'];
 const STATUSES = [
@@ -208,6 +209,8 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
   const router = Router();
   // Injectable so tests never open real network connections.
   const deliverEvent = deps.deliver || require('../lib/webhook-delivery').deliver;
+  // Staff policy (Staff Management Center > Settings): invitation expiry, "require MFA for staff", performance targets, ID-card validity.
+  const staffSettings = createStaffSettings(database);
   let schema;
   const ensure = () =>
     schema ||
@@ -252,6 +255,15 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
         if (!await permissions.hasPermission(database, req, permission)) {
           await audit(database, req, 'Department access denied', String(req.path).slice(0,200), {permission});
           return res.status(403).json({code: 'DEPARTMENT_PERMISSION_REQUIRED', error: `The ${permission} department permission is required.`});
+        }
+        // Staff Management Center > Settings > "Require MFA for staff": a STAFF account without MFA turned on is refused
+        // operations tools until it turns MFA on (administrators are governed by the system-wide MFA setting instead).
+        if (role === 'STAFF' && (await staffSettings.load()).requireStaffMfa) {
+          const enabled = (await database.query('SELECT 1 FROM user_mfa_settings WHERE user_id::text=$1 AND enabled=true LIMIT 1', [actor(req)]).catch(() => ({rows: []}))).rows.length > 0;
+          if (!enabled) {
+            await audit(database, req, 'Operations access denied', String(req.path || '').slice(0, 200), {reason: 'staff MFA required'}).catch(() => {});
+            return res.status(403).json({code: 'STAFF_MFA_REQUIRED', error: 'Your organization requires staff to turn on two-step verification (MFA) before using operations tools. Turn it on in your security settings, then try again.'});
+          }
         }
         await fn(req, res);
       } catch (error) {
@@ -400,6 +412,14 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
             body.value,
             req.params.id,
           ]);
+          if (body.value === 'USER') {
+            // Leaving staff ends their staff ID card at once (verification also checks the live role, this makes the record say so).
+            const revoked = await db.query(
+              `UPDATE operations_records SET status='REVOKED' WHERE kind='staff_id_card' AND status='ACTIVE' AND payload->>'userId'=$1 RETURNING payload->>'serial' AS serial`,
+              [String(req.params.id)],
+            );
+            for (const card of revoked.rows) await audit(db, req, 'Staff ID card revoked', req.params.id, {serial: card.serial, reason: 'staff role removed'});
+          }
           await db.query(
             'UPDATE auth_sessions SET revoked_at=NOW() WHERE "userId"::text=$1 AND revoked_at IS NULL',
             [req.params.id],
@@ -4890,10 +4910,11 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
       }
       const token = crypto.randomBytes(32).toString('hex');
       const id = crypto.randomUUID();
+      const {inviteExpiryHours} = await staffSettings.load();
       await transaction(async db => {
         await db.query(
-          `INSERT INTO operations_invitations(id,email,role,token_hash,invited_by,expires_at) VALUES($1,$2,$3,$4,$5,NOW()+INTERVAL '24 hours')`,
-          [id, email, role, hash(token), actor(req)],
+          `INSERT INTO operations_invitations(id,email,role,token_hash,invited_by,expires_at) VALUES($1,$2,$3,$4,$5,NOW()+make_interval(hours => $6::int))`,
+          [id, email, role, hash(token), actor(req), inviteExpiryHours],
         );
         await audit(db, req, 'Invitation created', id, {role});
         await recordWorkspaceEvent(db, {
@@ -4904,9 +4925,10 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
           payload: {role},
         });
       });
-      res.status(201).json({id, token, expiresInHours: 24});
+      res.status(201).json({id, token, expiresInHours: inviteExpiryHours});
     }, true),
   );
+  registerStaffCenter(router, {database, route, transaction, audit, fail, actor, isSuperAdmin, adminChangesNeedSuperAdmin, staffSettings});
   router.patch('/operations/permissions/:userId', ...route(async (req, res) => {
     if (!isSuperAdmin(req)) throw fail('Only a Super Admin can change department access.', 403);
     const grants = req.body?.permissions;
@@ -4914,7 +4936,7 @@ function createOperationsRouter(database = pool, authenticate = requireAuth, dep
     if (!Array.isArray(grants) || grants.length > PERMISSIONS.length || grants.some(value => !PERMISSIONS.includes(value)) || new Set(grants).size !== grants.length) throw fail('Choose valid department permissions.');
     const session = (await database.query(`SELECT mfa_verified_at FROM auth_sessions WHERE id=$1 AND "userId"=$2 AND revoked_at IS NULL AND expires_at>NOW()`, [req.auth.sessionId, actor(req)])).rows[0];
     const verifiedAt = new Date(session?.mfa_verified_at || 0).getTime();
-    if (!Number.isFinite(verifiedAt) || Date.now()-verifiedAt > 300000 || verifiedAt > Date.now()) throw fail('Verify MFA before changing department permissions.', 403);
+    if (!Number.isFinite(verifiedAt) || Date.now()-verifiedAt > 300000 || verifiedAt > Date.now()) throw Object.assign(fail('Verify MFA before changing department permissions.', 403), {responseCode: 'MFA_STEP_UP_REQUIRED'});
     await transaction(async db => {
       const target = (await db.query(`UPDATE users SET operations_permissions=$1::jsonb WHERE id::text=$2 AND UPPER(role)='STAFF' AND account_deleted_at IS NULL RETURNING id`, [JSON.stringify(grants), req.params.userId])).rows[0];
       if (!target) throw fail('Staff account not found.', 404);

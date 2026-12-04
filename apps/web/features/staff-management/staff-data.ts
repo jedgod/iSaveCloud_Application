@@ -108,22 +108,26 @@ export function summarizeStaff(users: ReadonlyArray<DirectoryUser>, invites: Rea
 }
 
 export type Tone = 'green' | 'violet' | 'amber' | 'red' | 'blue' | 'teal';
-export type StatKey = 'total' | 'active' | 'suspended' | 'assigned' | 'pending' | 'mfa';
+export type StatKey = 'total' | 'active' | 'suspended' | 'roles' | 'departments' | 'mfa';
 export type StaffStat = {key: StatKey; value: string; label: string; badge: string; tone: Tone};
 
+/** Facts the tiles need beyond the directory summary. */
+export type StatExtras = {departments: number; unassigned: number; mfaEnforced: boolean};
+
 /** The badge words describe the state of the number itself. There is no history to compute trends from, so none are shown. */
-export function buildStats(summary: StaffSummary): StaffStat[] {
-  const {total, active, suspended, assigned, pendingInvites, mfaEnabled, mfaPercent} = summary;
+export function buildStats(summary: StaffSummary, extras: StatExtras = {departments: 0, unassigned: 0, mfaEnforced: false}): StaffStat[] {
+  const {total, active, suspended, pendingInvites, mfaEnabled, mfaPercent, roles} = summary;
+  const rolesInUse = roles.filter(role => role.count > 0).length;
   return [
-    {key: 'total', value: String(total), label: 'Total Staff', badge: 'All staff roles', tone: 'blue'},
-    {key: 'active', value: String(active), label: 'Active Staff', badge: `${percentOf(active, total)}% of staff`, tone: 'green'},
-    {key: 'suspended', value: String(suspended), label: 'Suspended', badge: suspended === 0 ? 'None' : 'Review', tone: suspended === 0 ? 'green' : 'red'},
-    {key: 'assigned', value: String(assigned), label: 'Assigned to Teams', badge: `${assigned} of ${total}`, tone: 'violet'},
-    {key: 'pending', value: String(pendingInvites), label: 'Pending Invites', badge: pendingInvites === 0 ? 'None pending' : 'Requires Action', tone: pendingInvites === 0 ? 'green' : 'amber'},
+    {key: 'total', value: String(total), label: 'Staff Accounts', badge: pendingInvites ? `${pendingInvites} invite${pendingInvites === 1 ? '' : 's'} pending` : 'All staff roles', tone: pendingInvites ? 'amber' : 'blue'},
+    {key: 'active', value: String(active), label: 'Active', badge: `${percentOf(active, total)}% of staff`, tone: 'green'},
+    {key: 'suspended', value: String(suspended), label: 'Suspended', badge: suspended === 0 ? 'None' : `${percentOf(suspended, total)}% · review`, tone: suspended === 0 ? 'green' : 'amber'},
+    {key: 'roles', value: String(rolesInUse), label: 'Roles', badge: `in use of ${ROLE_ORDER.length}`, tone: 'violet'},
+    {key: 'departments', value: String(extras.departments), label: 'Departments', badge: extras.unassigned ? `${extras.unassigned} staff unassigned` : total ? 'Everyone assigned' : 'No staff', tone: extras.unassigned ? 'amber' : 'blue'},
     {
       key: 'mfa',
       value: `${mfaPercent}%`,
-      label: 'MFA Enabled',
+      label: extras.mfaEnforced ? 'MFA Enforced' : 'MFA Enabled',
       badge: total === 0 ? 'No staff' : mfaEnabled === total ? 'Compliant' : `${total - mfaEnabled} without MFA`,
       tone: total > 0 && mfaEnabled === total ? 'green' : 'red',
     },
@@ -222,20 +226,24 @@ export function donutArcs(items: ReadonlyArray<{key: string; color: string; coun
   });
 }
 
-export type TabKey = 'overview' | 'directory' | 'roles' | 'assignments' | 'performance' | 'access' | 'idcards' | 'settings';
-/** live: built from real data here. external: the real tool exists elsewhere in the app. unavailable: nothing exists to build it on yet. */
-export type StaffTab = {key: TabKey; label: string; state: 'live' | 'external' | 'unavailable'; description: string; note?: string};
+export type TabKey = 'directory' | 'idcards' | 'roles' | 'departments' | 'access' | 'assignments' | 'approvals' | 'activity' | 'settings';
+export type StaffTab = {key: TabKey; label: string; description: string};
 
+/** The sections of Staff User Management, in the order of the navigation cards (Settings is opened from the header). */
 export const STAFF_TABS: ReadonlyArray<StaffTab> = [
-  {key: 'overview', label: 'Overview', state: 'live', description: ''},
-  {key: 'directory', label: 'Staff Directory', state: 'live', description: 'Every staff and administrator account, with role, team, MFA and status.'},
-  {key: 'roles', label: 'Roles & Permissions', state: 'external', description: 'Roles and the department permissions granted to staff.', note: 'These are assigned in Users & Teams, where the change is checked and recorded.'},
-  {key: 'assignments', label: 'Assignments', state: 'live', description: 'Teams and how many staff accounts are assigned to each.'},
-  {key: 'performance', label: 'Performance', state: 'unavailable', description: 'How each staff member is doing across cases, response times and reviews.', note: 'No staff performance metrics are collected yet, so there is nothing to show.'},
-  {key: 'access', label: 'Access Control', state: 'external', description: 'Suspend and reinstate staff access.', note: 'Suspending and reinstating accounts is done in Users & Teams.'},
-  {key: 'idcards', label: 'ID Cards', state: 'unavailable', description: 'Generate a printable staff ID card.', note: 'There is no staff ID-card generator in iSaveCloud yet.'},
-  {key: 'settings', label: 'Settings', state: 'unavailable', description: 'Defaults for onboarding, approval rules and MFA policy.', note: 'These settings are not configurable from this page yet.'},
+  {key: 'directory', label: 'Staff Directory', description: 'View and manage staff'},
+  {key: 'idcards', label: 'Staff ID Cards', description: 'Create and issue ID cards'},
+  {key: 'roles', label: 'Roles & Permissions', description: 'Assign roles and access'},
+  {key: 'departments', label: 'Departments', description: 'Manage departments'},
+  {key: 'access', label: 'Account Access', description: 'Reset, unlock, or revoke access'},
+  {key: 'assignments', label: 'Assignments', description: 'Cases assigned and resolved'},
+  {key: 'approvals', label: 'Approvals', description: 'Pending staff requests'},
+  {key: 'activity', label: 'Activity & Audit', description: 'Staff changes and access logs'},
+  {key: 'settings', label: 'Settings', description: 'Onboarding, MFA and card policy'},
 ];
+
+/** Older links used other names for some sections. */
+export const TAB_ALIASES: Readonly<Record<string, TabKey>> = {overview: 'directory', performance: 'assignments'};
 
 // ---- live charts inside the summary tiles. Staff counts have no history in the directory, so each tile charts a live
 // breakdown of the same accounts its number counts (every part comes from the directory response).
@@ -245,10 +253,12 @@ export type StatChart =
   | {kind: 'people'; people: Array<{label: string; on: boolean}>; on: {label: string; color: string}; off: {label: string; color: string}; caption: string};
 
 const DAY_MS = 86_400_000;
+/** Department permissions a Support Staff account can be granted (support is implicit). Mirrors the API's PERMISSIONS. */
+const DEPARTMENT_KEYS = ['storage', 'sharing', 'security', 'billing', 'platform', 'communications', 'directory', 'audit', 'catalog'];
 
 export function statCharts(
   users: ReadonlyArray<DirectoryUser>,
-  invites: ReadonlyArray<DirectoryInvite>,
+  _invites: ReadonlyArray<DirectoryInvite>,
   teams: ReadonlyArray<DirectoryTeam>,
   now: number,
 ): Record<StatKey, StatChart> {
@@ -265,8 +275,6 @@ export function statCharts(
     {key: 'never', label: 'Never signed in', value: staff.filter(user => !Number.isFinite(age(user))).length, color: '#334155'},
   ];
 
-  const staffInvites = invites.filter(invite => isStaffRole(invite.role));
-  const inviteSource = staffInvites.length > 0 ? staffInvites : invites;
 
   return {
     total: {
@@ -279,20 +287,16 @@ export function statCharts(
       on: {label: 'Suspended', color: '#fb7185'}, off: {label: 'Active', color: '#1f9d77'},
       people: staff.map(user => ({label: who(user), on: user.suspended})),
     },
-    assigned: {
-      kind: 'bars', unit: ['member', 'members'], caption: 'Members per team',
+    departments: {
+      kind: 'bars', unit: ['member', 'members'], caption: 'Members per department',
       parts: [
         ...teams.map(team => ({key: team.id, label: team.name, value: staff.filter(user => user.teamId === team.id).length, color: '#a78bfa'})),
-        {key: 'unassigned', label: 'No team', value: staff.filter(user => !user.teamId).length, color: '#475569'},
+        {key: 'unassigned', label: 'No department', value: staff.filter(user => !user.teamId).length, color: '#475569'},
       ],
     },
-    pending: {
-      kind: 'split', unit: ['invite', 'invites'], caption: 'Invites by status',
-      parts: [
-        {key: 'pending', label: 'Pending', value: inviteSource.filter(invite => isPendingInvite(invite, now)).length, color: '#fbbf24'},
-        {key: 'accepted', label: 'Accepted', value: inviteSource.filter(invite => Boolean(invite.acceptedAt)).length, color: '#34d399'},
-        {key: 'expired', label: 'Expired', value: inviteSource.filter(invite => !invite.acceptedAt && Date.parse(invite.expiresAt) <= now).length, color: '#64748b'},
-      ],
+    roles: {
+      kind: 'bars', unit: ['grant', 'grants'], caption: 'Department access granted',
+      parts: DEPARTMENT_KEYS.map(key => ({key, label: `${key[0].toUpperCase()}${key.slice(1)}: Support Staff with access`, value: staff.filter(user => user.role === 'STAFF' && (user.permissions ?? []).includes(key)).length, color: '#a78bfa'})),
     },
     mfa: {
       kind: 'people', caption: 'One segment per account',

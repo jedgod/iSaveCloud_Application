@@ -83,7 +83,7 @@ const nav = [
   ['Reports', ChartNoAxesColumn, 'impact'],
   ['Complaints Map', Globe, 'impact'],
   ['Shift Handoff', ClipboardList, 'handoff'],
-  ['Staff Management', UsersRound, 'overview'],
+  ['Staff User Mgt', UsersRound, 'overview'],
 ] as const;
 const assistance = [
   [
@@ -409,7 +409,7 @@ export default function StaffDashboard() {
                   window.location.assign('/staff/handoff');
                   return;
                 }
-                if (label === 'Staff Management') {
+                if (label === 'Staff User Mgt') {
                   event.preventDefault();
                   window.location.assign('/staff/staff-management');
                   return;
