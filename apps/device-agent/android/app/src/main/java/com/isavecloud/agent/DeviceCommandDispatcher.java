@@ -11,13 +11,14 @@ import java.time.Clock;
 import java.time.Instant;
 
 /**
- * Pulls R7 commands and carries out ANDROID_DEVICE_OWNER_LOCK, the lock iSaveCloud's own agent performs as Device Owner. LOCK_DEVICE and Lost Mode belong to
+ * Pulls R7 commands and carries out ANDROID_DEVICE_OWNER_LOCK, the lock iSaveCloud's own agent performs as (agent-reported) Device Owner. LOCK_DEVICE and Lost Mode belong to
  * Tenant MDM and are never delivered here; anything this agent cannot do is refused with an honest failed receipt, never acknowledged as executed.
  *
  * Order matters and mirrors what the server records separately:
  *   1. pull        the command is delivered to this device (server: delivered)
  *   2. journal     RECEIVED is written to disk BEFORE Android is asked to lock, so a crash can never lead to a second attempt
- *   3. lockNow()   Android's own lock operation; its evidence is written to the journal (EXECUTED) before anything is sent
+ *   3. lockNow()   Android's own lock operation; its evidence, bound to this command's id and the server's one-time nonce, is written to the journal
+ *                  (EXECUTED) before anything is sent, so every resend carries the same bound evidence
  *   4. ack         a signed receipt that the agent handled the command (server: acknowledged). This is NOT proof the device is locked.
  *   5. result      the stored evidence of what Android reported (server: verified only if the evidence supports it)
  *
@@ -90,10 +91,18 @@ public class DeviceCommandDispatcher {
         journal.put(new CommandJournal.Entry(id, action, CommandJournal.RECEIVED, null, null, null, now));
         DeviceProtectionController.LockResult result = lock.lockDevice();
         CommandJournal.Entry done = new CommandJournal.Entry(id, action, CommandJournal.EXECUTED, result.executed ? "executed" : "failed",
-            result.executed ? null : result.resultCode, result.evidence, clock.millis());
+            result.executed ? null : result.resultCode, bind(result.evidence, id, command.optString("nonce", "")), clock.millis());
         journal.put(done);
         report(done);
         return true;
+    }
+
+    /** Names the command and echoes its one-time nonce in the evidence, so the server can tell it was produced for this command and no other. */
+    static JSONObject bind(JSONObject evidence, String commandId, String nonce) throws Exception {
+        if (evidence == null) return null;
+        JSONObject bound = new JSONObject(evidence.toString()).put("commandId", commandId);
+        if (!nonce.isEmpty()) bound.put("nonce", nonce);
+        return bound;
     }
 
     /** Moves an entry forward as far as the server allows, writing each accepted step before the next. */

@@ -1,11 +1,14 @@
 'use strict';
 /**
- * ANDROID_DEVICE_OWNER_LOCK: the remote lock carried out by iSaveCloud's own Android agent when it is the device's Device Owner.
+ * ANDROID_DEVICE_OWNER_LOCK: the remote lock carried out by iSaveCloud's own Android agent when it reports that it is the device's Device Owner
+ * ("agent-reported Device Owner"). The Device Owner state is the agent's own signed observation of Android, not an attestation from Google or an
+ * enterprise provider, and is named that way in code, messages and docs.
  *
  * It is a separate action from LOCK_DEVICE, which stays with Tenant MDM (Apple supervised devices, Android Enterprise / other MDM-managed devices).
  * The server, not the client, decides that this path applies, from records it holds:
  *   - the device's active R6 key belongs to an approved, still-active agent application (package + signing certificate registered by an operator);
- *   - that same key signed a recent management-state report saying Android returns DEVICE_OWNER and the admin is active (r7.agent_management_state);
+ *   - that same key signed a recent management-state report saying Android returns DEVICE_OWNER and the admin is active (r7.agent_management_state):
+ *     the agent-reported Device Owner state;
  *   - no other management provider is in charge of the device (an active Tenant MDM enrollment or a provider-verified Android Enterprise enrollment);
  *   - plus every rule every sensitive command already has (owner, not suspended, no dispute, fresh attestation, MFA step-up, not the same device, risk).
  *

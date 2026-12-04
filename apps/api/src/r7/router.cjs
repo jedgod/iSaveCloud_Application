@@ -6,7 +6,7 @@
  *                     POST /incidents/:id/evidence GET /alerts
  *   Device (R6-signed, always strict): POST /agent/commands/pull   POST /agent/commands/:id/ack   POST /agent/risk-events
  *                     POST /agent/push-token (the agent's Firebase token, so new work can wake it)
- *                     POST /agent/management-state (signed Device Owner / admin / credential state; gates ANDROID_DEVICE_OWNER_LOCK)
+ *                     POST /agent/management-state (signed, agent-reported Device Owner / admin / credential state; gates ANDROID_DEVICE_OWNER_LOCK)
  *   Owner (session):  GET /commands/:id (live status; only server-verified evidence is execution_confirmed)
  *   Staff:            GET /audit/verify
  *
@@ -118,7 +118,8 @@ function createR7({ pool, requireUser, requireSignedAgent, requireDeviceAgent = 
     return req.verifiedDevice;
   };
   r.post('/agent/commands/pull', requireDeviceAgent, wrap(async (req, res) => {
-    res.json({ commands: await pull({ pool, deviceId: needDevice(req).deviceId, agentApp: req.auth?.deviceAuthenticated === true }) });
+    const device = needDevice(req);
+    res.json({ commands: await pull({ pool, deviceId: device.deviceId, keyId: device.keyId, agentApp: req.auth?.deviceAuthenticated === true }) });
   }));
   r.post('/agent/commands/:commandId/ack', requireDeviceAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
     const device = needDevice(req);

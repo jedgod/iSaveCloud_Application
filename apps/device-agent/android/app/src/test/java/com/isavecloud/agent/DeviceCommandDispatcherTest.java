@@ -73,8 +73,10 @@ public class DeviceCommandDispatcherTest {
 
     private DeviceCommandDispatcher dispatcher() { return new DeviceCommandDispatcher(journal, api, lock, clock); }
 
+    private static final String NONCE = "ab".repeat(32);
+
     private static JSONObject command(String action, String expiresAt) throws Exception {
-        return new JSONObject().put("id", ID).put("action", action).put("expiresAt", expiresAt);
+        return new JSONObject().put("id", ID).put("action", action).put("expiresAt", expiresAt).put("nonce", NONCE);
     }
 
     private String stage() { return journal.get(ID).stage; }
@@ -87,6 +89,24 @@ public class DeviceCommandDispatcherTest {
         assertEquals("executed", bodies.get(0).getString("outcome"));
         assertEquals(64, bodies.get(0).getString("receiptHash").length());
         assertEquals("DEVICE_OWNER", bodies.get(1).getJSONObject("evidence").getString("managementMode"));
+    }
+
+    @Test public void theEvidenceNamesTheCommandAndEchoesItsNonce_andIsJournaledThatWay() throws Exception {
+        dispatcher().handle(command(LOCK, "2026-12-03T10:05:00Z"));
+        JSONObject sent = bodies.get(1).getJSONObject("evidence");
+        assertEquals(ID, sent.getString("commandId"));
+        assertEquals(NONCE, sent.getString("nonce"));
+        assertEquals(sent.toString(), journal.get(ID).evidence.toString());
+    }
+
+    @Test public void aRedeliveredCommandKeepsTheOriginalNonceInItsEvidence() throws Exception {
+        failPath = "/result";
+        try { dispatcher().handle(command(LOCK, "2026-12-03T10:05:00Z")); } catch (IOException expected) { /* network */ }
+        failPath = null; bodies.clear();
+        // The server hands the command out again; whatever it carries now, the stored evidence is what was bound when Android locked.
+        assertFalse(dispatcher().handle(command(LOCK, "2026-12-03T10:05:00Z").put("nonce", "cd".repeat(32))));
+        assertEquals(NONCE, bodies.get(0).getJSONObject("evidence").getString("nonce"));
+        assertEquals(1, locks);
     }
 
     @Test public void aCommandIsNeverHandledTwice() throws Exception {

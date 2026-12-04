@@ -25,7 +25,7 @@ router.post('/devices/:deviceId/commands',requireAuth,requireStepUpForSensitiveC
   const type=String(req.body?.commandType||req.body?.command||'').toUpperCase();
   const key=String(req.header('idempotency-key')||'');
   if(!TYPES.has(type))return res.status(400).json({error:'Unsupported secure command'});
-  // A lock goes to the provider the server's records say is in charge: iSaveCloud's own Android agent when it is the verified Device Owner, Tenant MDM otherwise.
+  // A lock goes to the provider the server's records say is in charge: iSaveCloud's own Android agent when it is the agent-reported Device Owner, Tenant MDM otherwise.
   let lockProvider=null;
   if(['REMOTE_LOCK','LOCK_DEVICE'].includes(type)){
     lockProvider=await require('../r7/android-lock.cjs').selectLockProvider(pool,{deviceId:req.params.deviceId,ownerId:String(req.auth.userId)}).catch(()=>({provider:'tenant_mdm',reason:'PROVIDER_CHECK_FAILED'}));

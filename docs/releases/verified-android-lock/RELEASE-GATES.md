@@ -10,6 +10,7 @@ Last updated with commit `c2b3715` plus the migration validation commit that fol
 | 4a | Physical enrollment and signed request | Passed on a test server with a debug-signed test identity (TEE key, no StrongBox, no release identity) | `DEVICE-TEST-REPORT.md` |
 | 4b | Native lock on a managed Device Owner device | Pending | Needs a fully managed Android device with a secure lock credential. |
 | 4c | Anti-theft hardening policy | Implemented; emulator verified under Device Owner. Physical device pending. | `ANTI-THEFT-HARDENING.md` |
+| 4d | Web-initiated remote lock (agent-reported Device Owner) | Code milestone: implemented and tested (server, agent, web). Emulator: not run. Physical device: not run. Gate closed. | `ANDROID-DEVICE-OWNER-LOCK-STATUS.md` |
 | 5 | Per-device capability display | Not started | |
 | 6 | Apple MDM | Future | Needs a real MDM service, APNs, Apple enrollment and command delivery. |
 

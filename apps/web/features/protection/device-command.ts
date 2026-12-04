@@ -74,7 +74,7 @@ export type RemoteLockRequest =
 
 /**
  * One Lock Now button, two verified paths. The server picks the provider from its own records (never from this client): iSaveCloud's Android agent when it
- * is the device's verified Device Owner, otherwise Tenant MDM. The result is a request, never "locked": follow the status until it is confirmed.
+ * is the device's agent-reported Device Owner, otherwise Tenant MDM. The result is a request, never "locked": follow the status until it is confirmed.
  */
 export async function requestRemoteLock(deviceId: string): Promise<RemoteLockRequest> {
   try {
@@ -109,8 +109,8 @@ const EXPLAIN: Record<string, string> = {
   NOT_FOUND: 'The device is no longer available.',
   IDEMPOTENCY_CONFLICT: 'That request was already sent with different details.',
   DEVICE_OWNER_STATE_UNKNOWN: 'The iSaveCloud agent on this phone has not reported its Device Owner status yet. Open it on the phone, or wait for its next check-in.',
-  DEVICE_OWNER_STATE_STALE: 'The phone has not checked in for over a day, so its Device Owner status cannot be confirmed.',
-  DEVICE_OWNER_REQUIRED: 'The iSaveCloud agent is not this phone’s Device Owner, so it cannot lock it.',
+  DEVICE_OWNER_STATE_STALE: 'The phone has not checked in for over a day, so its agent-reported Device Owner status is out of date.',
+  DEVICE_OWNER_REQUIRED: 'The iSaveCloud agent reports that it is not this phone’s Device Owner, so it cannot lock it.',
   AGENT_APPLICATION_NOT_APPROVED: 'The agent app on this phone is not an approved iSaveCloud build.',
   CONFLICTING_MANAGEMENT_PROVIDER: 'Another management service controls this device. Use the Tenant MDM command center.',
   LOCK_PROVIDER_UNKNOWN: 'The server did not say how this lock will be carried out. Nothing was confirmed.',

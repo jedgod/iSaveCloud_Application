@@ -47,10 +47,25 @@ suite('R7 Android Device Owner lock delivery', () => {
   const queue = (user, dev, action = LOCK, extra = {}) =>
     request(app).post(`/r7/devices/${dev.id}/commands`).set(user.headers).set('Idempotency-Key', uuid()).set(extra).send({action});
   const pull = (dev, headers = dev.agent) => request(app).post('/r7/agent/commands/pull').set(headers).send({});
-  const ack = (dev, id, outcome = 'executed', resultCode = null) =>
-    request(app).post(`/r7/agent/commands/${id}/ack`).set(dev.agent).send({receiptHash: receiptHash(id, outcome, resultCode), outcome, ...(resultCode ? {resultCode} : {})});
+  const ack = (dev, id, outcome = 'executed', resultCode = null, headers = dev.agent) =>
+    request(app).post(`/r7/agent/commands/${id}/ack`).set(headers).send({receiptHash: receiptHash(id, outcome, resultCode), outcome, ...(resultCode ? {resultCode} : {})});
   const evidence = (extra = {}) => ({method: 'DevicePolicyManager.lockNow', managementMode: 'DEVICE_OWNER', adminActive: true, deviceSecure: true, deviceLockedAfter: true, observedAt: new Date().toISOString(), ...extra});
-  const result = (dev, id, ev = evidence()) => request(app).post(`/r7/agent/commands/${id}/result`).set(dev.agent).send({evidence: ev});
+  /** Sends evidence the way the agent does: naming the command and echoing the nonce it was delivered with (bind: false sends `ev` exactly as given). */
+  const result = (dev, id, ev = evidence(), {bind = true, headers = dev.agent} = {}) => ({
+    expect: async (code) => {
+      const nonce = (await one('SELECT nonce FROM r7.commands WHERE id=$1', [id]))?.nonce;
+      return request(app).post(`/r7/agent/commands/${id}/result`).set(headers).send({evidence: bind ? {commandId: id, ...(nonce ? {nonce} : {}), ...ev} : ev}).expect(code);
+    },
+  });
+  /** A new hardware key replaces the device's key (re-enrollment): the old one is revoked and trust follows the new one. */
+  async function rotateKey(user, dev) {
+    await pool.query(`UPDATE r6_device_keys SET status='revoked' WHERE device_id=$1`, [dev.id]);
+    const key = (await pool.query(`INSERT INTO r6_device_keys(user_id,device_id,platform,public_key_pem,key_fingerprint,attestation_evidence_hash,application_id)
+      VALUES($1,$2,'android','pem',$3,$4,$5) RETURNING id::text`, [user.id, dev.id, crypto.randomBytes(16).toString('hex'), 'a'.repeat(64), appId])).rows[0].id;
+    await pool.query('UPDATE r7.device_trust SET r6_key_id=$2 WHERE device_id=$1', [dev.id, key]);
+    return {...dev, key, agent: {...dev.agent, 'x-test-key': key}};
+  }
+  const resultCount = async (id) => (await pool.query('SELECT 1 FROM r7.command_results WHERE command_id=$1', [id])).rowCount;
   const status = async (user, id) => (await request(app).get(`/r7/commands/${id}`).set(user.headers).expect(200)).body;
   const audits = async (objectId) => (await pool.query('SELECT event_type FROM r7.audit_chain WHERE object_id=$1 ORDER BY id', [objectId])).rows.map(r => r.event_type);
 
@@ -208,7 +223,7 @@ suite('R7 Android Device Owner lock delivery', () => {
     await pull(dev).expect(200);
     const observed = new Date(Date.now() - 10 * 60000).toISOString(); // Android's answer, stored in the device journal 10 minutes ago
     // Lease and command expiry have both passed while the phone was offline.
-    await pool.query(`UPDATE r7.commands SET leased_at=now()-interval '10 minutes', lease_until=now()-interval '9 minutes', expires_at=now()-interval '5 minutes' WHERE id=$1`, [id]);
+    await pool.query(`UPDATE r7.commands SET created_at=now()-interval '11 minutes', leased_at=now()-interval '10 minutes', lease_until=now()-interval '9 minutes', expires_at=now()-interval '5 minutes' WHERE id=$1`, [id]);
     expect((await pull(dev).expect(200)).body.commands).toEqual([]); // never handed out again
     expect((await status(user, id)).state).toBe('delivered'); // collected, waiting for the report, not "expired"
     await ack(dev, id).expect(200);
@@ -335,5 +350,104 @@ suite('R7 Android Device Owner lock delivery', () => {
     const stranger = await owner();
     await request(app).get(`/r7/commands/${id}`).set(stranger.headers).expect(404);
     await request(app).get('/r7/commands/not-a-uuid').set(user.headers).expect(404);
+  });
+
+  // ---- the late-report rules: every acknowledgment and result is bound to the command, the device, the key and the owner it was issued for
+
+  test('rule 1: only the key the command was delivered to can acknowledge it or report its result', async () => {
+    const user = await owner(); const dev = await device(user);
+    const id = (await queue(user, dev).expect(202)).body.id;
+    await pull(dev).expect(200);
+    expect(await one('SELECT delivered_key_id FROM r7.commands WHERE id=$1', [id])).toEqual({delivered_key_id: dev.key});
+    const otherKey = {...dev.agent, 'x-test-key': 'some-other-key'};
+    expect((await ack(dev, id, 'executed', null, otherKey).expect(409)).body.code).toBe('DEVICE_KEY_MISMATCH');
+    await ack(dev, id).expect(200);
+    expect((await result(dev, id, evidence(), {headers: otherKey}).expect(409)).body.code).toBe('DEVICE_KEY_MISMATCH');
+    expect(await resultCount(id)).toBe(0);
+    expect((await result(dev, id).expect(200)).body.outcome).toBe('verified');
+  });
+
+  test('rule 1: a lock is handed only to the device\'s current trusted key', async () => {
+    const user = await owner(); const dev = await device(user);
+    await queue(user, dev).expect(202);
+    expect((await pull(dev, {...dev.agent, 'x-test-key': 'stale-key'}).expect(200)).body.commands).toEqual([]);
+    expect((await pull(dev).expect(200)).body.commands).toHaveLength(1);
+  });
+
+  test('rule 3: evidence observed before the command was issued or collected is not confirmed', async () => {
+    const user = await owner(); const dev = await device(user);
+    const id = (await queue(user, dev).expect(202)).body.id;
+    await pull(dev).expect(200); await ack(dev, id).expect(200);
+    // Android's observation is 2 minutes old, the acknowledgment right after it, but the command was issued and collected only 1 minute ago.
+    const observed = new Date(Date.now() - 120000);
+    await pool.query(`UPDATE r7.commands SET created_at=now()-interval '1 minute', leased_at=now()-interval '1 minute', acknowledged_at=$2 WHERE id=$1`, [id, new Date(observed.getTime() + 5000)]);
+    const out = (await result(dev, id, evidence({observedAt: observed.toISOString()})).expect(200)).body;
+    expect(out.outcome).toBe('not_verified');
+    expect(out.reasons.join(' ')).toMatch(/before the command was issued/);
+    expect(out.reasons.join(' ')).toMatch(/before the phone collected the command/);
+  });
+
+  test('rule 4: the evidence must name this command and echo its one-time nonce', async () => {
+    const user = await owner(); const dev = await device(user);
+    const queued = (await queue(user, dev).expect(202)).body;
+    expect(queued.nonce).toBeUndefined(); // the challenge goes to the device, never to the browser
+    const id = queued.id;
+    const delivered = (await pull(dev).expect(200)).body.commands[0];
+    expect(delivered.nonce).toMatch(/^[a-f0-9]{64}$/);
+    await ack(dev, id).expect(200);
+    const other = await device(user); const otherId = (await queue(user, other).expect(202)).body.id;
+    for (const ev of [evidence(), {...evidence(), commandId: id}, {...evidence(), commandId: id, nonce: 'f'.repeat(64)}, {...evidence(), commandId: otherId, nonce: delivered.nonce}]) {
+      expect((await result(dev, id, ev, {bind: false}).expect(409)).body.code).toBe('EVIDENCE_NOT_BOUND');
+    }
+    expect(await resultCount(id)).toBe(0); // refused outright: nothing recorded, the genuine report still counts
+    expect((await result(dev, id, {...evidence(), commandId: id, nonce: delivered.nonce}, {bind: false}).expect(200)).body.outcome).toBe('verified');
+    expect(otherId).toBeTruthy();
+  });
+
+  test('rule 6: a transferred device cannot acknowledge, or report a result for, the previous owner\'s lock', async () => {
+    const user = await owner(); const buyer = await owner();
+    const d1 = await device(user); const id1 = (await queue(user, d1).expect(202)).body.id;
+    await pull(d1).expect(200);
+    await pool.query('UPDATE r7.device_trust SET owner_id=$2 WHERE device_id=$1', [d1.id, buyer.id]);
+    expect((await ack(d1, id1).expect(409)).body.code).toBe('OWNER_CHANGED');
+
+    const d2 = await device(user); const id2 = (await queue(user, d2).expect(202)).body.id;
+    await pull(d2).expect(200); await ack(d2, id2).expect(200);
+    await pool.query('UPDATE r7.device_trust SET owner_id=$2 WHERE device_id=$1', [d2.id, buyer.id]);
+    expect((await result(d2, id2).expect(409)).body.code).toBe('OWNER_CHANGED');
+    expect(await resultCount(id2)).toBe(0);
+    expect((await status(user, id2)).state).not.toBe('execution_confirmed');
+  });
+
+  test('rule 6: a rotated or revoked key, or a device no longer verified, cannot produce a success', async () => {
+    const user = await owner();
+    const d1 = await device(user); const id1 = (await queue(user, d1).expect(202)).body.id;
+    await pull(d1).expect(200); await ack(d1, id1).expect(200);
+    const rotated = await rotateKey(user, d1);
+    expect((await result(d1, id1).expect(409)).body.code).toBe('DEVICE_KEY_MISMATCH'); // old key: no longer current
+    expect((await result(rotated, id1).expect(409)).body.code).toBe('DEVICE_KEY_MISMATCH'); // new key: never received this command
+
+    const d2 = await device(user); const id2 = (await queue(user, d2).expect(202)).body.id;
+    await pull(d2).expect(200); await ack(d2, id2).expect(200);
+    await pool.query(`UPDATE r6_device_keys SET status='revoked' WHERE device_id=$1`, [d2.id]);
+    expect((await result(d2, id2).expect(409)).body.code).toBe('DEVICE_KEY_MISMATCH');
+
+    const d3 = await device(user); const id3 = (await queue(user, d3).expect(202)).body.id;
+    await pull(d3).expect(200); await ack(d3, id3).expect(200);
+    await pool.query(`UPDATE r7.device_trust SET state='revoked' WHERE device_id=$1`, [d3.id]);
+    expect((await result(d3, id3).expect(409)).body.code).toBe('DEVICE_NOT_VERIFIED');
+    for (const id of [id1, id2, id3]) expect(await resultCount(id)).toBe(0);
+  });
+
+  test('rule 6/7: a cancelled command stays cancelled whatever arrives later', async () => {
+    const user = await owner(); const buyer = await owner(); const dev = await device(user);
+    const id = (await queue(user, dev).expect(202)).body.id;
+    await pull(dev).expect(200);
+    await pool.query('UPDATE r7.device_trust SET owner_id=$2 WHERE device_id=$1', [dev.id, buyer.id]);
+    await pull(dev).expect(200); // the sweep cancels the previous owner's command
+    await pool.query('UPDATE r7.device_trust SET owner_id=$2 WHERE device_id=$1', [dev.id, user.id]); // even if it comes back
+    expect((await ack(dev, id).expect(409)).body.code).toBe('COMMAND_NOT_ACTIVE');
+    expect((await result(dev, id).expect(409)).body.code).toBe('COMMAND_NOT_ACKNOWLEDGED');
+    expect((await status(user, id)).state).toBe('cancelled');
   });
 });

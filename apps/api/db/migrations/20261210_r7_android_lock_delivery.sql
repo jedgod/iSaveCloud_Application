@@ -9,10 +9,13 @@
 --      without its wake-up. A worker sends the data-only push and retries with bounded backoff.
 --   3. r7.agent_management_state: the latest management state the agent reported in a request signed with its hardware-attested key
 --      (Device Owner or not, admin active, secure credential). The server requires a fresh DEVICE_OWNER report from the device's current key
---      before it queues an ANDROID_DEVICE_OWNER_LOCK.
+--      before it queues an ANDROID_DEVICE_OWNER_LOCK. This is the agent's own report ("agent-reported Device Owner"), not a provider attestation.
+--   4. r7.commands.nonce and r7.commands.delivered_key_id, both set only for ANDROID_DEVICE_OWNER_LOCK: a per-command random challenge the
+--      execution evidence must echo, and the R6 key the command was handed to. Acknowledgment and result must come from that same key.
 --
 -- Rollback (only before any ANDROID_DEVICE_OWNER_LOCK command exists):
 --   DROP TABLE r7.command_wake_outbox; DROP TABLE r7.agent_management_state;
+--   ALTER TABLE r7.commands DROP COLUMN nonce, DROP COLUMN delivered_key_id;
 --   then restore the original action check: CHECK (action IN ('REQUEST_LOCATION','ENABLE_LOST_MODE','STOP_LOST_MODE','LOCK_DEVICE')).
 
 DO $$
@@ -53,3 +56,6 @@ CREATE TABLE IF NOT EXISTS r7.agent_management_state (
   observed_at timestamptz NOT NULL,
   reported_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE r7.commands ADD COLUMN IF NOT EXISTS nonce text CHECK (nonce IS NULL OR nonce ~ '^[a-f0-9]{64}$');
+ALTER TABLE r7.commands ADD COLUMN IF NOT EXISTS delivered_key_id text;

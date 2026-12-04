@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('crypto');
 const { newId, stable, httpError, transaction } = require('./util.cjs');
 const { evaluate } = require('./policy.cjs');
 const { appendAudit } = require('./audit.cjs');
@@ -48,20 +49,24 @@ async function enqueue({ pool, actor, deviceId, action, requestKey, stepUp, payl
       if (!decision.allow) { denial = decision.code; throw httpError(403, decision.code, 'Denied'); }
       if (action === androidLock.ANDROID_LOCK) {
         const refused = await androidLock.eligibility(c, { deviceId, ownerId: actor.id, trust: d.rows[0] });
-        if (refused) { denial = refused; throw httpError(refused === 'ANDROID_LOCK_NOT_INSTALLED' ? 503 : 409, refused, 'This device cannot receive an Android Device Owner lock'); }
+        if (refused) { denial = refused; throw httpError(refused === 'ANDROID_LOCK_NOT_INSTALLED' ? 503 : 409, refused, 'This device cannot receive an agent-reported Device Owner lock'); }
       }
       const clean = cleanPayload(action, payload);
       const open = await c.query(`SELECT count(*)::int AS n FROM r7.commands WHERE device_id=$1 AND state IN ('pending','leased') AND expires_at>now()`, [deviceId]);
       const id = newId();
+      // The agent lock carries a one-time random challenge that its execution evidence must echo (rule: evidence bound to this command, not replayable).
+      // Its columns come with the same migration eligibility() requires, so other actions insert exactly as before.
+      const agentLock = action === androidLock.ANDROID_LOCK;
       const q = await c.query(
-        `INSERT INTO r7.commands(id,owner_id,device_id,action,request_key,payload,expires_at)
-         VALUES($1,$2,$3,$4,$5,$6::jsonb,now()+${COMMAND_TTL})
+        `INSERT INTO r7.commands(id,owner_id,device_id,action,request_key,payload,expires_at${agentLock ? ',nonce' : ''})
+         VALUES($1,$2,$3,$4,$5,$6::jsonb,now()+${COMMAND_TTL}${agentLock ? ',$7' : ''})
          ON CONFLICT(owner_id,request_key) DO NOTHING RETURNING *`,
-        [id, actor.id, deviceId, action, requestKey, JSON.stringify(clean)]);
+        [id, actor.id, deviceId, action, requestKey, JSON.stringify(clean), ...(agentLock ? [crypto.randomBytes(32).toString('hex')] : [])]);
       if (!q.rowCount) {
         const old = (await c.query('SELECT * FROM r7.commands WHERE owner_id=$1 AND request_key=$2', [actor.id, requestKey])).rows[0];
         if (!old || old.action !== action || old.device_id !== deviceId || stable(old.payload) !== stable(clean)) throw httpError(409, 'IDEMPOTENCY_CONFLICT', 'Idempotency key was used for a different request');
-        return old;
+        const { nonce: _n, ...replay } = old;
+        return replay;
       }
       if (open.rows[0].n >= MAX_OPEN_PER_DEVICE) throw httpError(429, 'QUEUE_FULL', 'Too many commands are already waiting for this device');
       await appendAudit(c, { ownerId: actor.id, type: 'COMMAND_QUEUED', objectId: id, details: { deviceId, action } });
@@ -71,7 +76,8 @@ async function enqueue({ pool, actor, deviceId, action, requestKey, stepUp, payl
         await c.query('INSERT INTO r7.command_wake_outbox(id,command_id,device_id,owner_id) VALUES($1,$2,$3,$4)', [newId(), id, deviceId, actor.id]);
         wake = 'outbox';
       }
-      return { ...q.rows[0], wake };
+      const { nonce: _nonce, ...created } = q.rows[0]; // the challenge goes to the device only, never back to the browser
+      return { ...created, wake };
     });
   } catch (error) {
     if (denial) {
@@ -82,24 +88,46 @@ async function enqueue({ pool, actor, deviceId, action, requestKey, stepUp, payl
   }
 }
 
-/** agentApp: the request was authenticated by the device key alone, from an approved agent application (req.auth.deviceAuthenticated). */
-async function pull({ pool, deviceId, agentApp = false }) {
+/**
+ * agentApp: the request was authenticated by the device key alone, from an approved agent application (req.auth.deviceAuthenticated).
+ * keyId: the R6 key that signed this pull. An agent lock is handed only to the device's current trusted key, and remembers it (delivered_key_id).
+ */
+async function pull({ pool, deviceId, agentApp = false, keyId = null }) {
   return transaction(pool, async (c) => {
-    const trust = await c.query('SELECT state, owner_id FROM r7.device_trust WHERE device_id=$1', [deviceId]);
+    const trust = await c.query('SELECT state, owner_id, r6_key_id FROM r7.device_trust WHERE device_id=$1', [deviceId]);
     if (trust.rows[0]?.state !== 'verified') throw httpError(403, 'DEVICE_NOT_VERIFIED', 'Device is not verified');
     // A collected (leased) command stays open for its report for a day: the device may have acted and be waiting for the network to acknowledge.
     await c.query(`UPDATE r7.commands SET state='expired' WHERE device_id=$1 AND ((state='pending' AND expires_at<=now()) OR (state='leased' AND leased_at < now()-${REPORT_WINDOW}))`, [deviceId]);
     // A command queued by a previous owner (the device has since been transferred) is never delivered.
     const stale = await c.query(`UPDATE r7.commands SET state='cancelled', result_code='OWNER_CHANGED' WHERE device_id=$1 AND state IN ('pending','leased') AND owner_id<>$2 RETURNING id, owner_id`, [deviceId, trust.rows[0].owner_id]);
     for (const row of stale.rows) await appendAudit(c, { ownerId: row.owner_id, type: 'COMMAND_CANCELLED', objectId: row.id, details: { deviceId, reason: 'OWNER_CHANGED' } });
-    const excluded = [...MDM_OWNED_ACTIONS, ...(agentApp ? [] : AGENT_ONLY_ACTIONS)];
+    const currentKey = agentApp && typeof keyId === 'string' && keyId !== '' && keyId === String(trust.rows[0].r6_key_id);
+    const excluded = [...MDM_OWNED_ACTIONS, ...(currentKey ? [] : AGENT_ONLY_ACTIONS)];
     const q = await c.query(
       `SELECT * FROM r7.commands WHERE device_id=$1 AND action <> ALL($2::text[]) AND expires_at>now()
          AND (state='pending' OR (state='leased' AND lease_until<now()))
        ORDER BY created_at ASC LIMIT 10 FOR UPDATE SKIP LOCKED`, [deviceId, excluded]);
-    for (const row of q.rows) await c.query(`UPDATE r7.commands SET state='leased', lease_until=now()+${LEASE}, leased_at=now() WHERE id=$1`, [row.id]);
-    return q.rows.map((r) => ({ id: r.id, action: r.action, payload: r.payload, expiresAt: r.expires_at }));
+    for (const row of q.rows) {
+      await c.query(`UPDATE r7.commands SET state='leased', lease_until=now()+${LEASE}, leased_at=now() WHERE id=$1`, [row.id]);
+      if (AGENT_ONLY_ACTIONS.has(row.action)) await c.query('UPDATE r7.commands SET delivered_key_id=$2 WHERE id=$1', [row.id, keyId]);
+    }
+    return q.rows.map((r) => ({ id: r.id, action: r.action, payload: r.payload, expiresAt: r.expires_at, ...(r.nonce ? { nonce: r.nonce } : {}) }));
   });
+}
+
+/**
+ * Before an acknowledgment or a result is accepted: the device still belongs to the owner who issued the command, its trust is still verified and,
+ * for the agent lock, the signing key is the one the command was delivered to AND still the device's current, active key. A transfer, a revoked
+ * or rotated key, or a cancelled command therefore cannot produce a new success. Runs inside the caller's transaction, after the command row is locked.
+ */
+async function assertStillBound(c, row, verifiedKeyId) {
+  const trust = (await c.query('SELECT state, owner_id, r6_key_id FROM r7.device_trust WHERE device_id=$1', [row.device_id])).rows[0];
+  if (!trust || trust.state !== 'verified') throw httpError(409, 'DEVICE_NOT_VERIFIED', 'The device is no longer verified');
+  if (trust.owner_id !== row.owner_id) throw httpError(409, 'OWNER_CHANGED', 'The device now belongs to another account');
+  if (!AGENT_ONLY_ACTIONS.has(row.action)) return;
+  if (!verifiedKeyId || verifiedKeyId !== row.delivered_key_id || verifiedKeyId !== String(trust.r6_key_id)) throw httpError(409, 'DEVICE_KEY_MISMATCH', 'Signed by a key this command was not delivered to');
+  const key = await c.query(`SELECT 1 FROM r6_device_keys WHERE id::text=$1 AND device_id=$2 AND status='active'`, [verifiedKeyId, row.device_id]);
+  if (!key.rowCount) throw httpError(409, 'DEVICE_KEY_MISMATCH', 'The signing key is no longer active');
 }
 
 // The caller (R6 middleware) has already verified the device key and the signed request. An acknowledgement proves the
@@ -119,6 +147,7 @@ async function acknowledge({ pool, deviceId, commandId, receiptHash, outcome = '
     }
     // The device that collected the command may acknowledge it late (it acted, then lost the network). Only this device can, and only for a day.
     if (row.state !== 'leased' || !row.leased_at || Date.now() - new Date(row.leased_at).getTime() > REPORT_WINDOW_MS) throw httpError(409, 'COMMAND_NOT_ACTIVE', 'Command is not active');
+    await assertStillBound(c, row, verifiedKeyId);
     const state = outcome === 'executed' ? 'acknowledged' : 'failed';
     await c.query('INSERT INTO r7.command_receipts(command_id,device_id,receipt_hash,verified_key_id) VALUES($1,$2,$3,$4)', [commandId, deviceId, receiptHash, verifiedKeyId]);
     await c.query('UPDATE r7.commands SET state=$2, acknowledged_at=now(), result_code=$3 WHERE id=$1', [commandId, state, resultCode]);
@@ -127,4 +156,4 @@ async function acknowledge({ pool, deviceId, commandId, receiptHash, outcome = '
   });
 }
 
-module.exports = { enqueue, pull, acknowledge, cleanPayload, MAX_OPEN_PER_DEVICE, AGENT_ONLY_ACTIONS };
+module.exports = { enqueue, pull, acknowledge, assertStillBound, cleanPayload, MAX_OPEN_PER_DEVICE, AGENT_ONLY_ACTIONS };
