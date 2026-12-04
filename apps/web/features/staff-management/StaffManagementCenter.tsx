@@ -8,10 +8,11 @@ import {
   Network, Pause, Plus, RefreshCw, ScrollText, Search, Settings, ShieldCheck, TriangleAlert, UserCog, UserPlus, Users, UsersRound,
 } from 'lucide-react';
 import {AppShell} from '@/components/app-shell';
+import StatTileChart from './StaffCharts';
 import {useWorkspace} from '@/components/workspace-context';
 import {getCurrentUser} from '@/lib/current-user';
 import {
-  ROLE_META, STAFF_TABS, buildStats, canManageStaff, donutArcs, filterStaff, formatWhen, relativeTime, staffActivities, staffOf, summarizeStaff, teamRows,
+  ROLE_META, STAFF_TABS, buildStats, canManageStaff, donutArcs, filterStaff, formatWhen, relativeTime, staffActivities, staffOf, statCharts, summarizeStaff, teamRows,
 } from './staff-data';
 import type {ActivityKind, AuditEvent, DirectoryResponse, StaffRole, StaffStat, StatKey, TabKey, Tone} from './staff-data';
 
@@ -74,6 +75,7 @@ export default function StaffManagementCenter(): React.JSX.Element {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const baseId = useId();
   const staffView = useStaffView();
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => { setRole(getCurrentUser().role); }, []);
   const allowed = role !== null && canManageStaff(role);
@@ -82,7 +84,9 @@ export default function StaffManagementCenter(): React.JSX.Element {
   useEffect(() => {
     if (!allowed) return undefined; // a non-administrator never triggers a request
     const controller = new AbortController();
-    setLoad({state: 'loading'});
+    // Refetch keeps the frame: a refresh leaves the current figures up (dimmed) until the new ones arrive.
+    setLoad(previous => (previous.state === 'ready' ? previous : {state: 'loading'}));
+    setRefreshing(true);
     void (async () => {
       try {
         const [directory, audit] = await Promise.all([
@@ -100,8 +104,10 @@ export default function StaffManagementCenter(): React.JSX.Element {
           activityAvailable: Array.isArray(events),
           at: Date.now(),
         });
+        setRefreshing(false);
       } catch (error) {
         if (controller.signal.aborted) return;
+        setRefreshing(false);
         const status = (error as {status?: number}).status;
         if (status === 403) setLoad({state: 'forbidden'});
         else setLoad({state: 'error', message: error instanceof Error ? error.message : 'The staff directory could not be loaded.'});
@@ -120,6 +126,16 @@ export default function StaffManagementCenter(): React.JSX.Element {
   const teams = useMemo(() => teamRows(ready?.directory.users ?? [], ready?.directory.teams ?? []), [ready]);
   const activeTab = STAFF_TABS.find(item => item.key === tab) ?? STAFF_TABS[0];
   const refresh = useCallback(() => setReloadKey(value => value + 1), []);
+  const charts = useMemo(() => (ready ? statCharts(ready.directory.users, ready.directory.invites, ready.directory.teams, now) : null), [ready, now]);
+  // Live: refresh every minute while the tab is visible, and on return to the tab after a minute away.
+  const loadedAt = ready?.at ?? null;
+  useEffect(() => {
+    if (!allowed) return undefined;
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60_000);
+    const onVisible = () => { if (document.visibilityState === 'visible' && loadedAt !== null && Date.now() - loadedAt > 60_000) refresh(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
+  }, [allowed, refresh, loadedAt]);
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const last = STAFF_TABS.length - 1;
@@ -190,8 +206,8 @@ export default function StaffManagementCenter(): React.JSX.Element {
           </Link>
             </>
           )}
-          <button type="button" onClick={refresh} disabled={loading} aria-label="Refresh staff data" title="Refresh" className={`${ghostButton} px-2.5 disabled:opacity-50`}>
-            <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          <button type="button" onClick={refresh} disabled={loading || refreshing} aria-label="Refresh staff data" title="Refreshes automatically every minute" className={`${ghostButton} px-2.5 disabled:opacity-50`}>
+            <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading || refreshing ? 'animate-spin' : ''}`} />
           </button>
           {staffView ? null : (
             <Link href={MANAGE_HREF} className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-1.5 text-sm font-semibold text-white shadow-[0_8px_20px_rgba(124,58,237,.3)] hover:bg-violet-500">
@@ -213,7 +229,8 @@ export default function StaffManagementCenter(): React.JSX.Element {
           const Icon = STAT_ICON[stat.key];
           const unknown = !ready;
           return (
-            <div key={stat.key} className={`${panel} flex items-center gap-2.5 px-2.5 py-1.5`}>
+            <div key={stat.key} className={`${panel} flex flex-col px-2.5 py-1.5 motion-safe:transition-opacity ${refreshing && ready ? 'opacity-80' : ''}`}>
+              <div className="flex items-center gap-2.5">
               <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${TONE[unknown ? 'blue' : stat.tone].bubble}`}>
                 <Icon aria-hidden="true" className="h-5 w-5" />
               </span>
@@ -224,6 +241,12 @@ export default function StaffManagementCenter(): React.JSX.Element {
                   {unknown ? (loading ? 'Loading' : 'Unavailable') : stat.badge}
                 </span>
               </div>
+              </div>
+              {charts ? (
+                <StatTileChart chart={charts[stat.key]} label={stat.label} />
+              ) : (
+                <span aria-hidden="true" className={`mt-auto block h-px w-full pt-0 ${loading ? 'animate-pulse bg-slate-600' : 'bg-slate-700/60'}`} />
+              )}
             </div>
           );
         })}
@@ -257,19 +280,22 @@ export default function StaffManagementCenter(): React.JSX.Element {
 
       <div id={`${baseId}-panel`} role="tabpanel" aria-labelledby={`${baseId}-tab-${tab}`} className="flex min-h-0 flex-1 flex-col xl:overflow-y-auto">
         {tab === 'overview' ? (
-          <div className="grid gap-2 xl:flex-1 xl:grid-cols-12 xl:grid-rows-[auto_1fr] xl:gap-1.5">
+          <div className="grid gap-2 xl:grid-cols-12 xl:content-start xl:gap-1.5">
             <section aria-labelledby={`${baseId}-overview`} className={`${panel} p-2.5 xl:col-span-5`}>
               <h2 id={`${baseId}-overview`} className="text-sm font-bold">Staff Overview</h2>
               <div className="mt-2 flex items-center gap-5">
                 <Donut total={summary.total} roles={summary.roles} />
-                <ul className="min-w-0 flex-1 space-y-1.5 text-sm">
+                {/* One shared grid (rows are subgrids): role names right-aligned with their dot beside the counts, and the counts
+                    and percentages in aligned columns, so every name sits next to its figure. */}
+                <ul className="grid min-w-0 max-w-[20rem] flex-1 grid-cols-[minmax(0,1fr)_auto_2.75rem] gap-y-1 text-sm">
                   {summary.roles.map(item => (
-                    <li key={item.role} className="flex items-center justify-between gap-3">
-                      <span className="flex min-w-0 items-center gap-2 text-slate-200">
-                        <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{backgroundColor: item.color}} />
+                    <li key={item.role} className="col-span-3 grid grid-cols-subgrid items-center gap-x-2">
+                      <span className="flex min-w-0 items-center justify-end gap-2 text-right text-slate-200">
                         <span className="truncate">{item.label}</span>
+                        <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{backgroundColor: item.color}} />
                       </span>
-                      <span className="shrink-0 tabular-nums text-slate-300">{item.count} ({item.percent}%)</span>
+                      <span className="text-right font-semibold tabular-nums text-white">{item.count}</span>
+                      <span className="text-right tabular-nums text-slate-400">{item.percent}%</span>
                     </li>
                   ))}
                 </ul>
@@ -292,37 +318,37 @@ export default function StaffManagementCenter(): React.JSX.Element {
             </section>
 
             <section aria-labelledby={`${baseId}-recent`} className={`${panel} flex flex-col xl:col-span-6`}>
-              <div className="flex items-center justify-between px-3 pb-1 pt-3">
+              <div className="flex items-center justify-between px-2.5 pb-0.5 pt-2">
                 <h2 id={`${baseId}-recent`} className="text-sm font-bold">Recent Staff Activities</h2>
                 {staffView ? null : (
                   <Link href="/admin/audit" className="text-xs font-semibold text-sky-300 hover:text-sky-200">View All</Link>
                 )}
               </div>
               {activities.length > 0 ? (
-                <ul className="flex flex-1 flex-col divide-y divide-white/5">
+                <ul className="divide-y divide-white/5 pb-0.5">
                   {activities.map(item => {
                     const {icon: Icon, tone} = ACTIVITY_ICON[item.kind];
                     return (
-                      <li key={item.id} className="flex max-h-20 min-h-11 flex-1 items-center gap-3 px-3 py-0.5">
-                        <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${TONE[tone].bubble}`}>
-                          <Icon aria-hidden="true" className="h-[18px] w-[18px]" />
+                      <li key={item.id} className="flex items-center gap-2 px-2.5 py-[3px]">
+                        <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-md ${TONE[tone].bubble}`}>
+                          <Icon aria-hidden="true" className="h-3.5 w-3.5" />
                         </span>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold">{item.title}</p>
-                          <p title={item.detail} className="truncate text-xs text-slate-400">{item.detail}</p>
+                        <div className="min-w-0 flex-1 leading-tight">
+                          <p className="truncate text-xs font-semibold">{item.title}</p>
+                          <p title={item.detail} className="truncate text-[10px] text-slate-400">{item.detail}</p>
                         </div>
-                        <span className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${TONE[STATUS_TONE[item.status]].pill}`}>
-                          {item.status === 'Success' ? <Check aria-hidden="true" className="h-3 w-3" /> : <TriangleAlert aria-hidden="true" className="h-3 w-3" />}
+                        <span className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-semibold ${TONE[STATUS_TONE[item.status]].pill}`}>
+                          {item.status === 'Success' ? <Check aria-hidden="true" className="h-2.5 w-2.5" /> : <TriangleAlert aria-hidden="true" className="h-2.5 w-2.5" />}
                           {item.status}
                         </span>
-                        <span className="hidden w-16 shrink-0 text-right text-xs leading-tight text-slate-300 xl:block 2xl:hidden">
+                        <span className="hidden w-12 shrink-0 text-right text-[10px] leading-tight text-slate-400 xl:block 2xl:hidden">
                           {/* "Today, 01:29 AM" / "Dec 1, 11:41 PM": date on the first line, clock on the second, so it never splits mid-time. */}
                           {formatWhen(item.time).split(', ').map((part, index) => <span key={index} className="block whitespace-nowrap">{part}</span>)}
                         </span>
-                        <span className="hidden w-[104px] shrink-0 text-right text-xs text-slate-300 2xl:block">{formatWhen(item.time)}</span>
+                        <span className="hidden w-[96px] shrink-0 text-right text-[10px] text-slate-400 2xl:block">{formatWhen(item.time)}</span>
                         {staffView ? null : (
-                          <Link href="/admin/audit" aria-label={`Open ${item.title} in Audit Logs`} title="Open in Audit Logs" className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white">
-                          <EllipsisVertical aria-hidden="true" className="h-4 w-4" />
+                          <Link href="/admin/audit" aria-label={`Open ${item.title} in Audit Logs`} title="Open in Audit Logs" className="shrink-0 rounded-md p-0.5 text-slate-400 hover:bg-white/10 hover:text-white">
+                          <EllipsisVertical aria-hidden="true" className="h-3.5 w-3.5" />
                         </Link>
                         )}
                       </li>
@@ -330,16 +356,16 @@ export default function StaffManagementCenter(): React.JSX.Element {
                   })}
                 </ul>
               ) : (
-                <p className="grid flex-1 place-items-center px-4 py-8 text-center text-sm text-slate-400">
+                <p className="grid flex-1 place-items-center px-4 py-4 text-center text-xs text-slate-400">
                   {loading ? 'Loading activity…' : ready && !ready.activityAvailable ? 'The activity feed is unavailable right now.' : 'No staff or access changes in the last 30 days.'}
                 </p>
               )}
             </section>
 
-            <div className="flex flex-col gap-2.5 xl:col-span-6 xl:gap-2">
-              <section aria-labelledby={`${baseId}-quick`} className={`${panel} p-2.5`}>
+            <div className="flex flex-col gap-2.5 xl:col-span-6 xl:gap-1.5">
+              <section aria-labelledby={`${baseId}-quick`} className={`${panel} p-2`}>
                 <h2 id={`${baseId}-quick`} className="text-sm font-bold">Quick Actions</h2>
-                <ul className="mt-2 grid grid-cols-3 gap-2 lg:grid-cols-6">
+                <ul className="mt-1.5 grid grid-cols-3 gap-1.5 lg:grid-cols-6">
                   <QuickAction icon={UserPlus} label="Add Staff" tone="violet" href={staffView ? undefined : MANAGE_HREF} adminOnly={staffView} />
                   <QuickAction icon={IdCard} label="Generate ID Card" tone="blue" unavailable="No staff ID-card generator exists yet" />
                   <QuickAction icon={KeyRound} label="Reset Password" tone="green" unavailable="No password-reset flow exists yet" />
@@ -349,16 +375,16 @@ export default function StaffManagementCenter(): React.JSX.Element {
                 </ul>
               </section>
 
-              <section aria-labelledby={`${baseId}-bars`} className={`${panel} flex flex-1 flex-col p-2.5`}>
+              <section aria-labelledby={`${baseId}-bars`} className={`${panel} p-2`}>
                 <div className="flex items-center justify-between">
                   <h2 id={`${baseId}-bars`} className="text-sm font-bold">Staff by Role</h2>
                   <button type="button" onClick={() => setTab('directory')} className="text-xs! font-semibold! text-sky-300 hover:text-sky-200">View Details</button>
                 </div>
-                <ul className="mt-2 flex flex-1 flex-col justify-around gap-1.5">
+                <ul className="mt-1 space-y-1">
                   {summary.roles.map(item => (
-                    <li key={item.role} className="grid grid-cols-[158px_1fr_64px] items-center gap-3 text-[13px]">
+                    <li key={item.role} className="grid grid-cols-[150px_1fr_56px] items-center gap-2.5 text-xs">
                       <span className="truncate text-slate-200">{item.label}</span>
-                      <span aria-hidden="true" className="h-2.5 overflow-hidden rounded-full bg-white/5">
+                      <span aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-white/5">
                         <span className="block h-full rounded-full" style={{width: `${item.percent}%`, backgroundColor: item.color}} />
                       </span>
                       <span className="text-right tabular-nums text-slate-300">{item.count} ({item.percent}%)</span>
@@ -430,19 +456,19 @@ function HeroArt(): React.JSX.Element {
 function QuickAction({icon: Icon, label, tone, href, unavailable, adminOnly}: {icon: ElementType; label: string; tone: Tone; href?: string; unavailable?: string; adminOnly?: boolean}): React.JSX.Element {
   const body = (
     <>
-      <span className={`grid h-8 w-8 place-items-center rounded-lg ${TONE[tone].bubble}`}>
-        <Icon aria-hidden="true" className="h-[18px] w-[18px]" />
+      <span className={`grid h-6 w-6 place-items-center rounded-md ${TONE[tone].bubble}`}>
+        <Icon aria-hidden="true" className="h-3.5 w-3.5" />
       </span>
       {label}
     </>
   );
-  const base = 'flex h-full w-full flex-col items-center gap-0.5 rounded-lg border border-[#1b3b59] bg-[#091f36] px-1.5 py-1.5 text-center text-[11px] font-medium leading-tight';
+  const base = 'flex h-full w-full flex-col items-center gap-0.5 rounded-lg border border-[#1b3b59] bg-[#091f36] px-1 py-1 text-center text-[10px] font-medium leading-tight';
   return (
     <li>
       {href ? (
         <Link href={href} className={`${base} text-slate-200 hover:border-violet-400/60 hover:bg-white/5`}>{body}</Link>
       ) : (
-        <button type="button" disabled title={adminOnly ? 'Only administrators can do this' : unavailable} aria-label={`${label} (${adminOnly ? 'administrators only' : 'not available yet'})`} className={`${base} cursor-not-allowed text-[11px]! font-medium! leading-tight! text-slate-500 opacity-60`}>{body}</button>
+        <button type="button" disabled title={adminOnly ? 'Only administrators can do this' : unavailable} aria-label={`${label} (${adminOnly ? 'administrators only' : 'not available yet'})`} className={`${base} cursor-not-allowed text-[10px]! font-medium! leading-tight! text-slate-500 opacity-60`}>{body}</button>
       )}
     </li>
   );

@@ -236,3 +236,68 @@ export const STAFF_TABS: ReadonlyArray<StaffTab> = [
   {key: 'idcards', label: 'ID Cards', state: 'unavailable', description: 'Generate a printable staff ID card.', note: 'There is no staff ID-card generator in iSaveCloud yet.'},
   {key: 'settings', label: 'Settings', state: 'unavailable', description: 'Defaults for onboarding, approval rules and MFA policy.', note: 'These settings are not configurable from this page yet.'},
 ];
+
+// ---- live charts inside the summary tiles. Staff counts have no history in the directory, so each tile charts a live
+// breakdown of the same accounts its number counts (every part comes from the directory response).
+export type ChartPart = {key: string; label: string; value: number; color: string};
+export type StatChart =
+  | {kind: 'split' | 'bars'; parts: ChartPart[]; unit: [singular: string, plural: string]; caption: string}
+  | {kind: 'people'; people: Array<{label: string; on: boolean}>; on: {label: string; color: string}; off: {label: string; color: string}; caption: string};
+
+const DAY_MS = 86_400_000;
+
+export function statCharts(
+  users: ReadonlyArray<DirectoryUser>,
+  invites: ReadonlyArray<DirectoryInvite>,
+  teams: ReadonlyArray<DirectoryTeam>,
+  now: number,
+): Record<StatKey, StatChart> {
+  const staff = staffOf(users);
+  const who = (user: DirectoryUser) => user.name && user.name !== 'Customer' ? user.name : user.email;
+
+  // Recency of each account's last activity, newest first.
+  const age = (user: DirectoryUser) => (user.lastActive ? now - Date.parse(user.lastActive) : Infinity);
+  const recency: ChartPart[] = [
+    {key: 'today', label: 'Active in last 24 hours', value: staff.filter(user => age(user) <= DAY_MS).length, color: '#34d399'},
+    {key: 'week', label: 'Active 1–7 days ago', value: staff.filter(user => age(user) > DAY_MS && age(user) <= 7 * DAY_MS).length, color: '#2dd4bf'},
+    {key: 'month', label: 'Active 8–30 days ago', value: staff.filter(user => age(user) > 7 * DAY_MS && age(user) <= 30 * DAY_MS).length, color: '#38bdf8'},
+    {key: 'older', label: 'Last active over 30 days ago', value: staff.filter(user => age(user) > 30 * DAY_MS && Number.isFinite(age(user))).length, color: '#64748b'},
+    {key: 'never', label: 'Never signed in', value: staff.filter(user => !Number.isFinite(age(user))).length, color: '#334155'},
+  ];
+
+  const staffInvites = invites.filter(invite => isStaffRole(invite.role));
+  const inviteSource = staffInvites.length > 0 ? staffInvites : invites;
+
+  return {
+    total: {
+      kind: 'split', unit: ['account', 'accounts'], caption: 'By role',
+      parts: ROLE_ORDER.map(role => ({key: role, label: ROLE_META[role].label, value: staff.filter(user => user.role === role).length, color: ROLE_META[role].color})),
+    },
+    active: {kind: 'bars', unit: ['account', 'accounts'], caption: 'Last activity', parts: recency},
+    suspended: {
+      kind: 'people', caption: 'One segment per account',
+      on: {label: 'Suspended', color: '#fb7185'}, off: {label: 'Active', color: '#1f9d77'},
+      people: staff.map(user => ({label: who(user), on: user.suspended})),
+    },
+    assigned: {
+      kind: 'bars', unit: ['member', 'members'], caption: 'Members per team',
+      parts: [
+        ...teams.map(team => ({key: team.id, label: team.name, value: staff.filter(user => user.teamId === team.id).length, color: '#a78bfa'})),
+        {key: 'unassigned', label: 'No team', value: staff.filter(user => !user.teamId).length, color: '#475569'},
+      ],
+    },
+    pending: {
+      kind: 'split', unit: ['invite', 'invites'], caption: 'Invites by status',
+      parts: [
+        {key: 'pending', label: 'Pending', value: inviteSource.filter(invite => isPendingInvite(invite, now)).length, color: '#fbbf24'},
+        {key: 'accepted', label: 'Accepted', value: inviteSource.filter(invite => Boolean(invite.acceptedAt)).length, color: '#34d399'},
+        {key: 'expired', label: 'Expired', value: inviteSource.filter(invite => !invite.acceptedAt && Date.parse(invite.expiresAt) <= now).length, color: '#64748b'},
+      ],
+    },
+    mfa: {
+      kind: 'people', caption: 'One segment per account',
+      on: {label: 'MFA on', color: '#34d399'}, off: {label: 'No MFA', color: '#fb7185'},
+      people: staff.map(user => ({label: who(user), on: user.mfa})),
+    },
+  };
+}
