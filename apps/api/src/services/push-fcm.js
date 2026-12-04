@@ -84,24 +84,35 @@ async function registerToken({userId, deviceId, token, platform = 'android'}) {
   } finally { client.release(); }
 }
 
+/**
+ * Sends a wake-up to every token of the device and says what happened, for callers that retry (the R7 wake-up outbox):
+ *   {configured:false}                          pushing is off on this deployment
+ *   {configured:true, tokens, sent, transient}  transient = a send failed for a reason worth retrying (network, 429, 5xx, Google sign-in)
+ * Tokens Firebase reports gone are deleted. Never logs or returns a token.
+ */
+async function wakeDeviceResult(userId, deviceId, reason = 'BACKUP') {
+  if (!enabled()) return {configured: false, tokens: 0, sent: 0, transient: false};
+  await ensureSchema();
+  const rows = (await pool.query('SELECT token FROM device_push_tokens WHERE device_id=$1 AND user_id=$2', [deviceId, userId])).rows;
+  let sent = 0; let transient = false;
+  for (const row of rows) {
+    let result;
+    try { result = await sendWake(row.token, reason); } catch (error) { transient = true; console.warn(`[push] wake-up failed: ${error.message}`); continue; }
+    if (result.ok) { sent += 1; await pool.query('UPDATE device_push_tokens SET last_wake_at=NOW() WHERE device_id=$1 AND token=$2', [deviceId, row.token]); }
+    else if (result.invalid) await pool.query('DELETE FROM device_push_tokens WHERE device_id=$1 AND token=$2', [deviceId, row.token]);
+    else { transient = transient || result.status === 429 || result.status >= 500; console.warn(`[push] wake-up not delivered (HTTP ${result.status})`); }
+  }
+  return {configured: true, tokens: rows.length, sent, transient};
+}
+
 /** Wakes a device so it checks in. Best effort: it never throws, so a push problem can never fail the backup request that triggered it. Returns how many pushes were accepted. */
 async function wakeDevice(userId, deviceId, reason = 'BACKUP') {
   try {
-    if (!enabled()) return 0;
-    await ensureSchema();
-    const rows = (await pool.query('SELECT token FROM device_push_tokens WHERE device_id=$1 AND user_id=$2', [deviceId, userId])).rows;
-    let sent = 0;
-    for (const row of rows) {
-      const result = await sendWake(row.token, reason);
-      if (result.ok) { sent += 1; await pool.query('UPDATE device_push_tokens SET last_wake_at=NOW() WHERE device_id=$1 AND token=$2', [deviceId, row.token]); }
-      else if (result.invalid) await pool.query('DELETE FROM device_push_tokens WHERE device_id=$1 AND token=$2', [deviceId, row.token]);
-      else console.warn(`[push] wake-up not delivered (HTTP ${result.status})`);
-    }
-    return sent;
+    return (await wakeDeviceResult(userId, deviceId, reason)).sent;
   } catch (error) {
     console.warn(`[push] wake-up failed: ${error.message}`);
     return 0;
   }
 }
 
-module.exports = {enabled, registerToken, wakeDevice, ensureSchema, _setFetch: (fn) => { fetchImpl = fn; tokenCache = {value: null, expiresAt: 0}; }, _reset: () => { account = undefined; tokenCache = {value: null, expiresAt: 0}; schemaPromise = undefined; }};
+module.exports = {enabled, registerToken, wakeDevice, wakeDeviceResult, ensureSchema, _setFetch: (fn) => { fetchImpl = fn; tokenCache = {value: null, expiresAt: 0}; }, _reset: () => { account = undefined; tokenCache = {value: null, expiresAt: 0}; schemaPromise = undefined; }};

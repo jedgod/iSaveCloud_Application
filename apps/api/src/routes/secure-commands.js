@@ -25,16 +25,25 @@ router.post('/devices/:deviceId/commands',requireAuth,requireStepUpForSensitiveC
   const type=String(req.body?.commandType||req.body?.command||'').toUpperCase();
   const key=String(req.header('idempotency-key')||'');
   if(!TYPES.has(type))return res.status(400).json({error:'Unsupported secure command'});
-  if(['REMOTE_LOCK','LOCK_DEVICE','LOST_MODE'].includes(type))return res.status(410).json({code:'MDM_COMMAND_REQUIRED',error:'Device security actions must be submitted through the tenant MDM command center.',path:'/api/mdm/commands'});
+  // A lock goes to the provider the server's records say is in charge: iSaveCloud's own Android agent when it is the verified Device Owner, Tenant MDM otherwise.
+  let lockProvider=null;
+  if(['REMOTE_LOCK','LOCK_DEVICE'].includes(type)){
+    lockProvider=await require('../r7/android-lock.cjs').selectLockProvider(pool,{deviceId:req.params.deviceId,ownerId:String(req.auth.userId)}).catch(()=>({provider:'tenant_mdm',reason:'PROVIDER_CHECK_FAILED'}));
+    if(lockProvider.provider!=='android_device_owner_agent')return res.status(410).json({code:'MDM_COMMAND_REQUIRED',provider:'tenant_mdm',reason:lockProvider.reason,error:'Device security actions must be submitted through the tenant MDM command center.',path:'/api/mdm/commands'});
+  }
+  if(type==='LOST_MODE')return res.status(410).json({code:'MDM_COMMAND_REQUIRED',provider:'tenant_mdm',error:'Device security actions must be submitted through the tenant MDM command center.',path:'/api/mdm/commands'});
   if(key.length<16||key.length>128)return res.status(409).json({error:'A valid Idempotency-Key is required'});
   const userId=String(req.auth.userId);
-  const action = require('../security/command-policy').aliases[type];
+  const action = lockProvider ? require('../r7/android-lock.cjs').ANDROID_LOCK : require('../security/command-policy').aliases[type];
   if (!action) return res.status(501).json({code:'COMMAND_DELIVERY_UNAVAILABLE',error:'This command has no verified device delivery implementation.'});
   try {
     const command = await require('../r7/commands.cjs').enqueue({pool,
       actor:{id:userId,suspended:Boolean(req.user.operations_suspended),deleted:Boolean(req.user.account_deleted_at),currentDeviceId:getCurrentDeviceId(req)},
       deviceId:req.params.deviceId,action,requestKey:key,stepUp:req.stepUp,payload:req.body?.payload || {}});
-    return res.status(202).json(require('../lib/device-command').mapAttestedCommand(command));
+    // The wake-up was committed with the command (r7.command_wake_outbox): ask for a prompt pass. Before that table exists, wake directly (best effort).
+    if (command.wake === 'outbox') require('../r7/wake-outbox.cjs').kickCurrent();
+    else if (command.wake === 'direct') void require('../services/push-fcm').wakeDevice(userId, req.params.deviceId, 'COMMAND');
+    return res.status(202).json({...require('../lib/device-command').mapAttestedCommand(command),...(lockProvider?{provider:lockProvider.provider,statusPath:`/r7/commands/${command.id}`}:{})});
   } catch(error) {
     // Same shape as every legacy route for this refusal, so existing clients keep working.
     if (error.code === 'SAME_DEVICE_RESTRICTED') return res.status(403).json({error:'COMMAND_BLOCKED_SAME_DEVICE',code:error.code,message:'Remote security commands cannot be executed against the same mobile device.'});

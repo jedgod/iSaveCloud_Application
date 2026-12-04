@@ -1,8 +1,9 @@
 'use strict';
 // Pure authorization policy for owner-issued device commands. No I/O, so every rule is unit-testable.
-const ACTIONS = new Set(['REQUEST_LOCATION', 'ENABLE_LOST_MODE', 'STOP_LOST_MODE', 'LOCK_DEVICE']);
+// ANDROID_DEVICE_OWNER_LOCK is iSaveCloud's own Android agent locking as Device Owner (r7/android-lock.cjs adds the server-side eligibility checks).
+const ACTIONS = new Set(['REQUEST_LOCATION', 'ENABLE_LOST_MODE', 'STOP_LOST_MODE', 'LOCK_DEVICE', 'ANDROID_DEVICE_OWNER_LOCK']);
 const HARDENING_ACTIONS = new Set(['SET_THEFT_HARDENING']); // not queue commands: applied through the hardening policy, never through r7.commands
-const SENSITIVE = new Set(['LOCK_DEVICE', 'ENABLE_LOST_MODE', 'STOP_LOST_MODE', 'SET_THEFT_HARDENING']);
+const SENSITIVE = new Set(['LOCK_DEVICE', 'ANDROID_DEVICE_OWNER_LOCK', 'ENABLE_LOST_MODE', 'STOP_LOST_MODE', 'SET_THEFT_HARDENING']);
 const ATTESTATION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const STEP_UP_MAX_AGE_MS = 5 * 60 * 1000;
 const HIGH_RISK = 80;
@@ -31,7 +32,7 @@ function evaluateWith(allowedActions, { actor, device, action, stepUp, disputed 
     const verifiedTime = new Date(stepUp?.verifiedAt || 0).getTime();
     if (!stepUp?.verifiedAt || !Number.isFinite(verifiedTime) || verifiedTime > now + CLOCK_SKEW_MS || now - verifiedTime > STEP_UP_MAX_AGE_MS || stepUp.method !== 'mfa') return { allow: false, code: 'MFA_STEP_UP_REQUIRED' };
   }
-  if (actor.currentDeviceId && actor.currentDeviceId === device.device_id && ['LOCK_DEVICE', 'ENABLE_LOST_MODE'].includes(action)) return { allow: false, code: 'SAME_DEVICE_RESTRICTED' };
+  if (actor.currentDeviceId && actor.currentDeviceId === device.device_id && ['LOCK_DEVICE', 'ANDROID_DEVICE_OWNER_LOCK', 'ENABLE_LOST_MODE'].includes(action)) return { allow: false, code: 'SAME_DEVICE_RESTRICTED' };
   if (device.risk_score >= HIGH_RISK && action !== 'REQUEST_LOCATION') return { allow: false, code: 'HIGH_RISK_REVIEW' };
   return { allow: true, code: 'ALLOW' };
 }

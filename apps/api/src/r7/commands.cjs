@@ -2,12 +2,18 @@
 const { newId, stable, httpError, transaction } = require('./util.cjs');
 const { evaluate } = require('./policy.cjs');
 const { appendAudit } = require('./audit.cjs');
+const androidLock = require('./android-lock.cjs');
 
 const COMMAND_TTL = "interval '5 minutes'";
 const LEASE = "interval '45 seconds'";
+const REPORT_WINDOW = "interval '24 hours'";
+const REPORT_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_OPEN_PER_DEVICE = 10;
 const OUTCOMES = new Set(['executed', 'failed']);
 const MDM_OWNED_ACTIONS = new Set(['LOCK_DEVICE', 'ENABLE_LOST_MODE', 'STOP_LOST_MODE']);
+// Delivered only to a request authenticated by the device key alone from an approved agent application (never to a session-signed app).
+const AGENT_ONLY_ACTIONS = new Set([androidLock.ANDROID_LOCK]);
+const WAKE_OUTBOX = 'r7.command_wake_outbox';
 
 // Only these payload fields are ever stored or delivered to a device; anything else is rejected, not ignored.
 function cleanPayload(action, payload) {
@@ -40,6 +46,10 @@ async function enqueue({ pool, actor, deviceId, action, requestKey, stepUp, payl
       const d = await c.query('SELECT * FROM r7.device_trust WHERE device_id=$1 FOR UPDATE', [deviceId]);
       const decision = evaluate({ actor, device: d.rows[0], action, stepUp, disputed: await openDispute(c, deviceId) });
       if (!decision.allow) { denial = decision.code; throw httpError(403, decision.code, 'Denied'); }
+      if (action === androidLock.ANDROID_LOCK) {
+        const refused = await androidLock.eligibility(c, { deviceId, ownerId: actor.id, trust: d.rows[0] });
+        if (refused) { denial = refused; throw httpError(refused === 'ANDROID_LOCK_NOT_INSTALLED' ? 503 : 409, refused, 'This device cannot receive an Android Device Owner lock'); }
+      }
       const clean = cleanPayload(action, payload);
       const open = await c.query(`SELECT count(*)::int AS n FROM r7.commands WHERE device_id=$1 AND state IN ('pending','leased') AND expires_at>now()`, [deviceId]);
       const id = newId();
@@ -55,7 +65,13 @@ async function enqueue({ pool, actor, deviceId, action, requestKey, stepUp, payl
       }
       if (open.rows[0].n >= MAX_OPEN_PER_DEVICE) throw httpError(429, 'QUEUE_FULL', 'Too many commands are already waiting for this device');
       await appendAudit(c, { ownerId: actor.id, type: 'COMMAND_QUEUED', objectId: id, details: { deviceId, action } });
-      return q.rows[0];
+      // The wake-up is committed with the command, so a process exit between the two cannot lose it (r7/wake-outbox.cjs sends it).
+      let wake = 'direct';
+      if ((await c.query('SELECT to_regclass($1) AS t', [WAKE_OUTBOX])).rows[0].t !== null) {
+        await c.query('INSERT INTO r7.command_wake_outbox(id,command_id,device_id,owner_id) VALUES($1,$2,$3,$4)', [newId(), id, deviceId, actor.id]);
+        wake = 'outbox';
+      }
+      return { ...q.rows[0], wake };
     });
   } catch (error) {
     if (denial) {
@@ -66,15 +82,21 @@ async function enqueue({ pool, actor, deviceId, action, requestKey, stepUp, payl
   }
 }
 
-async function pull({ pool, deviceId }) {
+/** agentApp: the request was authenticated by the device key alone, from an approved agent application (req.auth.deviceAuthenticated). */
+async function pull({ pool, deviceId, agentApp = false }) {
   return transaction(pool, async (c) => {
-    const trust = await c.query('SELECT state FROM r7.device_trust WHERE device_id=$1', [deviceId]);
+    const trust = await c.query('SELECT state, owner_id FROM r7.device_trust WHERE device_id=$1', [deviceId]);
     if (trust.rows[0]?.state !== 'verified') throw httpError(403, 'DEVICE_NOT_VERIFIED', 'Device is not verified');
-    await c.query(`UPDATE r7.commands SET state='expired' WHERE device_id=$1 AND state IN ('pending','leased') AND expires_at<=now()`, [deviceId]);
+    // A collected (leased) command stays open for its report for a day: the device may have acted and be waiting for the network to acknowledge.
+    await c.query(`UPDATE r7.commands SET state='expired' WHERE device_id=$1 AND ((state='pending' AND expires_at<=now()) OR (state='leased' AND leased_at < now()-${REPORT_WINDOW}))`, [deviceId]);
+    // A command queued by a previous owner (the device has since been transferred) is never delivered.
+    const stale = await c.query(`UPDATE r7.commands SET state='cancelled', result_code='OWNER_CHANGED' WHERE device_id=$1 AND state IN ('pending','leased') AND owner_id<>$2 RETURNING id, owner_id`, [deviceId, trust.rows[0].owner_id]);
+    for (const row of stale.rows) await appendAudit(c, { ownerId: row.owner_id, type: 'COMMAND_CANCELLED', objectId: row.id, details: { deviceId, reason: 'OWNER_CHANGED' } });
+    const excluded = [...MDM_OWNED_ACTIONS, ...(agentApp ? [] : AGENT_ONLY_ACTIONS)];
     const q = await c.query(
       `SELECT * FROM r7.commands WHERE device_id=$1 AND action <> ALL($2::text[]) AND expires_at>now()
          AND (state='pending' OR (state='leased' AND lease_until<now()))
-       ORDER BY created_at ASC LIMIT 10 FOR UPDATE SKIP LOCKED`, [deviceId, [...MDM_OWNED_ACTIONS]]);
+       ORDER BY created_at ASC LIMIT 10 FOR UPDATE SKIP LOCKED`, [deviceId, excluded]);
     for (const row of q.rows) await c.query(`UPDATE r7.commands SET state='leased', lease_until=now()+${LEASE}, leased_at=now() WHERE id=$1`, [row.id]);
     return q.rows.map((r) => ({ id: r.id, action: r.action, payload: r.payload, expiresAt: r.expires_at }));
   });
@@ -95,7 +117,8 @@ async function acknowledge({ pool, deviceId, commandId, receiptHash, outcome = '
       if (receipt && receipt.receipt_hash !== receiptHash) throw httpError(409, 'RECEIPT_CONFLICT', 'A different receipt was already recorded');
       return { status: row.state };
     }
-    if (row.state !== 'leased' || new Date(row.expires_at).getTime() <= Date.now() || !row.lease_until || new Date(row.lease_until).getTime() <= Date.now()) throw httpError(409, 'COMMAND_NOT_ACTIVE', 'Command is not active');
+    // The device that collected the command may acknowledge it late (it acted, then lost the network). Only this device can, and only for a day.
+    if (row.state !== 'leased' || !row.leased_at || Date.now() - new Date(row.leased_at).getTime() > REPORT_WINDOW_MS) throw httpError(409, 'COMMAND_NOT_ACTIVE', 'Command is not active');
     const state = outcome === 'executed' ? 'acknowledged' : 'failed';
     await c.query('INSERT INTO r7.command_receipts(command_id,device_id,receipt_hash,verified_key_id) VALUES($1,$2,$3,$4)', [commandId, deviceId, receiptHash, verifiedKeyId]);
     await c.query('UPDATE r7.commands SET state=$2, acknowledged_at=now(), result_code=$3 WHERE id=$1', [commandId, state, resultCode]);
@@ -104,4 +127,4 @@ async function acknowledge({ pool, deviceId, commandId, receiptHash, outcome = '
   });
 }
 
-module.exports = { enqueue, pull, acknowledge, cleanPayload, MAX_OPEN_PER_DEVICE };
+module.exports = { enqueue, pull, acknowledge, cleanPayload, MAX_OPEN_PER_DEVICE, AGENT_ONLY_ACTIONS };

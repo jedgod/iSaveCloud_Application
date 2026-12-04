@@ -1,9 +1,10 @@
 'use strict';
 const { httpError, transaction, sha256, stable } = require('./util.cjs');
 const { appendAudit } = require('./audit.cjs');
+const { ANDROID_LOCK } = require('./android-lock.cjs');
 
 /**
- * Signed execution evidence for LOCK_DEVICE.
+ * Signed execution evidence for ANDROID_DEVICE_OWNER_LOCK (LOCK_DEVICE outcomes belong to Tenant MDM).
  *
  * The device agent calls DevicePolicyManager.lockNow() and then reports what Android itself says: which management mode the agent
  * runs in, whether the admin is active, whether a secure lock credential exists (lockNow only turns the screen off without one) and
@@ -16,6 +17,7 @@ const LOCK_METHOD = 'DevicePolicyManager.lockNow';
 const MODES = new Set(['DEVICE_OWNER', 'DEVICE_ADMIN', 'PROFILE_OWNER']);
 const MAX_EVIDENCE_AGE_MS = 2 * 60 * 1000;
 const ACK_SKEW_MS = 30 * 1000;
+const RESULT_WINDOW_MS = 24 * 60 * 60 * 1000; // a stored result may be re-sent for a day after the acknowledgment
 
 function cleanLockEvidence(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw httpError(400, 'BAD_EVIDENCE', 'Evidence must be an object');
@@ -30,15 +32,25 @@ function cleanLockEvidence(input) {
 }
 
 /** The server's verdict. Every reason it cannot verify is returned, so the owner is told why. */
-function judgeLockEvidence(evidence, { acknowledgedAt, now = Date.now() }) {
+function judgeLockEvidence(evidence, { acknowledgedAt, requireDeviceOwner = false, now = Date.now() }) {
   const reasons = [];
+  if (requireDeviceOwner && evidence.managementMode !== 'DEVICE_OWNER') reasons.push('The agent was not the Device Owner when it locked, which this lock path requires.');
   if (evidence.managementMode === 'PROFILE_OWNER') reasons.push('The agent manages only a work profile, so only the work profile can be locked.');
   if (!evidence.adminActive) reasons.push('The device administrator is not active.');
   if (!evidence.deviceSecure) reasons.push('The device has no secure lock credential, so lockNow only turns the screen off.');
   if (!evidence.deviceLockedAfter) reasons.push('Android did not report the device as locked after the command.');
   const observed = Date.parse(evidence.observedAt);
-  if (observed > now + ACK_SKEW_MS || now - observed > MAX_EVIDENCE_AGE_MS) reasons.push('The evidence is not recent.');
-  if (acknowledgedAt && observed < new Date(acknowledgedAt).getTime() - ACK_SKEW_MS) reasons.push('The evidence was observed before the command was acknowledged.');
+  if (!acknowledgedAt) {
+    if (observed > now + ACK_SKEW_MS || now - observed > MAX_EVIDENCE_AGE_MS) reasons.push('The evidence is not recent.');
+  } else {
+    // Judged against the acknowledgment, not the arrival time: the agent stores its evidence and may send it again after a network failure. What binds it to
+    // this command is that Android observed it right around the acknowledgment; evidence observed earlier, or long after, describes another moment.
+    const ack = new Date(acknowledgedAt).getTime();
+    if (observed > now + ACK_SKEW_MS) reasons.push('The evidence has a time in the future.');
+    if (observed < ack - ACK_SKEW_MS) reasons.push('The evidence was observed before the command was acknowledged.');
+    if (observed > ack + MAX_EVIDENCE_AGE_MS) reasons.push('The evidence is not recent: it was observed long after the command was acknowledged.');
+    if (now - ack > RESULT_WINDOW_MS) reasons.push('The evidence arrived too late to be accepted.');
+  }
   return { verified: reasons.length === 0, reasons };
 }
 
@@ -50,6 +62,8 @@ async function recordCommandResult({ pool, deviceId, commandId, evidence, verifi
     const row = (await c.query('SELECT * FROM r7.commands WHERE id=$1 AND device_id=$2 FOR UPDATE', [commandId, deviceId])).rows[0];
     if (!row) throw httpError(404, 'NOT_FOUND');
     if (row.action === 'LOCK_DEVICE') throw httpError(410, 'MDM_COMMAND_REQUIRED', 'Lock outcomes are recorded only in the tenant MDM ledger');
+    // Lock evidence belongs to the Android Device Owner lock only; no other R7 action can be "verified" with it.
+    if (row.action !== ANDROID_LOCK) throw httpError(409, 'RESULT_NOT_APPLICABLE', 'This command does not take execution evidence');
     const hash = sha256(stable(clean));
     const existing = (await c.query('SELECT outcome,reasons,evidence_hash FROM r7.command_results WHERE command_id=$1', [commandId])).rows[0];
     if (existing) {
@@ -57,7 +71,7 @@ async function recordCommandResult({ pool, deviceId, commandId, evidence, verifi
       return { outcome: existing.outcome, reasons: existing.reasons, duplicate: true };
     }
     if (row.state !== 'acknowledged') throw httpError(409, 'COMMAND_NOT_ACKNOWLEDGED', 'Acknowledge the command before reporting its result');
-    const verdict = judgeLockEvidence(clean, { acknowledgedAt: row.acknowledged_at, now });
+    const verdict = judgeLockEvidence(clean, { acknowledgedAt: row.acknowledged_at, requireDeviceOwner: true, now });
     const outcome = verdict.verified ? 'verified' : 'not_verified';
     await c.query('INSERT INTO r7.command_results(command_id,device_id,outcome,reasons,evidence,evidence_hash,verified_key_id) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7)',
       [commandId, deviceId, outcome, JSON.stringify(verdict.reasons), JSON.stringify(clean), hash, verifiedKeyId]);

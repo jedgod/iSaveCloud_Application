@@ -5,6 +5,9 @@
  *   Owner (session):  POST /devices/:id/commands   GET /devices/:id/trust   GET /incidents   POST /incidents/:id/resolve
  *                     POST /incidents/:id/evidence GET /alerts
  *   Device (R6-signed, always strict): POST /agent/commands/pull   POST /agent/commands/:id/ack   POST /agent/risk-events
+ *                     POST /agent/push-token (the agent's Firebase token, so new work can wake it)
+ *                     POST /agent/management-state (signed Device Owner / admin / credential state; gates ANDROID_DEVICE_OWNER_LOCK)
+ *   Owner (session):  GET /commands/:id (live status; only server-verified evidence is execution_confirmed)
  *   Staff:            GET /audit/verify
  *
  * A device is trusted only through R6; nothing here can mark a device verified. An owner command needs the owner session, a verified
@@ -18,6 +21,9 @@ const { reportDeviceRisk } = require('./trust.cjs');
 const { verifyChain, appendAudit } = require('./audit.cjs');
 const { newId, httpError, transaction } = require('./util.cjs');
 const checkpoints = require('./checkpoints.cjs');
+const androidLock = require('./android-lock.cjs');
+const { createWakeOutbox, setCurrent: setCurrentWakeOutbox } = require('./wake-outbox.cjs');
+const { commandStatus } = require('./command-status.cjs');
 const protectionSettings = require('../services/protection-settings');
 const patps = require('../services/patps');
 const { createPatpsService } = require('../patps/service');
@@ -47,10 +53,22 @@ function createStepUpResolver(pool) {
   };
 }
 
-function createR7({ pool, requireUser, requireSignedAgent, requireDeviceAgent = requireSignedAgent, resolveStepUp, rateLimit, requireStaff, getCurrentDeviceId, checkpointKey = null }) {
+function createR7({ pool, requireUser, requireSignedAgent, requireDeviceAgent = requireSignedAgent, resolveStepUp, rateLimit, requireStaff, getCurrentDeviceId, checkpointKey = null, push = require('../services/push-fcm'), wakeOutbox = null }) {
   for (const [k, v] of Object.entries({ pool, requireUser, requireSignedAgent, resolveStepUp, rateLimit, requireStaff })) if (!v) throw new Error(`Missing R7 integration dependency: ${k}`);
   const r = express.Router();
   r.use(rateLimit);
+
+  // New work for a device sends it a data-only "check in" push (services/push-fcm). The push carries no command: the agent still pulls over the
+  // signed API, so a forged or replayed push can at most make it ask. Best effort and after the commit: a push problem never fails the request.
+  const wake = (ownerId, deviceId, reason) => { Promise.resolve().then(() => push.wakeDevice(ownerId, deviceId, reason)).catch(() => {}); };
+  // Queued commands are woken through the durable outbox (committed with the command); the caller starts its timer (r.wakeOutbox.start()).
+  const outbox = wakeOutbox || createWakeOutbox({ pool, push });
+  setCurrentWakeOutbox(outbox);
+  r.wakeOutbox = outbox;
+  const wakeForCommand = (out, ownerId, deviceId) => {
+    if (out.wake === 'outbox') outbox.kick();
+    else if (out.wake === 'direct') wake(ownerId, deviceId, 'COMMAND'); // outbox table not installed yet
+  };
 
   const actorOf = (req) => ({
     id: String(req.user.id),
@@ -62,12 +80,15 @@ function createR7({ pool, requireUser, requireSignedAgent, requireDeviceAgent = 
 
   r.post('/devices/:deviceId/commands', requireUser, resolveStepUp, express.json({ limit: '8kb' }), wrap(async (req, res) => {
     const out = await enqueue({ pool, actor: actorOf(req), deviceId: req.params.deviceId, action: req.body?.action, requestKey: req.get('Idempotency-Key'), stepUp: req.stepUp, payload: req.body?.payload });
+    wakeForCommand(out, String(req.user.id), req.params.deviceId);
     res.status(202).json({ id: out.id, status: out.state, expiresAt: out.expires_at });
   }));
 
   // Anti-theft hardening: the owner requests (MFA step-up, attested device); the signed device reports what Android returned. See r7/hardening.cjs.
   r.put('/devices/:deviceId/hardening', requireUser, resolveStepUp, express.json({ limit: '4kb' }), wrap(async (req, res) => {
-    res.status(202).json(await hardening.request({ pool, actor: actorOf(req), deviceId: req.params.deviceId, restrictions: req.body?.restrictions, frpAccounts: req.body?.frpAccounts, stepUp: req.stepUp }));
+    const out = await hardening.request({ pool, actor: actorOf(req), deviceId: req.params.deviceId, restrictions: req.body?.restrictions, frpAccounts: req.body?.frpAccounts, stepUp: req.stepUp });
+    wake(String(req.user.id), req.params.deviceId, 'HARDENING');
+    res.status(202).json(out);
   }));
   r.get('/devices/:deviceId/hardening', requireUser, wrap(async (req, res) => {
     res.json(await hardening.status({ pool, actor: actorOf(req), deviceId: req.params.deviceId }));
@@ -77,6 +98,13 @@ function createR7({ pool, requireUser, requireSignedAgent, requireDeviceAgent = 
     const q = await pool.query('SELECT device_id,state,risk_score,attested_at,last_verified_at FROM r7.device_trust WHERE device_id=$1 AND owner_id=$2', [req.params.deviceId, String(req.user.id)]);
     if (!q.rowCount) return res.status(404).json({ code: 'NOT_FOUND' });
     return res.json(q.rows[0]);
+  }));
+
+  r.get('/commands/:commandId', requireUser, wrap(async (req, res) => {
+    if (!isUuid(req.params.commandId)) throw httpError(404, 'NOT_FOUND');
+    const status = await commandStatus(pool, { ownerId: String(req.user.id), commandId: req.params.commandId });
+    if (!status) throw httpError(404, 'NOT_FOUND');
+    res.set('Cache-Control', 'no-store').json(status);
   }));
 
   r.get('/devices/:deviceId/commands', requireUser, wrap(async (req, res) => {
@@ -90,7 +118,7 @@ function createR7({ pool, requireUser, requireSignedAgent, requireDeviceAgent = 
     return req.verifiedDevice;
   };
   r.post('/agent/commands/pull', requireDeviceAgent, wrap(async (req, res) => {
-    res.json({ commands: await pull({ pool, deviceId: needDevice(req).deviceId }) });
+    res.json({ commands: await pull({ pool, deviceId: needDevice(req).deviceId, agentApp: req.auth?.deviceAuthenticated === true }) });
   }));
   r.post('/agent/commands/:commandId/ack', requireDeviceAgent, express.json({ limit: '4kb' }), wrap(async (req, res) => {
     const device = needDevice(req);
@@ -110,6 +138,21 @@ function createR7({ pool, requireUser, requireSignedAgent, requireDeviceAgent = 
       } catch (error) { console.error('[r7] automation was not told about the command result:', error.message); }
     }
     res.json({ outcome: out.outcome, reasons: out.reasons });
+  }));
+  // The agent registers (or rotates) its Firebase token. The owner comes from the device's trust record, never from the request.
+  r.post('/agent/push-token', requireDeviceAgent, express.json({ limit: '6kb' }), wrap(async (req, res) => {
+    const device = needDevice(req);
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (token.length < 20 || token.length > 4096 || !/^[A-Za-z0-9_:.\-]+$/.test(token)) throw httpError(400, 'BAD_TOKEN', 'A valid push token is required');
+    const trust = (await pool.query('SELECT owner_id, state FROM r7.device_trust WHERE device_id=$1', [device.deviceId])).rows[0];
+    if (trust?.state !== 'verified') throw httpError(403, 'DEVICE_NOT_VERIFIED', 'Device is not verified');
+    await push.registerToken({ userId: trust.owner_id, deviceId: device.deviceId, token, platform: 'android' });
+    res.json({ registered: true, pushEnabled: push.enabled() });
+  }));
+  // The agent's own signed observation of its management state. ANDROID_DEVICE_OWNER_LOCK is queued only after a fresh DEVICE_OWNER report from the current key.
+  r.post('/agent/management-state', requireDeviceAgent, express.json({ limit: '2kb' }), wrap(async (req, res) => {
+    const device = needDevice(req);
+    res.json(await androidLock.recordManagementState({ pool, deviceId: device.deviceId, verifiedKeyId: device.keyId, report: req.body?.report }));
   }));
   r.post('/agent/hardening/pull', requireDeviceAgent, wrap(async (req, res) => {
     res.json(await hardening.forAgent({ pool, deviceId: needDevice(req).deviceId }));

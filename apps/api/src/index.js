@@ -346,6 +346,7 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   });
   app.use('/api/v1/r7', r7);
   app.use('/api/r7', r7);
+  r7.wakeOutbox.start(); // sends the committed wake-up pushes for queued R7 commands (r7/wake-outbox.cjs)
   // Staff review of device ownership disputes (OPEN -> REVIEW -> RESOLVED/REJECTED); an open dispute freezes R7 remote commands.
   const disputeRouter = createOwnershipDisputeStaffRouter({pool: dbPool, authenticate: r6RequireAuth, requireStaff: require('./security/operations-permissions').requirePermission(dbPool, 'security'), appendAudit: r7AppendAudit});
   app.use('/api/v1', disputeRouter);
