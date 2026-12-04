@@ -65,7 +65,8 @@ type AccountPreferences = {
 
 type MenuColor = 'blue' | 'purple' | 'cyan' | 'red';
 
-export function UserProfileDropdown() {
+/** `side`: which edge the sidebar holding this menu sits on, so the panel opens beside it. */
+export function UserProfileDropdown({side = 'left'}: {side?: 'left' | 'right'} = {}) {
   const current = getCurrentUser();
   const initials =
     current.fullName
@@ -265,7 +266,7 @@ export function UserProfileDropdown() {
               <section
                 role="dialog"
                 aria-label={t('web.userProfileDropdown.accountMenu')}
-                className="fixed bottom-3 left-3 z-[100] flex max-h-[calc(100vh-24px)] w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-[#29445f] bg-[radial-gradient(circle_at_35%_0%,#10233b_0,#07182a_42%,#04111f_100%)] text-white shadow-[0_20px_60px_rgba(0,0,0,.6)] sm:w-[328px] md:left-[252px]">
+                className={`fixed bottom-3 left-3 z-[100] flex max-h-[calc(100vh-24px)] w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-[#29445f] bg-[radial-gradient(circle_at_35%_0%,#10233b_0,#07182a_42%,#04111f_100%)] text-white shadow-[0_20px_60px_rgba(0,0,0,.6)] sm:w-[328px] ${side === 'right' ? 'md:left-auto md:right-[252px]' : 'md:left-[252px]'}`}>
                 <header className="relative shrink-0 p-3 pb-2">
                   <div className="flex items-center gap-2.5 pr-14">
                     <Avatar user={user} />

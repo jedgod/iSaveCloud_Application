@@ -15,11 +15,17 @@ import {
   List,
   Mail,
   Menu,
+  PanelLeft,
+  PanelRight,
+  Pin,
+  PinOff,
   Search,
   Bell,
   TriangleAlert,
   Users,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Check,
   CircleHelp,
   LogOut,
@@ -30,6 +36,7 @@ import {
 } from 'lucide-react';
 import {initials} from '@/components/admin/admin-shell';
 import a from '../admin/admin-shell.module.css';
+import {useSidebarPin} from '@/lib/use-sidebar-pin';
 import s from './staff-shell.module.css';
 
 // Pages that exist have their own route; the rest open the matching section of the overview.
@@ -114,6 +121,7 @@ export default function StaffShell({
   children: ReactNode;
 }) {
   const [menu, setMenu] = useState(false);
+  const {pinned, toggle, side, toggleSide, moved} = useSidebarPin('staff');
   const [me, setMe] = useState<{name?: string} | null>(null);
   // The signed-in person's own name (pages pass a generic fallback while this loads).
   useEffect(() => {
@@ -124,17 +132,36 @@ export default function StaffShell({
   }, []);
   const name = me?.name || fallbackName;
   return (
-    <div className={`${a.shell} ${s.shell}`}>
+    <div className={`${a.shell} ${s.shell} ${pinned ? '' : `${a.collapsed} ${s.collapsedRail}`} ${side === 'right' ? a.right : ''} ${moved ? (side === 'right' ? a.movedRight : a.movedLeft) : ''}`}>
       <aside
         className={`${a.sidebar} ${menu ? a.open : ''}`}
         aria-label="Staff navigation">
-        <Link className={`${a.logo} ${s.logo}`} href="/staff/dashboard">
-          <CloudUpload size={30} />
-          <span>
-            iSaveCloud
-            <small>Staff Center</small>
-          </span>
-        </Link>
+        <div className={a.logoRow}>
+          <Link className={`${a.logo} ${s.logo}`} href="/staff/dashboard">
+            <CloudUpload size={30} />
+            <span>
+              iSaveCloud
+              <small>Staff Center</small>
+            </span>
+          </Link>
+          <button
+            type="button"
+            className={`${a.pin} ${a.side}`}
+            onClick={toggleSide}
+            aria-label={side === 'left' ? 'Move sidebar to the right side' : 'Move sidebar to the left side'}
+            title={side === 'left' ? 'Move sidebar to the right' : 'Move sidebar to the left'}>
+            {side === 'left' ? <PanelRight size={16} /> : <PanelLeft size={16} />}
+          </button>
+          <button
+            type="button"
+            className={a.pin}
+            onClick={toggle}
+            aria-pressed={pinned}
+            aria-label={pinned ? 'Unpin sidebar (collapse to icons)' : 'Pin sidebar open'}
+            title={pinned ? 'Unpin sidebar' : 'Pin sidebar'}>
+            {pinned ? <PinOff size={16} /> : <Pin size={16} />}
+          </button>
+        </div>
         <nav className={a.nav}>
           {navigation.map(item => {
             const Icon = item.icon;
@@ -153,6 +180,14 @@ export default function StaffShell({
           })}
         </nav>
       </aside>
+      <button
+        type="button"
+        className={a.edge}
+        onClick={toggle}
+        aria-label={pinned ? 'Collapse sidebar' : 'Expand sidebar'}
+        title={pinned ? 'Collapse sidebar' : 'Expand sidebar'}>
+        {pinned === (side === 'left') ? <ChevronLeft size={15} /> : <ChevronRight size={15} />}
+      </button>
       {menu ? (
         <div
           className={`${a.scrim} ${a.show}`}

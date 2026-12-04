@@ -7,6 +7,7 @@ import {getCurrentUser} from '@/lib/current-user';
 import {ProtectedRoute} from './protected-route';
 import Sidebar from './sidebar';
 import {useWorkspace} from './workspace-context';
+import {useSidebarPin} from '@/lib/use-sidebar-pin';
 
 type AppShellProps = {
   children: ReactNode;
@@ -24,6 +25,7 @@ export function AppShell({
   contentClassName = 'mx-auto max-w-7xl p-5 md:p-8',
 }: AppShellProps): React.JSX.Element {
   const workspace = useWorkspace();
+  const {pinned, toggle, side, toggleSide, moved} = useSidebarPin('user');
 
   if (workspace.kind !== 'customer') {
     // Admin and staff routes are guarded by the middleware (role check), exactly like every other /admin and /staff page.
@@ -46,11 +48,11 @@ export function AppShell({
 
   return (
     <ProtectedRoute>
-      <div className={`min-h-screen md:pl-60 ${backgroundClassName}`}>
+      <div className={`min-h-screen transition-[padding] duration-200 motion-reduce:transition-none ${side === 'right' ? (pinned ? 'md:pr-60' : 'md:pr-16') : pinned ? 'md:pl-60' : 'md:pl-16'} ${backgroundClassName}`}>
         <a href="#main-content" className="skip-link">
           Skip to content
         </a>
-        <Sidebar />
+        <Sidebar pinned={pinned} onTogglePin={toggle} side={side} onToggleSide={toggleSide} moved={moved} />
         <main id="main-content" tabIndex={-1} className={contentClassName}>
           {children}
         </main>

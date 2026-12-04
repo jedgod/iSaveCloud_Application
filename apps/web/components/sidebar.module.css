@@ -1,0 +1,123 @@
+/* Customer sidebar: no visible scrollbar line, and the unpinned (collapsed) rail that slides open on hover or keyboard focus. */
+.nav {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.nav::-webkit-scrollbar {
+  display: none;
+}
+.label {
+  white-space: nowrap;
+}
+@media (min-width: 768px) {
+  /* Slides in both directions: pinned (15rem) <-> rail (4rem), and the rail's hover peek. */
+  .aside {
+    overflow: hidden;
+    transition: width 0.25s ease, box-shadow 0.25s ease;
+    z-index: 50;
+  }
+  .rail {
+    width: 4rem;
+  }
+  .rail:hover,
+  .rail:focus-within {
+    width: 15rem;
+    box-shadow: 10px 0 32px rgba(0, 0, 0, 0.45);
+  }
+  .rail:not(:hover):not(:focus-within) .label,
+  .rail:not(:hover):not(:focus-within) .wide {
+    display: none;
+  }
+  .rail:not(:hover):not(:focus-within) .brand {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .rail:not(:hover):not(:focus-within) .item {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .rail:not(:hover):not(:focus-within) .navBox {
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+  }
+  .rail:not(:hover):not(:focus-within) .profile {
+    margin-left: 0.5rem;
+    margin-right: 0.5rem;
+  }
+}
+/* The round handle on the sidebar's edge: click to slide the sidebar in or out. */
+.edge {
+  display: none;
+}
+@media (min-width: 768px) {
+  .edge {
+    position: fixed;
+    top: 5.5rem;
+    left: calc(15rem - 13px);
+    z-index: 55;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 2px solid #041633;
+    background: #2563eb;
+    color: #fff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+    transition: left 0.25s ease, transform 0.15s ease;
+  }
+  .edge:hover {
+    transform: scale(1.12);
+  }
+  .edgeCollapsed {
+    left: calc(4rem - 13px);
+  }
+  .rail:is(:hover, :focus-within) ~ .edge {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aside,
+  .edge {
+    transition: none;
+  }
+}
+
+/* ---- Sidebar on the right-hand side (desktop) ---- */
+@media (min-width: 768px) {
+  .right.rail:hover,
+  .right.rail:focus-within {
+    box-shadow: -10px 0 32px rgba(0, 0, 0, 0.45);
+  }
+  .edgeRight {
+    left: auto;
+    right: calc(15rem - 13px);
+    transition: right 0.25s ease, transform 0.15s ease;
+  }
+  .edgeRight.edgeCollapsed {
+    right: calc(4rem - 13px);
+  }
+  .movedLeft {
+    animation: sidebarFromLeft 0.32s ease;
+  }
+  .movedRight {
+    animation: sidebarFromRight 0.32s ease;
+  }
+}
+@keyframes sidebarFromLeft {
+  from { transform: translateX(-100%); opacity: 0.4; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes sidebarFromRight {
+  from { transform: translateX(100%); opacity: 0.4; }
+  to { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .movedLeft,
+  .movedRight {
+    animation: none;
+  }
+}

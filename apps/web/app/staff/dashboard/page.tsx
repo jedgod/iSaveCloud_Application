@@ -40,6 +40,8 @@ import {
 } from 'lucide-react';
 import OperationsMenus from '@/components/operations-menus';
 import s from './staff.module.css';
+import {useSidebarPin} from '@/lib/use-sidebar-pin';
+import {ChevronLeft as EdgeLeft, ChevronRight as EdgeRight, PanelLeft as SideLeft, PanelRight as SideRight, Pin as PinIcon, PinOff as PinOffIcon} from 'lucide-react';
 import OperationsPanel, {
   operationsRequest,
   useOperationsSummary,
@@ -228,6 +230,7 @@ export default function StaffDashboard() {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState('Staff Overview');
   const [menu, setMenu] = useState(false);
+  const {pinned, toggle: togglePin, side, toggleSide, moved} = useSidebarPin('staff');
   const [allCases, setAllCases] = useState(false);
   const [dialog, setDialog] = useState<{title: string; body: string} | null>(
     null,
@@ -358,7 +361,7 @@ export default function StaffDashboard() {
       .includes(query.toLowerCase()),
   );
   return (
-    <div className={s.shell}>
+    <div className={`${s.shell} ${pinned ? '' : s.collapsed} ${side === 'right' ? s.right : ''} ${moved ? (side === 'right' ? s.movedRight : s.movedLeft) : ''}`}>
       <aside
         className={`${s.sidebar} ${menu ? s.open : ''}`}
         aria-label="Staff navigation">
@@ -368,6 +371,23 @@ export default function StaffDashboard() {
             iSaveCloud<small>Staff Center</small>
           </span>
         </a>
+        <button
+          type="button"
+          className={`${s.pin} ${s.pinTop}`}
+          onClick={toggleSide}
+          aria-label={side === 'left' ? 'Move sidebar to the right side' : 'Move sidebar to the left side'}
+          title={side === 'left' ? 'Move sidebar to the right' : 'Move sidebar to the left'}>
+          {side === 'left' ? <SideRight size={15} /> : <SideLeft size={15} />}
+        </button>
+        <button
+          type="button"
+          className={`${s.pin} ${s.pinBottom}`}
+          onClick={togglePin}
+          aria-pressed={pinned}
+          aria-label={pinned ? 'Unpin sidebar (collapse to icons)' : 'Pin sidebar open'}
+          title={pinned ? 'Unpin sidebar' : 'Pin sidebar'}>
+          {pinned ? <PinOffIcon size={15} /> : <PinIcon size={15} />}
+        </button>
         <nav>
           {nav.map(([label, Icon, target]) => (
             <a
@@ -460,6 +480,14 @@ export default function StaffDashboard() {
           ))}
         </nav>
       </aside>
+      <button
+        type="button"
+        className={s.edge}
+        onClick={togglePin}
+        aria-label={pinned ? 'Collapse sidebar' : 'Expand sidebar'}
+        title={pinned ? 'Collapse sidebar' : 'Expand sidebar'}>
+        {pinned === (side === 'left') ? <EdgeLeft size={15} /> : <EdgeRight size={15} />}
+      </button>
       <header className={s.topbar}>
         <button
           className={s.menuButton}

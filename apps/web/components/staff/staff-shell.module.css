@@ -1,7 +1,10 @@
 /* Layered on top of the shared admin shell. */
 @media (min-width: 961px) {
   div.shell {
-    grid-template-columns: 230px minmax(0, 1fr);
+    --sidebar-w: 230px;
+  }
+  div.shell.collapsedRail {
+    --sidebar-w: 64px;
   }
 }
 .logo {
@@ -44,7 +47,7 @@
 /* Narrower desktops: icon-only navigation. */
 @media (min-width: 961px) and (max-width: 1180px) {
   div.shell {
-    grid-template-columns: 64px minmax(0, 1fr);
+    --sidebar-w: 64px;
   }
   .logo {
     padding: 0;
@@ -87,3 +90,19 @@
 .signOut{color:#c63a3f !important;border-top:1px solid #eef2f8 !important;border-radius:0 0 6px 6px !important;margin-top:4px}
 .menuNote{padding:6px 10px;font-size:11.5px;color:#71819b}
 @media (min-width:961px) and (max-width:1180px){.profileText,.profileBtn>svg{display:none}.profileBtn{justify-content:center}.profileMenu{left:64px;bottom:10px;right:auto;width:260px}}
+
+/* Unpinned sidebar opened by hover/focus on a narrow desktop: show the labels the icon-only rule above hides. */
+@media (min-width: 961px) and (max-width: 1180px) {
+  .collapsedRail aside:is(:hover, :focus-within) .navItem {
+    justify-content: flex-start;
+    padding: 8px 14px;
+  }
+  .collapsedRail aside:is(:hover, :focus-within) .navItem span,
+  .collapsedRail aside:is(:hover, :focus-within) .logo span {
+    display: block;
+  }
+  .collapsedRail aside:is(:hover, :focus-within) .logo {
+    padding: 0 22px;
+    justify-content: flex-start;
+  }
+}

@@ -5,6 +5,8 @@ import OperationsMenus from '@/components/operations-menus';
 import Link from 'next/link';
 import {
   BarChart3,
+  ChevronLeft,
+  ChevronRight,
   Bell,
   ClipboardCheck,
   CloudUpload,
@@ -20,6 +22,10 @@ import {
   MapPinned,
   Menu,
   Monitor,
+  PanelLeft,
+  PanelRight,
+  Pin,
+  PinOff,
   Search,
   Settings,
   Scale,
@@ -28,6 +34,7 @@ import {
   UsersRound,
   Workflow,
 } from 'lucide-react';
+import {useSidebarPin} from '@/lib/use-sidebar-pin';
 import s from './admin-shell.module.css';
 
 // Pages that exist today have an href; the rest are listed but not yet available.
@@ -120,14 +127,34 @@ export default function AdminShell({
   children: ReactNode;
 }) {
   const [menu, setMenu] = useState(false);
+  const {pinned, toggle, side, toggleSide, moved} = useSidebarPin('admin');
   return (
-    <div className={s.shell}>
+    <div className={`${s.shell} ${pinned ? '' : s.collapsed} ${side === 'right' ? s.right : ''} ${moved ? (side === 'right' ? s.movedRight : s.movedLeft) : ''}`}>
       <aside
         className={`${s.sidebar} ${menu ? s.open : ''}`}
         aria-label="Administration navigation">
-        <Link className={s.logo} href="/admin/dashboard">
-          <CloudUpload size={30} /> iSaveCloud
-        </Link>
+        <div className={s.logoRow}>
+          <Link className={s.logo} href="/admin/dashboard">
+            <CloudUpload size={30} /> <span>iSaveCloud</span>
+          </Link>
+          <button
+            type="button"
+            className={`${s.pin} ${s.side}`}
+            onClick={toggleSide}
+            aria-label={side === 'left' ? 'Move sidebar to the right side' : 'Move sidebar to the left side'}
+            title={side === 'left' ? 'Move sidebar to the right' : 'Move sidebar to the left'}>
+            {side === 'left' ? <PanelRight size={16} /> : <PanelLeft size={16} />}
+          </button>
+          <button
+            type="button"
+            className={s.pin}
+            onClick={toggle}
+            aria-pressed={pinned}
+            aria-label={pinned ? 'Unpin sidebar (collapse to icons)' : 'Pin sidebar open'}
+            title={pinned ? 'Unpin sidebar' : 'Pin sidebar'}>
+            {pinned ? <PinOff size={16} /> : <Pin size={16} />}
+          </button>
+        </div>
         <nav className={s.nav}>
           {navigation.map(item => {
             const Icon = item.icon;
@@ -138,9 +165,10 @@ export default function AdminShell({
                 href={item.href}
                 className={s.navItem}
                 aria-current={current ? 'page' : undefined}
+                title={item.label}
                 onClick={() => setMenu(false)}>
                 <Icon size={19} />
-                {item.label}
+                <span>{item.label}</span>
               </Link>
             );
           })}
@@ -150,6 +178,14 @@ export default function AdminShell({
           <span>Administration · Restricted workspace</span>
         </div>
       </aside>
+      <button
+        type="button"
+        className={s.edge}
+        onClick={toggle}
+        aria-label={pinned ? 'Collapse sidebar' : 'Expand sidebar'}
+        title={pinned ? 'Collapse sidebar' : 'Expand sidebar'}>
+        {pinned === (side === 'left') ? <ChevronLeft size={15} /> : <ChevronRight size={15} />}
+      </button>
       {menu ? (
         <div
           className={`${s.scrim} ${s.show}`}

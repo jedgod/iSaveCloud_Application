@@ -1270,3 +1270,173 @@
 .workspaceDialog :global(p) {
   color: inherit;
 }
+
+/* ---- Sidebar: collapse/expand (edge handle), pin, move left/right, no scrollbar line. Same remembered settings as the other
+   staff pages (lib/use-sidebar-pin.ts, scope "staff"). Phones (<=600px) keep the menu-button drawer above. ---- */
+.sidebar nav {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.sidebar nav::-webkit-scrollbar {
+  display: none;
+}
+.pin {
+  display: none;
+}
+.edge {
+  display: none;
+}
+@media (min-width: 601px) {
+  .shell {
+    --sw: 222px;
+  }
+  .sidebar {
+    width: var(--sw);
+    overflow: hidden;
+    transition: width 0.25s ease, box-shadow 0.25s ease;
+  }
+  .topbar {
+    left: var(--sw);
+    transition: left 0.25s ease, right 0.25s ease;
+  }
+  .main {
+    margin-left: var(--sw);
+    transition: margin 0.25s ease;
+  }
+  .pin {
+    position: absolute;
+    right: 6px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #8fa0bb;
+  }
+  .pin:hover {
+    background: #ffffff14;
+    color: #fff;
+  }
+  .logo {
+    padding-right: 32px;
+  }
+  .pinTop {
+    top: 6px;
+  }
+  .pinBottom {
+    top: 31px;
+  }
+  .shell.collapsed {
+    --sw: 70px;
+  }
+  .collapsed .sidebar:is(:hover, :focus-within) {
+    width: 222px;
+    box-shadow: 10px 0 32px #0b162766;
+  }
+  .collapsed .sidebar:not(:hover):not(:focus-within) .logo span,
+  .collapsed .sidebar:not(:hover):not(:focus-within) nav span,
+  .collapsed .sidebar:not(:hover):not(:focus-within) .pin {
+    display: none;
+  }
+  .collapsed .sidebar:not(:hover):not(:focus-within) .logo {
+    padding: 10px 15px;
+  }
+  .collapsed .sidebar:not(:hover):not(:focus-within) nav a {
+    justify-content: center;
+    padding: 13px;
+    gap: 0;
+  }
+  /* Right-hand side */
+  .right .sidebar {
+    inset: 0 0 0 auto;
+  }
+  .right .topbar {
+    left: 0;
+    right: var(--sw);
+  }
+  .right .main {
+    margin-left: 0;
+    margin-right: var(--sw);
+  }
+  .right.collapsed .sidebar:is(:hover, :focus-within) {
+    box-shadow: -10px 0 32px #0b162766;
+  }
+  /* Round handle on the sidebar's edge */
+  .edge {
+    position: fixed;
+    top: 72px;
+    left: calc(var(--sw) - 13px);
+    z-index: 45;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 2px solid #f4f7fb;
+    background: var(--blue);
+    color: #fff;
+    box-shadow: 0 2px 8px #0b162755;
+    transition: left 0.25s ease, right 0.25s ease, transform 0.15s ease;
+  }
+  .edge:hover {
+    transform: scale(1.12);
+  }
+  .right .edge {
+    left: auto;
+    right: calc(var(--sw) - 13px);
+  }
+  .collapsed .sidebar:is(:hover, :focus-within) ~ .edge {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .movedLeft .sidebar {
+    animation: sidebarFromLeft 0.32s ease;
+  }
+  .movedRight .sidebar {
+    animation: sidebarFromRight 0.32s ease;
+  }
+}
+/* Narrower desktops: the pinned sidebar is the icon rail; hovering it opens the labels too. */
+@media (min-width: 601px) and (max-width: 1279px) {
+  .shell {
+    --sw: 70px;
+  }
+  .sidebar:is(:hover, :focus-within) {
+    width: 222px;
+    box-shadow: 10px 0 32px #0b162766;
+  }
+  .sidebar:is(:hover, :focus-within) .logo span,
+  .sidebar:is(:hover, :focus-within) nav span {
+    display: block;
+  }
+  .sidebar:is(:hover, :focus-within) nav a {
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 12px 14px;
+  }
+  .sidebar:not(:hover):not(:focus-within) .pin {
+    display: none;
+  }
+}
+@keyframes sidebarFromLeft {
+  from { transform: translateX(-100%); opacity: 0.4; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes sidebarFromRight {
+  from { transform: translateX(100%); opacity: 0.4; }
+  to { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar,
+  .topbar,
+  .main,
+  .edge {
+    transition: none !important;
+  }
+  .movedLeft .sidebar,
+  .movedRight .sidebar {
+    animation: none;
+  }
+}
