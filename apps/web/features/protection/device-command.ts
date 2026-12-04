@@ -46,6 +46,50 @@ export async function sendTenantLockCommand(legacyDeviceId: string): Promise<{id
   return body;
 }
 
+/** The owner's live view of one R7 command (GET /r7/commands/:id). Only execution_confirmed means the server verified the device's signed evidence. */
+export type RemoteCommandState =
+  | 'queued' | 'delivery_pending' | 'delivered' | 'acknowledged' | 'executing' | 'execution_confirmed' | 'failed' | 'expired' | 'cancelled';
+export type RemoteCommandStatus = {
+  id: string;
+  action: string;
+  state: RemoteCommandState;
+  createdAt: string;
+  expiresAt: string;
+  deliveredAt?: string;
+  acknowledgedAt?: string;
+  verifiedAt?: string;
+  failureCode?: string;
+  evidenceReasons?: string[];
+  wakeUp?: {state: string; attempts: number; code?: string; sentAt?: string};
+};
+export const FINAL_COMMAND_STATES: ReadonlySet<RemoteCommandState> = new Set(['execution_confirmed', 'failed', 'expired', 'cancelled']);
+
+export function getRemoteCommandStatus(commandId: string): Promise<RemoteCommandStatus> {
+  return deviceRequest<RemoteCommandStatus>(`/r7/commands/${encodeURIComponent(commandId)}`, {cache: 'no-store'});
+}
+
+export type RemoteLockRequest =
+  | {provider: 'android_device_owner_agent'; commandId: string}
+  | {provider: 'tenant_mdm'; commandId: string; status: string};
+
+/**
+ * One Lock Now button, two verified paths. The server picks the provider from its own records (never from this client): iSaveCloud's Android agent when it
+ * is the device's verified Device Owner, otherwise Tenant MDM. The result is a request, never "locked": follow the status until it is confirmed.
+ */
+export async function requestRemoteLock(deviceId: string): Promise<RemoteLockRequest> {
+  try {
+    const out = await sendDeviceCommand<{id: string; provider?: string}>(deviceId, 'REMOTE_LOCK', 'Lock requested from the Protection Center');
+    if (out?.provider === 'android_device_owner_agent' && out.id) return {provider: 'android_device_owner_agent', commandId: out.id};
+    throw new Error(JSON.stringify({code: 'LOCK_PROVIDER_UNKNOWN'}));
+  } catch (error) {
+    let code = '';
+    try { code = JSON.parse(error instanceof Error ? error.message : String(error))?.code ?? ''; } catch { /* not JSON */ }
+    if (code !== 'MDM_COMMAND_REQUIRED') throw error;
+    const mdm = await sendTenantLockCommand(deviceId);
+    return {provider: 'tenant_mdm', commandId: mdm.id, status: mdm.status};
+  }
+}
+
 const EXPLAIN: Record<string, string> = {
   OWNER_REQUIRED: 'This device is not enrolled yet. Open iSaveCloud on the device and run Enrollment first.',
   ATTESTATION_REQUIRED: 'This device has not proved its hardware key yet. Open iSaveCloud on the device and run Enrollment.',
@@ -64,6 +108,12 @@ const EXPLAIN: Record<string, string> = {
   DEVICE_NOT_VERIFIED: 'The device must be enrolled and verified before it can receive this command.',
   NOT_FOUND: 'The device is no longer available.',
   IDEMPOTENCY_CONFLICT: 'That request was already sent with different details.',
+  DEVICE_OWNER_STATE_UNKNOWN: 'The iSaveCloud agent on this phone has not reported its Device Owner status yet. Open it on the phone, or wait for its next check-in.',
+  DEVICE_OWNER_STATE_STALE: 'The phone has not checked in for over a day, so its Device Owner status cannot be confirmed.',
+  DEVICE_OWNER_REQUIRED: 'The iSaveCloud agent is not this phone’s Device Owner, so it cannot lock it.',
+  AGENT_APPLICATION_NOT_APPROVED: 'The agent app on this phone is not an approved iSaveCloud build.',
+  CONFLICTING_MANAGEMENT_PROVIDER: 'Another management service controls this device. Use the Tenant MDM command center.',
+  LOCK_PROVIDER_UNKNOWN: 'The server did not say how this lock will be carried out. Nothing was confirmed.',
 };
 
 /** A sentence a person can act on, from whatever the server or network said. */
