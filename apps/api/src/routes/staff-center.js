@@ -222,6 +222,68 @@ function registerStaffCenter(router, ctx) {
     });
   }));
 
+  // ---------------------------------------------------------------- my staff ID card (staff workspace)
+  // The signed-in person's own card only (newest first: the active one if there is one), with its photo, for viewing and
+  // printing. Every staff account may read it (the path maps to "support"); nothing here reaches anyone else's card.
+  router.get('/operations/my-staff-card', ...route(async (req, res) => {
+    const row = (await database.query(
+      `SELECT id,owner_name,payload,status,created_at FROM operations_records WHERE kind='staff_id_card' AND payload->>'userId'=$1
+       ORDER BY (status='ACTIVE') DESC, created_at DESC LIMIT 1`, [actor(req)])).rows[0];
+    if (!row) return res.json({card: null, photo: null});
+    res.json({card: cardOut(row), photo: row.payload?.photo || null});
+  }));
+
+  // ---------------------------------------------------------------- my account access, role and permissions (staff workspace)
+  // The signed-in person's own account only: role, department permissions, status, MFA and sessions. Every staff account may
+  // read it (the path maps to "support"); nothing here reaches anyone else's account.
+  router.get('/operations/my-staff-access', ...route(async (req, res) => {
+    const me = actor(req);
+    const user = (await database.query(
+      `SELECT u.id::text AS id,u.email,COALESCE(u.full_name,u.name,u.email) AS name,UPPER(COALESCE(u.role,'USER')) AS role,
+         COALESCE(u.operations_suspended,false) AS suspended,COALESCE(to_jsonb(u)->'operations_permissions','[]'::jsonb) AS permissions,t.name AS team
+       FROM users u LEFT JOIN operations_user_teams ut ON ut.user_id=u.id::text LEFT JOIN operations_teams t ON t.id=ut.team_id
+       WHERE u.id::text=$1`, [me])).rows[0];
+    if (!user) throw fail('Account not found.', 404);
+    const sessions = (await database.query(
+      `SELECT id,created_at AS "createdAt",last_used_at AS "lastUsedAt",expires_at AS "expiresAt",to_jsonb(s)->>'ip_address' AS ip,to_jsonb(s)->>'user_agent' AS "userAgent"
+       FROM auth_sessions s WHERE "userId"::text=$1 AND revoked_at IS NULL AND expires_at>NOW() ORDER BY COALESCE(last_used_at,created_at) DESC LIMIT 20`, [me])).rows;
+    const mfa = Boolean((await database.query('SELECT 1 FROM user_mfa_settings WHERE user_id::text=$1 AND enabled=true LIMIT 1', [me]).catch(() => ({rows: []}))).rows[0]);
+    const settings = await staffSettings.load();
+    res.json({
+      account: {...user, permissions: user.role === 'STAFF' && Array.isArray(user.permissions) ? user.permissions : [], mfa},
+      sessions: sessions.map(session => ({...session, current: session.id === req.auth?.sessionId, id: undefined})),
+      policy: {requireStaffMfa: settings.requireStaffMfa, adminChangesNeedSuperAdmin: adminChangesNeedSuperAdmin()},
+    });
+  }));
+
+  // Sign the person out of their own other devices; the session making the request stays signed in.
+  router.post('/operations/my-staff-access/sign-out-others', ...route(async (req, res) => {
+    const revoked = await transaction(async db => {
+      const result = await db.query(
+        `UPDATE auth_sessions SET revoked_at=NOW() WHERE "userId"::text=$1 AND revoked_at IS NULL AND id<>$2`, [actor(req), String(req.auth?.sessionId || '')]);
+      await audit(db, req, 'Signed out of other sessions', actor(req), {revoked: result.rowCount});
+      return result.rowCount;
+    });
+    res.json({revoked});
+  }));
+
+  // ---------------------------------------------------------------- staff roster
+  // Read-only list of staff accounts and departments for the staff workspace's Staff User Mgt page. Every staff account may
+  // read it (the path maps to the "support" department, which all staff have): it carries no customers, no invitations and
+  // no department-permission lists, unlike GET /operations/directory, which needs the directory permission.
+  router.get('/operations/staff-roster', ...route(async (_req, res) => {
+    const users = (await database.query(
+      `SELECT u.id::text AS id,u.email,COALESCE(u.full_name,u.name,u.email) AS name,UPPER(COALESCE(u.role,'USER')) AS role,
+         COALESCE(u.operations_suspended,false) AS suspended,true AS verified,ut.team_id AS "teamId",t.name AS team,
+         (SELECT max(s.last_used_at) FROM auth_sessions s WHERE s."userId"::text=u.id::text) AS "lastActive"
+       FROM users u LEFT JOIN operations_user_teams ut ON ut.user_id=u.id::text LEFT JOIN operations_teams t ON t.id=ut.team_id
+       WHERE u.account_deleted_at IS NULL AND UPPER(COALESCE(u.role,'')) = ANY($1) ORDER BY COALESCE(u.full_name,u.name,u.email)`, [STAFF_ROLES])).rows;
+    const mfa = new Set((await database.query('SELECT user_id::text AS id FROM user_mfa_settings WHERE enabled=true').catch(() => ({rows: []}))).rows.map(row => row.id));
+    const teams = (await database.query(
+      `SELECT t.id,t.name,(SELECT count(*)::int FROM operations_user_teams ut WHERE ut.team_id=t.id) AS members FROM operations_teams t ORDER BY lower(t.name)`)).rows;
+    res.json({users: users.map(user => ({...user, mfa: mfa.has(user.id)})), teams, invites: []});
+  }));
+
   // ---------------------------------------------------------------- access control
   router.get('/operations/staff-center/access', ...route(async (_req, res) => {
     const rows = (await database.query(

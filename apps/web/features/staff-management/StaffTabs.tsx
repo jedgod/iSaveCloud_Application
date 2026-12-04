@@ -216,7 +216,144 @@ const DEPARTMENTS: ReadonlyArray<{key: string; label: string; hint: string}> = [
   {key: 'catalog', label: 'Catalog', hint: 'Product catalog'},
 ];
 
+/** Administrators manage everyone's roles; in the staff workspace a person sees only their own role and permissions. */
 export function RolesTab({ctx}: {ctx: TabContext}): React.JSX.Element {
+  return ctx.readOnly ? <MyRole /> : <ManageRoles ctx={ctx} />;
+}
+
+/** Administrators manage everyone's access; in the staff workspace a person sees only their own account. */
+export function AccessTab({ctx}: {ctx: TabContext}): React.JSX.Element {
+  return ctx.readOnly ? <MyAccess /> : <ManageAccess ctx={ctx} />;
+}
+
+type MyAccessResponse = {
+  account: {id: string; email: string; name: string; role: string; suspended: boolean; permissions: string[]; team: string | null; mfa: boolean};
+  sessions: Array<{createdAt: string; lastUsedAt: string | null; expiresAt: string; ip: string | null; userAgent: string | null; current: boolean}>;
+  policy: {requireStaffMfa: boolean; adminChangesNeedSuperAdmin: boolean};
+};
+
+const ROLE_CAN: Record<string, string[]> = {
+  STAFF: ['Work the support queue and customer cases', 'Work in the departments you have been granted below', 'View the staff roster and your own ID card and account'],
+  ADMIN: ['Everything in every department', 'Invite staff, manage departments, suspend and restore staff', 'Issue and revoke staff ID cards'],
+  SUPER_ADMIN: ['Everything administrators can do', 'Grant Administrator access and change administrators', 'Change department permissions (with MFA)'],
+  DATABASE_ADMIN: ['The database console', 'Nothing in the staff console by default'],
+};
+
+/** The signed-in person's own role and department permissions. */
+function MyRole(): React.JSX.Element {
+  const {data, error, loading, reload} = useResource<MyAccessResponse>('my-staff-access');
+  const account = data?.account;
+  const everything = account ? account.role !== 'STAFF' : false;
+  return (
+    <div className="grid gap-2 xl:grid-cols-12 xl:gap-1.5">
+      <section className={`${panel} min-w-0 p-3 xl:col-span-5`}>
+        <h2 className="text-sm font-bold">My role</h2>
+        <p className="text-xs text-slate-400">Your own role only. Roles are assigned by administrators.</p>
+        {error ? <ErrorLine message={error} onRetry={reload} /> : null}
+        {account ? (
+          <>
+            <div className="mt-3 flex items-center gap-3 rounded-lg border border-[#1b3b59] bg-[#091f36] p-3">
+              <span className="grid h-11 w-11 place-items-center rounded-full bg-violet-500/20 text-violet-200"><ShieldCheck aria-hidden="true" className="h-6 w-6" /></span>
+              <div className="min-w-0">
+                <p className="text-base font-bold"><RoleBadge role={account.role} /></p>
+                <p className="truncate text-xs text-slate-400">{account.name} · {account.team ? `Department: ${account.team}` : 'No department'}</p>
+              </div>
+            </div>
+            <h3 className="mt-3 text-[11px] font-bold uppercase tracking-wide text-violet-300">What your role can do</h3>
+            <ul className="mt-1 space-y-1 text-sm">
+              {(ROLE_CAN[account.role] ?? []).map(text => <li key={text} className="flex gap-2"><Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />{text}</li>)}
+            </ul>
+          </>
+        ) : <Empty>{loading ? 'Loading your role…' : ''}</Empty>}
+      </section>
+      <section className={`${panel} min-w-0 p-3 xl:col-span-7`}>
+        <h2 className="text-sm font-bold">My department access</h2>
+        <p className="text-xs text-slate-400">{everything ? 'Your role covers every department.' : 'Departments you can work in. To get access to another, ask a Super Admin.'}</p>
+        {account ? (
+          <ul className="mt-2 grid gap-1.5 sm:grid-cols-2">
+            {[{key: 'support', label: 'Support', hint: 'The support queue and customer cases'}, ...DEPARTMENTS].map(item => {
+              const on = everything || item.key === 'support' || account.permissions.includes(item.key);
+              return (
+                <li key={item.key} className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 ${on ? 'border-emerald-400/30 bg-emerald-500/10' : 'border-[#1b3b59] bg-[#091f36]'}`}>
+                  {on ? <Check aria-label="Granted" className="h-4 w-4 shrink-0 text-emerald-300" /> : <X aria-label="Not granted" className="h-4 w-4 shrink-0 text-slate-500" />}
+                  <span className="min-w-0"><span className={`block text-sm font-semibold ${on ? 'text-white' : 'text-slate-400'}`}>{item.label}</span><span className="block truncate text-[11px] text-slate-400">{item.hint}</span></span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+const deviceName = (agent: string | null) => {
+  if (!agent) return 'Unknown device';
+  const browser = /Edg\//.test(agent) ? 'Edge' : /Chrome\//.test(agent) ? 'Chrome' : /Firefox\//.test(agent) ? 'Firefox' : /Safari\//.test(agent) ? 'Safari' : /okhttp|Dart|Expo|ReactNative/i.test(agent) ? 'iSaveCloud app' : 'Browser';
+  const os = /Windows/.test(agent) ? 'Windows' : /iPhone|iPad/.test(agent) ? 'iOS' : /Android/.test(agent) ? 'Android' : /Mac OS X/.test(agent) ? 'macOS' : /Linux/.test(agent) ? 'Linux' : '';
+  return os ? `${browser} on ${os}` : browser;
+};
+
+/** The signed-in person's own account access: status, MFA, sessions; sign out other devices. */
+function MyAccess(): React.JSX.Element {
+  const {data, error, loading, reload} = useResource<MyAccessResponse>('my-staff-access');
+  const {busy, flash, setFlash, run} = useActions();
+  const account = data?.account;
+  const others = (data?.sessions ?? []).filter(session => !session.current).length;
+  const signOutOthers = () => {
+    if (!window.confirm(`Sign out of your ${others} other ${others === 1 ? 'session' : 'sessions'}? This device stays signed in.`)) return;
+    void run('others', async () => {
+      const result = await api<{revoked: number}>('my-staff-access/sign-out-others', {method: 'POST'});
+      reload();
+      return `Signed out of ${result.revoked} other ${result.revoked === 1 ? 'session' : 'sessions'}.`;
+    });
+  };
+  return (
+    <div className="grid gap-2 xl:grid-cols-12 xl:gap-1.5">
+      <section className={`${panel} min-w-0 p-3 xl:col-span-5`}>
+        <h2 className="text-sm font-bold">My account access</h2>
+        <p className="text-xs text-slate-400">Your own account only. Other staff accounts are managed by administrators.</p>
+        {error ? <ErrorLine message={error} onRetry={reload} /> : null}
+        {account ? (
+          <dl className="mt-3 divide-y divide-white/5 rounded-lg border border-[#1b3b59] bg-[#091f36] text-sm">
+            <div className="flex items-center justify-between gap-2 px-3 py-2"><dt className="text-slate-400">Account</dt><dd className="truncate text-right">{account.email}</dd></div>
+            <div className="flex items-center justify-between gap-2 px-3 py-2"><dt className="text-slate-400">Status</dt><dd>{account.suspended ? <Pill tone="red">Suspended</Pill> : <Pill tone="green">Active</Pill>}</dd></div>
+            <div className="flex items-center justify-between gap-2 px-3 py-2"><dt className="text-slate-400">Two-step verification (MFA)</dt>
+              <dd>{account.mfa ? <Pill tone="green"><ShieldCheck aria-hidden="true" className="h-3 w-3" /> On</Pill> : <Pill tone={data?.policy.requireStaffMfa ? 'red' : 'amber'}>Off</Pill>}</dd></div>
+            <div className="flex items-center justify-between gap-2 px-3 py-2"><dt className="text-slate-400">Active sessions</dt><dd className="tabular-nums">{data?.sessions.length ?? 0}</dd></div>
+          </dl>
+        ) : <Empty>{loading ? 'Loading your account…' : ''}</Empty>}
+        {account && !account.mfa ? (
+          <p className={`mt-2 rounded-lg border px-3 py-1.5 text-xs ${data?.policy.requireStaffMfa ? 'border-rose-400/40 bg-rose-500/10 text-rose-100' : 'border-amber-400/30 bg-amber-500/10 text-amber-100'}`}>
+            {data?.policy.requireStaffMfa ? 'Your organization requires MFA for staff. ' : 'Protect your account with MFA. '}
+            Turn it on in <a href="/staff/account" className="font-semibold underline">My Account</a>.
+          </p>
+        ) : null}
+        <p className="mt-2 text-xs text-slate-400">Change your password or MFA in <a href="/staff/account" className="text-sky-300 underline hover:text-sky-200">My Account</a>. If you are locked out, ask an administrator.</p>
+      </section>
+      <section className={`${panel} flex min-w-0 flex-col xl:col-span-7`}>
+        <Header title="My signed-in devices" detail="Sessions on your account that have not expired.">
+          <button type="button" onClick={signOutOthers} disabled={others === 0 || busy !== null} className={danger}><LogOut aria-hidden="true" className="h-3.5 w-3.5" /> Sign out other devices</button>
+        </Header>
+        <div className="px-3"><FlashLine flash={flash} onClose={() => setFlash(null)} /></div>
+        <ul className="divide-y divide-white/5">
+          {(data?.sessions ?? []).map((session, index) => (
+            <li key={index} className="flex items-center gap-3 px-3 py-2 text-sm">
+              <span className="min-w-0 flex-1">
+                <span className="block font-semibold">{deviceName(session.userAgent)} {session.current ? <span className="ml-1"><Pill tone="violet">This device</Pill></span> : null}</span>
+                <span className="block text-xs text-slate-400">{session.ip ? `${session.ip === '::1' || session.ip === '127.0.0.1' ? 'This computer' : session.ip} · ` : ''}signed in {relativeTime(session.createdAt)}</span>
+              </span>
+              <span className="text-xs text-slate-400">Last used {relativeTime(session.lastUsedAt ?? session.createdAt)}</span>
+            </li>
+          ))}
+        </ul>
+        {data && data.sessions.length === 0 ? <Empty>No active sessions.</Empty> : null}
+      </section>
+    </div>
+  );
+}
+
+function ManageRoles({ctx}: {ctx: TabContext}): React.JSX.Element {
   const settings = useResource<SettingsResponse>('staff-center/settings');
   const {busy, flash, setFlash, run} = useActions();
   const [drafts, setDrafts] = useState<Record<string, string[]>>({});
@@ -724,7 +861,7 @@ function DailyChart({series}: {series: PerformanceResponse['series']}): React.JS
 type AccessRow = {id: string; name: string; email: string; role: string; suspended: boolean; activeSessions: number; lastActive: string | null; mfa: boolean};
 export type AccessResponse = {staff: AccessRow[]; passwordResetAvailable: boolean; passwordResetMissing?: string[]};
 
-export function AccessTab({ctx}: {ctx: TabContext}): React.JSX.Element {
+function ManageAccess({ctx}: {ctx: TabContext}): React.JSX.Element {
   const settings = useResource<SettingsResponse>('staff-center/settings');
   const {data, error, loading, reload} = useResource<AccessResponse>(ctx.readOnly ? null : 'staff-center/access', ctx.now);
   const {busy, flash, setFlash, run} = useActions();
@@ -840,7 +977,60 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US', {year: '
 const STATUS_TONE: Record<Card['status'], 'green' | 'red' | 'slate' | 'amber'> = {ACTIVE: 'green', REVOKED: 'red', SUPERSEDED: 'slate', EXPIRED: 'amber'};
 const SERIAL = /^ISC-[A-Z2-9]{5}-[A-Z2-9]{5}$/;
 
+/** Administrators manage every card; in the staff workspace a person sees only their own card. */
 export function IdCardsTab({ctx}: {ctx: TabContext}): React.JSX.Element {
+  return ctx.readOnly ? <MyIdCard /> : <ManageIdCards ctx={ctx} />;
+}
+
+/** The signed-in person's own staff ID card: view both sides and print it. Nothing else is reachable from here. */
+function MyIdCard(): React.JSX.Element {
+  const {data, error, loading, reload} = useResource<{card: Card | null; photo: string | null}>('my-staff-card');
+  const [side, setSide] = useState<'both' | 'front' | 'back'>('both');
+  const [printing, setPrinting] = useState(false);
+  const card = data?.card ?? null;
+  const why = card && card.status !== 'ACTIVE'
+    ? card.status === 'REVOKED' ? 'Your card has been revoked and no longer verifies.'
+      : card.status === 'SUPERSEDED' ? 'This card was replaced by a newer one.'
+      : 'Your card has expired.'
+    : null;
+  return (
+    <section className={`${panel} flex min-w-0 flex-col p-3`}>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-bold">My staff ID card</h2>
+          <p className="text-xs text-slate-400">Your own credential only. Cards are issued, replaced and revoked by administrators.</p>
+        </div>
+        {card ? (
+          <span className="flex items-center gap-2">
+            <span role="radiogroup" aria-label="Side" className="inline-flex rounded-lg border border-[#1b3b59] p-0.5">
+              {(['both', 'front', 'back'] as const).map(value => <button key={value} type="button" role="radio" aria-checked={side === value} onClick={() => setSide(value)} className={`rounded-md px-2 py-0.5 text-xs! font-semibold! capitalize ${side === value ? 'bg-violet-600 text-white' : 'text-slate-300 hover:bg-white/10'}`}>{value}</button>)}
+            </span>
+            <button type="button" onClick={() => setPrinting(true)} disabled={card.status !== 'ACTIVE'} title={card.status !== 'ACTIVE' ? 'Only an active card can be printed' : 'Print front and back, one card per page'} className={ghost}><Printer aria-hidden="true" className="h-3.5 w-3.5" /> Print</button>
+          </span>
+        ) : null}
+      </div>
+      {error ? <ErrorLine message={error} onRetry={reload} /> : null}
+      {card ? (
+        <>
+          <div className={`grid gap-3 ${side === 'both' ? 'lg:grid-cols-2' : ''}`}>
+            {side !== 'back' ? <div className="mx-auto w-full max-w-[30rem]"><IdCardFront card={card} photo={data?.photo ?? null} /></div> : null}
+            {side !== 'front' ? <div className="mx-auto w-full max-w-[30rem]"><IdCardBack card={card} /></div> : null}
+          </div>
+          {why ? <p className="mt-2 text-center text-xs text-amber-200">{why} Ask an administrator for a new card.</p> : null}
+          <ul className="mx-auto mt-3 max-w-2xl space-y-1 text-xs text-slate-300">
+            <li className="flex gap-2"><ShieldCheck aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />Display your card while on duty. It identifies you; it never signs you in or opens anything.</li>
+            <li className="flex gap-2"><TriangleAlert aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />Lost it, or think it is being misused? Tell an administrator at once so it can be revoked.</li>
+          </ul>
+        </>
+      ) : (
+        <Empty>{loading ? 'Loading your card…' : error ? '' : 'No staff ID card has been issued to you yet. Ask an administrator to issue one.'}</Empty>
+      )}
+      {printing && card ? <PrintCard card={card} photo={data?.photo ?? null} onDone={() => setPrinting(false)} /> : null}
+    </section>
+  );
+}
+
+function ManageIdCards({ctx}: {ctx: TabContext}): React.JSX.Element {
   const {data, error, loading, reload} = useResource<{cards: Card[]}>('staff-center/id-cards');
   const settings = useResource<SettingsResponse>('staff-center/settings');
   const {busy, flash, setFlash, run} = useActions();

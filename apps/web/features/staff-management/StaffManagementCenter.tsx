@@ -51,6 +51,12 @@ const TAB_ICON: Record<TabKey, ElementType> = {
   directory: UsersRound, idcards: IdCard, roles: ShieldCheck, departments: Building2, access: KeyRound, assignments: Layers, approvals: ClipboardCheck, activity: BarChart3, settings: Settings,
 };
 const NAV_TABS = STAFF_TABS.filter(item => item.key !== 'settings');
+/** In the staff workspace these sections show the signed-in person's own record only. */
+const STAFF_VIEW_LABEL: Partial<Record<TabKey, [string, string]>> = {
+  idcards: ['My ID Card', 'View and print your card'],
+  roles: ['My Role & Permissions', 'Your role and department access'],
+  access: ['My Account Access', 'Your MFA, sessions and devices'],
+};
 
 type Load =
   | {state: 'loading'}
@@ -95,6 +101,7 @@ export default function StaffManagementCenter(): React.JSX.Element {
   const denied = role !== null && !canManageStaff(role);
   const upperRole = String(role ?? '').toUpperCase();
   const isAdmin = upperRole === 'ADMIN' || upperRole === 'SUPER_ADMIN';
+  const rosterOnly = !['ADMIN', 'SUPER_ADMIN', 'DATABASE_ADMIN'].includes(upperRole);
 
   useEffect(() => {
     if (!allowed) return undefined; // a non-staff account never triggers a request
@@ -106,16 +113,19 @@ export default function StaffManagementCenter(): React.JSX.Element {
       try {
         const optional = (path: string) => fetchJson(path, controller.signal).catch(() => null);
         const [directory, audit, cards, settings] = await Promise.all([
-          fetchJson('directory', controller.signal),
+          // The full directory is administrator-only; staff read the staff-only roster (no customers, no invitations).
+          fetchJson(rosterOnly ? 'staff-roster' : 'directory', controller.signal),
           optional('audit-logs?days=30&size=200'), // the activity feed is optional
-          optional('staff-center/id-cards'), // staff IDs in the directory are optional too
+          // Staff IDs in the directory: administrators see every card; in the staff workspace only the person's own.
+          staffView ? optional('my-staff-card') : optional('staff-center/id-cards'),
           optional('staff-center/settings'),
         ]);
         if (controller.signal.aborted) return;
         const shaped = directory as Partial<DirectoryResponse>;
         if (!Array.isArray(shaped?.users)) throw new Error('The staff directory returned an unexpected response.');
         const events = (audit as {events?: AuditEvent[]} | null)?.events;
-        const cardList = (cards as {cards?: IdCardData[]} | null)?.cards;
+        const own = (cards as {card?: IdCardData | null} | null)?.card;
+        const cardList = staffView ? (own ? [own] : []) : (cards as {cards?: IdCardData[]} | null)?.cards;
         setLoad({
           state: 'ready',
           directory: {users: shaped.users, teams: Array.isArray(shaped.teams) ? shaped.teams : [], invites: Array.isArray(shaped.invites) ? shaped.invites : []},
@@ -135,7 +145,7 @@ export default function StaffManagementCenter(): React.JSX.Element {
       }
     })();
     return () => controller.abort();
-  }, [allowed, reloadKey]);
+  }, [allowed, reloadKey, rosterOnly, staffView]);
 
   const ready = load.state === 'ready' ? load : null;
   const loading = load.state === 'loading';
@@ -248,7 +258,7 @@ export default function StaffManagementCenter(): React.JSX.Element {
           <span className="flex-1">
             {isAdmin
               ? 'This is the read-only staff view. Invite staff, change roles, departments and access, and issue ID cards on the admin page.'
-              : 'You are viewing staff records. Accounts, roles, departments, access and ID cards are managed by administrators on the admin Staff User Management page; ask an administrator for any change. You can verify a staff ID card under Staff ID Cards.'}
+              : 'You are viewing staff records. Accounts, roles, departments, access and ID cards are managed by administrators on the admin Staff User Management page; ask an administrator for any change. Your own ID card, role and account access are under the My sections.'}
           </span>
           {isAdmin ? <Link href={`${ADMIN_HREF}?tab=${tab}`} className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2.5 py-1 font-semibold text-white hover:bg-sky-500">Open admin page <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" /></Link> : null}
         </div>
@@ -308,10 +318,10 @@ export default function StaffManagementCenter(): React.JSX.Element {
               <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${selected ? 'bg-violet-500/30 text-violet-100' : 'bg-[#0d2a4a] text-sky-200'}`}><Icon aria-hidden="true" className="h-5 w-5" /></span>
               <span className="min-w-0">
                 <span className="flex items-center gap-1.5 text-sm font-bold text-white">
-                  {item.label}
+                  {staffView ? STAFF_VIEW_LABEL[item.key]?.[0] ?? item.label : item.label}
                   {item.key === 'approvals' && waiting > 0 ? <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-[#1f1300]">{waiting}</span> : null}
                 </span>
-                <span className="block truncate text-xs text-slate-400">{item.description}</span>
+                <span className="block truncate text-xs text-slate-400">{staffView ? STAFF_VIEW_LABEL[item.key]?.[1] ?? item.description : item.description}</span>
               </span>
             </button>
           );

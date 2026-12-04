@@ -29,13 +29,13 @@ const roleLabel = (role: string) => ROLE_META[role as StaffRole]?.label.replace(
 const initials = (card: IdCardData) => (card.name || card.email).split(/[\s@.]+/).filter(Boolean).map(part => part[0]).slice(0, 2).join('').toUpperCase();
 
 /**
- * Where the QR code points: the ID Cards tab in the staff workspace (open to Staff, Admin and Super Admin; checking needs
- * the directory permission), which verifies the signed token on arrival. The code identifies the card and grants nothing:
- * whoever scans it still has to be signed in to iSaveCloud to see a result.
+ * Where the QR code points: the ID Cards section of the admin page, which verifies the signed token on arrival. Checking
+ * someone else's card is an administrator task; the code identifies the card and grants nothing, and whoever scans it must
+ * be signed in as an administrator to see a result.
  */
 export function verifyUrl(card: Pick<IdCardData, 'serial' | 'verifyToken'>): string {
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
-  return `${origin}/staff/staff-management?tab=idcards&verify=${encodeURIComponent(card.verifyToken || card.serial)}`;
+  return `${origin}/admin/staff?tab=idcards&verify=${encodeURIComponent(card.verifyToken || card.serial)}`;
 }
 
 // ---------------------------------------------------------------- Code 128 (set B)

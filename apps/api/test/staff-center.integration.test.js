@@ -238,3 +238,53 @@ describe('ID card QR verification and live status', () => {
     expect((await call('get', `staff-center/id-cards/verify?serial=${serial}`)).body).toMatchObject({valid: false, account: {active: false}, card: {status: 'REVOKED'}});
   });
 });
+
+describe('staff roster (staff workspace)', () => {
+  test('any staff account can read staff and departments only; customers and invitations are never included', async () => {
+    const roster = await call('get', 'staff-roster', 'STAFF', 'directory-staff');
+    expect(roster.status).toBe(200);
+    const ids = roster.body.users.map(user => user.id);
+    expect(ids).toEqual(expect.arrayContaining(['admin', 'root', 'directory-staff']));
+    expect(ids).not.toContain('customer');
+    expect(roster.body.invites).toEqual([]);
+    expect(roster.body.users[0]).not.toHaveProperty('permissions');
+    expect(roster.body.users.find(user => user.id === 'directory-staff')).toMatchObject({role: 'STAFF', mfa: true});
+    expect((await call('get', 'directory', 'STAFF', 'directory-staff')).status).toBe(403); // the full directory stays administrator-only
+    await db.query(`UPDATE users SET operations_permissions='[]'::jsonb WHERE id='directory-staff'`);
+    expect((await call('get', 'staff-roster', 'STAFF', 'directory-staff')).status).toBe(200); // no department permission needed
+    expect((await call('get', 'staff-roster', 'USER', 'customer')).status).toBe(403);
+  });
+});
+
+describe('my staff ID card (staff workspace)', () => {
+  test('staff see only their own card, without any department permission', async () => {
+    expect((await call('get', 'my-staff-card', 'STAFF', 'directory-staff')).body.card).toMatchObject({userId: 'directory-staff'});
+    const issued = (await call('post', 'staff-center/id-cards').send({userId: 'directory-staff'})).body.card;
+    const mine = await call('get', 'my-staff-card', 'STAFF', 'directory-staff');
+    expect(mine.status).toBe(200);
+    expect(mine.body.card).toMatchObject({id: issued.id, userId: 'directory-staff', status: 'ACTIVE'});
+    expect(typeof mine.body.card.verifyToken).toBe('string');
+    expect((await call('get', 'my-staff-card', 'ADMIN', 'admin2')).body).toEqual({card: null, photo: null});
+    expect((await call('get', 'staff-center/id-cards', 'STAFF', 'directory-staff')).status).toBe(403); // everyone's cards stay off limits
+    expect((await call('get', 'my-staff-card', 'USER', 'customer')).status).toBe(403);
+  });
+});
+
+describe('my access, role and permissions (staff workspace)', () => {
+  test('staff read only their own account and can sign out their other sessions', async () => {
+    await db.query(`UPDATE users SET operations_permissions='["audit"]'::jsonb WHERE id='directory-staff'`);
+    await db.query(`INSERT INTO auth_sessions(id,"userId",expires_at,last_used_at) VALUES('d1','directory-staff',NOW()+INTERVAL '1 day',NOW()),('d2','directory-staff',NOW()+INTERVAL '1 day',NOW()),('a9','admin2',NOW()+INTERVAL '1 day',NOW())`);
+    const mine = await call('get', 'my-staff-access', 'STAFF', 'directory-staff');
+    expect(mine.status).toBe(200);
+    expect(mine.body.account).toMatchObject({id: 'directory-staff', role: 'STAFF', permissions: ['audit'], mfa: true, suspended: false});
+    expect(mine.body.sessions).toHaveLength(2);
+    expect(mine.body.sessions[0].id).toBeUndefined();
+    expect(JSON.stringify(mine.body)).not.toContain('admin2');
+
+    const out = await call('post', 'my-staff-access/sign-out-others', 'STAFF', 'directory-staff');
+    expect(out.body.revoked).toBe(2); // the test's session id 'current' belongs to nobody here, so both go
+    expect((await db.query(`SELECT count(*)::int AS c FROM auth_sessions WHERE "userId"='admin2' AND revoked_at IS NULL`)).rows[0].c).toBe(1);
+    expect((await call('get', 'staff-center/access', 'STAFF', 'directory-staff')).status).toBe(403); // everyone's access stays admin-only
+    expect((await call('get', 'my-staff-access', 'USER', 'customer')).status).toBe(403);
+  });
+});
