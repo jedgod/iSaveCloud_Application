@@ -271,6 +271,9 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
 
   // iSaveCloud MDM service -> platform events. HMAC service authentication (not a user session), so it sits before the session-guarded routers.
   app.use('/api/internal/mdm', require('./routes/mdm-bridge').createMdmBridgeRouter({pool: require('./db').pool}));
+  const mdmNativeProxy = require('./routes/mdm-proxy').createMdmProxy({authenticate: r6RequireAuth});
+  app.use('/api/mdm', mdmNativeProxy);
+  app.use('/api/v1/mdm', mdmNativeProxy);
 
   app.use('/', healthRoutes);
   app.use('/', dbRoutes);

@@ -1,7 +1,7 @@
 /// <reference types="next" />
 /// <reference types="next/image-types/global" />
-import "./node_modules/.cache/next-runtime-dev-25204/dev/types/routes.d.ts";
-import "./node_modules/.cache/next-runtime-dev-25204/dev/types/root-params.d.ts";
+import "./node_modules/.cache/next-runtime-dev-4624/dev/types/routes.d.ts";
+import "./node_modules/.cache/next-runtime-dev-4624/dev/types/root-params.d.ts";
 
 // NOTE: This file should not be edited
 // see https://nextjs.org/docs/app/api-reference/config/typescript for more information.

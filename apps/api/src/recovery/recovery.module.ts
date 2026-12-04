@@ -13,6 +13,7 @@ import { BackupService } from './backup.service';
 import { EvidenceZipService } from './evidence-zip.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { DevicesModule } from '../devices/devices.module';
+import { TenantActionClient } from '../mdm/tenant-action-client';
 
 @Module({
   imports: [DevicesModule],
@@ -27,6 +28,7 @@ import { DevicesModule } from '../devices/devices.module';
     TrustedContactService,
     BackupService,
     EvidenceZipService,
+    TenantActionClient,
   ],
   exports: [LostModeService],
 })

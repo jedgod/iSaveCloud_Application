@@ -274,6 +274,19 @@ export async function locateDevice(token: string, deviceId: string, currentDevic
 
 export async function issueDeviceCommand(token: string, deviceId: string, command: string, currentDeviceId: string): Promise<{id?: string; command?: string; status?: string}> {
   await requireBiometric(`Confirm ${command.toLowerCase().replace(/_/g, ' ')}`);
+  const normalized = command.toUpperCase();
+  const mdmType = ['LOCK_DEVICE','REMOTE_LOCK','REMOTE_LOCK_DEVICE','LOCK'].includes(normalized) ? 'DeviceLock'
+    : ['LOST_MODE','ENABLE_LOST_MODE'].includes(normalized) ? 'EnableLostMode'
+      : ['STOP_LOST_MODE','DISABLE_LOST_MODE'].includes(normalized) ? 'DisableLostMode' : null;
+  if (mdmType) {
+    const found = await apiRequest<{devices:Array<{id:string;legacyDeviceId?:string}>}>(`/mdm/devices?legacyDeviceId=${encodeURIComponent(deviceId)}`, {method:'GET', token});
+    const managed = found.devices?.find(item => item.legacyDeviceId === deviceId);
+    if (!managed) throw new Error('This device is not linked to the tenant MDM command center. Enroll it in Android Enterprise or supervised Apple MDM first.');
+    return apiRequest('/mdm/commands', {
+      body:{deviceId:managed.id,type:mdmType,...(mdmType==='EnableLostMode'?{params:{message:'This device has been reported lost.'}}:{}),currentDeviceId},
+      method:'POST', token, idempotencyKey:createIdempotencyKey(`tenant-mdm:${deviceId}:${mdmType}`),
+    });
+  }
   return apiRequest(`/devices/${deviceId}/commands`, {
     body: {command, commandType: command, currentDeviceId, reason: 'Mobile app device action'}, method: 'POST', token,
     idempotencyKey: createIdempotencyKey(`command:${deviceId}:${command}`),

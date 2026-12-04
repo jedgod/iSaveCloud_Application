@@ -54,7 +54,11 @@ function androidChain(opts) {
     subject: 'Test Leaf', issuer: 'Test Intermediate', publicKey: leaf.publicKey, signer: opts.badSigner ? root.privateKey : mid.privateKey, serial: 12,
     extensions: opts.noExtension ? [] : [{ oid: '1.3.6.1.4.1.11129.2.1.17', value: keyDescription(opts) }],
   });
-  return { chain: [leafCert, midCert].map((c) => c.toString('base64')), rootPem: `-----BEGIN CERTIFICATE-----\n${rootCert.toString('base64').match(/.{1,64}/g).join('\n')}\n-----END CERTIFICATE-----\n`, rootDer: rootCert, leaf };
+  const pemOf = (der) => `-----BEGIN CERTIFICATE-----\n${der.toString('base64').match(/.{1,64}/g).join('\n')}\n-----END CERTIFICATE-----\n`;
+  // Optional: the device appends its own (possibly expired) copy of the root, and the verifier pins a re-issue of the same root key with other dates.
+  const rootCopy = opts.rootCopy ? cert({ subject: 'Test Root', issuer: 'Test Root', publicKey: root.publicKey, signer: root.privateKey, ca: true, serial: 20, ...opts.rootCopy }) : null;
+  const reissuedRootPem = opts.reissuedRoot ? pemOf(cert({ subject: 'Test Root', issuer: 'Test Root', publicKey: root.publicKey, signer: root.privateKey, ca: true, serial: 21, ...opts.reissuedRoot })) : undefined;
+  return { reissuedRootPem, chain: [leafCert, midCert, ...(rootCopy ? [rootCopy] : [])].map((c) => c.toString('base64')), rootPem: `-----BEGIN CERTIFICATE-----\n${rootCert.toString('base64').match(/.{1,64}/g).join('\n')}\n-----END CERTIFICATE-----\n`, rootDer: rootCert, leaf };
 }
 
 // ---- CBOR encoder (test side only)

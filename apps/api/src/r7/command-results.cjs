@@ -49,7 +49,7 @@ async function recordCommandResult({ pool, deviceId, commandId, evidence, verifi
   return transaction(pool, async (c) => {
     const row = (await c.query('SELECT * FROM r7.commands WHERE id=$1 AND device_id=$2 FOR UPDATE', [commandId, deviceId])).rows[0];
     if (!row) throw httpError(404, 'NOT_FOUND');
-    if (row.action !== 'LOCK_DEVICE') throw httpError(400, 'RESULT_NOT_SUPPORTED', 'Execution evidence is only accepted for a lock command');
+    if (row.action === 'LOCK_DEVICE') throw httpError(410, 'MDM_COMMAND_REQUIRED', 'Lock outcomes are recorded only in the tenant MDM ledger');
     const hash = sha256(stable(clean));
     const existing = (await c.query('SELECT outcome,reasons,evidence_hash FROM r7.command_results WHERE command_id=$1', [commandId])).rows[0];
     if (existing) {

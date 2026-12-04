@@ -1,0 +1,47 @@
+// MERGE into the existing Prisma schema. This is a fragment, not a standalone schema.
+// Keep the existing generator, datasource, mdm schema declarations and relation names.
+
+enum RemoteActionType {
+  LOCK
+  ENABLE_LOST_MODE
+  DISABLE_LOST_MODE
+  REQUEST_LOCATION
+  PLAY_ALARM
+  APPLY_RESET_HARDENING
+  ERASE_DEVICE
+  @@schema("mdm")
+}
+
+enum RemoteActionState {
+  AWAITING_APPROVAL
+  QUEUED
+  SENT
+  ACKNOWLEDGED
+  FAILED
+  EXPIRED
+  REJECTED
+  @@schema("mdm")
+}
+
+model RemoteActionRequest {
+  id               String            @id @default(uuid())
+  tenantId         String
+  deviceId         String
+  action           RemoteActionType
+  status           RemoteActionState @default(QUEUED)
+  requestedBy      String
+  approvedBy       String?
+  idempotencyKey   String
+  commandId        String?
+  reasonCode       String?
+  failureCode      String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  completedAt      DateTime?
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, deviceId, createdAt])
+  @@index([tenantId, status, createdAt])
+  @@index([commandId])
+  @@schema("mdm")
+}

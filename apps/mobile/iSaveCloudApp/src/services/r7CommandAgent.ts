@@ -13,7 +13,7 @@ import {apiRequest} from './api';
  */
 type R7Action = 'REQUEST_LOCATION' | 'ENABLE_LOST_MODE' | 'STOP_LOST_MODE' | 'LOCK_DEVICE';
 type R7Command = {id: string; action: R7Action; payload?: {message?: string; callbackNumber?: string}; expiresAt?: string};
-type Outcome = {outcome: 'executed' | 'failed'; resultCode: string};
+type Outcome = {outcome: 'executed' | 'failed'; resultCode: string; evidence?: Record<string, unknown>};
 
 const inFlight = new Set<string>();
 
@@ -24,7 +24,8 @@ export async function executeR7Command(command: R7Command): Promise<Outcome> {
       const capabilities = await deviceControl.capabilities();
       if (!capabilities.canForceLock) return {outcome: 'failed', resultCode: 'ADMIN_REQUIRED'};
       await deviceControl.lock();
-      return {outcome: 'executed', resultCode: 'LOCKED'};
+      const evidence = await deviceControl.lockEvidence();
+      return {outcome: 'executed', resultCode: evidence.deviceLockedAfter ? 'LOCKED' : 'LOCK_NOT_CONFIRMED', evidence};
     }
     if (command.action === 'ENABLE_LOST_MODE') {
       if (Platform.OS !== 'android') return {outcome: 'failed', resultCode: 'UNSUPPORTED_PLATFORM'};
@@ -68,6 +69,9 @@ async function handle(command: R7Command) {
     const receipt = JSON.stringify({commandId: command.id, action: command.action, outcome: result.outcome, resultCode: result.resultCode, executedAt});
     const receiptHash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, receipt, {encoding: Crypto.CryptoEncoding.HEX});
     await apiRequest(`/r7/agent/commands/${encodeURIComponent(command.id)}/ack`, {method: 'POST', body: {receiptHash, outcome: result.outcome, resultCode: result.resultCode}});
+    if (command.action === 'LOCK_DEVICE' && result.evidence) {
+      await apiRequest(`/r7/agent/commands/${encodeURIComponent(command.id)}/result`, {method: 'POST', body: {evidence: result.evidence}});
+    }
   } catch {
     // The lease expires and the command is offered again, or it expires on the server; nothing is silently marked done.
   } finally {

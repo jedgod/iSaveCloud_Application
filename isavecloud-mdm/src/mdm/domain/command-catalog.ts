@@ -26,7 +26,7 @@ export type CommandSpec = {
 
 export const COMMAND_CATALOG: Record<string, CommandSpec> = {
   DeviceInformation: {feature: 'device.inventory', risk: 'LOW', scope: 'inventory', platforms: ['IOS', 'IPADOS', 'ANDROID']},
-  DeviceLock: {feature: 'device.remote_lock', risk: 'HIGH', scope: 'device', platforms: ['IOS', 'IPADOS', 'ANDROID'], params: {message: {max: 200}, phoneNumber: {max: 32}}},
+  DeviceLock: {feature: 'device.remote_lock', risk: 'HIGH', scope: 'device', platforms: ['IOS', 'IPADOS', 'ANDROID'], needsFullControl: true, params: {message: {max: 200}, phoneNumber: {max: 32}}},
   EnableLostMode: {
     feature: 'device.lost_mode', risk: 'HIGH', scope: 'device', platforms: ['IOS', 'IPADOS', 'ANDROID'], needsFullControl: true,
     params: {message: {max: 200, required: true}, phoneNumber: {max: 32}, footnote: {max: 100}},

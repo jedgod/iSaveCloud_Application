@@ -28,13 +28,4 @@ Set `AUTOMATION_SERVICE_TOKEN` to let other services publish events; with no tok
 
 ### Device lock (REQUEST_DEVICE_LOCK)
 
-The worker never locks a device itself. It calls the existing R7 command pipeline (`r7/commands.cjs` `enqueue`), so R7 applies its own
-policy unchanged: owner match, attestation and freshness, ownership-dispute freeze, same-device rule, risk gate and the 5-minute MFA window.
-
-- A lock execution always waits for approval. Approving needs fresh MFA and creates a single-use grant (`user_automation_grants`) bound to
-  the owner, device, run and action. The worker consumes it and gives R7 the MFA time recorded in it, never a newer one.
-- One step requests one command (`user_automation_device_commands`, unique per run step, idempotency key derived from the run).
-- Lifecycle shown in History: authorized, command queued, delivered, acknowledged, verified. R7 has no operating-system verification
-  result yet, so a lock normally ends as UNVERIFIED (acknowledged by the device, lock not verified). It is never reported as completed.
-  `engine.recordVerifiedResult` is the only way to complete it, for a component that holds a trusted result. It is not an HTTP endpoint.
-- Tests run against the real R7 code on a throwaway PostgreSQL database (`test/user-automation-device-lock.integration.test.js`).
+Automation lock is **paused**. The previous worker called the R7 queue directly, which conflicts with the Tenant MDM Command Center single-authority design. The worker handler was removed, and R7 refuses lock dispatch. The `user_automation_grants` record remains useful for a future delegated MDM request, but it is not currently exchanged for a device command. Re-enable this action only after a signed, single-use delegation carries owner, device, run, and recent MFA approval into MDM and its result is reconciled from the MDM ledger. Historical integration tests do not certify this cutover.

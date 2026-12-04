@@ -7,6 +7,7 @@ const COMMAND_TTL = "interval '5 minutes'";
 const LEASE = "interval '45 seconds'";
 const MAX_OPEN_PER_DEVICE = 10;
 const OUTCOMES = new Set(['executed', 'failed']);
+const MDM_OWNED_ACTIONS = new Set(['LOCK_DEVICE', 'ENABLE_LOST_MODE', 'STOP_LOST_MODE']);
 
 // Only these payload fields are ever stored or delivered to a device; anything else is rejected, not ignored.
 function cleanPayload(action, payload) {
@@ -30,6 +31,7 @@ async function openDispute(client, deviceId) {
 }
 
 async function enqueue({ pool, actor, deviceId, action, requestKey, stepUp, payload }) {
+  if (MDM_OWNED_ACTIONS.has(action)) throw httpError(410, 'MDM_COMMAND_REQUIRED', 'Device lock and Lost Mode actions are owned by Tenant MDM Command Center');
   if (typeof requestKey !== 'string' || requestKey.length < 16 || requestKey.length > 128) throw httpError(400, 'BAD_REQUEST_KEY', 'Invalid idempotency key');
   if (typeof deviceId !== 'string' || !deviceId || deviceId.length > 128) throw httpError(400, 'BAD_DEVICE');
   let denial = null;
@@ -70,9 +72,9 @@ async function pull({ pool, deviceId }) {
     if (trust.rows[0]?.state !== 'verified') throw httpError(403, 'DEVICE_NOT_VERIFIED', 'Device is not verified');
     await c.query(`UPDATE r7.commands SET state='expired' WHERE device_id=$1 AND state IN ('pending','leased') AND expires_at<=now()`, [deviceId]);
     const q = await c.query(
-      `SELECT * FROM r7.commands WHERE device_id=$1 AND expires_at>now()
+      `SELECT * FROM r7.commands WHERE device_id=$1 AND action <> ALL($2::text[]) AND expires_at>now()
          AND (state='pending' OR (state='leased' AND lease_until<now()))
-       ORDER BY created_at ASC LIMIT 10 FOR UPDATE SKIP LOCKED`, [deviceId]);
+       ORDER BY created_at ASC LIMIT 10 FOR UPDATE SKIP LOCKED`, [deviceId, [...MDM_OWNED_ACTIONS]]);
     for (const row of q.rows) await c.query(`UPDATE r7.commands SET state='leased', lease_until=now()+${LEASE}, leased_at=now() WHERE id=$1`, [row.id]);
     return q.rows.map((r) => ({ id: r.id, action: r.action, payload: r.payload, expiresAt: r.expires_at }));
   });
@@ -87,6 +89,7 @@ async function acknowledge({ pool, deviceId, commandId, receiptHash, outcome = '
   return transaction(pool, async (c) => {
     const row = (await c.query('SELECT * FROM r7.commands WHERE id=$1 AND device_id=$2 FOR UPDATE', [commandId, deviceId])).rows[0];
     if (!row) throw httpError(404, 'NOT_FOUND');
+    if (MDM_OWNED_ACTIONS.has(row.action)) throw httpError(410, 'MDM_COMMAND_REQUIRED', 'This command is no longer dispatched by R7');
     if (row.state === 'acknowledged' || row.state === 'failed') {
       const receipt = (await c.query('SELECT receipt_hash FROM r7.command_receipts WHERE command_id=$1', [commandId])).rows[0];
       if (receipt && receipt.receipt_hash !== receiptHash) throw httpError(409, 'RECEIPT_CONFLICT', 'A different receipt was already recorded');

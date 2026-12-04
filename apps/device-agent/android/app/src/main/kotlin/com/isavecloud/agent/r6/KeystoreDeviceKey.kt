@@ -92,6 +92,10 @@ class KeystoreDeviceKey(private val context: Context) : AttestingKeyGenerator {
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setDigests(KeyProperties.DIGEST_SHA256)
             .setAttestationChallenge(challenge.toByteArray(Charsets.UTF_8))
+            // Explicit validity for the key's own certificate. Left unset, some keystores (seen on an Android 10 LG) stamp 1970-01-01 .. 1969-12-31,
+            // which a verifier rightly refuses. These dates describe the certificate only; they do not limit the key.
+            .setCertificateNotBefore(java.util.Date(System.currentTimeMillis() - CERT_BACKDATE_MS))
+            .setCertificateNotAfter(java.util.Date(System.currentTimeMillis() + CERT_VALIDITY_MS))
             .apply { if (strongBox && Build.VERSION.SDK_INT >= 28) setIsStrongBoxBacked(true) }
             .build()
         KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER).apply { initialize(spec) }.generateKeyPair()
@@ -99,6 +103,8 @@ class KeystoreDeviceKey(private val context: Context) : AttestingKeyGenerator {
 
     companion object {
         private const val PROVIDER = "AndroidKeyStore"
+        private const val CERT_BACKDATE_MS = 24L * 3600 * 1000 // tolerate a device clock that is slightly behind the server
+        private const val CERT_VALIDITY_MS = 20L * 365 * 24 * 3600 * 1000
 
         /** The key alias for this device, the same derivation as the existing R6 client. */
         fun aliasFor(deviceId: String): String = "isavecloud_r6_" + deviceId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(80)

@@ -2740,36 +2740,6 @@ async function insertEvidenceRows(client, rows) {
   }
 }
 
-async function issueLostModeCommand(client, userId, device, payload) {
-  const commandId = createId();
-  const issued = await client.query(
-    `
-      INSERT INTO device_commands (id, user_id, device_id, command, status, reason, payload, sent_at)
-      VALUES ($1, $2, $3, 'LOST_MODE', 'SENT', $4, $5::jsonb, NOW())
-      RETURNING *
-    `,
-    [commandId, userId, device.id, payload.reason, JSON.stringify(payload)]
-  );
-
-  await client.query(
-    `
-      INSERT INTO device_audit_logs (id, user_id, device_id, command_id, action, severity, metadata)
-      VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
-    `,
-    [
-      createId(),
-      userId,
-      device.id,
-      commandId,
-      'DEVICE_COMMAND_ISSUED:LOST_MODE',
-      'CRITICAL',
-      JSON.stringify({ userId, payload }),
-    ]
-  );
-
-  return issued.rows[0];
-}
-
 router.get('/recovery/cases', async (req, res) => {
   const userId = getUserId(req);
   const client = await getClient();
@@ -2954,7 +2924,13 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
     const sessionResult = await client.query('SELECT * FROM lost_mode_sessions WHERE recovery_case_id = $1', [recoveryCaseId]);
     const session = sessionResult.rows[0];
 
-    const commandId = createId();
+    const mdm = await requestMdmLostMode({ pool, req, userId, legacyDeviceId: recoveryCase.device_id, recoveryCaseId, enable: true, message: session.owner_message, phoneNumber: session.callback_number });
+    if (!mdm.managed || !mdm.queued) {
+      await client.query('ROLLBACK');
+      return res.status(mdm.managed ? 503 : 409).json({code: mdm.managed ? 'MDM_COMMAND_UNAVAILABLE' : 'MDM_ENROLLMENT_REQUIRED', error: mdm.managed ? 'Tenant MDM could not accept the Lost Mode request.' : 'This device must be enrolled in Tenant MDM before Lost Mode can be activated.'});
+    }
+
+    const commandId = mdm.commandId;
     const commandPayload = {
       sessionId: session.id,
       recoveryCaseId,
@@ -2975,23 +2951,6 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
       locationIntervalSeconds: session.location_interval_seconds,
     };
 
-    const commandResult = await client.query(
-      `
-        INSERT INTO device_commands (
-          id, user_id, device_id, command, status, reason, payload, expires_at
-        )
-        VALUES ($1, $2, $3, 'LOST_MODE_ACTIVATE', 'QUEUED', $4, $5::jsonb, NOW() + INTERVAL '15 minutes')
-        RETURNING *
-      `,
-      [
-        commandId,
-        userId,
-        recoveryCase.device_id,
-        'User activated Lost Mode from Recovery Center',
-        JSON.stringify(commandPayload),
-      ],
-    );
-
     await client.query(
       `
       UPDATE recovery_cases
@@ -3002,16 +2961,6 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
         WHERE id = $1
       `,
       [recoveryCaseId, 'desktop_web', recoveryCase.device_id, false],
-    );
-
-    await client.query(
-      `
-        UPDATE devices
-        SET monitoring_enabled = TRUE,
-            remote_lock_enabled = TRUE
-        WHERE id = $1
-      `,
-      [recoveryCase.device_id],
     );
 
     await client.query(
@@ -3077,15 +3026,11 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
     );
     await client.query('COMMIT');
 
-    // MDM-managed device: also ask the MDM service for the real device command (Apple Lost Mode / Android START_LOST_MODE). Never fails this request,
-    // and the session only becomes ACTIVE when the device confirms through the signed bridge (apps/api/src/routes/mdm-bridge.js).
-    const mdm = await requestMdmLostMode({ pool, req, userId, legacyDeviceId: recoveryCase.device_id, recoveryCaseId, enable: true, message: session.owner_message, phoneNumber: session.callback_number });
-
     res.json({
       session: mapLostModeSession(session),
-      command: mapCommand(commandResult.rows[0]),
-      ...(mdm.managed ? { mdm } : {}),
-      message: 'Lost Mode command queued; device execution has not yet been confirmed.',
+      command: {id: commandId, type: 'EnableLostMode', status: mdm.status},
+      mdm,
+      message: 'Lost Mode request accepted by Tenant MDM; device execution has not yet been confirmed.',
     });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -3132,6 +3077,12 @@ router.post('/recovery/cases/:id/lost-mode/stop', requireRecentAuthentication, a
       return;
     }
 
+    const mdm = await requestMdmLostMode({ pool, req, userId, legacyDeviceId: recoveryCase.device_id, recoveryCaseId, enable: false });
+    if (!mdm.managed || !mdm.queued) {
+      await client.query('ROLLBACK');
+      return res.status(mdm.managed ? 503 : 409).json({code: mdm.managed ? 'MDM_COMMAND_UNAVAILABLE' : 'MDM_ENROLLMENT_REQUIRED', error: mdm.managed ? 'Tenant MDM could not accept the Lost Mode stop request.' : 'This device is not enrolled in Tenant MDM.'});
+    }
+
     const sessionResult = await client.query(
       `
         UPDATE lost_mode_sessions
@@ -3146,27 +3097,7 @@ router.post('/recovery/cases/:id/lost-mode/stop', requireRecentAuthentication, a
 
     const stoppedSession = sessionResult.rows[0];
 
-    const commandId = createId();
-    const commandResult = await client.query(
-      `
-        INSERT INTO device_commands (
-          id, user_id, device_id, command, status, reason, payload, expires_at
-        )
-        VALUES ($1, $2, $3, 'LOST_MODE_STOP', 'QUEUED', $4, $5::jsonb, NOW() + INTERVAL '15 minutes')
-        RETURNING *
-      `,
-      [
-        commandId,
-        userId,
-        recoveryCase.device_id,
-        reason,
-        JSON.stringify({
-          sessionId: stoppedSession.id,
-          recoveryCaseId,
-          stoppedAt: stoppedSession.stopped_at,
-        }),
-      ],
-    );
+    const commandId = mdm.commandId;
 
     await client.query(
       `
@@ -3179,7 +3110,7 @@ router.post('/recovery/cases/:id/lost-mode/stop', requireRecentAuthentication, a
         recoveryCase.device_id,
         'LOST_MODE_STOP_REQUESTED',
         'Lost Mode stop requested',
-        'Lost Mode will stop when the device confirms the queued command.',
+        'Tenant MDM accepted the stop request; the device has not confirmed it yet.',
         JSON.stringify({
           sessionId: stoppedSession.id,
           commandId,
@@ -3194,13 +3125,11 @@ router.post('/recovery/cases/:id/lost-mode/stop', requireRecentAuthentication, a
     );
     await client.query('COMMIT');
 
-    const mdm = await requestMdmLostMode({ pool, req, userId, legacyDeviceId: recoveryCase.device_id, recoveryCaseId, enable: false });
-
     res.json({
       session: mapLostModeSession(stoppedSession),
-      command: mapCommand(commandResult.rows[0]),
-      ...(mdm.managed ? { mdm } : {}),
-      message: 'Lost Mode stop command queued; the device has not confirmed it yet.',
+      command: {id: commandId, type: 'DisableLostMode', status: mdm.status},
+      mdm,
+      message: 'Lost Mode stop request accepted by Tenant MDM; the device has not confirmed it yet.',
     });
   } catch (error) {
     await client.query('ROLLBACK');
@@ -3254,6 +3183,8 @@ router.get('/recovery/cases/:id/lost-mode', async (req, res) => {
 });
 
 router.post('/device-agent/lost-mode-status', async (req, res) => {
+  return res.status(410).json({code:'MDM_COMMAND_REQUIRED', error:'Lost Mode execution status is recorded only from the Tenant MDM command ledger.'});
+  /* istanbul ignore next -- legacy status workflow retired for single-authority cutover */
   const commandId = String(req.body?.commandId || '').trim();
   const status = String(req.body?.status || '').trim().toUpperCase();
   const failureReason = typeof req.body?.failureReason === 'string' ? req.body.failureReason : null;
@@ -3498,26 +3429,15 @@ router.post('/recovery/report', requireRecentAuthentication, async (req, res) =>
     });
     await insertEvidenceRows(client, evidenceRows);
 
-    // Idempotent: re-reporting an already-reported device must not stack up duplicate lock commands.
-    const pendingLock = await client.query(
-      "SELECT id FROM device_commands WHERE device_id = $1 AND command = 'LOST_MODE' AND status IN ('QUEUED','SENT','ACKNOWLEDGED','RUNNING') LIMIT 1",
-      [device.id],
-    );
-    if (pendingLock.rowCount === 0) {
-      await issueLostModeCommand(client, userId, device, {
-        reason: `Device reported ${type.toLowerCase()}`,
-        lockDevice: true,
-        enableLocationTracking: true,
-        showOwnerMessage: true,
-        ownerMessage: 'This device has been reported missing. Please contact the owner or local authorities.',
-        disableLocalDataExport: true,
-        requireStrongAuth: true,
-      });
+    const mdm = await requestMdmLostMode({pool, req, userId, legacyDeviceId: device.id, recoveryCaseId: recoveryCase.id, enable: true, message: 'This device has been reported missing. Please contact the owner or local authorities.'});
+    if (!mdm.managed || !mdm.queued) {
+      await client.query('ROLLBACK');
+      return res.status(mdm.managed ? 503 : 409).json({code: mdm.managed ? 'MDM_COMMAND_UNAVAILABLE' : 'MDM_ENROLLMENT_REQUIRED', error: mdm.managed ? 'Tenant MDM could not accept the Lost Mode request.' : 'This device must be enrolled in Tenant MDM before it can be reported for remote Lost Mode.'});
     }
 
     await recordSecurityEvent(
       client,
-      { userId, deviceId: device.id, action: 'RECOVERY_CASE_REPORTED', severity: 'CRITICAL', metadata: { recoveryCaseId: recoveryCase.id, type } },
+      { userId, deviceId: device.id, commandId: mdm.commandId, action: 'RECOVERY_CASE_REPORTED', severity: 'CRITICAL', metadata: { recoveryCaseId: recoveryCase.id, type, mdmCommandId: mdm.commandId } },
       { strict: true },
     );
     await client.query('COMMIT');
@@ -3563,12 +3483,12 @@ router.patch('/recovery/cases/:caseId/recovered', async (req, res) => {
       [recoveryCase.id, 'Device marked as recovered'],
     );
     if (lostSession.rowCount > 0) {
-      stopCommandId = createId();
-      await client.query(
-        `INSERT INTO device_commands (id, user_id, device_id, command, status, reason, payload, expires_at)
-         VALUES ($1, $2, $3, 'LOST_MODE_STOP', 'QUEUED', $4, $5::jsonb, NOW() + INTERVAL '15 minutes')`,
-        [stopCommandId, userId, recoveryCase.device_id, 'Device marked as recovered', JSON.stringify({ sessionId: lostSession.rows[0].id, recoveryCaseId: recoveryCase.id })],
-      );
+      const mdm = await requestMdmLostMode({pool, req, userId, legacyDeviceId: recoveryCase.device_id, recoveryCaseId: recoveryCase.id, enable: false});
+      if (!mdm.managed || !mdm.queued) {
+        await client.query('ROLLBACK');
+        return res.status(mdm.managed ? 503 : 409).json({code: mdm.managed ? 'MDM_COMMAND_UNAVAILABLE' : 'MDM_ENROLLMENT_REQUIRED', error: 'Tenant MDM must accept the Lost Mode stop request before this recovery case can be closed.'});
+      }
+      stopCommandId = mdm.commandId;
     }
 
     await client.query(

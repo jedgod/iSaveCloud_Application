@@ -8,7 +8,7 @@ import {Dialog, DialogContent, DialogHeader, DialogTitle} from '@/components/ui/
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger} from '@/components/ui/dropdown-menu';
 import {SideSheet} from '@/components/ui/side-sheet';
 import {buildLiveApiUrl, liveRequest} from '@/lib/live-api-client';
-import {describeCommandError, sendDeviceCommand} from '@/features/protection/device-command';
+import {describeCommandError, sendDeviceCommand, sendTenantLockCommand} from '@/features/protection/device-command';
 import {deviceMoreApi} from '@/features/devices/services/device-more.api';
 import {OwnershipTransferPanel} from '@/features/devices/components/OwnershipTransferPanel';
 
@@ -127,7 +127,7 @@ export function ProtectionMoreMenu({device, className, onOpenDetails, onChanged}
       <ScanDialog open={dialog === 'scan'} busy={busy} onClose={() => setDialog(null)} onStart={mode => run(() => liveRequest(`/devices/${id}/security-scan`, {method: 'POST', body: JSON.stringify({scanMode: mode})}), 'Diagnostics requested. The device reports back when it has run them.')} />
       <ConfirmDialog open={dialog === 'lock'} title="Lock this device?" busy={busy} confirm="Lock device" onClose={() => setDialog(null)}
         body={`This asks ${device.name} to lock the next time it checks in. You may be asked to confirm your two-step code. The request is queued; it is not locked until the device reports it.`}
-        onConfirm={() => run(() => sendDeviceCommand(device.id, 'REMOTE_LOCK', 'Lock requested from the Protection Center'), 'Lock requested. It runs when the device next checks in.')} />
+        onConfirm={() => run(() => sendTenantLockCommand(device.id), 'Tenant MDM lock action queued. The platform adapter will deliver it and report the device response.')} />
       <ConfirmDialog open={dialog === 'backup'} title="Back up this device now?" busy={busy} confirm="Start backup" onClose={() => setDialog(null)}
         body="Asks the device to start an encrypted backup. If one is already waiting, you will get that one instead of a second."
         onConfirm={() => run(() => sendDeviceCommand(device.id, 'BACKUP_DEVICE', 'Backup requested from the Protection Center'), 'Backup requested.')} />

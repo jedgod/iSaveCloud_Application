@@ -3,23 +3,9 @@
 const crypto = require('crypto');
 
 /**
- * REQUEST_DEVICE_LOCK for personal workflows.
- *
- * The worker never locks a device itself and never decides whether a lock is allowed. It asks the existing R7 command pipeline
- * (r7/commands.cjs enqueue) exactly as the owner's own request would, and R7 applies, unchanged: owner match, attestation and freshness,
- * ownership-dispute freeze, the same-device rule, the risk gate and the MFA step-up window.
- *
- * The worker has no interactive session, so it carries the owner's approval instead:
- *   - the owner approves ONE execution with fresh MFA; that creates a single-use grant (user_automation_grants) bound to the owner,
- *     the device, the run, the action and the MFA freshness window;
- *   - the worker consumes the grant, then presents the MFA time recorded in it to R7. It can never supply a newer time, so R7's own
- *     5-minute freshness rule still applies and a late worker is refused;
- *   - one step can request one command (unique link row plus an idempotency key derived from the run), so crashes and concurrent workers
- *     cannot issue a second lock.
- *
- * "Command accepted" is not "device locked": the lifecycle is authorized, queued, delivered (agent pulled it), acknowledged (signed agent
- * receipt) and verified (a trusted execution result). R7 has no OS-level verification result yet, so a lock normally stops at
- * acknowledged and the execution is reported as acknowledged but unverified, never as completed.
+ * Automation lock execution is intentionally disabled until the worker can present its
+ * single-use owner grant to Tenant MDM Command Center through a signed delegated request.
+ * It must never fall back to an independent R7 command queue.
  */
 const fail = (message, code, retryable = false) => Object.assign(new Error(message), {code, retryable});
 const requestKeyFor = (runId, position) => crypto.createHash('sha256').update(`automation-lock:${runId}:${position}`).digest('hex');
@@ -28,19 +14,17 @@ const ACTION_META = {
   REQUEST_DEVICE_LOCK: {requiresGrant: true, async: true, grantAction: 'LOCK_DEVICE'},
 };
 
-/** The production port: thin wrappers over R7. Policy lives in R7; nothing is re-implemented here. */
-function createR7LockPort({pool, r7 = require('../r7/commands.cjs')}) {
+/** Retained compatibility shape; automation must never enqueue device locks through R7. */
+function createR7LockPort() {
   return {
-    async enqueueLock({ownerId, deviceId, requestKey, stepUp, currentDeviceId}) {
-      const flags = (await pool.query(
-        `SELECT COALESCE((to_jsonb(u)->>'operations_suspended')::boolean, false) AS suspended, (to_jsonb(u)->>'account_deleted_at') IS NOT NULL AS deleted FROM users u WHERE u.id::text=$1`, [ownerId])).rows[0] || {suspended: false, deleted: false};
-      return r7.enqueue({pool, actor: {id: ownerId, suspended: flags.suspended, deleted: flags.deleted, currentDeviceId: currentDeviceId || ''}, deviceId, action: 'LOCK_DEVICE', requestKey, stepUp, payload: {}});
+    async enqueueLock() {
+      throw fail('Automated locks are paused until a delegated authorization can be submitted to Tenant MDM Command Center.', 'MDM_DELEGATION_REQUIRED');
     },
-    async getCommand({ownerId, commandId}) {
-      return (await pool.query('SELECT * FROM r7.commands WHERE id=$1 AND owner_id=$2', [commandId, ownerId])).rows[0] || null;
+    async getCommand() {
+      return null;
     },
-    async findByRequestKey({ownerId, requestKey}) {
-      return (await pool.query('SELECT * FROM r7.commands WHERE owner_id=$1 AND request_key=$2', [ownerId, requestKey])).rows[0] || null;
+    async findByRequestKey() {
+      return null;
     },
   };
 }

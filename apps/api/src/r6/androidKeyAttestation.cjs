@@ -76,9 +76,16 @@ function parseKeyDescription(der) {
 
 function verifyChain(certs, roots, now) {
   if (certs.length < 2 || certs.length > 6) throw reject('ATTESTATION_BAD_CHAIN', 'Unexpected certificate chain length');
-  for (const c of certs) {
-    if (new Date(c.validFrom).getTime() > now || new Date(c.validTo).getTime() < now) throw reject('ATTESTATION_CERT_EXPIRED', 'A certificate in the chain is not valid now');
-  }
+  // A device may end its chain with its own copy of a Google root. Factory-provisioned devices keep doing that after Google re-issues the root with the same
+  // key and a later expiry (the copy on 2019-era devices expired 2026-05-24; the pinned re-issue runs to 2042). As in RFC 5280 path validation, the trust
+  // anchor's dates are the ones that count: if the top certificate is a self-signed copy of a pinned root (same name and same key), the PINNED root's validity
+  // is checked instead of the copy's. Every other certificate, and any certificate that is not such a copy, keeps its own strict date check.
+  const spki = (c) => c.publicKey.export({ type: 'spki', format: 'der' });
+  const pinnedCopy = (c) => (c.checkIssued(c) && c.verify(c.publicKey) ? roots.find((r) => r.subject === c.subject && spki(r).equals(spki(c))) : undefined);
+  certs.forEach((c, i) => {
+    const dates = (i === certs.length - 1 && pinnedCopy(c)) || c;
+    if (new Date(dates.validFrom).getTime() > now || new Date(dates.validTo).getTime() < now) throw reject('ATTESTATION_CERT_EXPIRED', 'A certificate in the chain is not valid now');
+  });
   for (let i = 0; i < certs.length - 1; i += 1) {
     if (!certs[i].verify(certs[i + 1].publicKey) || !certs[i].checkIssued(certs[i + 1])) throw reject('ATTESTATION_BAD_CHAIN', 'Certificate chain signature check failed');
   }

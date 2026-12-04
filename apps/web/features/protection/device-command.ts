@@ -32,6 +32,20 @@ export async function sendDeviceCommand<T = unknown>(deviceId: string, commandTy
   }
 }
 
+/** Resolve the tenant-scoped MDM identity and submit the platform-neutral DeviceLock action. */
+export async function sendTenantLockCommand(legacyDeviceId: string): Promise<{id:string;status:string;expiresAt:string}> {
+  const lookup = await fetch(`/api/mdm/devices?legacyDeviceId=${encodeURIComponent(legacyDeviceId)}`, {credentials:'same-origin', cache:'no-store'});
+  const lookupBody = await lookup.json().catch(() => ({}));
+  if (!lookup.ok) throw new Error(lookupBody.message || lookupBody.error || 'Unable to check this device’s MDM enrollment.');
+  const managed = (lookupBody.devices ?? []).find((row: {legacyDeviceId?:string}) => row.legacyDeviceId === legacyDeviceId);
+  if (!managed) throw new Error('This device is not enrolled in the tenant MDM command center. Enroll it as Android fully managed or Apple supervised first.');
+  const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const response = await fetch('/api/mdm/commands', {method:'POST', credentials:'same-origin', headers:{'content-type':'application/json','idempotency-key':`protection-device-lock-${random}`}, body:JSON.stringify({deviceId:managed.id,type:'DeviceLock'})});
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.message || body.error || body.code || 'The MDM command was refused. Check enrollment, tenant access, and step-up verification.');
+  return body;
+}
+
 const EXPLAIN: Record<string, string> = {
   OWNER_REQUIRED: 'This device is not enrolled yet. Open iSaveCloud on the device and run Enrollment first.',
   ATTESTATION_REQUIRED: 'This device has not proved its hardware key yet. Open iSaveCloud on the device and run Enrollment.',
@@ -46,6 +60,9 @@ const EXPLAIN: Record<string, string> = {
   ACCOUNT_RESTRICTED: 'Your account is restricted, so remote actions are paused.',
   COMMAND_DELIVERY_UNAVAILABLE: 'This action is not available yet.',
   QUEUE_FULL: 'Too many requests are already waiting for this device. Try again in a few minutes.',
+  ACTION_UNSUPPORTED: 'This action is not available for the selected device.',
+  DEVICE_NOT_VERIFIED: 'The device must be enrolled and verified before it can receive this command.',
+  NOT_FOUND: 'The device is no longer available.',
   IDEMPOTENCY_CONFLICT: 'That request was already sent with different details.',
 };
 

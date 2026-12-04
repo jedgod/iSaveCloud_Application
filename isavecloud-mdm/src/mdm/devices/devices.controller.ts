@@ -25,8 +25,9 @@ export class DevicesController {
   constructor(private readonly prisma: PrismaService, private readonly entitlements: EntitlementsService) {}
 
   @Get('devices')
-  async list(@CurrentActor() actor: Actor) {
-    const devices = await this.prisma.asTenant(actor.tenantId, tx => tx.managedDevice.findMany({where: {userId: actor.userId}, select: DEVICE_SELECT, orderBy: {createdAt: 'desc'}, take: 200}));
+  async list(@CurrentActor() actor: Actor, @Query('legacyDeviceId') legacyDeviceId?: string) {
+    const linkedId = legacyDeviceId ? uuidOf(legacyDeviceId, 'legacyDeviceId') : undefined;
+    const devices = await this.prisma.asTenant(actor.tenantId, tx => tx.managedDevice.findMany({where: {userId: actor.userId, ...(linkedId ? {legacyDeviceId:linkedId} : {})}, select: DEVICE_SELECT, orderBy: {createdAt: 'desc'}, take: 200}));
     return {devices: devices.map(device => view(device as never))};
   }
 
@@ -57,6 +58,40 @@ export class DevicesController {
       }),
     );
     return {commands: rows};
+  }
+
+  /** Tenant command center read model. Device ownership remains private to the tenant; provider secrets and raw responses are excluded. */
+  @Get('command-center')
+  async commandCenter(@CurrentActor() actor: Actor) {
+    return this.prisma.asTenant(actor.tenantId, async tx => {
+      const member = await tx.mdmTenantMember.findFirst({where: {tenantId: actor.tenantId, userId: actor.userId}});
+      if (!member) throw new NotFoundException('Tenant command center not found');
+      const [devices, commands] = await Promise.all([
+        tx.managedDevice.findMany({where: {tenantId: actor.tenantId}, orderBy: {createdAt: 'desc'}, take: 200,
+          select: {id:true,userId:true,platform:true,ownership:true,enrollmentType:true,enrollmentState:true,status:true,model:true,osVersion:true,isSupervised:true,lastCheckinAt:true,legacyDeviceId:true}}),
+        tx.mdmCommand.findMany({where: {tenantId: actor.tenantId}, orderBy: {queuedAt: 'desc'}, take: 200,
+          select: {id:true,deviceId:true,commandType:true,status:true,risk:true,approvalRequired:true,queuedAt:true,sentAt:true,completedAt:true,expiresAt:true,errorCode:true,requestedBy:true,correlationId:true}}),
+      ]);
+      return {tenantId:actor.tenantId, devices, commands};
+    });
+  }
+
+  /** Cross-tenant read-only command oversight for platform admins and security-authorized staff. Never exposes command payloads/provider secrets. */
+  @Get('admin/command-center')
+  async adminCommandCenter(@CurrentActor() actor: Actor) {
+    const role = actor.role.toUpperCase();
+    if (!['ADMIN','SUPER_ADMIN'].includes(role)) {
+      if (role !== 'STAFF') throw new NotFoundException('Command center not found');
+      const permissions = await this.prisma.$queryRaw<{permissions: string[] | null}[]>`SELECT to_jsonb(u)->'operations_permissions' AS permissions FROM users u WHERE id = ${actor.userId}`;
+      if (!permissions[0]?.permissions?.includes('security')) throw new NotFoundException('Command center not found');
+    }
+    return this.prisma.asSystem(async tx => {
+      const [devices, commands] = await Promise.all([
+        tx.managedDevice.groupBy({by:['platform','enrollmentState','isSupervised'], _count:{_all:true}}),
+        tx.mdmCommand.findMany({orderBy:{queuedAt:'desc'},take:100,select:{id:true,tenantId:true,deviceId:true,commandType:true,status:true,risk:true,approvalRequired:true,queuedAt:true,completedAt:true,errorCode:true,correlationId:true,device:{select:{platform:true,model:true,osVersion:true}}}}),
+      ]);
+      return {available:true, summary:devices, commands};
+    });
   }
 
   /** What the person's plan allows, so the dashboard can show upgrade prompts instead of dead buttons. */

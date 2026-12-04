@@ -44,6 +44,7 @@ const navigation = [
   {key: 'lookup', label: 'User Lookup', icon: Search, href: '/staff/lookup'},
   {key: 'ownership', label: 'Ownership Reviews', icon: ShieldCheck, href: '/staff/ownership-reviews'},
   {key: 'disputes', label: 'Device Disputes', icon: Scale, href: '/staff/device-disputes'},
+  {key: 'lock-readiness', label: 'Tenant Action Center', icon: ShieldCheck, href: '/staff/lock-readiness'},
   {
     key: 'storage',
     label: 'Storage Assistance',

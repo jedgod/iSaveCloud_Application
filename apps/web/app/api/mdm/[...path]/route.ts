@@ -14,6 +14,7 @@ const ALLOWED: RegExp[] = [
   new RegExp(`^devices(/${UUID})?$`, 'i'),
   /^commands$/,
   /^commands\/pending-approval$/,
+  /^admin\/command-center$/,
   new RegExp(`^commands/${UUID}/(approval|cancel)$`, 'i'),
   /^entitlements$/,
   /^consent$/,

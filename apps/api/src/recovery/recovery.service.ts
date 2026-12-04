@@ -1,14 +1,15 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { DeviceCommandService } from '../devices/device-command.service';
 import { ReportMissingDto } from './dto/report-missing.dto';
 import { AgentHeartbeatDto } from './dto/agent-heartbeat.dto';
+import { TenantActionClient } from '../mdm/tenant-action-client';
+import { randomUUID } from 'crypto';
 
 @Injectable()
 export class RecoveryService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly commandService: DeviceCommandService,
+    private readonly tenantActions: TenantActionClient,
   ) {}
 
   listCases(userId: string) {
@@ -38,7 +39,7 @@ export class RecoveryService {
     return recoveryCase;
   }
 
-  async reportMissingOrStolen(userId: string, dto: ReportMissingDto) {
+  async reportMissingOrStolen(userId: string, dto: ReportMissingDto, authorization?: string, currentDeviceId?: string) {
     const device = await this.prisma.device.findFirst({
       where: { id: dto.deviceId, userId },
     });
@@ -70,17 +71,15 @@ export class RecoveryService {
       },
     });
 
-    const command = await this.commandService.issueCommand(userId, dto.deviceId, {
-      command: 'LOST_MODE',
-      reason: `Device reported ${dto.type}`,
-      payload: {
-        lockDevice: true,
-        enableLocationTracking: true,
-        showOwnerMessage: true,
-        ownerMessage:
-          'This device has been reported missing. Please contact the owner or local authorities.',
-        requireStrongAuth: true,
-      },
+    const command = await this.tenantActions.submit({
+      authorization,
+      deviceId: dto.deviceId,
+      userId,
+      type: 'EnableLostMode',
+      params: {message: 'This device has been reported missing. Please contact the owner or local authorities.'},
+      idempotencyKey: randomUUID(),
+      recoveryCaseId: recoveryCase.id,
+      currentDeviceId,
     });
 
     await this.prisma.recoveryEvidence.create({
@@ -89,19 +88,8 @@ export class RecoveryService {
         deviceId: dto.deviceId,
         type: 'COMMAND_ISSUED',
         title: 'Lost Mode command issued',
-        description: 'Backend queued a Lost Mode command for the enrolled device agent.',
+        description: 'Tenant MDM command center accepted the Lost Mode request.',
         metadata: { commandId: command.id },
-      },
-    });
-
-    await this.prisma.device.update({
-      where: { id: dto.deviceId },
-      data: {
-        status: 'LOCKED',
-        monitoringEnabled: true,
-        remoteLockEnabled: true,
-        wipeProtectionEnabled: true,
-        factoryResetProtectionEnabled: true,
       },
     });
 

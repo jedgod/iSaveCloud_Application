@@ -89,6 +89,28 @@ describe('Android key attestation', () => {
     expect(await code(android({}, {enrolledKey: fx.ec().publicKey}))).toBe('ATTESTATION_KEY_MISMATCH');
     expect(await code(android({}, {extra: {isRevoked: async () => true}}))).toBe('ATTESTATION_REVOKED');
   });
+  describe('a device that ends its chain with its own copy of a re-issued Google root', () => {
+    const past = new Date(Date.now() - 86400000); const longAgo = new Date(Date.now() - 86400000 * 3650); const later = new Date(Date.now() + 86400000 * 3650);
+    const run = (opts, roots) => {
+      const leafKey = fx.ec();
+      const built = fx.androidChain({...base, leafKey, ...opts});
+      return verifyAndroidKeyAttestation({chain: built.chain, challenge: CH, publicKeyPem: fx.pem(leafKey.publicKey), expectedPackage: PKG, allowedCertDigests: [DIGEST],
+        roots: roots || [new X509Certificate(built.reissuedRootPem)]});
+    };
+    it('accepts an expired copy when the pinned re-issue of the same root key is valid', async () => {
+      expect(await code(run({rootCopy: {notBefore: longAgo, notAfter: past}, reissuedRoot: {notBefore: longAgo, notAfter: later}}))).toBe('accepted');
+    });
+    it("rejects it when the pinned root itself is not valid now: the anchor's dates still count", async () => {
+      expect(await code(run({rootCopy: {notBefore: longAgo, notAfter: past}, reissuedRoot: {notBefore: longAgo, notAfter: past}}))).toBe('ATTESTATION_CERT_EXPIRED');
+    });
+    it('still rejects an expired intermediate even with a valid pinned root', async () => {
+      expect(await code(run({midNotAfter: past, rootCopy: {notBefore: longAgo, notAfter: later}, reissuedRoot: {notBefore: longAgo, notAfter: later}}))).toBe('ATTESTATION_CERT_EXPIRED');
+    });
+    it('does not extend the exception to an expired top certificate that is not a copy of a pinned root', async () => {
+      const unrelated = new X509Certificate(fx.androidChain({...base}).rootPem); // a different root key
+      expect(await code(run({rootCopy: {notBefore: longAgo, notAfter: past}, reissuedRoot: {notBefore: longAgo, notAfter: later}}, [unrelated]))).toBe('ATTESTATION_CERT_EXPIRED');
+    });
+  });
   it('fails closed with 503 when no trust anchor is configured', async () => {
     await expect(android({}, {roots: []})).rejects.toMatchObject({status: 503, code: 'ATTESTATION_UNAVAILABLE'});
     expect(createAndroidAdapter({roots: []})).toBeUndefined();

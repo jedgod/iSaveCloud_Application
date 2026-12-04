@@ -1,9 +1,8 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, AuthUser } from '../auth/current-user.decorator';
 import { DeviceLockService } from './device-lock.service';
 import { LockDeviceDto } from './dto/lock-device.dto';
-import { LockStatusDto } from './dto/lock-status.dto';
 
 @Controller()
 export class DeviceLockController {
@@ -15,18 +14,15 @@ export class DeviceLockController {
     @CurrentUser() user: AuthUser,
     @Param('id') deviceId: string,
     @Body() dto: LockDeviceDto,
+    @Headers('authorization') authorization: string,
+    @Headers('x-current-device-id') currentDeviceId: string,
   ) {
-    return this.lockService.lockNow(user.id, deviceId, dto);
+    return this.lockService.lockNow(user.id, deviceId, dto, authorization, currentDeviceId);
   }
 
   @UseGuards(JwtAuthGuard)
   @Get('devices/:id/lock-policy')
   getPolicy(@CurrentUser() user: AuthUser, @Param('id') deviceId: string) {
     return this.lockService.getLockPolicy(user.id, deviceId);
-  }
-
-  @Post('device-agent/lock-status')
-  lockStatus(@Body() dto: LockStatusDto) {
-    return this.lockService.updateLockStatus(dto);
   }
 }

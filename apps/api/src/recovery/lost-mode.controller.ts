@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, GoneException, Headers, Param, Post, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser, AuthUser } from '../auth/current-user.decorator';
 import { LostModeService } from './lost-mode.service';
@@ -16,8 +16,10 @@ export class LostModeController {
     @CurrentUser() user: AuthUser,
     @Param('id') recoveryCaseId: string,
     @Body() dto: ActivateLostModeDto,
+    @Headers('authorization') authorization: string,
+    @Headers('x-current-device-id') currentDeviceId: string,
   ) {
-    return this.lostModeService.activate(user.id, recoveryCaseId, dto);
+    return this.lostModeService.activate(user.id, recoveryCaseId, dto, authorization, currentDeviceId);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -26,8 +28,10 @@ export class LostModeController {
     @CurrentUser() user: AuthUser,
     @Param('id') recoveryCaseId: string,
     @Body() dto: StopLostModeDto,
+    @Headers('authorization') authorization: string,
+    @Headers('x-current-device-id') currentDeviceId: string,
   ) {
-    return this.lostModeService.stop(user.id, recoveryCaseId, dto);
+    return this.lostModeService.stop(user.id, recoveryCaseId, dto, authorization, currentDeviceId);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -37,7 +41,7 @@ export class LostModeController {
   }
 
   @Post('device-agent/lost-mode-status')
-  agentStatus(@Body() dto: LostModeAgentStatusDto) {
-    return this.lostModeService.updateAgentStatus(dto);
+  agentStatus(@Body() _dto: LostModeAgentStatusDto) {
+    throw new GoneException('Unsigned agent status updates are disabled; command outcomes come from Tenant MDM Command Center.');
   }
 }

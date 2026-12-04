@@ -29,6 +29,7 @@ const { allowUpload } = require('../lib/upload-scan-guard');
 const { getCurrentDeviceId, isBlockedSameDeviceCommand } = require('../lib/same-device');
 const { mapCommand } = require('../lib/device-command');
 const { publishUserEvent } = require('./events');
+const { requestMdmDeviceLock } = require('./mdm-bridge');
 const {
   ensureOwnershipDocumentSchema,
   insertVerificationEvent,
@@ -1487,6 +1488,11 @@ router.post('/devices/:deviceId/lock', requireRecentAuthentication, async (req, 
       return;
     }
 
+    if (req.body?.autoLockAt || req.body?.triggerLostMode === true) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({code:'MDM_ACTION_UNAVAILABLE', error:'Scheduled locks and combined Lost Mode requests are not supported by this endpoint. Use the Tenant MDM command center action directly.'});
+    }
+
     const currentDeviceId = getCurrentDeviceId(req);
     if (isBlockedSameDeviceCommand({ commandType: 'REMOTE_LOCK', currentDeviceId, targetDeviceId: device.id })) {
       await client.query('ROLLBACK');
@@ -1530,31 +1536,25 @@ router.post('/devices/:deviceId/lock', requireRecentAuthentication, async (req, 
       ]
     );
 
-    const command = await enqueueDeviceCommand(client, {
-      userId: device.userId,
-      deviceId: device.id,
-      command: 'REMOTE_LOCK',
-      reason: 'Lock requested from web lock menu',
-      payload: {
-        triggerLostMode: Boolean(req.body?.triggerLostMode),
-      },
-    });
-
-    // A queued request is not evidence that the device was locked.
+    const mdm = await requestMdmDeviceLock({pool, req, userId: device.userId, legacyDeviceId: device.id});
+    if (!mdm.managed || !mdm.queued) {
+      await client.query('ROLLBACK');
+      return res.status(mdm.managed ? 503 : 409).json({code: mdm.managed ? 'MDM_COMMAND_UNAVAILABLE' : 'MDM_ENROLLMENT_REQUIRED', error: mdm.managed ? 'Tenant MDM could not accept the device lock request.' : 'This device must be enrolled in Tenant MDM before it can be remotely locked.'});
+    }
 
     await insertAuditLog(client, {
       userId: device.userId,
       deviceId: device.id,
-      commandId: command.id,
+      commandId: mdm.commandId,
       action: 'DEVICE_LOCK_QUEUED',
       severity: 'WARNING',
-      metadata: { triggerLostMode: Boolean(req.body?.triggerLostMode) },
+      metadata: { triggerLostMode: Boolean(req.body?.triggerLostMode), mdmCommandId: mdm.commandId },
     });
 
     await client.query('COMMIT');
     res.status(201).json({
       ok: true,
-      command: mapCommand(command),
+      command: {id: mdm.commandId, type: 'DeviceLock', status: mdm.status},
       policy: policyResult.rows[0],
     });
   } catch (error) {
@@ -1802,6 +1802,8 @@ router.post('/devices/:deviceId/play-siren', async (req, res) => {
 });
 
 router.post('/devices/:deviceId/secure-freeze', requireRecentAuthentication,  async (req, res) => {
+  return res.status(410).json({code:'MDM_ACTION_UNAVAILABLE', error:'Secure freeze has no equivalent action in Tenant MDM Command Center and is disabled.'});
+  /* istanbul ignore next -- legacy direct command implementation retired */
   const reason = String(req.body?.reason || '').trim() || 'Secure freeze requested from More menu';
 
   const client = await pool.connect();
@@ -1817,7 +1819,7 @@ router.post('/devices/:deviceId/secure-freeze', requireRecentAuthentication,  as
     const command = await enqueueDeviceCommand(client, {
       userId: device.userId,
       deviceId: device.id,
-      command: 'REMOTE_LOCK',
+      command: 'SECURE_FREEZE_DISABLED',
       reason,
       payload: { freeze: true },
     });
@@ -3114,7 +3116,7 @@ router.post('/mobile/devices/:deviceId/store-data', async (req, res) => {
 });
 
 router.post('/devices/:deviceId/commands', async (req, res) => {
-  return res.status(410).json({error:'Legacy command issuance is disabled. Use the verified secure-command route.'});
+  return res.status(410).json({code:'MDM_COMMAND_REQUIRED', error:'Device lock and Lost Mode actions must be submitted through Tenant MDM Command Center at /api/mdm/commands.'});
   /* istanbul ignore next -- retained temporarily for migration reference */
   const commandType = String(req.body?.commandType || req.body?.command || '').trim().toUpperCase();
   const reason = String(req.body?.reason || '').trim() || null;
@@ -3151,9 +3153,6 @@ router.post('/devices/:deviceId/commands', async (req, res) => {
       [commandId, device.userId, device.id, commandType, reason, JSON.stringify(req.body?.payload || {})]
     );
 
-    if (commandType === 'REMOTE_LOCK' || commandType === 'LOCK_DEVICE' || commandType === 'LOST_MODE') {
-      await client.query(`UPDATE devices SET status = 'LOCKED' WHERE id = $1`, [device.id]);
-    }
     if (commandType === 'ENABLE_MONITORING') {
       await client.query(`UPDATE devices SET "monitoringEnabled" = TRUE WHERE id = $1`, [device.id]);
     }

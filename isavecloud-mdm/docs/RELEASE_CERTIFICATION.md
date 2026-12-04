@@ -62,3 +62,13 @@ These need things this repository and this machine do not have. Each is a **[ ]*
 ## 4. Migration status
 The additive `20261201000100_android_event_leases` migration is pending release. It extends `mdm.provider_event`; it does not create a second event ledger. The new integration case is authored but was not executable in the implementation environment because no PostgreSQL `DATABASE_URL` was configured. Do not mark PostgreSQL concurrency or full MDM certification as passed until the migration and `test/integration/android.e2e.spec.ts` run against the dedicated integration database.
 The repository's `20261129000000_lost_mode_command_lifecycle` migration is **applied to the development database** (it had a UTF-8 byte-order mark that made PostgreSQL reject it; the BOM was removed and a guard test added). **It has not been applied anywhere else**: staging and production still need `prisma migrate deploy` through the normal release process.
+
+## PCR-1 status update (2026-12-03)
+
+**Milestone classification: MDM pathway implemented; production certification and full single-authority cutover pending.** The web Protection Center and native mobile lock action now resolve the tenant-owned MDM device and submit MDM `DeviceLock`; MDM applies the Android Enterprise or supervised Apple adapter. The MDM command catalog now requires full-control enrollment for whole-device lock. Admin Devices & Sessions and security-authorized Staff Tenant Action Center read the MDM tenant-action ledger; those views are read-only. Existing automation, recovery, and legacy API/R7 lock ingress paths still require migration to MDM or disablement before all lock requests can be said to use one authority.
+
+Code checks run for this update: MDM service, web, and mobile TypeScript typechecks passed; API proxy/index/R7 JavaScript syntax checks passed. **No MDM/API integration, concurrency, or replay suites were run for this update. No provider credentials or physical Android/Apple devices were validated.** The historical results above are not current PCR-1 evidence.
+
+The PCR-1 release checklist and initial certification report are [`PCR-1_RELEASE_CHECKLIST.md`](PCR-1_RELEASE_CHECKLIST.md) and [`PCR-1_CERTIFICATION_REPORT.md`](PCR-1_CERTIFICATION_REPORT.md). All ten certification gates are pending (**0/10 closed**). Production remains **NO-GO** until the evidence and approvals required by those documents are completed.
+
+The earlier statement that the mobile app was not integrated refers to full MDM enrollment and management UI. The native app's lock action is now wired to the MDM API proxy; full enrollment integration and real-device certification remain open.

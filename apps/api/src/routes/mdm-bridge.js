@@ -172,4 +172,24 @@ async function requestMdmLostMode({pool, req, userId, legacyDeviceId, recoveryCa
   }
 }
 
-module.exports = {createMdmBridgeRouter, requestMdmLostMode, expectedSignature, verifyRequest};
+async function requestMdmDeviceLock({pool, req, userId, legacyDeviceId}) {
+  const base = String(process.env.MDM_SERVICE_URL || '').trim();
+  if (!base) return {managed: false, queued: false, code: 'MDM_NOT_CONFIGURED'};
+  try {
+    const found = await pool.query(
+      `SELECT id::text AS id FROM mdm.device WHERE legacy_device_id = $1 AND user_id = $2 AND status IN ('ACTIVE','LOST','NONCOMPLIANT') AND enrollment_state IN ('OWNER_VERIFIED','POLICY_PENDING','POLICY_VERIFIED') LIMIT 1`,
+      [legacyDeviceId, userId],
+    ).catch(() => ({rowCount: 0, rows: []}));
+    if (!found.rowCount) return {managed: false, queued: false, code: 'MDM_ENROLLMENT_REQUIRED'};
+    const response = await fetch(`${base.replace(/\/$/, '')}/api/mdm/commands`, {
+      method: 'POST',
+      headers: {'content-type':'application/json', authorization:req.headers.authorization || '', 'idempotency-key':String(req.headers['idempotency-key'] || `legacy-lock:${legacyDeviceId}:${crypto.randomUUID()}`).slice(0,80), ...(req.headers['x-current-device-id'] ? {'x-current-device-id':String(req.headers['x-current-device-id'])} : {})},
+      body: JSON.stringify({deviceId:found.rows[0].id, type:'DeviceLock', params:{}}),
+      signal:AbortSignal.timeout(8000),
+    });
+    const body = await response.json().catch(() => ({}));
+    return response.ok ? {managed:true, queued:true, commandId:body.id, status:body.status} : {managed:true, queued:false, code:body.code || body.message || `HTTP ${response.status}`};
+  } catch { return {managed:true, queued:false, code:'MDM_UNAVAILABLE'}; }
+}
+
+module.exports = {createMdmBridgeRouter, requestMdmLostMode, requestMdmDeviceLock, expectedSignature, verifyRequest};

@@ -44,7 +44,7 @@ const ACTIONS = {
   NOTIFY_OWNER: {label: 'Notify me', hint: 'Send you an email or push notification.', permissions: ['notify.self'], sensitive: false},
   NOTIFY_TRUSTED_CONTACTS: {label: 'Notify trusted contacts', hint: 'Message the family and contacts you chose.', permissions: ['contacts.notify'], sensitive: true},
   REQUEST_DEVICE_PROTECTION: {label: 'Request device protection', hint: 'Ask for the protection the device supports, such as lock or Lost Mode.', permissions: ['device.read', 'device.protect', 'location.read'], sensitive: true, needs: ['OWNERSHIP_VERIFIED']},
-  REQUEST_DEVICE_LOCK: {label: 'Lock device', hint: 'Ask iSaveCloud to lock the device. It always asks for your approval with multi-factor verification before it runs.', permissions: ['device.read', 'device.protect'], sensitive: true, needs: ['OWNERSHIP_VERIFIED'], needsDeviceTrigger: true},
+  REQUEST_DEVICE_LOCK: {label: 'Lock device', hint: 'Temporarily unavailable until automation can submit an MDM delegated authorization.', permissions: ['device.read', 'device.protect'], sensitive: true, needs: ['OWNERSHIP_VERIFIED'], needsDeviceTrigger: true},
   PRESERVE_EVIDENCE: {label: 'Preserve incident evidence', hint: 'Keep a record of what happened.', permissions: ['evidence.write'], sensitive: false},
   START_BACKUP: {label: 'Start a cloud backup', hint: 'Back up the device now.', permissions: ['device.read', 'backup.run'], sensitive: false},
   REQUIRE_STEP_UP_AUTH: {label: 'Ask for extra verification', hint: 'Ask for another sign-in check next time.', permissions: ['auth.stepup'], sensitive: true},
