@@ -31,7 +31,9 @@ function mdmBase(): string | null {
 
 async function proxy(request: NextRequest, method: string) {
   const path = request.nextUrl.pathname.split('/').filter(Boolean).slice(2).join('/'); // drop "api", "mdm"
-  if (!ALLOWED.some(pattern => pattern.test(path))) {
+  // Service health (database reachable, dead-letter backlog, credential expiry: no tenant data) is read-only, so GET only.
+  const readOnlyHealth = method === 'GET' && path === 'health';
+  if (!readOnlyHealth && !ALLOWED.some(pattern => pattern.test(path))) {
     return NextResponse.json({error: 'Not found'}, {status: 404});
   }
   const base = mdmBase();

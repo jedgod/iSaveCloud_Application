@@ -566,7 +566,7 @@ export default function SystemSettingsPage() {
           </section>
 
           <aside className={s.rail} aria-label="Status, maintenance, flags and recent changes">
-            <section className={`${u.card} ${s.panel}`} aria-label="System status">
+            <section id="system-status" className={`${u.card} ${s.panel}`} style={{scrollMarginTop: 16}} aria-label="System status">
               <div className={s.railHead}>
                 <h3>System Status</h3>
                 <span className={`${s.pill} ${data?.status.environment === 'Production' ? s.ok : s.warn}`}>{data?.status.environment ?? '—'}</span>

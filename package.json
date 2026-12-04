@@ -13,6 +13,8 @@
     "api:dev": "npm run -w @isavecloud/api dev",
     "mdm:migrate": "npm --prefix isavecloud-mdm run db:migrate",
     "mdm:start": "npm --prefix isavecloud-mdm run start:dev",
+    "mdm:local": "node isavecloud-mdm/scripts/start-local.js",
+    "pm2:mdm": "pm2 start ecosystem.config.cjs --only isavecloud-mdm",
     "mdm:test": "npm --prefix isavecloud-mdm test",
     "mdm:typecheck": "npm --prefix isavecloud-mdm run typecheck",
     "api:start": "npm run -w @isavecloud/api start",

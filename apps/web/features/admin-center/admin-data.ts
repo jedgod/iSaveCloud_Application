@@ -38,7 +38,7 @@ export type SecurityOverview = {
   series: SeverityDay[];
   alerts: SecurityAlert[];
 };
-export type DeviceRow = {id: string; name: string; trust: string; status: string; location: string | null};
+export type DeviceRow = {id: string; name: string; trust: string; status: string; location: string | null; createdAt?: string | null};
 export type RiskSession = {id: string; email: string | null; client: string | null; ip: string | null; lastUsedAt: string; reason: string | null};
 export type DevicesOverview = {
   available: boolean;
@@ -52,10 +52,15 @@ export type MdmHealth = {ok: boolean; deadOutbox?: number; credentialsOk?: boole
 
 export type WorkspaceOverview = {users: {total: number; active: number}; staff: {total: number; active: number}; workflows: {total: number; enabled: number}; executions: {total: number; completed: number; failed: number}; pendingApprovals: number; eventsLast24Hours: number};
 export type Remote<T> = {state: 'loading'} | {state: 'ready'; data: T} | {state: 'error'; message: string; status?: number};
-export type SourceKey = 'overview' | 'directory' | 'security' | 'devices' | 'settings' | 'mdm' | 'workspace';
-export type Sources = {overview: Remote<AdminOverview>; directory: Remote<DirectoryResponse>; security: Remote<SecurityOverview>; devices: Remote<DevicesOverview>; settings: Remote<SettingsOverview>; mdm: Remote<MdmHealth>; workspace: Remote<WorkspaceOverview>};
+/** One country on the Global User Map: where users registered from (their registration profile), not live IP geolocation. */
+export type UserMapCountry = {code: string; name: string; region: string; lat: number; lng: number; users: number; share: number};
+export type UserMap = {summary: {users: number; countries: number; unrecognized: number}; countries: UserMapCountry[]};
+/** Registrations per UTC day (Global User Map trend). */
+export type UserTrend = {trend: Array<{date: string; registrations: number}>};
+export type SourceKey = 'overview' | 'directory' | 'security' | 'devices' | 'settings' | 'mdm' | 'workspace' | 'usermap' | 'usertrend';
+export type Sources = {overview: Remote<AdminOverview>; directory: Remote<DirectoryResponse>; security: Remote<SecurityOverview>; devices: Remote<DevicesOverview>; settings: Remote<SettingsOverview>; mdm: Remote<MdmHealth>; workspace: Remote<WorkspaceOverview>; usermap: Remote<UserMap>; usertrend: Remote<UserTrend>};
 
-export const LOADING_SOURCES: Sources = {overview: {state: 'loading'}, directory: {state: 'loading'}, security: {state: 'loading'}, devices: {state: 'loading'}, settings: {state: 'loading'}, mdm: {state: 'loading'}, workspace: {state: 'loading'}};
+export const LOADING_SOURCES: Sources = {overview: {state: 'loading'}, directory: {state: 'loading'}, security: {state: 'loading'}, devices: {state: 'loading'}, settings: {state: 'loading'}, mdm: {state: 'loading'}, workspace: {state: 'loading'}, usermap: {state: 'loading'}, usertrend: {state: 'loading'}};
 
 export function dataOf<T>(remote: Remote<T>): T | null {
   return remote.state === 'ready' ? remote.data : null;
@@ -68,6 +73,10 @@ export const isDirectory = (value: unknown): value is DirectoryResponse => isObj
 export const isSecurityOverview = (value: unknown): value is SecurityOverview => isObject(value) && isObject(value.kpis) && Array.isArray(value.series) && Array.isArray(value.alerts);
 export const isDevicesOverview = (value: unknown): value is DevicesOverview => isObject(value) && isObject(value.kpis) && Array.isArray(value.devices) && Array.isArray(value.riskSessions);
 export const isSettingsOverview = (value: unknown): value is SettingsOverview => isObject(value) && isObject(value.status) && isObject((value.status as Record<string, unknown>).database);
+export const isUserMap = (value: unknown): value is UserMap =>
+  isObject(value) && isObject(value.summary) && Array.isArray(value.countries)
+  && value.countries.every(item => isObject(item) && typeof item.code === 'string' && typeof item.lat === 'number' && typeof item.lng === 'number' && typeof item.users === 'number');
+export const isUserTrend = (value: unknown): value is UserTrend => isObject(value) && Array.isArray(value.trend) && value.trend.every(item => isObject(item) && typeof item.date === 'string');
 export const isMdmHealth = (value: unknown): value is MdmHealth => isObject(value) && typeof value.ok === 'boolean';
 export const isWorkspaceOverview = (value: unknown): value is WorkspaceOverview => isObject(value) && isObject(value.users) && isObject(value.staff) && isObject(value.workflows) && isObject(value.executions) && typeof value.pendingApprovals === 'number' && typeof value.eventsLast24Hours === 'number';
 
@@ -373,3 +382,70 @@ export const QUICK_ACTIONS: ReadonlyArray<{key: string; label: string; href: str
   {key: 'settings', label: 'System Settings', href: '/admin/settings'},
   {key: 'audit', label: 'Audit Logs', href: '/admin/audit'},
 ];
+
+// ---- live charts inside the KPI tiles (every point comes from an API response; nothing is interpolated or invented)
+export type SparkPoint = {label: string; value: number};
+export type KpiChart =
+  | {kind: 'line' | 'bars'; points: SparkPoint[]; unit: 'count' | 'bytes'; caption: string}
+  | {kind: 'meter'; segments: Array<{label: string; on: boolean}>; onLabel: string; offLabel: string; caption: string};
+
+/** The last `days` UTC calendar days, oldest first, as YYYY-MM-DD. */
+export function lastDays(days: number, now: number = Date.now()): string[] {
+  return Array.from({length: days}, (_, index) => new Date(now - (days - 1 - index) * 86_400_000).toISOString().slice(0, 10));
+}
+
+export function kpiCharts(sources: Sources, days: number, now: number = Date.now()): Partial<Record<KpiKey, KpiChart>> {
+  const charts: Partial<Record<KpiKey, KpiChart>> = {};
+  const overview = dataOf(sources.overview);
+  const directory = dataOf(sources.directory);
+  const security = dataOf(sources.security);
+  const devices = dataOf(sources.devices);
+  const userTrend = dataOf(sources.usertrend);
+
+  // Total users per day: today's total, walked back by each day's registrations (Global User Map trend, daily UTC buckets).
+  if (overview?.users != null && userTrend && userTrend.trend.length > 0) {
+    const trend = userTrend.trend.slice(-days);
+    const totals: number[] = new Array(trend.length);
+    let running = overview.users;
+    for (let index = trend.length - 1; index >= 0; index -= 1) {
+      totals[index] = Math.max(running, 0);
+      running -= Number(trend[index].registrations) || 0;
+    }
+    charts.users = {kind: 'line', unit: 'count', caption: `Total users, last ${trend.length} days`, points: trend.map((point, index) => ({label: formatDay(point.date), value: totals[index]}))};
+  }
+
+  // Staff: there is no staff history, so this is a live meter, one segment per staff account, lit when it has MFA.
+  if (directory) {
+    const staff = staffOf(directory.users);
+    if (staff.length > 0) {
+      charts.staff = {
+        kind: 'meter', onLabel: 'MFA on', offLabel: 'No MFA',
+        caption: `${staff.filter(user => user.mfa).length} of ${staff.length} staff with MFA`,
+        segments: staff.map(user => ({label: user.name || user.email, on: Boolean(user.mfa)})),
+      };
+    }
+  }
+
+  // Registered devices per day: devices created on or before each day (the overview returns each device's createdAt).
+  if (devices && devices.devices.some(device => device.createdAt)) {
+    const created = devices.devices.map(device => (device.createdAt ? new Date(device.createdAt).getTime() : 0));
+    charts.devices = {
+      kind: 'line', unit: 'count', caption: `Registered devices, last ${days} days`,
+      points: lastDays(days, now).map(day => {
+        const end = new Date(`${day}T00:00:00Z`).getTime() + 86_400_000;
+        return {label: formatDay(day), value: created.filter(time => time < end).length};
+      }),
+    };
+  }
+
+  // Alerts per day above Info, the same figures as the Risk Trend.
+  if (security && security.series.length > 0) {
+    charts.alerts = {kind: 'bars', unit: 'count', caption: `Alerts per day (above Info), last ${security.series.length} days`, points: alertTrend(security.series).map(point => ({label: formatDay(point.day), value: point.value}))};
+  }
+
+  // Stored bytes at the end of each of the last 30 days (admin overview).
+  if (overview?.storageSeries && overview.storageSeries.length > 1) {
+    charts.storage = {kind: 'line', unit: 'bytes', caption: `Stored data, last ${overview.storageSeries.length} days`, points: overview.storageSeries.map(point => ({label: point.date, value: Number(point.bytes) || 0}))};
+  }
+  return charts;
+}

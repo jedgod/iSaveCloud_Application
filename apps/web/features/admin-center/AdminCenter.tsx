@@ -4,19 +4,20 @@ import Link from 'next/link';
 import {useCallback, useEffect, useId, useMemo, useState} from 'react';
 import type {ElementType} from 'react';
 import {
-  Activity, Bell, CalendarDays, ChartColumn, Check, ChevronDown, Cloud, Contact, Crown, Database, EllipsisVertical, FileText, KeyRound, Layers, LayoutGrid, Lock, MapPin, Network, RefreshCw, Scale,
+  Activity, Bell, CalendarDays, ChartColumn, ChevronDown, Cloud, Contact, Crown, Database, FileText, KeyRound, Layers, LayoutGrid, Lock, MapPin, Network, RefreshCw, Scale,
   ScrollText, Server, Settings, ShieldCheck, TriangleAlert, UserCog, UserRound, Users, UsersRound, Workflow,
 } from 'lucide-react';
 import {AppShell} from '@/components/app-shell';
 import {useWorkspace} from '@/components/workspace-context';
 import {getCurrentUser} from '@/lib/current-user';
-import WorldMap from './WorldMap';
-import {donutArcs, formatWhen} from '../staff-management/staff-data';
+import AccessMonitoring from './AccessMonitoring';
+import {KpiMeter, KpiSpark, PosturePanel, SeverityPanel, TrendPanel} from './AdminCharts';
+import {formatWhen} from '../staff-management/staff-data';
 import {
-  ADMIN_SECTIONS, CHECK_HINTS, DEFAULT_RANGE, LOADING_SOURCES, QUICK_ACTIONS, RANGE_OPTIONS, accessSummary, alertTrend, buildKpis, canViewAdminCenter, chartGeometry, dataOf, formatDay, healthTiles, isAdminOverview,
-  isDevicesOverview, isDirectory, isMdmHealth, isSecurityOverview, isSettingsOverview, isWorkspaceOverview, overallHealth, postureChecks, postureScore, recentSecurityEvents, severityTotals,
+  ADMIN_SECTIONS, DEFAULT_RANGE, LOADING_SOURCES, QUICK_ACTIONS, RANGE_OPTIONS, accessSummary, buildKpis, canViewAdminCenter, dataOf, healthTiles, isAdminOverview,
+  isDevicesOverview, isDirectory, isMdmHealth, isSecurityOverview, isSettingsOverview, isUserMap, isUserTrend, isWorkspaceOverview, kpiCharts, formatBytes, overallHealth, postureChecks, postureScore, recentSecurityEvents, severityTotals,
 } from './admin-data';
-import type {EventTone, HealthState, Kpi, KpiKey, Sources, SourceKey, Tone} from './admin-data';
+import type {EventTone, HealthState, Kpi, KpiKey, Severity, Sources, SourceKey, Tone} from './admin-data';
 
 const panel = 'rounded-xl border border-[#1b3b59] bg-[#07192d] shadow-[0_12px_35px_rgba(0,0,0,.16)]';
 const ghostButton = 'inline-flex items-center gap-1.5 rounded-lg border border-[#1b3b59] bg-[#07192d] px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-white/10';
@@ -34,10 +35,21 @@ const EVENT_PILL: Record<EventTone, string> = {red: TONE.red.pill, amber: TONE.a
 const HEALTH_DOT: Record<HealthState, string> = {ok: 'bg-emerald-400', warn: 'bg-amber-400', down: 'bg-rose-400', unknown: 'bg-slate-500'};
 const HEALTH_TEXT: Record<HealthState, string> = {ok: 'text-emerald-300', warn: 'text-amber-300', down: 'text-rose-300', unknown: 'text-slate-400'};
 
+const KPI_COLOR: Record<KpiKey, string> = {users: '#38bdf8', staff: '#34d399', devices: '#2dd4bf', alerts: '#fb7185', storage: '#a78bfa'};
 const KPI_ICON: Record<KpiKey, ElementType> = {users: Users, staff: UsersRound, devices: Layers, alerts: TriangleAlert, storage: Database};
 const SECTION_ICON: Record<string, ElementType> = {overview: LayoutGrid, users: UserRound, staff: Network, automation: Workflow, security: ShieldCheck, compliance: Scale, operations: Activity, reports: ChartColumn, system: Server, settings: Settings};
 const ACTION_ICON: Record<string, ElementType> = {users: Users, staff: Contact, roles: UserCog, alerts: TriangleAlert, ip: MapPin, reports: ChartColumn, settings: Settings, audit: ScrollText};
 const HEALTH_ICON: Record<string, ElementType> = {api: Server, database: Database, storage: Cloud, mdm: Layers};
+// Where each System Health row leads. The Database console (/admin/database) is limited to SUPER_ADMIN and DATABASE_ADMIN by
+// middleware.ts; an ADMIN sent there is bounced to the user dashboard, so for them the row opens the same database reading
+// (health and response time) in Settings → System Status, which they can open.
+const DATABASE_CONSOLE_ROLES = ['SUPER_ADMIN', 'DATABASE_ADMIN'];
+function healthHref(key: string, role: string | undefined): string {
+  if (key === 'database') return DATABASE_CONSOLE_ROLES.includes(String(role ?? '').toUpperCase()) ? '/admin/database' : '/admin/settings#system-status';
+  if (key === 'api') return '/admin/settings#system-status';
+  if (key === 'storage') return '/admin/storage';
+  return '/admin/devices';
+}
 const EVENT_ICON: Record<'signin' | 'file' | 'other', ElementType> = {signin: KeyRound, file: FileText, other: ShieldCheck};
 const ROLE_LABEL: Record<string, string> = {SUPER_ADMIN: 'Super Administrator', ADMIN: 'Administrator'};
 
@@ -50,9 +62,15 @@ const SOURCE_URLS: Record<SourceKey, (days: number) => string> = {
   settings: () => '/api/operations/settings-overview',
   mdm: () => '/api/mdm/health',
   workspace: () => '/api/admin/workspace/overview',
+  usermap: () => '/api/operations/global-user-map/countries?metric=users',
+  usertrend: days => {
+    const to = new Date();
+    const from = new Date(to.getTime() - (days - 1) * 86_400_000);
+    return `/api/operations/global-user-map/trends?metric=users&granularity=day&from=${from.toISOString().slice(0, 10)}&to=${to.toISOString().slice(0, 10)}`;
+  },
 };
 const SOURCE_GUARD: Record<SourceKey, (value: unknown) => boolean> = {
-  overview: isAdminOverview, directory: isDirectory, security: isSecurityOverview, devices: isDevicesOverview, settings: isSettingsOverview, mdm: isMdmHealth, workspace: isWorkspaceOverview,
+  overview: isAdminOverview, directory: isDirectory, security: isSecurityOverview, devices: isDevicesOverview, settings: isSettingsOverview, mdm: isMdmHealth, workspace: isWorkspaceOverview, usermap: isUserMap, usertrend: isUserTrend,
 };
 
 async function fetchSource(key: SourceKey, days: number, signal: AbortSignal): Promise<unknown> {
@@ -62,6 +80,9 @@ async function fetchSource(key: SourceKey, days: number, signal: AbortSignal): P
     throw Object.assign(new Error('Sign in to continue.'), {status: 401});
   }
   const body = (await response.json().catch(() => ({error: 'The server returned an invalid response.'}))) as {error?: string};
+  // The MDM service answers 503 {ok: false} when it is up but its database check fails: that is a health reading
+  // (the tile shows "Unhealthy"), not a failed request.
+  if (key === 'mdm' && response.status === 503 && isMdmHealth(body)) return body;
   if (!response.ok) throw Object.assign(new Error(body?.error || `The request failed (${response.status}).`), {status: response.status});
   if (!SOURCE_GUARD[key](body)) throw new Error('The server returned an unexpected response.');
   return body;
@@ -79,7 +100,13 @@ export default function AdminCenter(): React.JSX.Element {
   const [reloadKey, setReloadKey] = useState(0);
   const [sources, setSources] = useState<Sources>(LOADING_SOURCES);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const baseId = useId();
+  // A severity picked in the Event Distribution chart scopes the Risk Trend and Recent Security Events to that severity.
+  const [severityFilter, setSeverityFilter] = useState<Severity | null>(null);
+  const [activityTab, setActivityTab] = useState<'events' | 'health'>('events');
+  // Picking a severity is a question about events, so bring the events tab forward.
+  useEffect(() => { if (severityFilter) setActivityTab('events'); }, [severityFilter]);
   // Inside the admin workspace the frame already has its own top bar with the alerts bell and the signed-in administrator, so this page
   // leaves those two out there instead of drawing them twice.
   const inAdminWorkspace = useWorkspace().kind === 'admin';
@@ -94,7 +121,8 @@ export default function AdminCenter(): React.JSX.Element {
   useEffect(() => {
     if (!allowed) return undefined; // a non-administrator never triggers a request
     const controller = new AbortController();
-    setSources(LOADING_SOURCES);
+    // Refetch keeps the frame: the previous figures stay up (dimmed) until the new ones land, so a refresh never flashes.
+    setRefreshing(true);
     const keys = Object.keys(SOURCE_URLS) as SourceKey[];
     let remaining = keys.length;
     for (const key of keys) {
@@ -104,7 +132,7 @@ export default function AdminCenter(): React.JSX.Element {
           if (controller.signal.aborted) return;
           setSources(previous => ({...previous, [key]: {state: 'error', message: error instanceof Error ? error.message : 'Unavailable.', status: (error as {status?: number}).status}}));
         })
-        .finally(() => { remaining -= 1; if (remaining === 0 && !controller.signal.aborted) setUpdatedAt(Date.now()); });
+        .finally(() => { remaining -= 1; if (remaining === 0 && !controller.signal.aborted) { setUpdatedAt(Date.now()); setRefreshing(false); } });
     }
     return () => controller.abort(); // a changed range or a refresh cancels what is still in flight
   }, [allowed, days, reloadKey]);
@@ -115,17 +143,31 @@ export default function AdminCenter(): React.JSX.Element {
   const security = dataOf(sources.security);
   const devices = dataOf(sources.devices);
   const workspace = dataOf(sources.workspace);
+  const userMap = dataOf(sources.usermap);
 
   const kpis = useMemo(() => buildKpis(sources, days), [sources, days]);
   const checks = useMemo(() => postureChecks(sources), [sources]);
   const score = useMemo(() => postureScore(checks), [checks]);
-  const trend = useMemo(() => alertTrend(security?.series), [security]);
   const severity = useMemo(() => severityTotals(security?.series), [security]);
-  const events = useMemo(() => recentSecurityEvents(security?.alerts), [security]);
+  const events = useMemo(
+    () => recentSecurityEvents(severityFilter ? security?.alerts.filter(alert => String(alert.severity).toLowerCase() === severityFilter) : security?.alerts),
+    [security, severityFilter],
+  );
+  const filterLabel = severityFilter ? severity.items.find(item => item.key === severityFilter)?.label ?? severityFilter : null;
   const tiles = useMemo(() => healthTiles(sources), [sources]);
   const overall = useMemo(() => overallHealth(tiles), [tiles]);
   const access = useMemo(() => accessSummary(devices), [devices]);
   const refresh = useCallback(() => setReloadKey(value => value + 1), []);
+  // Live: refresh every minute while the tab is visible, and as soon as it becomes visible again.
+  useEffect(() => {
+    if (!allowed) return undefined;
+    const tick = () => { if (document.visibilityState === 'visible') refresh(); };
+    const timer = window.setInterval(tick, 60_000);
+    const onVisible = () => { if (document.visibilityState === 'visible' && updatedAt !== null && Date.now() - updatedAt > 60_000) refresh(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
+  }, [allowed, refresh, updatedAt]);
+  const charts = useMemo(() => kpiCharts(sources, days), [sources, days]);
 
   const shell = (children: React.ReactNode) => (
     <AppShell
@@ -149,8 +191,6 @@ export default function AdminCenter(): React.JSX.Element {
   }
 
   const openAlerts = security?.kpis.openAlerts ?? 0;
-  const trendValues = trend.map(item => item.value);
-  const trendSum = trendValues.reduce((sum, value) => sum + value, 0);
 
   return shell(
     <>
@@ -179,8 +219,8 @@ export default function AdminCenter(): React.JSX.Element {
             </select>
             <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 h-4 w-4 text-slate-300" />
           </label>
-          <button type="button" onClick={refresh} disabled={loading} aria-label="Refresh admin data" title="Refresh" className={`${ghostButton} px-2.5 disabled:opacity-50`}>
-            <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          <button type="button" onClick={refresh} disabled={loading || refreshing} aria-label="Refresh admin data" title="Refreshes automatically every minute" className={`${ghostButton} px-2.5 disabled:opacity-50`}>
+            <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading || refreshing ? 'animate-spin' : ''}`} />
           </button>
           {inAdminWorkspace ? null : (
             <>
@@ -202,7 +242,7 @@ export default function AdminCenter(): React.JSX.Element {
 
       {failed.length > 0 && failed.length < Object.keys(SOURCE_URLS).length && !loading ? (
         <div role="status" className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-100">
-          Some data could not be loaded ({failed.map(key => key === 'mdm' ? 'device management' : key).join(', ')}). The panels that depend on it say so.
+          Some data could not be loaded ({failed.map(key => key === 'mdm' ? 'device management' : key === 'usermap' ? 'user map' : key === 'usertrend' ? 'user trend' : key).join(', ')}). The panels that depend on it say so.
           <button type="button" onClick={refresh} className="ml-2 rounded-md border border-amber-300/40 px-2 py-0.5 text-[11px]! font-semibold! hover:bg-white/10">Try again</button>
         </div>
       ) : null}
@@ -216,8 +256,9 @@ export default function AdminCenter(): React.JSX.Element {
       <section aria-label="Platform summary" aria-busy={loading} className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
         {kpis.map((kpi: Kpi) => {
           const Icon = KPI_ICON[kpi.key];
+          const chart = charts[kpi.key];
           return (
-            <div key={kpi.key} className={`${panel} flex items-center gap-2.5 px-2.5 py-1.5`}>
+            <div key={kpi.key} className={`${panel} flex items-center gap-2.5 px-2.5 py-1.5 motion-safe:transition-opacity ${refreshing && !loading ? 'opacity-80' : ''}`}>
               <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${TONE[kpi.tone].bubble}`}>
                 <Icon aria-hidden="true" className="h-5 w-5" />
               </span>
@@ -231,6 +272,16 @@ export default function AdminCenter(): React.JSX.Element {
                   </span>
                 ) : (
                   <span className="mt-0.5 inline-flex rounded-full border border-slate-500/40 bg-slate-500/10 px-1.5 py-px text-[10px] font-semibold text-slate-300">{loading ? 'Loading' : 'Unavailable'}</span>
+                )}
+              </div>
+              {/* Live chart: each tile keeps one colour, whatever its badge says, so the reader learns it. */}
+              <div className="ml-auto flex min-w-0 max-w-[60%] flex-1 items-center self-stretch pl-1">
+                {chart?.kind === 'meter' ? (
+                  <KpiMeter segments={chart.segments} onLabel={chart.onLabel} offLabel={chart.offLabel} caption={chart.caption} />
+                ) : chart ? (
+                  <KpiSpark points={chart.points} kind={chart.kind} color={KPI_COLOR[kpi.key]} caption={chart.caption} format={chart.unit === 'bytes' ? value => formatBytes(value) : value => value.toLocaleString('en-US')} />
+                ) : (
+                  <span aria-hidden="true" className={`h-px w-full ${loading ? 'animate-pulse bg-slate-600' : 'bg-slate-700/60'}`} />
                 )}
               </div>
             </div>
@@ -275,124 +326,135 @@ export default function AdminCenter(): React.JSX.Element {
         <div className="grid gap-2 xl:grid-cols-12 xl:content-start xl:gap-1.5">
           <section aria-labelledby={`${baseId}-posture`} className={`${panel} p-2.5 xl:col-span-4`}>
             <h2 id={`${baseId}-posture`} className="text-sm font-bold">Security Posture</h2>
-            <div className="mt-1 flex items-center gap-3">
-              <Gauge percent={score.percent} passing={score.passing} evaluated={score.evaluated} label={score.label} />
-              <ul className="min-w-0 flex-1 space-y-0.5 text-xs">
-                {checks.map(check => (
-                  <li key={check.key} title={CHECK_HINTS[check.key]} className="flex items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-1.5 text-slate-200">
-                      <span aria-hidden="true" className={`grid h-4 w-4 shrink-0 place-items-center rounded-full text-[10px] font-bold ${check.state === 'pass' ? 'bg-emerald-500 text-white' : check.state === 'fail' ? 'bg-rose-500 text-white' : 'bg-slate-600 text-slate-200'}`}>
-                        {check.state === 'pass' ? <Check className="h-3 w-3" strokeWidth={3} /> : check.state === 'fail' ? '!' : '?'}
-                      </span>
-                      <span className="truncate">{check.label}</span>
-                    </span>
-                    <span className={`shrink-0 text-xs font-semibold ${check.state === 'pass' ? 'text-emerald-300' : check.state === 'fail' ? 'text-rose-300' : 'text-slate-400'}`}>
-                      <span className="sr-only">{check.state === 'pass' ? 'Passing: ' : check.state === 'fail' ? 'Failing: ' : 'Not evaluated: '}</span>
-                      {check.detail}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <PosturePanel checks={checks} score={score} />
           </section>
 
-          <section aria-labelledby={`${baseId}-trend`} className={`${panel} p-2.5 xl:col-span-4`}>
-            <div className="flex items-center justify-between gap-2">
-              <h2 id={`${baseId}-trend`} className="text-sm font-bold">Risk Trend <span className="ml-1 text-[11px] font-normal text-slate-400">alerts per day</span></h2>
-              {security && typeof security.kpis.openAlertsChange === 'number' && Number.isFinite(security.kpis.openAlertsChange) ? (
+          <section aria-labelledby={`${baseId}-trend`} className={`${panel} min-w-0 p-2.5 xl:col-span-5`}>
+            <TrendPanel
+              series={security?.series ?? []}
+              filter={severityFilter}
+              onClearFilter={() => setSeverityFilter(null)}
+              range={days}
+              unavailable={security ? null : loading ? 'Loading…' : 'Unavailable'}
+              headingId={`${baseId}-trend`}
+              badge={security && typeof security.kpis.openAlertsChange === 'number' && Number.isFinite(security.kpis.openAlertsChange) ? (
                 <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${security.kpis.openAlertsChange > 0 ? TONE.red.pill : TONE.green.pill}`}>
                   {security.kpis.openAlertsChange > 0 ? '↑' : '↓'} {Math.abs(Math.round(security.kpis.openAlertsChange))}% alerts
                 </span>
               ) : null}
-            </div>
-            <TrendChart values={trendValues} days={trend.map(item => item.day)} empty={!security ? (loading ? 'Loading…' : 'Unavailable') : trendSum === 0 ? 'No alerts in this period' : null} range={days} />
+            />
           </section>
 
-          <section aria-labelledby={`${baseId}-dist`} className={`${panel} p-2.5 xl:col-span-4`}>
-            <h2 id={`${baseId}-dist`} className="text-sm font-bold">Event Distribution ({security ? severity.total.toLocaleString('en-US') : '—'}) <span className="ml-1 text-[11px] font-normal text-slate-400">by severity</span></h2>
-            <div className="mt-1 flex items-center gap-4">
-              <SeverityDonut total={severity.total} items={severity.items} available={Boolean(security)} />
-              <ul className="min-w-0 flex-1 space-y-0.5 text-xs">
-                {severity.items.map(item => (
-                  <li key={item.key} className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 text-slate-200"><span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{backgroundColor: item.color}} />{item.label}</span>
-                    <span className="tabular-nums text-slate-300">{security ? `${item.count.toLocaleString('en-US')} (${item.percent}%)` : '—'}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+          <section aria-labelledby={`${baseId}-dist`} title={severityFilter ? 'Click the selected severity again to clear the filter' : 'Click a severity to filter the trend and events'} className={`${panel} min-w-0 p-2.5 xl:col-span-3`}>
+            <h2 id={`${baseId}-dist`} className="truncate text-sm font-bold">Event Distribution <span className="text-[11px] font-normal text-slate-400">({security ? severity.total.toLocaleString('en-US') : '—'})</span></h2>
+            <SeverityPanel total={severity.total} items={severity.items} available={Boolean(security)} filter={severityFilter} onFilter={setSeverityFilter} />
           </section>
 
-          <section aria-labelledby={`${baseId}-events`} className={`${panel} flex flex-col xl:col-span-4`}>
-            <div className="flex items-center justify-between px-3 pb-1 pt-3">
-              <h2 id={`${baseId}-events`} className="text-sm font-bold">Recent Security Events</h2>
-              <Link href="/admin/security" className="text-xs font-semibold text-sky-300 hover:text-sky-200">View All</Link>
-            </div>
-            {events.length > 0 ? (
-              <ul className="flex flex-1 flex-col divide-y divide-white/5">
-                {events.map(event => {
-                  const Icon = EVENT_ICON[event.kind];
+          {/* Left column: Recent Security Events and System Health share one compact card (tabs), with Quick Actions beneath. */}
+          <div className="flex min-w-0 flex-col gap-2.5 xl:col-span-4 xl:gap-1.5 xl:self-start">
+            <section aria-label="Security events and system health" className={`${panel} flex flex-col`}>
+              <div role="tablist" aria-label="Activity panels" className="flex items-center gap-1 border-b border-[#1b3b59] px-1.5 pt-1.5">
+                {([
+                  {key: 'events', label: 'Security Events', extra: security ? <span className="rounded-full bg-white/10 px-1.5 text-[10px] font-semibold tabular-nums text-slate-200">{events.length}</span> : null},
+                  {key: 'health', label: 'System Health', extra: <span aria-hidden="true" className={`h-2 w-2 rounded-full ${HEALTH_DOT[overall.state]}`} />},
+                ] as const).map(tab => {
+                  const selected = activityTab === tab.key;
                   return (
-                    <li key={event.id} className="flex max-h-12 min-h-10 flex-1 items-center gap-2.5 px-3 py-0.5">
-                      <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${TONE[event.tone === 'red' ? 'red' : event.tone === 'amber' ? 'amber' : event.tone === 'green' ? 'green' : 'blue'].bubble}`}>
-                        <Icon aria-hidden="true" className="h-[18px] w-[18px]" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[13px] font-semibold">{event.title}</p>
-                        <p title={event.detail} className="truncate text-[11px] text-slate-400">{event.detail}</p>
-                      </div>
-                      <span className={`inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold capitalize ${EVENT_PILL[event.tone]}`}>{event.severity}</span>
-                      <span className="hidden w-16 shrink-0 text-right text-[11px] leading-tight text-slate-300 xl:block">
-                        {/* "Today, 01:06 AM" / "Dec 1, 10:24 PM": date on the first line, clock on the second, so it never splits mid-time. */}
-                        {formatWhen(event.time).split(', ').map((part, index) => <span key={index} className="block whitespace-nowrap">{part}</span>)}
-                      </span>
-                      <Link href="/admin/security" aria-label={`Open ${event.title} in Security Center`} title="Open in Security Center" className="shrink-0 rounded-md p-0.5 text-slate-400 hover:bg-white/10 hover:text-white">
-                        <EllipsisVertical aria-hidden="true" className="h-4 w-4" />
-                      </Link>
-                    </li>
+                    <button
+                      key={tab.key}
+                      id={`${baseId}-tab-${tab.key}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      aria-controls={`${baseId}-panel-${tab.key}`}
+                      tabIndex={selected ? 0 : -1}
+                      onClick={() => setActivityTab(tab.key)}
+                      onKeyDown={event => {
+                        if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+                          event.preventDefault();
+                          const next = tab.key === 'events' ? 'health' : 'events';
+                          setActivityTab(next);
+                          document.getElementById(`${baseId}-tab-${next}`)?.focus();
+                        }
+                      }}
+                      className={`-mb-px inline-flex items-center gap-1.5 rounded-t-lg border-b-2 px-2.5 py-1.5 text-xs! font-semibold! ${selected ? 'border-violet-400 bg-white/[.04] text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}>
+                      {tab.label}
+                      {tab.extra}
+                    </button>
                   );
                 })}
-              </ul>
-            ) : (
-              <p className="grid flex-1 place-items-center px-4 py-8 text-center text-sm text-slate-400">{!security ? (loading ? 'Loading events…' : 'Security events are unavailable right now.') : 'No security events in this period.'}</p>
-            )}
-          </section>
-
-          <div className="flex flex-col gap-2.5 xl:col-span-4 xl:gap-2">
-            <section aria-labelledby={`${baseId}-health`} className={`${panel} p-2.5`}>
-              <div className="flex items-center justify-between gap-2">
-                <h2 id={`${baseId}-health`} className="text-sm font-bold">System Health</h2>
-                <span role="status" className={`inline-flex items-center gap-1.5 text-xs font-semibold ${HEALTH_TEXT[overall.state]}`}>
-                  <span aria-hidden="true" className={`h-2 w-2 rounded-full ${HEALTH_DOT[overall.state]}`} /> {overall.text}
+                <span className="ml-auto pb-1 pr-1.5">
+                  {activityTab === 'events' && filterLabel ? (
+                    <button type="button" onClick={() => setSeverityFilter(null)} title="Show all severities" className="mr-2 inline-flex items-center gap-1 rounded-full border border-slate-500/40 bg-white/5 px-2 py-px text-[10px]! font-semibold! text-slate-200 hover:bg-white/10">
+                      {filterLabel} only <span aria-hidden="true">×</span><span className="sr-only">(clear filter)</span>
+                    </button>
+                  ) : null}
+                  {activityTab === 'events' ? (
+                    <Link href="/admin/security" className="text-[11px] font-semibold text-sky-300 hover:text-sky-200">View all</Link>
+                  ) : (
+                    <span role="status" className={`inline-flex items-center gap-1 text-[11px] font-semibold ${HEALTH_TEXT[overall.state]}`}>{overall.text}</span>
+                  )}
                 </span>
               </div>
-              <ul className="mt-1.5 grid grid-cols-2 gap-1.5">
-                {tiles.map(tile => {
-                  const Icon = HEALTH_ICON[tile.key];
-                  return (
-                    <li key={tile.key} className="flex items-center gap-2 rounded-lg border border-[#1b3b59] bg-[#091f36] px-2 py-1.5">
-                      <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-sky-500/15 text-sky-300"><Icon aria-hidden="true" className="h-4 w-4" /></span>
-                      <span className="min-w-0">
-                        <span className="block truncate text-[11px] font-semibold">{tile.label}</span>
-                        <span className={`flex items-center gap-1.5 text-[11px] ${HEALTH_TEXT[tile.state]}`}>
-                          <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${HEALTH_DOT[tile.state]}`} />
-                          {tile.status}{tile.detail ? ` · ${tile.detail}` : ''}
-                        </span>
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
+
+              <div id={`${baseId}-panel-events`} role="tabpanel" aria-labelledby={`${baseId}-tab-events`} hidden={activityTab !== 'events'} className="h-[9.75rem] overflow-y-auto">
+                {events.length > 0 ? (
+                  <ul className="divide-y divide-white/5 py-0.5">
+                    {events.map(event => {
+                      const Icon = EVENT_ICON[event.kind];
+                      return (
+                        <li key={event.id}>
+                          <Link href="/admin/security" title={`${event.title} — ${event.detail}. Open in Security Center.`} className="flex items-center gap-2 px-2.5 py-[3px] hover:bg-white/[.04]">
+                            <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${TONE[event.tone === 'red' ? 'red' : event.tone === 'amber' ? 'amber' : event.tone === 'green' ? 'green' : 'blue'].bubble}`}>
+                              <Icon aria-hidden="true" className="h-3 w-3" />
+                            </span>
+                            <span className="min-w-0 flex-1 leading-tight">
+                              <span className="block truncate text-[11px] font-semibold">{event.title}</span>
+                              <span className="block truncate text-[10px] text-slate-400">{event.detail}</span>
+                            </span>
+                            <span className={`inline-flex shrink-0 rounded-full border px-1.5 py-px text-[10px] font-semibold capitalize ${EVENT_PILL[event.tone]}`}>{event.severity}</span>
+                            <span className="w-12 shrink-0 text-right text-[9.5px] leading-tight text-slate-400">
+                              {formatWhen(event.time).split(', ').map((part, index) => <span key={index} className="block whitespace-nowrap">{part}</span>)}
+                            </span>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="grid h-full place-items-center px-4 py-4 text-center text-xs text-slate-400">{!security ? (loading ? 'Loading events…' : 'Security events are unavailable right now.') : (filterLabel ? `No ${filterLabel.toLowerCase()} events in this period.` : 'No security events in this period.')}</p>
+                )}
+              </div>
+
+              <div id={`${baseId}-panel-health`} role="tabpanel" aria-labelledby={`${baseId}-tab-health`} hidden={activityTab !== 'health'} className="h-[9.75rem] overflow-y-auto">
+                <ul className="divide-y divide-white/5 py-0.5">
+                  {tiles.map(tile => {
+                    const Icon = HEALTH_ICON[tile.key];
+                    return (
+                      <li key={tile.key}>
+                        <Link href={healthHref(tile.key, me?.role)} title={`Open ${tile.label}`} className="flex items-center gap-2 px-2.5 py-[7px] hover:bg-white/[.04]">
+                          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-sky-500/15 text-sky-300"><Icon aria-hidden="true" className="h-3.5 w-3.5" /></span>
+                          <span className="min-w-0 flex-1 truncate text-xs font-semibold">{tile.label}</span>
+                          <span className={`flex shrink-0 items-center gap-1.5 text-[11px] font-semibold ${HEALTH_TEXT[tile.state]}`}>
+                            <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${HEALTH_DOT[tile.state]}`} />
+                            {tile.status}{tile.detail ? <span className="font-normal text-slate-400">· {tile.detail}</span> : null}
+                          </span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             </section>
 
-            <section aria-labelledby={`${baseId}-quick`} className={`${panel} p-2.5`}>
+            <section aria-labelledby={`${baseId}-quick`} className={`${panel} p-2`}>
               <h2 id={`${baseId}-quick`} className="text-sm font-bold">Admin Quick Actions</h2>
-              <ul className="mt-1.5 grid grid-cols-4 gap-1.5 lg:grid-cols-8">
+              <ul className="mt-1.5 grid grid-cols-4 gap-1.5 sm:grid-cols-8 xl:grid-cols-4">
                 {QUICK_ACTIONS.map(action => {
                   const Icon = ACTION_ICON[action.key];
                   return (
                     <li key={action.key}>
-                      <Link href={action.href} className="flex h-full flex-col items-center gap-0.5 rounded-lg border border-[#1b3b59] bg-[#091f36] px-0.5 py-1.5 text-center text-[10px] font-medium leading-tight text-slate-200 hover:border-violet-400/60 hover:bg-white/5">
+                      <Link href={action.href} className="flex h-full flex-col items-center gap-0.5 rounded-lg border border-[#1b3b59] bg-[#091f36] px-0.5 py-1 text-center text-[10px] font-medium leading-tight text-slate-200 hover:border-violet-400/60 hover:bg-white/5">
                         <span className="grid h-6 w-6 place-items-center rounded-lg bg-violet-500/15 text-violet-300"><Icon aria-hidden="true" className="h-4 w-4" /></span>
                         {action.label}
                       </Link>
@@ -403,151 +465,9 @@ export default function AdminCenter(): React.JSX.Element {
             </section>
           </div>
 
-          <section aria-labelledby={`${baseId}-access`} className={`${panel} flex flex-col p-2.5 xl:col-span-4`}>
-            <div className="flex items-center justify-between">
-              <h2 id={`${baseId}-access`} className="text-sm font-bold">Access &amp; IP Monitoring</h2>
-              <Link href="/admin/mapping" className="text-xs font-semibold text-sky-300 hover:text-sky-200">View Map</Link>
-            </div>
-            {access ? (
-              <>
-                <div className="mt-1 h-24 overflow-hidden rounded-lg border border-[#1b3b59] bg-[#06182b]">
-                  <WorldMap label={`World map backdrop. ${access.countries} ${access.countries === 1 ? 'country' : 'countries'} seen; pins are on the Mapping page.`} />
-                </div>
-                <ul className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-                  <AccessRow color="bg-emerald-400" label="Trusted devices" value={access.trusted} />
-                  <AccessRow color="bg-rose-400" label="Untrusted devices" value={access.untrusted} />
-                  <AccessRow color="bg-amber-400" label="High-risk live sessions" value={access.highRisk} />
-                  <AccessRow color="bg-sky-400" label="Countries seen" value={access.countries} />
-                </ul>
-                <h3 className="mt-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Risky sessions</h3>
-                {access.risky.length > 0 ? (
-                  <ul className="mt-1 flex-1 divide-y divide-white/5">
-                    {access.risky.slice(0, 1).map(session => (
-                      <li key={session.id} className="py-1.5 text-xs">
-                        <p className="flex items-center justify-between gap-2"><span className="truncate font-semibold">{session.ip || 'Unknown IP'}</span><span className="shrink-0 text-slate-400">{formatWhen(session.lastUsedAt)}</span></p>
-                        <p className="truncate text-slate-400" title={`${session.client ?? 'Unknown client'} · ${session.reason ?? ''}`}>{session.client ?? 'Unknown client'} · {session.reason ?? 'Flagged'}</p>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="mt-1 grid flex-1 place-items-center text-center text-sm text-slate-400">No high-risk sessions are live right now.</p>
-                )}
-              </>
-            ) : (
-              <p className="grid flex-1 place-items-center px-4 py-8 text-center text-sm text-slate-400">{loading ? 'Loading access data…' : 'Access data is unavailable right now.'}</p>
-            )}
-          </section>
+          <AccessMonitoring access={access} userMap={userMap} userMapState={sources.usermap.state} loading={loading} />
         </div>
       </div>
     </>,
   );
 }
-
-function AccessRow({color, label, value}: {color: string; label: string; value: number}): React.JSX.Element {
-  return (
-    <li className="flex items-center justify-between gap-3">
-      <span className="flex items-center gap-2 text-slate-200"><span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${color}`} />{label}</span>
-      <span className="font-semibold tabular-nums">{value.toLocaleString('en-US')}</span>
-    </li>
-  );
-}
-
-/** A half-circle gauge. pathLength="100" makes the dash length equal the percentage. */
-function Gauge({percent, passing, evaluated, label}: {percent: number | null; passing: number; evaluated: number; label: string}): React.JSX.Element {
-  const value = percent ?? 0;
-  const color = percent === null ? '#64748b' : percent === 100 ? '#22c55e' : percent >= 80 ? '#84cc16' : percent >= 50 ? '#f59e0b' : '#ef4444';
-  const arc = 'M14 70 A56 56 0 0 1 126 70';
-  const tone: Tone = percent === null ? 'blue' : percent === 100 ? 'green' : percent >= 80 ? 'teal' : 'amber';
-  return (
-    <div className="flex w-[122px] shrink-0 flex-col items-center">
-      <div className="relative h-[70px] w-[118px]">
-        <svg viewBox="0 0 140 84" role="img" aria-label={percent === null ? 'Security posture could not be evaluated' : `${passing} of ${evaluated} security checks passing (${percent}%)`} className="h-full w-full">
-          <defs>
-            {/* Red on the left through amber to green on the right: the filled part shows where the score sits on that scale. */}
-            <linearGradient id="admin-gauge-scale" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0" stopColor="#ef4444" />
-              <stop offset="0.5" stopColor="#f59e0b" />
-              <stop offset="1" stopColor="#22c55e" />
-            </linearGradient>
-          </defs>
-          <path d={arc} pathLength={100} fill="none" stroke="#10233b" strokeWidth="12" strokeLinecap="round" />
-          {percent !== null && value > 0 ? <path d={arc} pathLength={100} fill="none" stroke="url(#admin-gauge-scale)" strokeWidth="12" strokeLinecap="round" strokeDasharray={`${value} 100`} /> : null}
-        </svg>
-        <div aria-hidden="true" className="absolute inset-x-0 bottom-0 text-center">
-          <span className="block text-[22px] font-bold leading-none">{percent === null ? '—' : `${percent}%`}</span>
-          <span className="block text-[10px] text-slate-300">Checks passing</span>
-        </div>
-      </div>
-      <span className={`mt-0.5 inline-flex items-center gap-1 rounded-full border px-2 py-px text-[10px] font-semibold ${TONE[tone].pill}`}>
-        {percent === 100 ? <Check aria-hidden="true" className="h-3 w-3" /> : null}
-        {label}{evaluated > 0 ? ` · ${passing}/${evaluated}` : ''}
-      </span>
-    </div>
-  );
-}
-
-function TrendChart({values, days, empty, range}: {values: number[]; days: string[]; empty: string | null; range: number}): React.JSX.Element {
-  const width = 300;
-  const height = 76;
-  const geometry = chartGeometry(values, width - 26, height, 3);
-  const ticks = [geometry.max, geometry.max / 2, 0];
-  const labelAt = (index: number) => (days[index] ? formatDay(days[index]) : '');
-  const summary = values.length === 0 ? 'No alert data' : `Alerts per day over the last ${range} days: ${values.join(', ')}`;
-  return (
-    <div className="relative mt-1">
-      <svg viewBox={`0 0 ${width} ${height + 14}`} role="img" aria-label={summary} className="h-[90px] w-full">
-        <defs>
-          <linearGradient id="admin-trend-fill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="#8b5cf6" stopOpacity=".55" />
-            <stop offset="1" stopColor="#8b5cf6" stopOpacity=".03" />
-          </linearGradient>
-        </defs>
-        {ticks.map((tick, index) => {
-          const y = 3 + (height - 6) * (1 - tick / geometry.max);
-          return (
-            <g key={index}>
-              <line x1="24" x2={width} y1={y} y2={y} stroke="#173452" strokeWidth="0.6" />
-              <text x="20" y={y + 3} textAnchor="end" fontSize="8" fill="#94a3b8">{Number.isInteger(tick) ? tick : tick.toFixed(1)}</text>
-            </g>
-          );
-        })}
-        <g transform="translate(24 0)">
-          {geometry.area ? <path d={geometry.area} fill="url(#admin-trend-fill)" /> : null}
-          {geometry.line ? <path d={geometry.line} fill="none" stroke="#a78bfa" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" /> : null}
-          {/* A dot per day while there are few enough to read; a 90-day series would just be clutter. */}
-          {values.length > 0 && values.length <= 16 ? geometry.points.map((point, index) => <circle key={index} cx={point.x} cy={point.y} r="2.2" fill="#c4b5fd" />) : null}
-        </g>
-        {days.length > 0 ? (
-          <g fontSize="8" fill="#94a3b8">
-            <text x="24" y={height + 11} textAnchor="start">{labelAt(0)}</text>
-            <text x={24 + (width - 26) / 2} y={height + 11} textAnchor="middle">{labelAt(Math.floor((days.length - 1) / 2))}</text>
-            <text x={width} y={height + 11} textAnchor="end">{labelAt(days.length - 1)}</text>
-          </g>
-        ) : null}
-      </svg>
-      {empty ? <p className="pointer-events-none absolute inset-x-0 top-1/3 text-center text-xs text-slate-400">{empty}</p> : null}
-    </div>
-  );
-}
-
-function SeverityDonut({total, items, available}: {total: number; items: ReadonlyArray<{key: string; label: string; color: string; count: number}>; available: boolean}): React.JSX.Element {
-  const radius = 40;
-  const circumference = 2 * Math.PI * radius;
-  const arcs = donutArcs(items.map(item => ({key: item.key, color: item.color, count: item.count})), radius);
-  const label = available ? `${total} events: ${items.map(item => `${item.label} ${item.count}`).join(', ')}` : 'Event data is unavailable';
-  return (
-    <div className="relative h-24 w-24 shrink-0">
-      <svg viewBox="0 0 120 120" role="img" aria-label={label} className="h-full w-full -rotate-90">
-        <circle cx="60" cy="60" r={radius} fill="none" stroke="#10233b" strokeWidth="14" />
-        {arcs.map(arc => (
-          <circle key={arc.key} cx="60" cy="60" r={radius} fill="none" stroke={arc.color} strokeWidth="14" strokeDasharray={`${arc.length} ${circumference - arc.length}`} strokeDashoffset={-arc.offset} />
-        ))}
-      </svg>
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 grid place-content-center text-center">
-        <span className="text-xl font-bold leading-none">{available ? total.toLocaleString('en-US') : '—'}</span>
-        <span className="text-[10px] text-slate-300">Events</span>
-      </div>
-    </div>
-  );
-}
-
