@@ -1,14 +1,16 @@
 const { pool } = require('../db');
 const { verifyAccessToken } = require('../middleware/auth');
 
-const TRIAL_DAYS = 30;
+// Free is a 15-day trial by default (policy 7.1); 20-day promotional trials come from approved campaigns
+// (src/subscriptions/trial-lifecycle.js). The stored trial_expires_at is authoritative, never this constant.
+const TRIAL_DAYS = require('../billing/plan-limits').STANDARD_TRIAL_DAYS;
 const TRIAL_PLAN_IDS = new Set(['free', 'trial', 'basic_trial']);
 const ACTIVE_PAID_STATUSES = new Set(['active', 'trialing']);
 let trialColumnsReady = false;
 
-function addTrialDays(date = new Date()) {
+function addTrialDays(date = new Date(), days = TRIAL_DAYS) {
   const next = new Date(date);
-  next.setDate(next.getDate() + TRIAL_DAYS);
+  next.setDate(next.getDate() + days);
   return next;
 }
 
@@ -77,8 +79,17 @@ function getTrialStatus(user = {}) {
       )
     : null;
 
+  const trialDays =
+    trialStartedAt && expiresAtDate
+      ? Math.round((expiresAtDate.getTime() - new Date(trialStartedAt).getTime()) / 86400000)
+      : TRIAL_DAYS;
+
   return {
-    trialDays: TRIAL_DAYS,
+    trialDays,
+    // EXPIRED: the trial ended without a paid conversion, so subscription service features are suspended
+    // (account sign-in, billing and stored records stay available).
+    state: isPaidPlan ? 'paid' : expired ? 'expired' : cardOnFile ? 'converted' : 'trialing',
+    servicesSuspended: expired,
     trialStartedAt,
     trialExpiresAt,
     daysRemaining,
@@ -176,7 +187,8 @@ function enforceActiveTrialForWrites() {
         return res.status(402).json({
           error: 'Trial expired',
           message:
-            'Your 30-day trial has ended. Add a payment method or upgrade to continue using protected actions.',
+            'Your free trial has ended, so service features are suspended. Your account, billing and stored records remain available; upgrade to resume protected actions.',
+          code: 'TRIAL_EXPIRED',
           trial,
         });
       }

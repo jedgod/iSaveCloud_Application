@@ -26,7 +26,7 @@ const {
 } = require('../lib/device-conflicts');
 const { REGISTRATION_SOURCES, validateRegistrationInput } = require('../lib/device-registration-input');
 const { allowUpload } = require('../lib/upload-scan-guard');
-const { getCurrentDeviceId, isBlockedSameDeviceCommand } = require('../lib/same-device');
+const { getCurrentDeviceId, isBlockedSameDeviceCommand, isBlockedSamePhysicalDevice } = require('../lib/same-device');
 const { mapCommand } = require('../lib/device-command');
 const { publishUserEvent } = require('./events');
 const { requestMdmDeviceLock } = require('./mdm-bridge');
@@ -1494,7 +1494,7 @@ router.post('/devices/:deviceId/lock', requireRecentAuthentication, async (req, 
     }
 
     const currentDeviceId = getCurrentDeviceId(req);
-    if (isBlockedSameDeviceCommand({ commandType: 'REMOTE_LOCK', currentDeviceId, targetDeviceId: device.id })) {
+    if (await isBlockedSamePhysicalDevice(pool, { commandType: 'REMOTE_LOCK', currentDeviceId, targetDeviceId: device.id })) {
       await client.query('ROLLBACK');
       sendSameDeviceBlocked(res);
       return;

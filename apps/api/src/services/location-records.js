@@ -80,13 +80,8 @@ function classifyFreshness(recordedAt, now = new Date()) {
   return now.getTime() - time <= FRESH_MS ? 'recent' : 'stale';
 }
 
-function distanceKm(a, b) {
-  const rad = (d) => (d * Math.PI) / 180;
-  const dLat = rad(b.lat - a.lat);
-  const dLng = rad(b.lng - a.lng);
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
-  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
-}
+// One distance implementation for the whole server (src/lost-mode/geo.cjs).
+const distanceKm = require('../lost-mode/geo.cjs').haversineKm;
 
 /** Speed in km/h between two positions with times, or null when it cannot be judged. */
 function impliedSpeedKmh(previous, next) {

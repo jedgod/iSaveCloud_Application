@@ -1,4 +1,5 @@
 const express = require('express');
+const {limitsFor} = require('../billing/plan-limits');
 const {PrismaClient} = require('@prisma/client');
 const {createHash, randomBytes, randomUUID} = require('crypto');
 const fs = require('fs/promises');
@@ -183,17 +184,9 @@ async function loadStorageLimitGb(userId) {
     );
     const row = result.rows[0] || {};
     const planId = normalizePlanId(row.plan_id);
-    const defaultLimit =
-      planId === 'enterprise'
-        ? 110
-        : planId === 'pro'
-        ? 20
-        : planId === 'basic'
-        ? 10
-        : 3;
-    return Number(row.storage_limit_gb ?? defaultLimit);
+    return Number(row.storage_limit_gb ?? limitsFor(planId).storageGb);
   } catch {
-    return 3;
+    return limitsFor('free').storageGb;
   }
 }
 

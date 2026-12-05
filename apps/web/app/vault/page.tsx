@@ -189,7 +189,10 @@ export default function VaultPage(): React.JSX.Element {
           <h1 className="mt-3 text-3xl font-black md:text-5xl xl:mt-0 xl:text-xl">{t('web.vault.vault')}</h1>
           <p className="mt-3 max-w-3xl text-slate-300 xl:mt-0 xl:hidden xl:text-xs 2xl:block">{t('web.vault.protectDeviceIdentifiersOwnershipProof')}</p>
         </div>
-        <LivePill state={liveState} secondsAgo={secondsAgo} refreshing={refreshing} onRefresh={() => void load(true)} />
+        <div className="flex items-center gap-3">
+          <Link href="/receipts" className="inline-flex items-center gap-1 rounded-xl border border-white/15 px-3 py-1.5 text-xs font-bold hover:bg-white/10"><FileText size={14} /> {tx('Receipt Vault')}</Link>
+          <LivePill state={liveState} secondsAgo={secondsAgo} refreshing={refreshing} onRefresh={() => void load(true)} />
+        </div>
       </header>
 
       {error ? <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-200 xl:shrink-0 xl:py-1">{error}</p> : null}

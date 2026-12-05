@@ -37,7 +37,7 @@ function createCommandPolicy({pool, requireAuth, ensureDisputes = () => require(
     const path = req.path.replace(/\/+$/, '');
     const target = /^\/devices\/([^/]+)\/(commands|lock|locate|wipe|secure-freeze|play-siren)$/.exec(path);
     const recovery = /^\/recovery\/cases\/([^/]+)\/(lost-mode(?:\/stop)?|recovered)$/.exec(path);
-    const report = path === '/recovery/report';
+    const report = path === '/recovery/report' || path === '/recovery/stolen-reports';
     if (!target && !recovery && !report) return next();
     let type = target?.[2] === 'commands' ? String(req.body?.commandType || req.body?.command || '').toUpperCase()
       : target ? ({lock: 'LOCK_DEVICE', locate: 'REQUEST_LOCATION', wipe: 'WIPE_DEVICE', 'secure-freeze': 'ENABLE_LOST_MODE', 'play-siren': 'PLAY_ALARM'})[target[2]]

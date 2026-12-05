@@ -30,7 +30,7 @@ function buildSession(email: string) {
       planName: 'Free',
       subscriptionStatus: 'active',
       limits: {
-        storageGb: 3,
+        storageGb: 0.5,
         devices: 1,
         recoveryCases: 1,
         evidenceExport: 'Basic',

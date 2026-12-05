@@ -3,6 +3,8 @@ const crypto = require('crypto');
 const { pool } = require('../db');
 const { requireAuth, signAccessToken } = require('../middleware/auth');
 const { TRIAL_DAYS, addTrialDays, getTrialStatus } = require('../lib/trial-access');
+const { PLAN_LIMITS } = require('../billing/plan-limits');
+const { recordTrialEvent, resolveTrialLength } = require('../subscriptions/trial-lifecycle');
 const mfaStore = require('../lib/mfa-store');
 const {markStepUp} = require('../lib/recent-auth');
 const mfaVerify = require('../lib/mfa-verify');
@@ -116,9 +118,9 @@ async function ensureAuthColumns() {
   await pool.query(`
     INSERT INTO plans (id, name, tier, price_cents, storage_gb, device_limit, recovery_case_limit, evidence_export_level)
     VALUES
-      ('free', 'Free', 'FREE', 0, 3, 1, 1, 'Basic'),
-      ('basic', 'Basic', 'BASIC', 1999, 10, 5, 5, 'Standard'),
-      ('pro', 'Pro', 'PRO', 2999, 20, 25, 25, 'Advanced'),
+      ('free', 'Free', 'FREE', 0, 0.5, 1, 1, 'Basic'),
+      ('basic', 'Basic', 'BASIC', 1999, 10, 2, 2, 'Standard'),
+      ('pro', 'Pro', 'PRO', 2999, 20, 3, 3, 'Advanced'),
       ('enterprise', 'Agencies & Organizations', 'ENTERPRISE', 9999, 110, NULL, NULL, 'Forensic')
     ON CONFLICT (id) DO UPDATE SET
       name = EXCLUDED.name,
@@ -418,7 +420,7 @@ function toAuthResponse(user) {
       cardOnFile: trial.cardOnFile,
       paymentActivationUrl: trial.paymentActivationUrl,
       limits: {
-        storageGb: Number(user.storage_limit_gb ?? user.storage_gb ?? 3),
+        storageGb: Number(user.storage_limit_gb ?? user.storage_gb ?? PLAN_LIMITS.free.storageGb),
         devices:
           user.max_devices == null && user.device_limit == null
             ? 1
@@ -636,7 +638,8 @@ router.post('/auth/register', async (req, res) => {
     }
 
     const trialStartedAt = new Date();
-    const trialExpiresAt = addTrialDays(trialStartedAt);
+    const trialLength = await resolveTrialLength(pool, req.body?.trialCampaign);
+    const trialExpiresAt = addTrialDays(trialStartedAt, trialLength.days);
 
     const accountValues = [
       ['name', fullName],
@@ -648,7 +651,7 @@ router.post('/auth/register', async (req, res) => {
       ['trial_end', trialExpiresAt],
       ['trial_started_at', trialStartedAt],
       ['trial_expires_at', trialExpiresAt],
-      ['storage_limit_gb', 3],
+      ['storage_limit_gb', PLAN_LIMITS.free.storageGb],
       ['max_devices', 1],
       ['subscription_status', 'trialing'],
       ['card_on_file', false],
@@ -672,7 +675,8 @@ router.post('/auth/register', async (req, res) => {
       }
     }
 
-    const placeholders = insertValues.map((_, index) => `$${index + 1}`).join(', ');
+    // storage_limit_gb is cast: Free's 0.5 GB is not an integer, and the column is INTEGER until 20261211_lost_mode_subscription_policy.sql runs.
+    const placeholders = insertValues.map((_, index) => `$${index + 1}${insertColumns[index] === 'storage_limit_gb' ? '::numeric' : ''}`).join(', ');
     const result = await pool.query(
       `
         INSERT INTO users (${insertColumns.join(', ')})
@@ -683,6 +687,14 @@ router.post('/auth/register', async (req, res) => {
     );
 
     const user = result.rows[0];
+    await recordTrialEvent(pool, {
+      userId: user.id,
+      type: 'TRIAL_STARTED',
+      startedAt: trialStartedAt,
+      expiresAt: trialExpiresAt,
+      campaignCode: trialLength.campaignCode,
+      details: {trialDays: trialLength.days},
+    });
     const verificationToken = crypto.randomBytes(32).toString('hex');
     const expiresAt = new Date();
     expiresAt.setHours(expiresAt.getHours() + 24);
@@ -701,7 +713,7 @@ router.post('/auth/register', async (req, res) => {
 
     res.status(201).json({
       ok: true,
-      message: `Your ${TRIAL_DAYS}-day iSaveCloud trial is ready. Verify your email, then sign in.`,
+      message: `Your ${trialLength.days}-day iSaveCloud trial is ready. Verify your email, then sign in.`,
       ...(process.env.NODE_ENV !== 'production' ? {verificationUrl} : {}),
       user: {
         id: user.id,
@@ -982,8 +994,8 @@ router.post('/auth/login', async (req, res) => {
       }
 
       if (usersColumns.has('storage_limit_gb')) {
-        updates.push(`storage_limit_gb = COALESCE(storage_limit_gb, $${index++})`);
-        values.push(3);
+        updates.push(`storage_limit_gb = COALESCE(storage_limit_gb, $${index++}::numeric)`);
+        values.push(PLAN_LIMITS.free.storageGb);
       }
 
       if (usersColumns.has('max_devices')) {
@@ -1006,11 +1018,11 @@ router.post('/auth/login', async (req, res) => {
       user.trial_start = user.trial_start || now;
       user.trial_expires_at = user.trial_expires_at || trialExpiresAt;
       user.trial_end = user.trial_end || trialExpiresAt;
-      user.storage_limit_gb = 3;
+      user.storage_limit_gb = PLAN_LIMITS.free.storageGb;
       user.max_devices = 1;
       user.tier = 'FREE';
       user.plan_name = 'Free';
-      user.storage_gb = 3;
+      user.storage_gb = PLAN_LIMITS.free.storageGb;
       user.device_limit = 1;
       user.recovery_case_limit = 1;
       user.evidence_export_level = 'Basic';

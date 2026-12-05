@@ -28,7 +28,7 @@ const PLAN_OPTIONS = {
     period: '/ month',
     features: [
       '10 GB Cloud Storage',
-      'Up to 5 Devices',
+      'Up to 2 Devices',
       'Standard Evidence Management',
       'Email Support',
       'Basic Export',
@@ -43,7 +43,7 @@ const PLAN_OPTIONS = {
     period: '/ month',
     features: [
       '20 GB Cloud Storage',
-      'Up to 25 Devices',
+      'Up to 3 Devices',
       'Advanced Evidence Management',
       'Team Collaboration',
       'Priority Support',

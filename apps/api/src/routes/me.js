@@ -2,6 +2,7 @@ const { Router } = require('express');
 const { requireAuth } = require('../middleware/auth');
 const { PLAN_ACCESS } = require('../billing/plan-access');
 const { getTrialStatus } = require('../lib/trial-access');
+const { limitsFor } = require('../billing/plan-limits');
 
 const router = Router();
 
@@ -18,10 +19,11 @@ router.get('/me/entitlements', requireAuth, async (req, res) => {
   const normalizedPlan = normalizePlanId(user.plan_id || user.plan || 'free');
   const tier = String(user.tier || (normalizedPlan === 'enterprise' ? 'ENTERPRISE' : normalizedPlan === 'pro' ? 'PRO' : normalizedPlan === 'basic' ? 'BASIC' : 'FREE')).toUpperCase();
   const trial = getTrialStatus(user);
+  const planLimits = limitsFor(normalizedPlan);
   const limits = {
-    storageGb: Number(user.storage_limit_gb ?? user.storage_gb ?? (normalizedPlan === 'enterprise' ? 110 : normalizedPlan === 'pro' ? 20 : normalizedPlan === 'basic' ? 10 : 3)),
-    devices: normalizedPlan === 'enterprise' ? null : Number(user.max_devices ?? user.device_limit ?? (normalizedPlan === 'pro' ? 25 : normalizedPlan === 'basic' ? 5 : 1)),
-    recoveryCases: normalizedPlan === 'enterprise' ? null : Number(user.recovery_case_limit ?? (normalizedPlan === 'pro' ? 25 : normalizedPlan === 'basic' ? 5 : 1)),
+    storageGb: Number(user.storage_limit_gb ?? user.storage_gb ?? planLimits.storageGb),
+    devices: normalizedPlan === 'enterprise' ? null : Number(user.max_devices ?? user.device_limit ?? planLimits.maxDevices),
+    recoveryCases: normalizedPlan === 'enterprise' ? null : Number(user.recovery_case_limit ?? planLimits.recoveryCases),
   };
 
   res.json({

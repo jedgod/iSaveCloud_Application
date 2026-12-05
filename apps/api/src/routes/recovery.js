@@ -11,7 +11,7 @@ const { requireRecentAuthentication } = require('../lib/recent-auth');
 const { requestMdmLostMode } = require('./mdm-bridge');
 const { policeReportGate } = require('../lib/police-report-gate');
 const { checkRecoveryCaseCreationAllowed } = require('../lib/entitlements');
-const { getCurrentDeviceId, isBlockedSameDeviceCommand } = require('../lib/same-device');
+const { getCurrentDeviceId, isBlockedSameDeviceCommand, isBlockedSamePhysicalDevice } = require('../lib/same-device');
 const { recordSecurityEvent } = require('../lib/security-audit');
 const { mapCommand } = require('../lib/device-command');
 const locationService = require('../services/location-records');
@@ -2802,8 +2802,8 @@ router.post('/recovery/cases/:id/lost-mode', requireRecentAuthentication, async 
       return;
     }
 
-    // A device cannot activate Lost Mode against itself.
-    if (isBlockedSameDeviceCommand({ commandType: 'LOST_MODE_ACTIVATE', currentDeviceId: getCurrentDeviceId(req), targetDeviceId: recoveryCase.device_id })) {
+    // A device cannot activate Lost Mode against itself, including through a second registration of the same handset.
+    if (await isBlockedSamePhysicalDevice(pool, { commandType: 'LOST_MODE_ACTIVATE', currentDeviceId: getCurrentDeviceId(req), targetDeviceId: recoveryCase.device_id })) {
       await client.query('ROLLBACK');
       await recordSecurityEvent(pool, { userId, deviceId: recoveryCase.device_id, action: 'LOST_MODE_DENIED:SAME_DEVICE', severity: 'WARNING', metadata: { recoveryCaseId } });
       res.status(403).json({ error: 'COMMAND_BLOCKED_SAME_DEVICE', message: 'Remote security commands cannot be executed against the same mobile device.' });
@@ -3314,6 +3314,15 @@ router.post('/device-agent/lost-mode-status', async (req, res) => {
   } finally {
     client.release();
   }
+});
+
+// Stolen-device reporting (Lost Mode policy, section 6) is its own workflow: it records the owner's incident and opens or
+// updates the recovery case. No proximity rule applies here, so an owner can always report a theft that happened a few
+// feet away. It is the same handler as /recovery/report with the type fixed to STOLEN; Lost Mode stays a separate command.
+router.post('/recovery/stolen-reports', (req, _res, next) => {
+  req.body = { ...(req.body && typeof req.body === 'object' ? req.body : {}), type: 'STOLEN' };
+  req.url = '/recovery/report';
+  next();
 });
 
 router.post('/recovery/report', requireRecentAuthentication, async (req, res) => {

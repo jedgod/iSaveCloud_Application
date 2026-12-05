@@ -6,7 +6,9 @@
  * access token (planId / tier) are NEVER used here: a token minted before a downgrade must not keep its old limits.
  */
 
-const PLAN_DEFAULT_MAX_DEVICES = {free: 1, basic: 5, pro: 25, enterprise: null};
+const {PLAN_LIMITS} = require('../billing/plan-limits');
+
+const PLAN_DEFAULT_MAX_DEVICES = Object.fromEntries(Object.entries(PLAN_LIMITS).map(([id, l]) => [id, l.maxDevices]));
 const ACTIVE_STATUSES = new Set(['active', 'trialing']);
 
 function normalizePlanId(planId) {
@@ -78,7 +80,7 @@ async function checkDeviceRegistrationAllowed(client, userId) {
   return {allowed: true, entitlement};
 }
 
-const PLAN_DEFAULT_MAX_RECOVERY_CASES = {free: 1, basic: 5, pro: 25, enterprise: null};
+const PLAN_DEFAULT_MAX_RECOVERY_CASES = Object.fromEntries(Object.entries(PLAN_LIMITS).map(([id, l]) => [id, l.recoveryCases]));
 
 /**
  * Atomic recovery-case creation gate. Call inside an open transaction, BEFORE inserting the case.

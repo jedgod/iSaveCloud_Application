@@ -33,6 +33,8 @@ router.post('/devices/:deviceId/commands',requireAuth,requireStepUpForSensitiveC
   }
   if(type==='LOST_MODE')return res.status(410).json({code:'MDM_COMMAND_REQUIRED',provider:'tenant_mdm',error:'Device security actions must be submitted through the tenant MDM command center.',path:'/api/mdm/commands'});
   if(key.length<16||key.length>128)return res.status(409).json({error:'A valid Idempotency-Key is required'});
+  // Same physical device across duplicate registrations (Lost Mode policy 3.1); R7 below repeats the exact-id check.
+  if(await require('../lib/same-device').isBlockedSamePhysicalDevice(pool,{commandType:type,currentDeviceId:getCurrentDeviceId(req),targetDeviceId:req.params.deviceId}).catch(()=>false))return res.status(403).json({error:'COMMAND_BLOCKED_SAME_DEVICE',code:'SAME_DEVICE_RESTRICTED',message:'Remote security commands cannot be executed against the same mobile device.'});
   const userId=String(req.auth.userId);
   const action = lockProvider ? require('../r7/android-lock.cjs').ANDROID_LOCK : require('../security/command-policy').aliases[type];
   if (!action) return res.status(501).json({code:'COMMAND_DELIVERY_UNAVAILABLE',error:'This command has no verified device delivery implementation.'});

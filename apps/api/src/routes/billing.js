@@ -1,3 +1,4 @@
+const { limitsFor } = require('../billing/plan-limits');
 const { Router } = require('express');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -91,19 +92,8 @@ function getCanonicalPlanRecord(planId) {
 }
 
 function getPlanLimits(planId) {
-  if (planId === 'basic') {
-    return { storageLimitGb: 10, maxDevices: 5 };
-  }
-
-  if (planId === 'pro') {
-    return { storageLimitGb: 20, maxDevices: 25 };
-  }
-
-  if (planId === 'enterprise') {
-    return { storageLimitGb: 110, maxDevices: null };
-  }
-
-  return { storageLimitGb: 3, maxDevices: 1 };
+  const limits = limitsFor(planId);
+  return { storageLimitGb: limits.storageGb, maxDevices: limits.maxDevices };
 }
 
 function getPlanTier(planId) {

@@ -388,6 +388,11 @@ export default function CreateAccountPage() {
                     <a href="/terms" className="font-semibold text-blue-700 underline">Terms of Service</a> and{' '}
                     <a href="/privacy" className="font-semibold text-blue-700 underline">Privacy Policy</a>. These documents are drafts pending final review.
                   </p>
+                  <p className="text-xs leading-5 text-slate-600" data-testid="trial-disclosure">
+                    Your account starts on a 15-day Free trial (1 device, 1 recovery case, 0.5 GB storage). When the trial ends without a paid plan,
+                    service features such as device tracking, Lost Mode, uploads, backups and exports are suspended. You can still sign in, upgrade
+                    and keep your stored data and records.
+                  </p>
                 </div>
               ) : null}
 

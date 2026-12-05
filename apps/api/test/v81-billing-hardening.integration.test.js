@@ -180,7 +180,7 @@ describeDb('v8.1 billing hardening (real PostgreSQL)', () => {
       grant(u.id, 'pro_access');
       const res = await post(ev('evt_ok_1', u.id, 'INITIAL_PURCHASE', {product_id: 'isavecloud_enterprise_monthly', entitlement_id: 'enterprise_access'}));
       expect(res.status).toBe(200);
-      expect(await userRow(u.id)).toMatchObject({plan: 'pro', plan_id: 'pro', subscription_status: 'active', max_devices: 25, storage_limit_gb: 20, card_on_file: true});
+      expect(await userRow(u.id)).toMatchObject({plan: 'pro', plan_id: 'pro', subscription_status: 'active', max_devices: 3, storage_limit_gb: 20, card_on_file: true});
       expect(await subsFor(u.id)).toHaveLength(1);
     });
 

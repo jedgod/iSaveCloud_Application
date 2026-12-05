@@ -29,12 +29,9 @@ const PRODUCT_TO_PLAN = {
   isave_enterprise_monthly: 'enterprise',
 };
 
-const PLAN_LIMITS = {
-  free: {storageLimitGb: 3, maxDevices: 1},
-  basic: {storageLimitGb: 10, maxDevices: 5},
-  pro: {storageLimitGb: 20, maxDevices: 25},
-  enterprise: {storageLimitGb: 110, maxDevices: null},
-};
+const PLAN_LIMITS = Object.fromEntries(
+  Object.entries(require('../billing/plan-limits').PLAN_LIMITS).map(([id, l]) => [id, {storageLimitGb: l.storageGb, maxDevices: l.maxDevices, maxRecoveryCases: l.recoveryCases}]),
+);
 
 const APP_USER_ID_PATTERN = /^[A-Za-z0-9._:@-]{1,128}$/;
 const EVENT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
@@ -131,11 +128,19 @@ async function applyDerivedPlan(client, userId, derived) {
   await client.query(
     `UPDATE users
         SET plan = $1::text, plan_id = $1::text, subscription_status = $2, card_on_file = $3,
-            storage_limit_gb = $4, max_devices = $5, revenuecat_customer_id = $6
+            storage_limit_gb = $4::numeric, max_devices = $5, revenuecat_customer_id = $6
       WHERE id::text = $6`,
     [derived.plan, paid ? 'active' : 'expired', paid, limits.storageLimitGb, limits.maxDevices, userId],
   );
-  // Parameter $6 doubles as the customer id and the row selector (app_user_id === users.id).
+  // Parameter $6 doubles as the customer id and the row selector (app_user_id === users.id). storage_limit_gb is cast because Free's 0.5 GB
+  // is not an integer: on a database where the column is still INTEGER (before 20261211_lost_mode_subscription_policy.sql) it is stored as 1.
+  // The recovery-case limit column is optional on older databases; set it only where it exists.
+  const caseColumn = await client.query(
+    "SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'max_recovery_cases' AND table_schema = current_schema()",
+  );
+  if (caseColumn.rowCount) {
+    await client.query('UPDATE users SET max_recovery_cases = $1 WHERE id::text = $2', [limits.maxRecoveryCases, userId]);
+  }
 
   const status = paid ? 'active' : 'expired';
   const updated = await client.query(
