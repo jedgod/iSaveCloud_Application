@@ -80,3 +80,7 @@ The integration test runs the real migration, routes, service, R7 queue and audi
 cd apps/api
 ADMIN_WORKSPACE_TEST_DATABASE_URL=<postgres URL whose role can CREATE DATABASE> npx jest test/lost-mode-policy.integration.test.js
 ```
+
+## Migration rehearsal
+
+20261211 (with 20261212 after it) passed a disposable-database rehearsal on a copy of the local dev data, 5 Dec 2026. See `docs/releases/migration-rehearsal/2026-12-05-20261211-20261212.md`. The 20261211 rollback restores trial dates but not the storage column type or the lowered limits; a full revert is a restore from the pre-migration backup (the restore drill passed). Repeat on a staging or production backup before a shared deployment.

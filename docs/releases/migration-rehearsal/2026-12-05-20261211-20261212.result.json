@@ -1,0 +1,355 @@
+{
+  "startedAt": "2026-12-05T15:18:49.441Z",
+  "steps": [
+    {
+      "name": "apply 20261211",
+      "ok": true,
+      "ms": 2294
+    },
+    {
+      "name": "apply 20261212",
+      "ok": true,
+      "ms": 341
+    },
+    {
+      "name": "re-run 20261211",
+      "ok": true,
+      "ms": 106
+    },
+    {
+      "name": "re-run 20261212",
+      "ok": true,
+      "ms": 5
+    },
+    {
+      "name": "rollback 20261212",
+      "ok": true,
+      "ms": 518
+    },
+    {
+      "name": "rollback 20261211",
+      "ok": true,
+      "ms": 1396
+    },
+    {
+      "name": "re-apply 20261211",
+      "ok": true,
+      "ms": 895
+    },
+    {
+      "name": "re-apply 20261212",
+      "ok": true,
+      "ms": 1074
+    }
+  ],
+  "probes": [
+    {
+      "label": "receipts.status CHECK",
+      "ok": true,
+      "code": "23514"
+    },
+    {
+      "label": "receipts.source CHECK",
+      "ok": true,
+      "code": "23514"
+    },
+    {
+      "label": "receipts.sha256 format CHECK",
+      "ok": true,
+      "code": "23514"
+    },
+    {
+      "label": "receipts.size_bytes > 0",
+      "ok": true,
+      "code": "23514"
+    },
+    {
+      "label": "receipts.device_id FK",
+      "ok": true,
+      "code": "23503"
+    },
+    {
+      "label": "one live copy per (user, sha256)",
+      "ok": true,
+      "code": "23505"
+    },
+    {
+      "label": "receipt_audit_events append-only",
+      "ok": true,
+      "code": "P0001"
+    },
+    {
+      "label": "lost_mode_authorization_decisions append-only (UPDATE)",
+      "ok": true,
+      "code": "P0001"
+    },
+    {
+      "label": "lost_mode_authorization_decisions append-only (DELETE)",
+      "ok": true,
+      "code": "P0001"
+    },
+    {
+      "label": "lost_mode_authorization_decisions.decision CHECK",
+      "ok": true,
+      "code": "23514"
+    },
+    {
+      "label": "receipt_jobs.status CHECK",
+      "ok": true,
+      "code": "23514"
+    },
+    {
+      "label": "trial_campaigns days bounds",
+      "ok": true,
+      "code": "23514"
+    }
+  ],
+  "app": {
+    "lostMode": {
+      "ok": true,
+      "planId": "free",
+      "proximityKeys": 5,
+      "statusQueryRows": 0,
+      "trialState": "trialing"
+    },
+    "receipts": {
+      "ok": true,
+      "created": "QUARANTINED",
+      "worker": [
+        "needs_review"
+      ],
+      "reviewed": "REVIEWED",
+      "linked": "LINKED",
+      "ownershipChanged": false,
+      "timeline": [
+        "RECEIPT_UPLOADED",
+        "RECEIPT_SCANNED",
+        "RECEIPT_EXTRACTED",
+        "RECEIPT_ANALYZED",
+        "RECEIPT_USER_REVIEWED",
+        "RECEIPT_ANALYZED",
+        "RECEIPT_LINKED_TO_DEVICE"
+      ],
+      "listed": true,
+      "deleted": "DELETED",
+      "auditChainValid": true,
+      "deviceRowUnchanged": true
+    }
+  },
+  "source": "isavecloud (local dev database, read-only dump; mdm.* rows excluded: FORCE row-level security, schema untouched by both migrations)",
+  "dumpBytes": 693085,
+  "serverVersion": "18.3",
+  "restoreWarnings": 0,
+  "pre": {
+    "tables": 194,
+    "rows": 3118,
+    "users": {
+      "n": "36",
+      "trials": "15",
+      "trial_epoch_sum": "26867797102",
+      "trial_end_epoch_sum": "26867797102",
+      "storage3": "35",
+      "storage05": "0",
+      "dev5": "0",
+      "dev25": "1",
+      "dev2": "0",
+      "dev3": "0",
+      "storage_type": "integer"
+    },
+    "schemaHash": "bb46be11b5d97797"
+  },
+  "preExistingNewTables": [],
+  "after11": {
+    "rowCountChanges": {
+      "public.device_location_observations": [
+        null,
+        0
+      ],
+      "public.lost_mode_authorization_decisions": [
+        null,
+        0
+      ],
+      "public.lost_mode_policy_settings": [
+        null,
+        0
+      ],
+      "public.trial_campaigns": [
+        null,
+        0
+      ],
+      "public.trial_lifecycle_events": [
+        null,
+        14
+      ]
+    },
+    "columnsAdded": 50,
+    "columnsRemoved": [
+      "public.plans.storage_gb:integer::NO",
+      "public.users.storage_limit_gb:integer:3:YES",
+      "public.users.trial_expires_at:timestamp without time zone::YES"
+    ],
+    "constraintsAdded": 47,
+    "constraintsRemoved": [],
+    "indexesAdded": 8,
+    "indexesRemoved": [],
+    "triggersAdded": [
+      "public.lost_mode_authorization_decisions.trg_lost_mode_decisions_append_only:DELETE",
+      "public.lost_mode_authorization_decisions.trg_lost_mode_decisions_append_only:UPDATE"
+    ],
+    "triggersRemoved": [],
+    "columnsChanged": [
+      [
+        "public.plans.storage_gb:integer::NO",
+        "public.plans.storage_gb:numeric::NO"
+      ],
+      [
+        "public.users.storage_limit_gb:integer:3:YES",
+        "public.users.storage_limit_gb:numeric:0.5:YES"
+      ],
+      [
+        "public.users.trial_expires_at:timestamp without time zone::YES",
+        "public.users.trial_expires_at:timestamp without time zone:(now() + '15 days'::interval):YES"
+      ]
+    ],
+    "protectedTablesChanged": {},
+    "users": {
+      "n": "36",
+      "trials": "15",
+      "trial_epoch_sum": "26849653102",
+      "trial_end_epoch_sum": "26849653102",
+      "storage3": "0",
+      "storage05": "35",
+      "dev5": "0",
+      "dev25": "0",
+      "dev2": "0",
+      "dev3": "1",
+      "storage_type": "numeric"
+    }
+  },
+  "trialEvents": 14,
+  "trialsBeyond15": 0,
+  "after12": {
+    "rowCountChanges": {
+      "public.receipt_ai_analyses": [
+        null,
+        0
+      ],
+      "public.receipt_audit_events": [
+        null,
+        0
+      ],
+      "public.receipt_identifier_matches": [
+        null,
+        0
+      ],
+      "public.receipt_jobs": [
+        null,
+        0
+      ],
+      "public.receipts": [
+        null,
+        0
+      ]
+    },
+    "columnsAdded": 73,
+    "columnsRemoved": [],
+    "constraintsAdded": 80,
+    "constraintsRemoved": [],
+    "indexesAdded": 17,
+    "indexesRemoved": [],
+    "triggersAdded": [
+      "public.receipt_audit_events.trg_receipt_audit_append_only:DELETE",
+      "public.receipt_audit_events.trg_receipt_audit_append_only:UPDATE"
+    ],
+    "triggersRemoved": [],
+    "columnsChanged": [],
+    "protectedTablesChanged": {}
+  },
+  "rerun": {
+    "rowCountChanges": {},
+    "columnsAdded": 0,
+    "columnsRemoved": [],
+    "constraintsAdded": 0,
+    "constraintsRemoved": [],
+    "indexesAdded": 0,
+    "indexesRemoved": [],
+    "triggersAdded": [],
+    "triggersRemoved": [],
+    "columnsChanged": [],
+    "protectedTablesChanged": {}
+  },
+  "rerunIdentical": true,
+  "rollback": {
+    "rowCountChanges": {},
+    "columnsAdded": 3,
+    "columnsRemoved": [
+      "public.plans.storage_gb:integer::NO",
+      "public.users.storage_limit_gb:integer:3:YES",
+      "public.users.trial_expires_at:timestamp without time zone::YES"
+    ],
+    "constraintsAdded": 0,
+    "constraintsRemoved": [],
+    "indexesAdded": 0,
+    "indexesRemoved": [],
+    "triggersAdded": [],
+    "triggersRemoved": [],
+    "columnsChanged": [
+      [
+        "public.plans.storage_gb:integer::NO",
+        "public.plans.storage_gb:numeric::NO"
+      ],
+      [
+        "public.users.storage_limit_gb:integer:3:YES",
+        "public.users.storage_limit_gb:numeric:0.5:YES"
+      ],
+      [
+        "public.users.trial_expires_at:timestamp without time zone::YES",
+        "public.users.trial_expires_at:timestamp without time zone:(now() + '30 days'::interval):YES"
+      ]
+    ],
+    "protectedTablesChanged": {},
+    "users": {
+      "n": "36",
+      "trials": "15",
+      "trial_epoch_sum": "26867797102",
+      "trial_end_epoch_sum": "26867797102",
+      "storage3": "0",
+      "storage05": "35",
+      "dev5": "0",
+      "dev25": "0",
+      "dev2": "0",
+      "dev3": "1",
+      "storage_type": "numeric"
+    },
+    "preUsers": {
+      "n": "36",
+      "trials": "15",
+      "trial_epoch_sum": "26867797102",
+      "trial_end_epoch_sum": "26867797102",
+      "storage3": "35",
+      "storage05": "0",
+      "dev5": "0",
+      "dev25": "1",
+      "dev2": "0",
+      "dev3": "0",
+      "storage_type": "integer"
+    }
+  },
+  "rollbackTrialDatesRestored": true,
+  "reapplySchemaMatchesFirstApply": true,
+  "restoreDrill": {
+    "exit": 0,
+    "schemaMatchesBaseline": true,
+    "rowCountsMatchBaseline": true,
+    "usersMatchBaseline": true,
+    "protectedTablesMatch": true
+  },
+  "cleanedUp": {
+    "databasesDropped": [
+      "rehearsal_5b1021ee",
+      "rehearsal_restore_5b1021ee"
+    ],
+    "dumpDeleted": true
+  },
+  "finishedAt": "2026-12-05T15:21:46.585Z"
+}
