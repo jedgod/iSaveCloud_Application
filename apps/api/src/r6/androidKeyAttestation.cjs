@@ -82,9 +82,18 @@ function verifyChain(certs, roots, now) {
   // is checked instead of the copy's. Every other certificate, and any certificate that is not such a copy, keeps its own strict date check.
   const spki = (c) => c.publicKey.export({ type: 'spki', format: 'der' });
   const pinnedCopy = (c) => (c.checkIssued(c) && c.verify(c.publicKey) ? roots.find((r) => r.subject === c.subject && spki(r).equals(spki(c))) : undefined);
+  // The leaf (index 0) is the certificate the device's secure hardware writes for the new key. Some pre-KeyMint TEEs ignore the requested dates and write
+  // an impossible validity (seen on an LG LM-X320, Android 10: 1970-01-01 to 1969-12-31). Such dates state nothing, so they are not checked; the leaf is
+  // still authenticated by the signature chain, and its freshness comes from the single-use attestation challenge. Only that impossible case is excused: a
+  // leaf with ordinary dates that is expired or not yet valid is still refused, and every other certificate keeps its strict date check.
+  const unsetLeafDates = (c) => new Date(c.validTo).getTime() < new Date(c.validFrom).getTime();
   certs.forEach((c, i) => {
+    if (i === 0 && unsetLeafDates(c)) return;
     const dates = (i === certs.length - 1 && pinnedCopy(c)) || c;
-    if (new Date(dates.validFrom).getTime() > now || new Date(dates.validTo).getTime() < now) throw reject('ATTESTATION_CERT_EXPIRED', 'A certificate in the chain is not valid now');
+    if (new Date(dates.validFrom).getTime() > now || new Date(dates.validTo).getTime() < now) {
+      // Name the certificate (position, issuer, dates: all public) so an operator can tell an expired device certificate from a clock problem.
+      throw reject('ATTESTATION_CERT_EXPIRED', `Certificate ${i} of ${certs.length} in the chain is not valid now (issuer ${c.issuer.replace(/\n/g, ', ')}; valid ${dates.validFrom} to ${dates.validTo})`);
+    }
   });
   for (let i = 0; i < certs.length - 1; i += 1) {
     if (!certs[i].verify(certs[i + 1].publicKey) || !certs[i].checkIssued(certs[i + 1])) throw reject('ATTESTATION_BAD_CHAIN', 'Certificate chain signature check failed');

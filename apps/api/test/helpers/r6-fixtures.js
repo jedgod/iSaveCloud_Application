@@ -53,6 +53,7 @@ function androidChain(opts) {
   const leafCert = cert({
     subject: 'Test Leaf', issuer: 'Test Intermediate', publicKey: leaf.publicKey, signer: opts.badSigner ? root.privateKey : mid.privateKey, serial: 12,
     extensions: opts.noExtension ? [] : [{ oid: '1.3.6.1.4.1.11129.2.1.17', value: keyDescription(opts) }],
+    ...(opts.leafNotBefore ? { notBefore: opts.leafNotBefore } : {}), ...(opts.leafNotAfter ? { notAfter: opts.leafNotAfter } : {}),
   });
   const pemOf = (der) => `-----BEGIN CERTIFICATE-----\n${der.toString('base64').match(/.{1,64}/g).join('\n')}\n-----END CERTIFICATE-----\n`;
   // Optional: the device appends its own (possibly expired) copy of the root, and the verifier pins a re-issue of the same root key with other dates.

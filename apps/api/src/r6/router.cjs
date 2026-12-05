@@ -360,6 +360,8 @@ function createR6({ pool, requireAuth, requireRecentAuthentication, recordSecuri
   const errorHandler = (error, req, res, next) => {
     if (!error || !error.code || !error.status) return next(error);
     if (!/^(DEVICE_|BAD_|CHALLENGE_|KEY_|REPLAY_|AGENT_|ATTESTATION_|APPLE_|INTEGRITY_|MALFORMED_|TRANSFER_|RECIPIENT_)/.test(error.code)) return next(error);
+    // An attestation refusal is rare and needs an operator to see why (which certificate, which check); the message holds no secret.
+    if (error.code.startsWith('ATTESTATION_')) console.warn(`[r6] attestation refused: ${error.code}: ${error.message}`);
     res.status(error.status).json({ code: error.code, error: error.message });
   };
 

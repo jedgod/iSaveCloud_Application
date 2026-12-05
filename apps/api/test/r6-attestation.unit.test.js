@@ -89,6 +89,22 @@ describe('Android key attestation', () => {
     expect(await code(android({}, {enrolledKey: fx.ec().publicKey}))).toBe('ATTESTATION_KEY_MISMATCH');
     expect(await code(android({}, {extra: {isRevoked: async () => true}}))).toBe('ATTESTATION_REVOKED');
   });
+  describe("a leaf whose dates the device's TEE left unset", () => {
+    // Seen on an LG LM-X320 (Android 10, pre-KeyMint): the leaf is valid "from 1970-01-01 to 1969-12-31" whatever the app requested.
+    const epoch = new Date(0); const justBefore = new Date(-1000); const past = new Date(Date.now() - 86400000); const later = new Date(Date.now() + 86400000 * 365);
+    it('accepts the impossible validity (ends before it starts): those dates state nothing', async () => {
+      expect(await code(android({leafNotBefore: epoch, leafNotAfter: justBefore}))).toBe('accepted');
+    });
+    it('still rejects a leaf with ordinary dates that has expired', async () => {
+      expect(await code(android({leafNotBefore: new Date(Date.now() - 86400000 * 30), leafNotAfter: past}))).toBe('ATTESTATION_CERT_EXPIRED');
+    });
+    it('still rejects a leaf with ordinary dates that is not valid yet', async () => {
+      expect(await code(android({leafNotBefore: new Date(Date.now() + 86400000), leafNotAfter: later}))).toBe('ATTESTATION_CERT_EXPIRED');
+    });
+    it('does not excuse an expired intermediate alongside such a leaf', async () => {
+      expect(await code(android({leafNotBefore: epoch, leafNotAfter: justBefore, midNotAfter: past}))).toBe('ATTESTATION_CERT_EXPIRED');
+    });
+  });
   describe('a device that ends its chain with its own copy of a re-issued Google root', () => {
     const past = new Date(Date.now() - 86400000); const longAgo = new Date(Date.now() - 86400000 * 3650); const later = new Date(Date.now() + 86400000 * 3650);
     const run = (opts, roots) => {

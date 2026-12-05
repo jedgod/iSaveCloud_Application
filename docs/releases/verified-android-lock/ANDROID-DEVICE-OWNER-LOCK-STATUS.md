@@ -11,10 +11,10 @@ Branch `feature/r7-android-lock-delivery`. Last updated 2026-12-05.
 | Android unit tests and APK build | Passed: 65 tests (reported below) |
 | Local physical-device native lock (no server) | Passed, 2026-12-03 (Gate 4b, `DEVICE-TEST-REPORT.md`) |
 | Remote emulator workflow (owner request → R7 → FCM → agent → lock → verified evidence) | Passed, 2026-12-05, software attestation (emulator), after two agent fixes found by the run (section 2) |
-| Remote physical-device workflow | Pending: the phone disconnected before the run (section 3) |
+| Remote physical-device workflow | Passed, 2026-12-05, LG LM-X320 (Android 10), real hardware attestation, debug-signed agent, after one server fix found by the run (section 3) |
 | Production release | Not approved |
 
-Next step: the remote physical-device test on the LG LM-X320, then a run with the web Protection Center page itself (section 2 drove the same owner routes from a script).
+Next steps: a run with the web Protection Center page itself (sections 2 and 3 drove the same owner routes from a script); a release-signed build; screen-off and Doze on a physical phone.
 
 This page keeps three things apart that are easy to blur: what the **code** does and how it is tested, what has run on an **emulator**, and what has run on a **physical device**. A passing code milestone is not device certification, and a local `lockNow()` test is not a test of the remote path.
 
@@ -111,12 +111,38 @@ Earlier, separate work: the local native lock (the agent calling `lockNow()` as 
 
 ## 3. Physical-device results: remote lock
 
-**Not run.** On 2026-12-05 the LG LM-X320 was prepared (current debug agent installed, still Device Owner, test PIN set), but it disconnected from the host before enrollment against the test API. Its route to the test API will be `adb reverse tcp:4112` over USB, because the host firewall blocks the port on the LAN; the FCM wake-up still travels over the phone's own network.
+**Passed on 2026-12-05, LG LM-X320, Android 10 (API 29), real hardware key attestation.** No emulator allowance: the chain ended in Google's pinned production root and the key was recorded under its real certificate serial. One server defect found by the run was fixed first (below).
 
-Earlier, separate work: enrollment, Device Owner provisioning, hardening and the local native lock passed on an LG LM-X320 (Android 10) with a debug-signed agent. See `DEVICE-TEST-REPORT.md`. That run did not use the R7 queue, FCM or the web status.
+### Set-up
 
-To record here when run: the same items as for the emulator, plus the phone model, Android version, key security level, whether the build was release-signed, and the screen off / Doze / offline-then-online cases.
+| Item | Value |
+| --- | --- |
+| Phone | LG LM-X320, Android 10, no accounts, agent provisioned as Device Owner (earlier work, `DEVICE-TEST-REPORT.md`) |
+| Agent | The same debug-signed build as section 2 (its emulator switch has no effect on a physical phone). Key protection shown by the app: `UNKNOWN_SECURE` |
+| Server | The same disposable test API and database as section 2; the phone has its own test owner (the first owner's free plan allows one device) |
+| Phone's route to the API | `adb reverse tcp:4112` over USB, because the host firewall blocks the port on the LAN. The FCM wake-up travelled over the phone's own network through Google. |
+| For the run only | A test PIN (the phone normally has none) and "stay awake while on USB", so the 30-second screen timeout could not lock the phone by itself. Both were removed afterwards. |
+
+### Results (times UTC)
+
+| Step | Result |
+| --- | --- |
+| Enrollment | Passed after the fix below: key `0b913f68…` active; trust `verified`; signed management report `DEVICE_OWNER`, admin active, device secure, API 29, from that key; FCM token registered |
+| Remote lock, online | Passed: queued 02:48:15.0; delivered 02:48:15.3, acknowledged 02:48:15.9, verified 02:48:16.0; owner status `execution_confirmed`; host check `deviceLocked=1`; outcome `verified` with the delivered key |
+| Offline, then online | Passed: Wi-Fi and mobile data off, lock queued 02:49:29; after 45 s still `delivery_pending` and the phone unlocked; network back 02:50:28; delivered 02:50:29.7, confirmed 02:50:30.2; phone locked |
+
+### Failure found by the run, and fix
+
+**The phone's own key certificate carried impossible dates.** Its TEE wrote the leaf certificate for the new key as valid from 1970-01-01 to 1969-12-31, whatever the agent requested, so the server refused enrollment with `ATTESTATION_CERT_EXPIRED` (the root, the intermediates and the clocks were fine). Older, pre-KeyMint key storage is known to write such dates. **Fix (owner decision: narrow exception):** the server ignores the leaf's dates only when they are impossible (validity ends before it starts). The leaf is still authenticated by the signature chain, and its freshness still comes from the single-use challenge. A leaf with ordinary dates that is expired or not yet valid is still refused, and every other certificate keeps its strict date check (`androidKeyAttestation.cjs`, four tests in `r6-attestation.unit.test.js`). An attestation refusal is now logged with the failing certificate's position, issuer and dates.
+
+### Not covered by this run
+
+- The web Protection Center page itself (the owner side was driven by a script against the same routes).
+- A release-signed build, StrongBox, and screen off / Doze with the phone left alone (the screen was kept on so the phone could not lock by itself).
+- Duplicate delivery, expiry and key rotation on this phone (run on the emulator, section 2).
+
+Earlier, separate work: enrollment, Device Owner provisioning, hardening and the local native lock on the same phone. See `DEVICE-TEST-REPORT.md`.
 
 ## Release gate
 
-**Closed.** Section 2 has passed (emulator, software attestation). The remote lock may not be described to users as available until section 3 also records a passing run. The migration must also be applied with approval, and push tokens must be encrypted at rest.
+**Closed.** Sections 2 (emulator, software attestation) and 3 (LG LM-X320, hardware attestation) have passed. The gate stays closed until a run through the web Protection Center page and with a release-signed build passes. The migration must also be applied with approval, and push tokens must be encrypted at rest.

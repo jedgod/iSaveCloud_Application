@@ -20,7 +20,8 @@ const { loadRemoteTestEnv, API } = require('./env.cjs');
 loadRemoteTestEnv();
 const BASE = `http://localhost:${process.env.PORT || 4112}/api/v1`;
 const ORIGIN = 'http://localhost:3811';
-const STATE = path.join(API, '.env.remote-test.owner.json');
+// REMOTE_TEST_OWNER selects another test owner (own state file), e.g. one per device while a free-plan owner holds one device.
+const STATE = path.join(API, process.env.REMOTE_TEST_OWNER ? `.env.remote-test.owner-${process.env.REMOTE_TEST_OWNER.replace(/[^a-z0-9-]/gi, '')}.json` : '.env.remote-test.owner.json');
 const AGENT_PACKAGE = 'com.isavecloud.agent';
 const totp = require(path.join(API, 'src/lib/totp.js'));
 
