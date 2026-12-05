@@ -346,6 +346,9 @@ function buildApp({checkpointKey = r7Checkpoints.loadSigningKey()} = {}) {
   });
   app.use('/api/v1/r7', r7);
   app.use('/api/r7', r7);
+  // Smart Receipt Vault: private, malware-scanned receipt storage with owner-confirmed details (src/receipts). Behind the trial
+  // policy, so an expired trial keeps read access only. A receipt is evidence; it never changes device ownership.
+  app.use(['/api/v1', '/api'], require('./receipts/router').createReceiptRouter({pool: dbPool, requireAuth: r6RequireAuth, requireRecentAuthentication: r6RecentAuth}));
   // Staff review of device ownership disputes (OPEN -> REVIEW -> RESOLVED/REJECTED); an open dispute freezes R7 remote commands.
   const disputeRouter = createOwnershipDisputeStaffRouter({pool: dbPool, authenticate: r6RequireAuth, requireStaff: require('./security/operations-permissions').requirePermission(dbPool, 'security'), appendAudit: r7AppendAudit});
   app.use('/api/v1', disputeRouter);
@@ -482,6 +485,9 @@ async function start() {
     console.warn('Password recovery email delivery is unavailable; configure PUBLIC_WEB_URL, RESEND_API_KEY, PASSWORD_RESET_FROM and PASSWORD_RESET_OUTBOX_KEY.');
   }
   try { require('./patps-engines/arpe-phase4').startPhase4Worker(require('./db').pool); } catch { console.warn('ARPE phase 4 worker not started.'); }
+  if (process.env.RECEIPT_WORKER_ENABLED !== 'false') {
+    try { require('./receipts/worker').startReceiptWorker(require('./db').pool); } catch { console.warn('Receipt worker not started.'); }
+  }
   return app;
 }
 
