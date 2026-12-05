@@ -8,13 +8,11 @@
  * refuses NEW devices, cases or uploads above the limit.
  */
 
-// receiptUploadsPerMonth: PROPOSED launch quotas for the Smart Receipt Vault (AI Receipt guide section 16 asks for concrete
-// numbers before launch). Product owner to confirm; null = unlimited.
 const PLAN_LIMITS = Object.freeze({
-  free: Object.freeze({storageGb: 0.5, maxDevices: 1, recoveryCases: 1, cloudBackupGb: 0, receiptUploadsPerMonth: 10}),
-  basic: Object.freeze({storageGb: 10, maxDevices: 2, recoveryCases: 2, cloudBackupGb: 1, receiptUploadsPerMonth: 50}),
-  pro: Object.freeze({storageGb: 20, maxDevices: 3, recoveryCases: 3, cloudBackupGb: 50, receiptUploadsPerMonth: 200}),
-  enterprise: Object.freeze({storageGb: 110, maxDevices: null, recoveryCases: null, cloudBackupGb: 500, receiptUploadsPerMonth: null}),
+  free: Object.freeze({storageGb: 0.5, maxDevices: 1, recoveryCases: 1, cloudBackupGb: 0}),
+  basic: Object.freeze({storageGb: 10, maxDevices: 2, recoveryCases: 2, cloudBackupGb: 1}),
+  pro: Object.freeze({storageGb: 20, maxDevices: 3, recoveryCases: 3, cloudBackupGb: 50}),
+  enterprise: Object.freeze({storageGb: 110, maxDevices: null, recoveryCases: null, cloudBackupGb: 500}),
 });
 
 /** Free is a time-limited trial, not a permanent tier (section 7.1). Promotional length needs an approved campaign. */

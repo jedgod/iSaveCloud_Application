@@ -162,7 +162,6 @@ function createLostModeRouter({pool, requireAuth, resolveStepUp, requireRecentAu
           devices: planLimits.maxDevices == null ? null : Number(req.user.max_devices ?? planLimits.maxDevices),
           recoveryCases: planLimits.recoveryCases,
           cloudBackupGb: planLimits.cloudBackupGb,
-          receiptUploadsPerMonth: planLimits.receiptUploadsPerMonth,
         },
         lostMode: {
           crossDeviceLostMode: entitlement.crossDeviceLostMode,
