@@ -120,7 +120,7 @@ Earlier, separate work: the local native lock (the agent calling `lockNow()` as 
 | Phone | LG LM-X320, Android 10, no accounts, agent provisioned as Device Owner (earlier work, `DEVICE-TEST-REPORT.md`) |
 | Agent | The same debug-signed build as section 2 (its emulator switch has no effect on a physical phone). Key protection shown by the app: `UNKNOWN_SECURE` |
 | Server | The same disposable test API and database as section 2; the phone has its own test owner (the first owner's free plan allows one device) |
-| Phone's route to the API | `adb reverse tcp:4112` over USB, because the host firewall blocks the port on the LAN. The FCM wake-up travelled over the phone's own network through Google. |
+| Phone's route to the API | First runs: `adb reverse tcp:4112` over USB. Later run: Wi-Fi only (below). The FCM wake-up always travelled over the phone's own network through Google. |
 | For the run only | A test PIN (the phone normally has none) and "stay awake while on USB", so the 30-second screen timeout could not lock the phone by itself. Both were removed afterwards. |
 
 ### Results (times UTC)
@@ -130,6 +130,20 @@ Earlier, separate work: the local native lock (the agent calling `lockNow()` as 
 | Enrollment | Passed after the fix below: key `0b913f68…` active; trust `verified`; signed management report `DEVICE_OWNER`, admin active, device secure, API 29, from that key; FCM token registered |
 | Remote lock, online | Passed: queued 02:48:15.0; delivered 02:48:15.3, acknowledged 02:48:15.9, verified 02:48:16.0; owner status `execution_confirmed`; host check `deviceLocked=1`; outcome `verified` with the delivered key |
 | Offline, then online | Passed: Wi-Fi and mobile data off, lock queued 02:49:29; after 45 s still `delivery_pending` and the phone unlocked; network back 02:50:28; delivered 02:50:29.7, confirmed 02:50:30.2; phone locked |
+
+### Remote lock over Wi-Fi (no USB link to the server)
+
+Run the same day at the owner's request, with the phone's only route to the server being Wi-Fi: no `adb reverse`, mobile data off, server address `http://10.0.0.176:4112` (the host's LAN address). USB was used only to tap the screen and to read Android's lock state from the host.
+
+| Step | Result |
+| --- | --- |
+| Re-enrollment over Wi-Fi (key rotation) | Passed: new key `ec14af0d…` active, the previous key `revoked (rotated)`; signed `DEVICE_OWNER` report with a secure lock from the new key. A connection log on the host saw only the phone's address (10.0.0.27) on the port. |
+| Remote lock | Passed: queued 03:41:23.0; delivered 03:41:23.1, acknowledged 03:41:23.8, verified 03:41:24.1; owner status `execution_confirmed`; host check `deviceLocked=1`, keyguard showing; outcome `verified` with the new key |
+
+Found on the way: the host firewall dropped the phone's connections silently because the test server ran as `C:
+vm4w
+odejs
+ode.exe` (an nvm link), while the firewall's Node.js allow rules name the real install paths. Running the server with the real `node.exe` fixed it; no firewall rule was changed. Over this path the phone's own agent showed no message while it waited, because the attempt had not timed out yet.
 
 ### Failure found by the run, and fix
 

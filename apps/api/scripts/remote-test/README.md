@@ -18,3 +18,19 @@ Run everything from `apps/api`.
 5. `node scripts/remote-test/start-api.cjs` starts the API on port 4112. It loads `.env.remote-test` only, and no module can load another `.env` file. Run step 4 again while it is running: it then also checks the API's own database sessions.
 
 Remove the environment (as postgres): `DROP DATABASE isavecloud_remote_test WITH (FORCE); DROP ROLE isavecloud_remote_test;`. To give PUBLIC back CONNECT on `isavecloud`: `GRANT CONNECT, TEMPORARY ON DATABASE isavecloud TO PUBLIC;`.
+
+## A phone on the LAN cannot connect (Windows)
+
+Windows Firewall matches allow rules by the program's path. If `node` is an nvm link (for example `C:
+vm4w
+odejs
+ode.exe`) and the allow rules name the real install (`%LOCALAPPDATA%
+vm22.18.0
+ode.exe`), connections from other devices are dropped without an answer. Start the API with the real path instead, for example:
+
+    "%LOCALAPPDATA%
+vm22.18.0
+ode.exe" scripts/remote-test/start-api.cjs
+
+`REMOTE_TEST_OWNER=<name>` gives `owner.cjs` a second test owner with its own state file (a free-plan owner can hold one device).
+
