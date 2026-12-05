@@ -90,8 +90,9 @@ function verifyChain(certs, roots, now) {
     if (!certs[i].verify(certs[i + 1].publicKey) || !certs[i].checkIssued(certs[i + 1])) throw reject('ATTESTATION_BAD_CHAIN', 'Certificate chain signature check failed');
   }
   const top = certs[certs.length - 1];
-  const pinned = roots.some((root) => root.fingerprint256 === top.fingerprint256 || (top.verify(root.publicKey) && top.checkIssued(root)));
-  if (!pinned) throw reject('ATTESTATION_UNTRUSTED_ROOT', 'Chain does not end in a trusted attestation root');
+  const anchor = roots.find((root) => root.fingerprint256 === top.fingerprint256 || (top.verify(root.publicKey) && top.checkIssued(root)));
+  if (!anchor) throw reject('ATTESTATION_UNTRUSTED_ROOT', 'Chain does not end in a trusted attestation root');
+  return anchor;
 }
 
 /**
@@ -103,13 +104,24 @@ function verifyChain(certs, roots, now) {
  * @param {string[]} [p.allowedCertDigests] hex SHA-256 digests of the app signing certificate(s); REQUIRED in production
  * @param {crypto.X509Certificate[]} p.roots pinned attestation roots
  * @param {(serialHex:string)=>boolean|Promise<boolean>} [p.isRevoked] optional Google attestation status list lookup
+ * @param {crypto.X509Certificate[]} [p.emulatorRoots] TEST ONLY (see providers.cjs): Android emulator attestation roots. A chain ending in one of these
+ *   skips only the hardware checks (security level, hardware root of trust, verified boot), which an emulator cannot pass. Chain signatures, the key,
+ *   the challenge, the app package and the signing certificate are still enforced. A chain ending in a Google root is never relaxed.
  */
 async function verifyAndroidKeyAttestation(p) {
   if (!Array.isArray(p.roots) || p.roots.length === 0) throw Object.assign(new Error('Attestation verifier unavailable'), { status: 503, code: 'ATTESTATION_UNAVAILABLE' });
   if (!Array.isArray(p.chain) || p.chain.some((c) => typeof c !== 'string' || c.length > 8192)) throw reject('ATTESTATION_BAD_CHAIN');
   const now = p.now ?? Date.now();
   const certs = p.chain.map((c) => loadCert(Buffer.from(c, 'base64')));
-  verifyChain(certs, p.roots, now);
+  const emulatorRoots = Array.isArray(p.emulatorRoots) ? p.emulatorRoots : [];
+  let anchor;
+  try {
+    anchor = verifyChain(certs, [...p.roots, ...emulatorRoots], now);
+  } catch (error) {
+    if (error.code === 'ATTESTATION_UNTRUSTED_ROOT' && typeof p.onUntrustedRoot === 'function') p.onUntrustedRoot(certs[certs.length - 1]);
+    throw error;
+  }
+  const emulator = emulatorRoots.includes(anchor);
 
   const leaf = certs[0];
   const enrolled = crypto.createPublicKey(p.publicKeyPem).export({ type: 'spki', format: 'der' });
@@ -120,10 +132,12 @@ async function verifyAndroidKeyAttestation(p) {
   const kd = parseKeyDescription(ext);
 
   if (!kd.challenge.equals(Buffer.from(p.challenge, 'utf8'))) throw reject('ATTESTATION_CHALLENGE_MISMATCH', 'Attestation challenge does not match');
-  if (kd.attestationSecurityLevel < SECURITY_LEVEL.TRUSTED_ENVIRONMENT || kd.keymasterSecurityLevel < SECURITY_LEVEL.TRUSTED_ENVIRONMENT) throw reject('ATTESTATION_SOFTWARE_ONLY', 'Key is not hardware-backed');
-  if (p.requireStrongBox && kd.attestationSecurityLevel < SECURITY_LEVEL.STRONGBOX) throw reject('ATTESTATION_NO_STRONGBOX', 'StrongBox is required');
-  if (!kd.rootOfTrust || !kd.rootOfTrustInTee) throw reject('ATTESTATION_NO_ROOT_OF_TRUST', 'No hardware-enforced root of trust');
-  if (kd.rootOfTrust.verifiedBootState !== VERIFIED_BOOT.VERIFIED || !kd.rootOfTrust.deviceLocked) throw reject('ATTESTATION_BOOT_NOT_VERIFIED', 'Device is not in a verified, locked boot state');
+  if (!emulator) {
+    if (kd.attestationSecurityLevel < SECURITY_LEVEL.TRUSTED_ENVIRONMENT || kd.keymasterSecurityLevel < SECURITY_LEVEL.TRUSTED_ENVIRONMENT) throw reject('ATTESTATION_SOFTWARE_ONLY', 'Key is not hardware-backed');
+    if (p.requireStrongBox && kd.attestationSecurityLevel < SECURITY_LEVEL.STRONGBOX) throw reject('ATTESTATION_NO_STRONGBOX', 'StrongBox is required');
+    if (!kd.rootOfTrust || !kd.rootOfTrustInTee) throw reject('ATTESTATION_NO_ROOT_OF_TRUST', 'No hardware-enforced root of trust');
+    if (kd.rootOfTrust.verifiedBootState !== VERIFIED_BOOT.VERIFIED || !kd.rootOfTrust.deviceLocked) throw reject('ATTESTATION_BOOT_NOT_VERIFIED', 'Device is not in a verified, locked boot state');
+  }
   if (!kd.applicationId || !kd.applicationId.packages.includes(p.expectedPackage) || kd.applicationId.packages.length !== 1) throw reject('ATTESTATION_WRONG_APP', 'Key was not created by the expected app');
   const allowed = (p.allowedCertDigests || []).map((d) => d.toLowerCase());
   // An approved application identity (p.exactDigests) must be signed ONLY by registered certificates: every attested digest has to be listed, and there must be one.
@@ -139,11 +153,12 @@ async function verifyAndroidKeyAttestation(p) {
     securityLevel: kd.attestationSecurityLevel,
     attestationVersion: kd.attestationVersion,
     leafSerial: leaf.serialNumber.toLowerCase(),
+    emulatorTest: emulator,
   };
 }
 
 // Adapter in the shape providers.cjs expects. Evidence is JSON: {"chain":["<b64 DER leaf>", ...], "integrityToken"?: "..."}.
-function createAndroidAdapter({ roots, allowedCertDigests, requireStrongBox = false, isRevoked, verifyIntegrity } = {}) {
+function createAndroidAdapter({ roots, allowedCertDigests, requireStrongBox = false, isRevoked, verifyIntegrity, emulatorRoots, onUntrustedRoot } = {}) {
   if (!roots || roots.length === 0) return undefined;
   return async (input) => {
     let evidence;
@@ -155,12 +170,14 @@ function createAndroidAdapter({ roots, allowedCertDigests, requireStrongBox = fa
     const key = await verifyAndroidKeyAttestation({
       chain: evidence.chain, challenge: input.challenge, publicKeyPem: input.publicKeyPem, expectedPackage: input.expectedAppId,
       allowedCertDigests: input.allowedCertDigests || allowedCertDigests, exactDigests: Array.isArray(input.allowedCertDigests), roots, requireStrongBox, isRevoked,
+      emulatorRoots, onUntrustedRoot,
     });
     // Play Integrity (when configured) is an additional device/app-genuineness signal; it does not replace key attestation.
     if (verifyIntegrity) await verifyIntegrity({ token: evidence.integrityToken, challenge: input.challenge, expectedPackage: input.expectedAppId });
     return {
       verified: true, challenge: input.challenge, deviceId: input.deviceId, appId: key.appId, keyFingerprint: input.keyFingerprint,
-      evidenceHash: hash(input.evidence), providerKeyId: key.leafSerial,
+      // An emulator-attested key is marked in r6_device_keys.provider_key_id, so it can never be mistaken for a hardware-attested one.
+      evidenceHash: hash(input.evidence), providerKeyId: key.emulatorTest ? `emulator-test:${key.leafSerial}` : key.leafSerial,
     };
   };
 }

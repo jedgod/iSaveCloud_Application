@@ -219,3 +219,60 @@ describe('provider wiring', () => {
     await expect(providerVerifiers.verify({platform: 'ios'})).rejects.toMatchObject({status: 503});
   });
 });
+
+describe('Android emulator test attestation (TEST ONLY, disposable remote-test database)', () => {
+  const {emulatorTestMode} = require('../src/r6/providers.cjs');
+  const {r6ConfigProblems} = require('../src/r6/config.cjs');
+  const googleRoot = () => new X509Certificate(fx.androidChain(base).rootPem); // stands in for the pinned Google roots: a different root
+  // What an emulator produces: a software key, no hardware root of trust, unverified and unlocked boot.
+  const emulatorKey = {attestationLevel: 0, keymasterLevel: 0, rootInTee: false, bootState: 2, locked: false};
+  async function viaEmulatorRoot(opts = {}, extra = {}) {
+    const leafKey = fx.ec();
+    const built = fx.androidChain({...base, ...emulatorKey, ...opts, leafKey});
+    return verifyAndroidKeyAttestation({chain: built.chain, challenge: CH, publicKeyPem: fx.pem(leafKey.publicKey), expectedPackage: PKG, allowedCertDigests: [DIGEST],
+      roots: [googleRoot()], emulatorRoots: [new X509Certificate(built.rootPem)], ...extra});
+  }
+
+  it('accepts an emulator key only through a pinned emulator root, and says so', async () => {
+    const out = await viaEmulatorRoot();
+    expect(out.emulatorTest).toBe(true);
+    expect(out.securityLevel).toBe(0);
+  });
+  it('never relaxes a chain that ends in a Google root: the same emulator key is refused there', async () => {
+    expect(await code(android(emulatorKey))).toBe('ATTESTATION_SOFTWARE_ONLY');
+    const hardware = await android();
+    expect(hardware.emulatorTest).toBe(false);
+  });
+  it('still enforces the challenge, the key, the app package and the signing certificate', async () => {
+    expect(await code(viaEmulatorRoot({challenge: 'another-challenge'}))).toBe('ATTESTATION_CHALLENGE_MISMATCH');
+    expect(await code(viaEmulatorRoot({pkg: 'com.example.other'}))).toBe('ATTESTATION_WRONG_APP');
+    expect(await code(viaEmulatorRoot({digestHex: 'cd'.repeat(32)}, {exactDigests: true}))).toBe('ATTESTATION_WRONG_SIGNER');
+    expect(await code(viaEmulatorRoot({}, {publicKeyPem: fx.pem(fx.ec().publicKey)}))).toBe('ATTESTATION_KEY_MISMATCH');
+    expect(await code(viaEmulatorRoot({badSigner: true}))).toBe('ATTESTATION_BAD_CHAIN');
+  });
+  it('an unpinned root is refused and reported, so the emulator root can be pinned by an operator', async () => {
+    const seen = [];
+    const leafKey = fx.ec();
+    const built = fx.androidChain({...base, ...emulatorKey, leafKey});
+    expect(await code(verifyAndroidKeyAttestation({chain: built.chain, challenge: CH, publicKeyPem: fx.pem(leafKey.publicKey), expectedPackage: PKG,
+      allowedCertDigests: [DIGEST], roots: [googleRoot()], emulatorRoots: [], onUntrustedRoot: (top) => seen.push(top.subject)}))).toBe('ATTESTATION_UNTRUSTED_ROOT');
+    expect(seen).toEqual(['CN=Test Intermediate']);
+  });
+  it('the adapter marks an emulator-attested key in provider_key_id', async () => {
+    const leafKey = fx.ec();
+    const built = fx.androidChain({...base, ...emulatorKey, leafKey});
+    const adapter = createAndroidAdapter({roots: [googleRoot()], allowedCertDigests: [DIGEST], emulatorRoots: [new X509Certificate(built.rootPem)]});
+    const out = await adapter({evidence: JSON.stringify({chain: built.chain}), challenge: CH, publicKeyPem: fx.pem(leafKey.publicKey), expectedAppId: PKG, deviceId: 'd', keyFingerprint: 'f'});
+    expect(out.providerKeyId).toMatch(/^emulator-test:/);
+  });
+  it('switches on only outside production, only with the flag, and only for a *_remote_test database; production refuses the setting', () => {
+    const db = (name) => `postgresql://u:p@localhost:5432/${name}`;
+    expect(emulatorTestMode({R6_ANDROID_EMULATOR_TEST: 'true', NODE_ENV: 'development', DATABASE_URL: db('isavecloud_remote_test')})).toBe(true);
+    expect(emulatorTestMode({NODE_ENV: 'development', DATABASE_URL: db('isavecloud_remote_test')})).toBe(false);
+    expect(emulatorTestMode({R6_ANDROID_EMULATOR_TEST: 'true', NODE_ENV: 'production', DATABASE_URL: db('isavecloud_remote_test')})).toBe(false);
+    expect(emulatorTestMode({R6_ANDROID_EMULATOR_TEST: 'true', NODE_ENV: 'development', DATABASE_URL: db('isavecloud')})).toBe(false);
+    expect(emulatorTestMode({R6_ANDROID_EMULATOR_TEST: 'true', NODE_ENV: 'development', DATABASE_URL: db('isavecloud_remote_test_x')})).toBe(false);
+    expect(r6ConfigProblems({NODE_ENV: 'production', R6_AGENT_SIGNING: 'required', R6_ANDROID_EMULATOR_TEST: 'true'}).join(' ')).toMatch(/must not be set in production/);
+    expect(r6ConfigProblems({NODE_ENV: 'development', R6_ANDROID_EMULATOR_TEST: 'true'}).join(' ')).not.toMatch(/EMULATOR/);
+  });
+});

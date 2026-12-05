@@ -67,6 +67,8 @@ class EnrollmentClient(
     private val aliasFor: (String) -> String,
     private val clock: Clock = Clock.systemUTC(),
     private val suffix: () -> String = { java.lang.Long.toString(java.security.SecureRandom().nextLong() ushr 1, 36) },
+    /** TEST ONLY: true only in a debug build made with -PemulatorTestAttestation=true AND running on an emulator (see EnrollmentActivity). */
+    private val allowSoftwareKeyForEmulatorTest: Boolean = false,
 ) {
     fun enroll(deviceIdRaw: String, codeRaw: String, baseUrlRaw: String, allowCleartext: Boolean): EnrollmentResult {
         val code = EnrollmentInput.code(codeRaw)
@@ -82,7 +84,7 @@ class EnrollmentClient(
             runCatching { keys.delete(alias) }
             return Failure.HARDWARE_KEY_REQUIRED.fail("This device could not create an attested key (${e.javaClass.simpleName}). Nothing was sent; the code is still unused.", CodeState.UNUSED)
         }
-        if (!key.protection.insideSecureHardware) {
+        if (!key.protection.insideSecureHardware && !allowSoftwareKeyForEmulatorTest) {
             keys.delete(alias)
             return Failure.HARDWARE_KEY_REQUIRED.fail("This device cannot keep the key in secure hardware (level: ${key.protection.securityLevel}). It cannot be enrolled. Nothing was sent; the code is still unused.", CodeState.UNUSED)
         }

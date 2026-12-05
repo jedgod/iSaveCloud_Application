@@ -25,11 +25,19 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
+            // TEST ONLY: lets a debug build enroll on an Android EMULATOR with a software key, for the disposable remote-lock test server
+            // (whose own guard accepts the emulator only for a *_remote_test database). Off unless built with -PemulatorTestAttestation=true.
+            buildConfigField("boolean", "EMULATOR_TEST_ATTESTATION", (project.findProperty("emulatorTestAttestation") == "true").toString())
         }
         release {
+            buildConfigField("boolean", "EMULATOR_TEST_ATTESTATION", "false") // never in a release build
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

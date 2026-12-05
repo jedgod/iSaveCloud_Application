@@ -46,9 +46,23 @@ function revocationChecker(env) {
  *   R6_PLAY_INTEGRITY_REQUIRED=true                     R6_PLAY_INTEGRITY_SA_FILE
  *   R6_APPLE_ROOT_PEM | R6_APPLE_ROOT_FILE              pinned Apple App Attestation Root CA
  *   R6_IOS_APP_ID  (TEAMID.bundle.id)                   R6_IOS_ALLOW_DEVELOPMENT=true  (never in production)
+ *
+ * TEST ONLY: R6_ANDROID_EMULATOR_TEST=true lets an Android emulator enroll (software key, emulator attestation root from
+ * R6_ANDROID_EMULATOR_ROOTS_FILE) for the disposable remote-lock test. It takes effect only when ALL of these hold, and is ignored otherwise:
+ * NODE_ENV is not production, and DATABASE_URL names a database ending in _remote_test. In that mode a rejected chain's top certificate
+ * (public) is logged so the emulator root can be pinned. See emulatorTestMode().
  */
+function emulatorTestMode(env = process.env) {
+  if (env.R6_ANDROID_EMULATOR_TEST !== 'true' || env.NODE_ENV === 'production') return false;
+  try { return /_remote_test$/.test(decodeURIComponent(new URL(env.DATABASE_URL).pathname.slice(1))); } catch { return false; }
+}
+
 function createConfiguredVerifiers(env = process.env) {
   const androidRoots = pemBundle(env, 'R6_ANDROID_ROOTS_PEM', 'R6_ANDROID_ROOTS_FILE');
+  const emulator = emulatorTestMode(env);
+  const emulatorRoots = emulator ? pemBundle(env, 'R6_ANDROID_EMULATOR_ROOTS_PEM', 'R6_ANDROID_EMULATOR_ROOTS_FILE') : [];
+  if (emulator) console.warn(`[r6] TEST ONLY: Android emulator attestation accepted for this disposable test database (${emulatorRoots.length} pinned emulator root(s)).`);
+  const onUntrustedRoot = emulator ? (top) => console.warn(`[r6] emulator test: chain ended in an unpinned root ${top.subject.replace(/\n/g, ', ')} sha256=${top.fingerprint256}\n${top.toString()}`) : undefined;
   const appleRoots = pemBundle(env, 'R6_APPLE_ROOT_PEM', 'R6_APPLE_ROOT_FILE');
   const digests = list(env.R6_ANDROID_CERT_DIGESTS);
   const serviceAccount = env.R6_PLAY_INTEGRITY_SA_FILE ? JSON.parse(fs.readFileSync(env.R6_PLAY_INTEGRITY_SA_FILE, 'utf8')) : null;
@@ -58,7 +72,7 @@ function createConfiguredVerifiers(env = process.env) {
     : undefined;
   return {
     providerVerifiers: createProviderVerifiers({
-      android: createAndroidAdapter({ roots: androidRoots, allowedCertDigests: digests, requireStrongBox: env.R6_ANDROID_REQUIRE_STRONGBOX === 'true', verifyIntegrity, isRevoked: revocationChecker(env) }),
+      android: createAndroidAdapter({ roots: androidRoots, allowedCertDigests: digests, requireStrongBox: env.R6_ANDROID_REQUIRE_STRONGBOX === 'true', verifyIntegrity, isRevoked: revocationChecker(env), emulatorRoots, onUntrustedRoot }),
       ios: createAppleAdapter({ roots: appleRoots, allowDevelopment: env.R6_IOS_ALLOW_DEVELOPMENT === 'true' && env.NODE_ENV !== 'production' }),
     }),
     // The enrollment-authorized agent path passes its own application (package + digests) per request; these are the legacy single-app settings.
@@ -66,4 +80,4 @@ function createConfiguredVerifiers(env = process.env) {
   };
 }
 
-module.exports = { createProviderVerifiers, createConfiguredVerifiers };
+module.exports = { createProviderVerifiers, createConfiguredVerifiers, emulatorTestMode };

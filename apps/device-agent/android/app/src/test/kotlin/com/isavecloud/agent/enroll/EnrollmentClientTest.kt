@@ -95,6 +95,17 @@ class EnrollmentClientTest {
         assertEquals(Failure.HARDWARE_KEY_REQUIRED, broken.failure); assertNull(store.state)
     }
 
+    @Test fun onlyTheEmulatorTestSwitchLetsASoftwareKeyBeSentAndTheServerStillDecides() {
+        val net = ok(); val store = MemoryStore()
+        val off = EnrollmentClient(FakeKeys(hardware = false), net, store, { "alias_$it" }, clock, ::suffix)
+        assertEquals(Failure.HARDWARE_KEY_REQUIRED, (enroll(off) as EnrollmentResult.Failed).failure) // the default refuses
+        assertTrue(net.calls.isEmpty())
+        val on = EnrollmentClient(FakeKeys(hardware = false), net, store, { "alias_$it" }, clock, ::suffix, allowSoftwareKeyForEmulatorTest = true)
+        val r = enroll(on) as EnrollmentResult.Enrolled
+        assertEquals("SOFTWARE", r.state.securityLevel) // recorded honestly as a software key
+        assertEquals(1, net.calls.size)
+    }
+
     @Test fun serverRefusalsNeverLeaveAnEnrolledStateOrAKey() {
         val cases = listOf(
             Triple(403, "CHALLENGE_INVALID", Failure.CODE_REJECTED), // expired, reused, or the wrong device

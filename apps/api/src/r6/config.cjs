@@ -14,6 +14,7 @@ function r6ConfigProblems(env = process.env) {
   if (androidReady && env.R6_ANDROID_REVOCATION_CHECK !== 'true') problems.push('R6_ANDROID_REVOCATION_CHECK is not enabled');
   if (iosReady && !has('R6_IOS_APP_ID')) problems.push('R6_IOS_APP_ID (TEAMID.bundle.id) is not set');
   if (production && env.R6_IOS_ALLOW_DEVELOPMENT === 'true') problems.push('R6_IOS_ALLOW_DEVELOPMENT must not be set in production');
+  if (production && (env.R6_ANDROID_EMULATOR_TEST === 'true' || has('R6_ANDROID_EMULATOR_ROOTS_FILE') || has('R6_ANDROID_EMULATOR_ROOTS_PEM'))) problems.push('R6_ANDROID_EMULATOR_TEST and emulator attestation roots must not be set in production');
   if (env.R6_EXTERNAL_PATH_PREFIX && !/^(\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)*$/.test(env.R6_EXTERNAL_PATH_PREFIX)) problems.push('R6_EXTERNAL_PATH_PREFIX is not a valid path prefix');
   return problems;
 }
