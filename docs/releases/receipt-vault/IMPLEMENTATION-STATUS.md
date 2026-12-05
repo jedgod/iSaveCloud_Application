@@ -77,3 +77,7 @@ EMAIL and MERCHANT_API sources are refused on the client route. They are reserve
 5. **Retention: owner-controlled deletion only** until a retention policy is approved. No automatic deletion periods; `retention_until` stays unset and the retention job is not scheduled. The job already honors legal holds for when a policy exists.
 6. **Still to build, in this order:** mobile screens (upload, review, details, device linking) and evidence-pack export (authenticated, audited, with integrity hashes and a manifest); then OCR (after privacy approval); then email and merchant ingestion; then warranty and return reminders (a separate workflow on confirmed dates) and family/organization sharing (explicit grants, roles, revocation, audit).
 7. **Production prerequisites:** private S3 storage, a ClamAV service and `FILE_ENCRYPTION_KEY` through managed secrets; the migration rehearsal; an OCR benchmark once OCR exists; and a restore drill.
+
+## Migration rehearsal
+
+20261211 + 20261212 passed a disposable-database rehearsal on a copy of the local dev data, 5 Dec 2026: apply, re-run, constraint probes, application flow, rollback, re-apply and a restore drill. See `docs/releases/migration-rehearsal/2026-12-05-20261211-20261212.md`. It still has to be repeated on a staging or production backup before a shared deployment.
