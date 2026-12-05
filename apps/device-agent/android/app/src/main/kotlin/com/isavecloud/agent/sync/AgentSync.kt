@@ -25,7 +25,8 @@ interface AgentSyncMemory {
  *   1. commands   pull waiting R7 commands over the signed API and handle them (DeviceCommandDispatcher: at most once per command, honest receipts)
  *   2. hardening  pull the owner's policy; apply and report it when its version changed, and re-check once a day so a removed restriction is noticed
  *   3. management report what Android says about this agent's authority (Device Owner, admin active, secure credential), signed; the server queues an
- *                 Android Device Owner lock only after a fresh DEVICE_OWNER report. Sent when it changed, or every 6 hours.
+ *                 Android Device Owner lock only after a fresh DEVICE_OWNER report from the current key. Sent when it changed (or the key
+ *                 rotated), or every 6 hours.
  *   4. push token tell the server this device's current Firebase token, so new work can wake it (only when it changed, or once a day)
  *
  * The steps are independent: one failing never stops the others. Nothing here trusts a push message: the push only causes this run, and every
@@ -41,6 +42,9 @@ class AgentSync(
     private val syncHardening: (lastReported: Int?) -> Int?,
     /** What Android reports about the agent's authority right now (DeviceProtectionController.managementReport), or null when it cannot be read. */
     private val managementReport: () -> JSONObject? = { null },
+    /** The R6 key that signs these requests. Part of the management report's change check: the server binds the report to the key that signed it,
+     *  so after a key rotation the report must be sent again under the new key even though Android's answers did not change. */
+    private val keyId: String = "",
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     data class Outcome(val commandsHandled: Int?, val hardeningReported: Int?, val tokenRegistered: Boolean, val failures: List<String>, val retry: Boolean,
@@ -75,7 +79,7 @@ class AgentSync(
 
     private fun reportManagement(): Boolean {
         val report = managementReport() ?: return false
-        val hash = sha256(deviceId + "|" + listOf("managementMode", "adminActive", "deviceSecure", "apiLevel").joinToString("|") { report.opt(it).toString() })
+        val hash = sha256(deviceId + "|" + keyId + "|" + listOf("managementMode", "adminActive", "deviceSecure", "apiLevel").joinToString("|") { report.opt(it).toString() })
         val previous = memory.reportedManagement()
         if (previous != null && previous.first == hash && now() - previous.second < MANAGEMENT_EVERY_MS) return false
         api.post(MANAGEMENT_PATH, JSONObject().put("report", report))

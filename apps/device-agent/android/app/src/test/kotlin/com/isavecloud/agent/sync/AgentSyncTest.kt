@@ -120,6 +120,18 @@ class AgentSyncTest {
         assertEquals(3, api.sent.size)
     }
 
+    /** Found in the remote emulator test: after a key rotation the unchanged report was not re-sent, so the server (which binds the report to the
+     *  key that signed it) refused Device Owner locks with DEVICE_OWNER_STATE_UNKNOWN for up to six hours. */
+    @Test fun aKeyRotationSendsTheManagementReportAgainUnderTheNewKey() {
+        val api = Api(); val memory = Memory()
+        fun run(key: String) = AgentSync(api, "dev-1", memory, { null }, { 0 }, { null }, { report() }, key) { clock }.runOnce()
+        assertTrue(run("key-1").managementReported)
+        clock += 60_000
+        assertFalse(run("key-1").managementReported) // same key, same answers: nothing new to tell
+        assertTrue(run("key-2").managementReported)  // rotated: the server needs it signed by the new key
+        assertEquals(2, api.sent.size)
+    }
+
     @Test fun aRefusedManagementReportIsNotRememberedAndDoesNotStopCommands() {
         val memory = Memory(); val calls = mutableListOf<String>()
         val out = AgentSync(Api(fail = AgentApiException(503, null, "busy")), "dev-1", memory, { null }, { calls += "commands"; 0 }, { null }, { report() }) { clock }.runOnce()

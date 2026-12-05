@@ -1,6 +1,6 @@
 # Web-initiated remote lock (agent-reported Device Owner): status
 
-Branch `feature/r7-android-lock-delivery`. Last updated 2026-12-04.
+Branch `feature/r7-android-lock-delivery`. Last updated 2026-12-05.
 
 ## Release status
 
@@ -8,13 +8,13 @@ Branch `feature/r7-android-lock-delivery`. Last updated 2026-12-04.
 | --- | --- |
 | Code implementation | Completed |
 | API and push tests | Passed (reported below) |
-| Android unit tests and APK build | Passed (reported below) |
+| Android unit tests and APK build | Passed: 65 tests (reported below) |
 | Local physical-device native lock (no server) | Passed, 2026-12-03 (Gate 4b, `DEVICE-TEST-REPORT.md`) |
-| Remote emulator workflow (web → R7 → FCM → agent → lock → verified evidence) | Pending |
-| Remote physical-device workflow | Pending |
+| Remote emulator workflow (owner request → R7 → FCM → agent → lock → verified evidence) | Passed, 2026-12-05, software attestation (emulator), after two agent fixes found by the run (section 2) |
+| Remote physical-device workflow | Pending: the phone disconnected before the run (section 3) |
 | Production release | Not approved |
 
-Next step: the remote emulator test, then the remote physical-device test.
+Next step: the remote physical-device test on the LG LM-X320, then a run with the web Protection Center page itself (section 2 drove the same owner routes from a script).
 
 This page keeps three things apart that are easy to blur: what the **code** does and how it is tested, what has run on an **emulator**, and what has run on a **physical device**. A passing code milestone is not device certification, and a local `lockNow()` test is not a test of the remote path.
 
@@ -50,7 +50,7 @@ Command expiry (rule 2), report acceptance (rule 7) and evidence freshness (rule
 | --- | --- |
 | `apps/api/test/r7-android-lock-delivery.integration.test.js` (real R7 routes, throwaway PostgreSQL; R6 signing and Firebase faked) | 31 passed |
 | All eight `apps/api/test/r7-*` suites | 108 passed, 0 failed |
-| Android JVM unit tests (`:app:testDebugUnitTest`) | 58 passed. `:app:assembleDebug` built with Firebase. |
+| Android JVM unit tests (`:app:testDebugUnitTest`) | 58 passed. `:app:assembleDebug` built with Firebase. 2026-12-05, after the fixes in section 2: 65 passed, 0 failed. |
 
 The three R7 suites that still queued `LOCK_DEVICE` through R7 (`r7-command-results`, `r7-command-results-migration`, `r7-theft-lock-progression`) now cover each provider. `ANDROID_DEVICE_OWNER_LOCK` carries the evidence, duplicate, conflict, append-only and audit checks. `LOCK_DEVICE` is asserted to be refused by R7 at every route, including rows written before Tenant MDM took over locks. A theft automation is asserted to fail with `MDM_DELEGATION_REQUIRED` and queue nothing, because automated locks are paused.
 
@@ -60,17 +60,58 @@ Still failing for the same reason, and already failing at the branch base: `user
 
 Migration `apps/api/db/migrations/20261210_r7_android_lock_delivery.sql` has been applied only to throwaway test databases. **It has not been applied to any shared or production database.** Applying it needs a verified backup and approval. This branch is not merged into the release branch.
 
-## 2. Emulator results: web-initiated remote lock
+## 2. Emulator results: remote lock
 
-**Not run.** No emulator run has yet taken a lock requested from the web page through the wake-up, pull, `lockNow()` and signed evidence to a "Lock confirmed" status.
+**Passed on 2026-12-05, with software attestation (emulator).** Every step from the owner's request to the owner's "confirmed" status ran on the real routes, with the real FCM project, against the separate disposable test database. Two agent defects found by the run were fixed and the affected steps were run again. This is not a release or physical-device result.
 
-Earlier, separate work: the local native lock (the agent calling `lockNow()` as Device Owner, checked from the host) passed on an emulator. See `EMULATOR-NATIVE-LOCK-REPORT.md`. That run did not use the R7 queue, FCM or the web status.
+### Set-up
 
-To record here when run: date, emulator image and API level, server commit, whether the wake-up came by FCM or by the 15-minute periodic check-in, each status the page showed with its time, the server's verdict, and the host's independent keyguard check.
+| Item | Value |
+| --- | --- |
+| Emulator | AVD `Medium_Phone`, `sdk_gphone64_x86_64` with Google Play, Android 16 (API 36), headless, 2 GB RAM, on a host with about 2 GB free |
+| Agent | Debug-signed, built with `-PemulatorTestAttestation=true`; Device Owner; secure PIN set; no accounts |
+| Server | A second API on port 4112, `scripts/remote-test/start-api.cjs`, on database `isavecloud_remote_test` only (its own role, JWT secret and MFA key; the shared `isavecloud` database was proven unreachable from it). Same Firebase project. |
+| Attestation | Emulator keys are software keys whose chain ends in Google's test root "Droid Unregistered Device CA" (O=Google Test LLC). The server accepts that root only in a test mode that needs `R6_ANDROID_EMULATOR_TEST=true`, a non-production environment and a database named `*_remote_test`, and records the key as `emulator-test:`. The agent sends a software key only in a debug build made for this test, and only on an emulator. |
+| Owner | A test account registered through the real routes, email verified, TOTP MFA; driven by `scripts/remote-test/owner.cjs` against the same routes the Protection Center page calls |
+| Device's route to the API | `http://10.0.2.2:4112` (the emulator's address for the host) |
 
-## 3. Physical-device results: web-initiated remote lock
+### Results (times UTC)
 
-**Not run.**
+| # | Step | Result |
+| --- | --- | --- |
+| 1 | Owner authentication and MFA | Passed: password, then TOTP; each lock request was made within the 5-minute step-up window |
+| 2 | Device eligibility and current key | Passed: enrollment through the agent's form; trust `verified` on the new key; a signed management report (`DEVICE_OWNER`, admin active, device secure, API 36) from that key; server decision `android_device_owner_agent`; FCM token registered |
+| 3 | Command creation and durable outbox | Passed: `202 QUEUED`, provider `android_device_owner_agent`, 5-minute expiry |
+| 4 | FCM wake-up | Passed: outbox sent the wake-up within 1 s (1 attempt) every time |
+| 5 | Signed R6 command retrieval | Passed: delivered 3–20 s after queueing, to the current key (`delivered_key_id`) |
+| 6 | Native `lockNow()` | Passed: Android reported `deviceLocked=1` and the keyguard was showing (checked from the host) |
+| 7 | Signed evidence | Passed: acknowledgment and result signed by the delivered key, bound to the command id and nonce |
+| 8 | Server-side verification | Passed after fix 1 (below): outcome `verified` |
+| 9 | Owner's confirmation | Passed: owner status `execution_confirmed` (run 2: queued 01:08:27, delivered 01:08:50, acknowledged 01:08:56, verified 01:08:57) |
+| 10a | Duplicate delivery | Passed: the same request twice (same `Idempotency-Key`) made one command; replaying it after confirmation returned the same confirmed command and did not lock again; a forced second signed pull handled 0 commands, the device stayed unlocked, one result recorded |
+| 10b | Offline recovery | Passed: queued with the emulator in airplane mode; after 45 s still `delivery_pending`, not locked; reconnected 01:31:23, delivered 01:31:32, confirmed 01:31:39 |
+| 10c | Expiry | Passed: queued offline; at expiry the status became `expired` with `DEVICE_DID_NOT_COLLECT`; after reconnecting, the device received the wake-up but the server handed out nothing; never collected, no result, device stayed unlocked |
+| 10d | Key rotation | Passed after fix 2 (below): the owner's code was issued as `rotate`; the old key became `revoked (rotated)`; trust moved to the new key; the management report followed it; the next lock was delivered to and verified with the new key only |
+| 10e | Revocation | Passed: the owner revoked the device key (`owner_revoked`) and trust became `revoked`; enrolling again restored trust on the new key only |
+
+### Failures found by the run, and fixes
+
+1. **A real lock was reported as not locked (run 1, 2026-12-05 00:55).** The agent waited 2.5 s for Android to report the lock. On the slow emulator `lockNow()` ran at 00:55:09.97, the agent gave up at 00:55:12.63, and the keyguard was shown at 00:55:13.16. The server correctly answered `EVIDENCE_NOT_VERIFIED` ("Android did not report the device as locked after the command"), so the owner saw "failed" for a lock that happened. **Fix:** the agent waits up to 10 s, ending as soon as Android reports the lock (`DeviceProtectionController.awaitLocked`, tests in `LockSettleTest`). A lock Android never reports is still not claimed.
+2. **After a key rotation, locks were refused for up to six hours.** The agent re-sends its management report only when the report changes, and its change check ignored the signing key. After rotation the server, which binds the report to the key that signed it, refused locks with `DEVICE_OWNER_STATE_UNKNOWN` and sent them to Tenant MDM (fail closed). **Fix:** the change check includes the key id (`AgentSync`, test `aKeyRotationSendsTheManagementReportAgainUnderTheNewKey`). With the fixed build the report followed the new key within about a minute.
+3. **Enrollment could leave a key on the server that the phone does not have.** One enrollment took about 14 s on the server, close to the agent's 15 s timeout; the agent gave up while the server committed. The owner revoked the stray key (step 10e). **Fix:** enrollment requests wait up to 30 s; other agent requests keep 15 s.
+
+### Not covered by this run
+
+- The web Protection Center page itself: the owner side was driven by a script against the same routes. A run that clicks the page is still needed.
+- Hardware-backed keys, StrongBox and Google's production attestation roots: the emulator only has software keys.
+- Screen off and Doze on a real phone (section 3).
+- A command already delivered to a key that is then rotated: covered by the API integration tests (rule 1), not by this run.
+
+Earlier, separate work: the local native lock (the agent calling `lockNow()` as Device Owner, checked from the host) passed on an emulator. See `EMULATOR-NATIVE-LOCK-REPORT.md`.
+
+## 3. Physical-device results: remote lock
+
+**Not run.** On 2026-12-05 the LG LM-X320 was prepared (current debug agent installed, still Device Owner, test PIN set), but it disconnected from the host before enrollment against the test API. Its route to the test API will be `adb reverse tcp:4112` over USB, because the host firewall blocks the port on the LAN; the FCM wake-up still travels over the phone's own network.
 
 Earlier, separate work: enrollment, Device Owner provisioning, hardening and the local native lock passed on an LG LM-X320 (Android 10) with a debug-signed agent. See `DEVICE-TEST-REPORT.md`. That run did not use the R7 queue, FCM or the web status.
 
@@ -78,4 +119,4 @@ To record here when run: the same items as for the emulator, plus the phone mode
 
 ## Release gate
 
-**Closed.** The remote lock may not be described to users as available until both sections 2 and 3 above record a passing run. The migration must also be applied with approval, and push tokens must be encrypted at rest.
+**Closed.** Section 2 has passed (emulator, software attestation). The remote lock may not be described to users as available until section 3 also records a passing run. The migration must also be applied with approval, and push tokens must be encrypted at rest.

@@ -62,7 +62,7 @@ object AgentSyncRunner {
         val dispatcher = DeviceCommandDispatcher(SharedPreferencesCommandJournal(app), api, protection)
         val hardening = HardeningSync(api, DevicePolicyHardeningAdmin(app))
         return AgentSync(api, state.deviceId, SharedPreferencesAgentSyncMemory(app), ::firebaseToken, dispatcher::pollOnce,
-            { last -> hardening.syncIfChanged(last)?.version }, { runCatching { protection.managementReport() }.getOrNull() })
+            { last -> hardening.syncIfChanged(last)?.version }, { runCatching { protection.managementReport() }.getOrNull() }, state.keyId)
     }
 
     /**

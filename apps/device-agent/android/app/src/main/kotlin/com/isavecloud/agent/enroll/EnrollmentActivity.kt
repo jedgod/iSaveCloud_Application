@@ -32,6 +32,9 @@ import java.util.concurrent.Executors
  * Enrollment screen. The owner signs in to their iSaveCloud account elsewhere, authorizes this device and gets a short-lived, single-use code.
  * This screen takes that code and the device ID. It never asks for, receives or sends the owner's password or login token.
  */
+/** Enrollment waits longer than other agent requests: the server verifies the attestation chain and its revocation status before it answers. */
+private const val ENROLLMENT_TIMEOUT_MS = 30_000
+
 class EnrollmentActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var store: EnrollmentStore
@@ -145,7 +148,10 @@ class EnrollmentActivity : Activity() {
         val deviceId = device.text.toString(); val authorization = code.text.toString(); val baseUrl = server.text.toString()
         code.setText("") // the code is not kept on screen after it is used
         go.isEnabled = false; progress.visibility = View.VISIBLE; status.text = "Creating a hardware-backed key and contacting the server…"
-        val client = EnrollmentClient(KeystoreDeviceKey(this), UrlConnectionTransport(), store, KeystoreDeviceKey.Companion::aliasFor)
+        // TEST ONLY: an emulator may enroll with a software key, and only in a debug build made for the remote-lock emulator test.
+        val emulatorTest = com.isavecloud.agent.BuildConfig.EMULATOR_TEST_ATTESTATION && EmulatorCheck.isEmulator()
+        val client = EnrollmentClient(KeystoreDeviceKey(this), UrlConnectionTransport(ENROLLMENT_TIMEOUT_MS), store, KeystoreDeviceKey.Companion::aliasFor,
+            allowSoftwareKeyForEmulatorTest = emulatorTest)
         worker.execute {
             val result = try { client.enroll(deviceId, authorization, baseUrl, allowCleartext = debuggable) }
             catch (e: Exception) { EnrollmentResult.Failed(Failure.SERVER_ERROR, "Unexpected error (${e.javaClass.simpleName}). This device is not enrolled.", CodeState.CONSUMED_OR_UNKNOWN) }
